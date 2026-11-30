@@ -56,7 +56,7 @@ class Profile(SQLModel, table=True):
     height_cm: Optional[float] = None
     days_per_week: int = 4
     session_minutes: Optional[int] = None
-    # 器械/场景偏好：目录 category 白名单（器械|自由重量|绳索|自重）
+    # 器械/场景偏好：统一 9 项器械标签（兼容旧 4 类）
     injuries: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     preferences: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     # 以后都不排的动作或店里没有的器械，聊天确认后写入
@@ -115,12 +115,12 @@ class Exercise(SQLModel, table=True):
     variant_of: Optional[str] = None
     # Derived coach fields
     muscle: str = Field(default="全身", index=True)
-    # 可归属的中文肌群列表（如硬拉 ["背","腿","全身"]）；AI 排课按部位过滤用，勿改语义
+    # 可归属的中文肌群列表（如硬拉 ["背","臀","腿","全身"]）；AI 排课按部位过滤用
     roles: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
     # 计划槽位角色：main / assist / isolation / warmup（与 roles 肌群语义独立）
     slot_roles: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
     modality: str = Field(default="抗阻", index=True)
-    gear: str = Field(default="器械", index=True)
+    gear: str = Field(default="固定器械", index=True)
     coach_core: bool = Field(default=False, index=True)
     # Enriched / admin fields (additive only)
     sub_region: Optional[str] = Field(default=None, index=True)
@@ -319,16 +319,17 @@ class AiOpsMissState(SQLModel, table=True):
 
 # ---------- Plan templates（后台配置 → H5 展开成今日草稿） ----------
 
-# 计划封面器械标签约定（中文枚举；映射到 Exercise.equipment / gear 见后续 expand 服务）
+# 计划封面 & 动作库统一器械标签（9 项）
 PLAN_GEAR_TAGS = (
     "杠铃",
     "哑铃",
     "壶铃",
-    "绳索",
     "史密斯",
     "固定器械",
+    "绳索",
     "自重",
-    "弹力带",
+    "弹力带与小器械",
+    "有氧器械",
 )
 
 # 动作槽位角色（存 Exercise.slot_roles / PlanExercise.role）

@@ -167,19 +167,27 @@ export function ExerciseDetailPage() {
       {data && (
         <>
           <div className="mx-4 overflow-hidden rounded-2xl border border-line bg-elevated">
-            <div className="relative aspect-square bg-bg">
+            <div className="relative aspect-square overflow-hidden bg-bg">
+              {(startUrl || endUrl || (mediaUrl && !isVideo(mediaUrl))) ? (
+                <img
+                  src={(startUrl || endUrl || mediaUrl)!}
+                  alt=""
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl"
+                />
+              ) : null}
               {mediaUrl ? (
                 topIsDemo ? (
                   <LoopClip
                     src={mediaUrl}
                     poster={startUrl || endUrl || undefined}
-                    className="h-full w-full object-contain"
+                    className="relative z-10 h-full w-full object-contain"
                   />
                 ) : isVideo(mediaUrl) ? (
                   <video
                     src={mediaUrl}
                     poster={startUrl || endUrl || undefined}
-                    className="h-full w-full object-contain"
+                    className="relative z-10 h-full w-full object-contain"
                     controls
                     playsInline
                     preload="metadata"
@@ -189,7 +197,7 @@ export function ExerciseDetailPage() {
                     key={mediaUrl}
                     src={mediaUrl}
                     alt=""
-                    className="h-full w-full object-contain transition-opacity duration-300"
+                    className="relative z-10 h-full w-full object-contain transition-opacity duration-300"
                   />
                 )
               ) : (
@@ -199,17 +207,17 @@ export function ExerciseDetailPage() {
                 </div>
               )}
               {canFlip ? (
-                <span className="absolute bottom-2 right-2 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
                   {frame === "start" ? "起始" : "结束"}
                 </span>
               ) : null}
               {topIsDemo ? (
-                <span className="absolute bottom-2 right-2 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
                   动图
                 </span>
               ) : null}
               {topIsHighlightFallback ? (
-                <span className="absolute bottom-2 right-2 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
                   教学
                 </span>
               ) : null}

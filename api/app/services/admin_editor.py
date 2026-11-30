@@ -21,14 +21,15 @@ from app.models import (
 )
 from app.services.admin_catalog import MEDIA_ROLES, get_exercise_detail, media_url
 from app.services.storage import save_public_asset
+from app.taxonomy import CANONICAL_GEARS, CANONICAL_MUSCLES
 
 _MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _VIDEO_EXTS = {".mp4", ".webm", ".mov"}
 _JOINTS = ("waist", "knee", "shoulder", "wrist", "elbow")
 _LEVELS = {"low", "medium", "high"}
-_MUSCLES = {"胸", "背", "肩", "腿", "臂", "核心", "全身"}
-_GEARS = {"自由重量", "器械", "绳索", "自重"}
+_MUSCLES = set(CANONICAL_MUSCLES)
+_GEARS = set(CANONICAL_GEARS)
 _MODALITIES = {"抗阻", "有氧", "HIIT", "灵活性"}
 _PATTERNS = {
     "水平推",
@@ -93,11 +94,12 @@ def _normalize_enum(value: str | None, allowed: set[str]) -> str | None:
 
 _SUB_BY_MUSCLE = {
     "胸": {"上胸", "中胸", "下胸", "胸中缝/内侧", "胸部整体"},
-    "背": {"背阔肌/背宽", "中上背/背厚", "下背/竖脊肌", "斜方肌"},
+    "背": {"背阔肌/背宽", "中上背/背厚", "下背/竖脊肌", "斜方肌", "背部整体"},
     "肩": {"肩前束", "肩中束", "肩后束", "肩袖/稳定", "肩部整体"},
-    "腿": {"股四头肌(前侧)", "腘绳肌(后侧)", "臀部", "内收/外展肌", "小腿", "腿部整体"},
+    "臀": {"臀大肌(丰满)", "臀中肌/臀上侧", "臀部整体"},
+    "腿": {"股四头肌(前侧)", "腘绳肌(后侧)", "内收肌", "小腿", "腿部整体"},
     "臂": {"肱二头肌", "肱三头肌", "前臂"},
-    "核心": {"上腹/腹直肌", "下腹", "腹斜肌(侧腹)", "核心抗旋/稳定"},
+    "核心": {"腹直肌(上/下腹)", "腹斜肌(侧腹)", "核心抗旋/稳定"},
     "全身": {"心肺有氧", "全身爆发/HIIT", "全身拉伸/灵活"},
 }
 _SUB_ALIASES = {
@@ -266,11 +268,14 @@ def create_exercise(session: Session, payload: dict[str, Any]) -> dict[str, Any]
 
     name_en = str(payload.get("name_en") or "").strip() or name_zh
     muscle = str(payload.get("muscle") or "全身").strip() or "全身"
-    gear = str(payload.get("gear") or "器械").strip() or "器械"
+    gear = str(payload.get("gear") or "固定器械").strip() or "固定器械"
     modality = str(payload.get("modality") or "抗阻").strip() or "抗阻"
     sub_region = str(payload.get("sub_region") or "").strip() or None
     movement_pattern = str(payload.get("movement_pattern") or "").strip() or None
     coach_core = bool(payload.get("coach_core", False))
+    secondary_muscles = _clean_list(payload.get("secondary_muscles"), limit=8)
+    secondary_muscles = [m for m in secondary_muscles if m in _MUSCLES and m != muscle]
+    roles = [muscle] + [m for m in secondary_muscles if m != muscle]
     aliases = _clean_list(payload.get("aliases"), limit=20)
     variant_of = str(payload.get("variant_of") or "").strip() or None
     female_variant = str(payload.get("female_variant") or "").strip() or None
@@ -292,7 +297,8 @@ def create_exercise(session: Session, payload: dict[str, Any]) -> dict[str, Any]
         gear=gear,
         modality=modality,
         coach_core=coach_core,
-        roles=["主力"] if coach_core else [],
+        roles=roles,
+        secondary_muscles=secondary_muscles,
         is_valid_exercise=True,
         needs_review=bool(payload.get("needs_review", True)),
         joint_stress=_clean_joint_stress(payload.get("joint_stress"))
@@ -506,6 +512,14 @@ def update_exercise(session: Session, exercise_id: str, payload: dict[str, Any])
 
     if "muscle" in payload and payload["muscle"] is not None:
         ex.muscle = str(payload["muscle"]).strip() or ex.muscle
+    if "secondary_muscles" in payload and payload["secondary_muscles"] is not None:
+        sec = [m for m in _clean_list(payload["secondary_muscles"], limit=8) if m in _MUSCLES and m != ex.muscle]
+        ex.secondary_muscles = sec
+        ex.roles = [ex.muscle] + sec
+    elif "muscle" in payload and payload["muscle"] is not None:
+        # 切换主练肌群时保证 roles 含新主练且去掉冲突
+        cur_roles = [str(r) for r in (ex.roles or []) if r in _MUSCLES and r != ex.muscle]
+        ex.roles = [ex.muscle] + cur_roles
     if "sub_region" in payload:
         value = payload["sub_region"]
         ex.sub_region = str(value).strip() if value else None
@@ -876,8 +890,12 @@ def _guess_taxonomy(ex: Exercise) -> dict[str, Any]:
             sub = "肩中束、肩后束" if ("y" in blob or "y字" in blob) else "肩中束"
             note_bits.append("侧平举类主练中束；Y 字轨迹通常兼后束，已建议多选，请核对")
         pattern = pattern or "肩孤立(平举)"
-        gear = gear or ("绳索" if "绳" in blob or "cable" in blob else "自由重量")
-    elif any(k in blob for k in ("飞鸟", "fly", "飞鸟")):
+        gear = gear or ("绳索" if "绳" in blob or "cable" in blob else "哑铃")
+    elif any(k in blob for k in ("臀推", "臀桥", "hip thrust", "glute bridge", "踢臀", "蚌式")):
+        muscle = muscle or "臀"
+        sub = sub or ("臀中肌/臀上侧" if any(k in blob for k in ("外展", "蚌式", "侧")) else "臀大肌(丰满)")
+        pattern = pattern or "髋主导(铰链)"
+    elif any(k in blob for k in ("飞鸟", "fly", "夹胸")):
         muscle = muscle or "胸"
         sub = sub or "胸部整体"
         pattern = pattern or "水平推"
@@ -889,7 +907,7 @@ def _guess_taxonomy(ex: Exercise) -> dict[str, Any]:
         # 直臂下压 / 高位下拉 / 绳索下压 → 垂直拉；不是心肺
         muscle = muscle or ("臂" if ("三头" in blob or "pushdown" in blob) else "背")
         if not sub:
-            sub = "肱三头肌" if muscle == "臂" else "中上背/背厚"
+            sub = "肱三头肌" if muscle == "臂" else "背阔肌/背宽"
         pattern = pattern or "垂直拉"
     elif any(k in blob for k in ("推举", "press", "肩推")):
         muscle = muscle or "肩"
@@ -899,7 +917,7 @@ def _guess_taxonomy(ex: Exercise) -> dict[str, Any]:
         muscle = muscle or "腿"
         sub = sub or "股四头肌(前侧)"
         pattern = pattern or "膝主导(蹲)"
-    elif any(k in blob for k in ("硬拉", "deadlift", "臀桥", "髋推")):
+    elif any(k in blob for k in ("硬拉", "deadlift")):
         muscle = muscle or "腿"
         sub = sub or "腘绳肌(后侧)"
         pattern = pattern or "髋主导(铰链)"
@@ -910,8 +928,9 @@ def _guess_taxonomy(ex: Exercise) -> dict[str, Any]:
     if not sub:
         whole = {
             "胸": "胸部整体",
-            "背": "中上背/背厚",
+            "背": "背部整体",
             "肩": "肩部整体",
+            "臀": "臀部整体",
             "腿": "腿部整体",
             "臂": "肱二头肌",
             "核心": "核心抗旋/稳定",
@@ -932,7 +951,22 @@ def _guess_taxonomy(ex: Exercise) -> dict[str, Any]:
         else:
             note_bits.append("动作模式不确定，请人工选择，勿用心肺凑数")
     if not gear:
-        gear = "自由重量"
+        if "杠铃" in blob or "barbell" in blob:
+            gear = "杠铃"
+        elif "哑铃" in blob or "dumbbell" in blob:
+            gear = "哑铃"
+        elif "壶铃" in blob or "kettlebell" in blob:
+            gear = "壶铃"
+        elif "史密斯" in blob or "smith" in blob:
+            gear = "史密斯"
+        elif "绳索" in blob or "龙门架" in blob or "cable" in blob:
+            gear = "绳索"
+        elif "弹力带" in blob or "泡沫轴" in blob or "band" in blob:
+            gear = "弹力带与小器械"
+        elif any(k in blob for k in ("俯卧撑", "引体", "自重", "平板支撑", "卷腹")):
+            gear = "自重"
+        else:
+            gear = "固定器械"
 
     shoulder_hit = any(k in blob for k in ("肩", "平举", "推举", "飞鸟", "raise", "press", "fly"))
     joint = {
@@ -969,10 +1003,10 @@ async def ai_draft(session: Session, exercise_id: str) -> dict[str, Any]:
         '{"aliases": string[], "instructions_zh": string[4], '
         '"cues_zh": string[2], "common_mistakes_zh": string[2], '
         '"joint_stress": {"waist":"low|medium|high","knee":"...","shoulder":"...","wrist":"...","elbow":"..."}, '
-        '"muscle": "胸|背|肩|腿|臂|核心|全身", '
+        '"muscle": "胸|背|肩|臀|腿|臂|核心|全身", '
         '"sub_region": "可用顿号多选，如肩中束、肩后束；不确定用××整体", '
         f'"movement_pattern": "必须是枚举之一或空字符串：{pattern_opts}", '
-        '"gear": "自由重量|器械|绳索|自重", '
+        '"gear": "杠铃|哑铃|壶铃|史密斯|固定器械|绳索|自重|弹力带与小器械|有氧器械", '
         '"modality": "抗阻|有氧|HIIT|灵活性", '
         '"needs_review": boolean, "confidence_note": string}'
         "规则：直臂下压/高位下拉/绳索下压=垂直拉+抗阻，绝不是全身心肺/综合；"

@@ -127,7 +127,11 @@ def _level_phrase(experience: object) -> str:
     return _LEVEL_FOR_PROMPT.get(raw, raw)
 
 
-_ALL_GEAR = frozenset({"自由重量", "器械", "绳索", "自重"})
+_LEGACY_ALL_GEAR = frozenset({"自由重量", "器械", "绳索", "自重"})
+_CANONICAL_ALL_GEAR = frozenset(
+    {"杠铃", "哑铃", "壶铃", "史密斯", "固定器械", "绳索", "自重", "弹力带与小器械", "有氧器械"}
+)
+_ALL_GEAR = _CANONICAL_ALL_GEAR | _LEGACY_ALL_GEAR
 
 
 def _as_name_list(value: Any) -> list[str]:
@@ -264,10 +268,10 @@ def apply_profile_defaults(intent: Intent, profile: Profile | None) -> Intent:
             raw=intent.raw,
             params=params,
         )
-    prefs = [p for p in (profile.preferences or []) if p in ("器械", "自由重量", "绳索", "自重")]
+    prefs = [p for p in (profile.preferences or []) if p in _ALL_GEAR]
     if prefs and not params.get("equipment"):
-        # 四类都勾 ≈ 不限，不写死限制
-        if set(prefs) != {"器械", "自由重量", "绳索", "自重"}:
+        # 健身房全勾 ≈ 不限，不写死限制
+        if set(prefs) != _LEGACY_ALL_GEAR and set(prefs) != _CANONICAL_ALL_GEAR:
             params["equipment"] = prefs
 
     spoken = _extract_goal(intent.raw or "")
@@ -323,9 +327,9 @@ def _extract_equipment(text: str) -> list[str] | None:
     if bodyweight_only and not dumbbell:
         return ["自重"]
     if travel or home:
-        return ["自重", "自由重量"] if dumbbell or "哑铃" in text else ["自重"]
+        return ["自重", "哑铃", "弹力带与小器械"] if dumbbell or "哑铃" in text else ["自重"]
     if dumbbell:
-        return ["自由重量", "自重"]
+        return ["哑铃", "自重"]
     return None
 
 
@@ -392,8 +396,8 @@ def parse_intent(text: str) -> Intent:
             ("胸", Muscle.CHEST),
             ("背", Muscle.BACK),
             ("肩", Muscle.SHOULDER),
+            ("臀", Muscle.GLUTE),
             ("腿", Muscle.LEG),
-            ("臀", Muscle.LEG),
             ("臂", Muscle.ARM),
             ("二头", Muscle.ARM),
             ("三头", Muscle.ARM),
@@ -431,7 +435,7 @@ def parse_intent(text: str) -> Intent:
             params["session_style"] = "cardio"
         if ("有氧" in modality or "HIIT" in modality) and "抗阻" not in modality and not muscles:
             muscles = [Muscle.FULL.value]
-        if "抗阻" not in modality and muscles and any(m in muscles for m in ("胸", "背", "肩", "腿", "臂")):
+        if "抗阻" not in modality and muscles and any(m in muscles for m in ("胸", "背", "肩", "臀", "腿", "臂")):
             # 点了部位默认补抗阻
             if "灵活性" not in modality or any(k in t for k in ("练", "推", "拉")):
                 modality = list(dict.fromkeys([*modality, "抗阻"]))

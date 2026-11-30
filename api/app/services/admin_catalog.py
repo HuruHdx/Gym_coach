@@ -7,9 +7,20 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_
 from sqlmodel import Session, col, func, select
 
-from app.models import Exercise, ExerciseAlias, ExerciseMedia
+from app.models import (
+    AiOpsMissState,
+    Exercise,
+    ExerciseAlias,
+    ExerciseMedia,
+    FeedbackEvent,
+    PlanBlock,
+    PlanExercise,
+    PlanTemplate,
+    StudioTask,
+)
+from app.taxonomy import CANONICAL_MUSCLES, expand_gear_filter
 
-MUSCLES = ("胸", "背", "肩", "腿", "臂", "核心", "全身")
+MUSCLES = CANONICAL_MUSCLES
 MEDIA_ROLES = ("start", "end", "demo", "highlight_video", "tip")
 MediaState = Literal["none", "frames_only", "has_dynamic", "complete"]
 
@@ -132,6 +143,7 @@ def exercise_list_item(
     enriched = bool(ex.coach_core and (ex.cues_zh or (ex.instructions_zh and len(ex.instructions_zh) >= 4)))
     is_female = bool((ex.variant_of or "").strip())
     has_female = bool((ex.female_variant or "").strip()) and not is_female
+    secondary = _secondary_muscles_of(ex)
     return {
         "id": ex.id,
         "name_zh": ex.name_zh,
@@ -145,9 +157,13 @@ def exercise_list_item(
         "coach_core": ex.coach_core,
         "needs_review": bool(ex.needs_review),
         "is_valid_exercise": bool(ex.is_valid_exercise),
+        "secondary_muscles": secondary,
+        "slot_roles": list(ex.slot_roles or []),
         "aliases": aliases[:6],
         "thumb_url": thumb,
         "slots": flags,
+        "has_demo": bool(flags.get("demo")),
+        "has_highlight": bool(flags.get("highlight_video")),
         "media_state": state,
         "risk": _top_risk(ex.joint_stress if isinstance(ex.joint_stress, dict) else None),
         "enriched": enriched,
@@ -159,54 +175,166 @@ def exercise_list_item(
     }
 
 
+def _secondary_muscles_of(ex: Exercise) -> list[str]:
+    """Extract secondary muscles excluding primary muscle (prefers roles then secondary_muscles)."""
+    primary = (ex.muscle or "").strip()
+    out: list[str] = []
+    muscle_set = set(CANONICAL_MUSCLES)
+    for r in ex.roles or []:
+        m = str(r or "").strip()
+        if m in muscle_set and m != primary and m not in out:
+            out.append(m)
+    if out:
+        return out
+    from app.brain.knowledge import TARGET_ZH
+
+    for item in ex.secondary_muscles or []:
+        raw = str(item or "").strip()
+        if not raw:
+            continue
+        mapped = raw if raw in muscle_set else TARGET_ZH.get(raw.lower(), "")
+        if mapped and mapped in muscle_set and mapped != primary and mapped not in out:
+            out.append(mapped)
+    return out
+
+
 def build_overview(session: Session) -> dict[str, Any]:
-    total = int(session.exec(select(func.count()).select_from(Exercise)).one() or 0)
-    coach_core = int(
-        session.exec(select(func.count()).select_from(Exercise).where(Exercise.coach_core.is_(True))).one()
-        or 0
+    all_rows = session.exec(select(Exercise)).all()
+    total = len(all_rows)
+    valid_rows = [ex for ex in all_rows if ex.is_valid_exercise]
+    core_rows = [ex for ex in valid_rows if ex.coach_core]
+    coach_core = len(core_rows)
+    needs_review = sum(1 for ex in valid_rows if ex.needs_review)
+
+    all_media_maps = _published_media_by_exercise(session, [ex.id for ex in valid_rows])
+    active_rows: list[Exercise] = []
+    core_with_demo = 0
+    enriched_core = 0
+    with_start = 0
+    for ex in valid_rows:
+        flags = _slot_flags(all_media_maps.get(ex.id, {}))
+        has_start = bool(flags["start"] or ex.image_start)
+        if has_start:
+            with_start += 1
+        has_any_media = has_start or bool(flags["end"] or ex.image_end or flags["demo"] or flags["highlight_video"])
+        if ex.coach_core or has_any_media or (ex.text_source or "") == "admin_create":
+            active_rows.append(ex)
+        if ex.coach_core:
+            if flags.get("demo"):
+                core_with_demo += 1
+            if ex.cues_zh:
+                enriched_core += 1
+
+    # 已发布计划动作覆盖情况
+    pub_plan_ids = set(
+        session.exec(select(PlanTemplate.id).where(PlanTemplate.is_published.is_(True))).all()
     )
-    needs_review = int(
-        session.exec(select(func.count()).select_from(Exercise).where(Exercise.needs_review.is_(True))).one()
-        or 0
+    pub_block_ids = (
+        set(
+            session.exec(
+                select(PlanBlock.id).where(col(PlanBlock.template_id).in_(pub_plan_ids))
+            ).all()
+        )
+        if pub_plan_ids
+        else set()
     )
-    with_start = int(
+    pub_plan_rows = (
+        list(
+            session.exec(
+                select(PlanExercise).where(col(PlanExercise.block_id).in_(pub_block_ids))
+            ).all()
+        )
+        if pub_block_ids
+        else []
+    )
+    plan_ref_counts: dict[str, int] = {}
+    plan_rows_missing_demo = 0
+    for pe in pub_plan_rows:
+        if pe.exercise_id:
+            plan_ref_counts[pe.exercise_id] = plan_ref_counts.get(pe.exercise_id, 0) + 1
+            mmap = all_media_maps.get(pe.exercise_id, {})
+            has_sku_demo = bool(mmap.get("demo") or mmap.get("highlight_video"))
+            if not pe.demo_url and not has_sku_demo:
+                plan_rows_missing_demo += 1
+
+    # AI Ops & 内容工坊状态
+    from app.services.ai_ops_service import list_missed_queries
+
+    try:
+        pending_misses = len(list_missed_queries(session, status="pending"))
+    except Exception:
+        pending_misses = 0
+    pending_feedbacks = int(
         session.exec(
             select(func.count())
-            .select_from(Exercise)
-            .where(col(Exercise.image_start).is_not(None), Exercise.image_start != "")
+            .select_from(FeedbackEvent)
+            .where(FeedbackEvent.rating == "down", FeedbackEvent.export_status == "pending")
         ).one()
         or 0
     )
-    # 主力精洗：coach_core 且 cues 非空（JSON 字段在 Python 侧统计，避免 jsonb 比较问题）
-    core_rows = session.exec(select(Exercise).where(Exercise.coach_core.is_(True))).all()
-    enriched_core = sum(1 for ex in core_rows if ex.cues_zh)
+    studio_tasks = session.exec(select(StudioTask)).all()
+    studio_processing = sum(
+        1 for t in studio_tasks if t.status in ("queued", "downloading", "transcribing", "parsing")
+    )
+    studio_ready = sum(
+        1 for t in studio_tasks if t.status == "done" and t.review_state != "published"
+    )
 
-    media_with_any = session.exec(
-        select(ExerciseMedia.exercise_id)
-        .where(ExerciseMedia.status == "published")
-        .distinct()
-    ).all()
-    # coverage matrix: among coach_core (or all if no core)
-    scope = core_rows if core_rows else session.exec(select(Exercise).limit(500)).all()
-    scope_ids = [ex.id for ex in scope]
-    media_maps = _published_media_by_exercise(session, scope_ids)
+    # 8 大部位 × H5 可用度矩阵（看精选正式动作，不拿 4000+ 生肉稀释）
     coverage: list[dict[str, Any]] = []
     for muscle in MUSCLES:
-        group = [ex for ex in scope if ex.muscle == muscle]
+        group = [ex for ex in core_rows if ex.muscle == muscle]
+        active_group = [ex for ex in active_rows if ex.muscle == muscle]
         n = len(group) or 1
-        row: dict[str, Any] = {"muscle": muscle, "count": len(group), "slots": {}}
-        for role in MEDIA_ROLES:
-            hit = 0
-            for ex in group:
-                flags = _slot_flags(media_maps.get(ex.id, {}))
-                if role == "start" and not flags["start"] and ex.image_start:
-                    flags["start"] = True
-                if role == "end" and not flags["end"] and ex.image_end:
-                    flags["end"] = True
-                if flags.get(role):
-                    hit += 1
-            row["slots"][role] = round(100.0 * hit / n, 1) if group else 0.0
-        coverage.append(row)
+        demo_hit = 0
+        highlight_hit = 0
+        start_hit = 0
+        for ex in group:
+            flags = _slot_flags(all_media_maps.get(ex.id, {}))
+            if flags.get("demo"):
+                demo_hit += 1
+            if flags.get("highlight_video"):
+                highlight_hit += 1
+            if flags.get("start") or ex.image_start:
+                start_hit += 1
+        coverage.append(
+            {
+                "muscle": muscle,
+                "count": len(group),
+                "active_count": len(active_group),
+                "demo_rate": round(100.0 * demo_hit / n, 1) if group else 0.0,
+                "highlight_rate": round(100.0 * highlight_hit / n, 1) if group else 0.0,
+                "slots": {
+                    "demo": round(100.0 * demo_hit / n, 1) if group else 0.0,
+                    "highlight_video": round(100.0 * highlight_hit / n, 1) if group else 0.0,
+                    "start": round(100.0 * start_hit / n, 1) if group else 0.0,
+                },
+            }
+        )
+
+    # H5 高优待补清单：被已发布计划引用但缺 demo，或主力缺 demo，按引用数+主力排序
+    todo_candidates: list[tuple[int, Exercise]] = []
+    for ex in valid_rows:
+        flags = _slot_flags(all_media_maps.get(ex.id, {}))
+        refs = plan_ref_counts.get(ex.id, 0)
+        missing_demo = not flags.get("demo")
+        missing_cues = not bool(ex.cues_zh)
+        if not (refs > 0 and missing_demo) and not (ex.coach_core and (missing_demo or missing_cues)):
+            continue
+        score = refs * 100 + (40 if ex.coach_core else 0) + (20 if missing_demo else 0) + (10 if missing_cues else 0)
+        todo_candidates.append((score, ex))
+    todo_candidates.sort(key=lambda pair: (-pair[0], pair[1].name_zh))
+    todo_rows = [ex for _, ex in todo_candidates[:10]]
+    todo_aliases = _aliases_by_exercise(session, [ex.id for ex in todo_rows])
+    priority_todos = []
+    for ex in todo_rows:
+        item = exercise_list_item(
+            ex,
+            aliases=todo_aliases.get(ex.id, []),
+            media_map=all_media_maps.get(ex.id, {}),
+        )
+        item["plan_refs"] = plan_ref_counts.get(ex.id, 0)
+        priority_todos.append(item)
 
     recent = session.exec(
         select(Exercise).order_by(col(Exercise.updated_at).desc()).limit(8)
@@ -216,20 +344,32 @@ def build_overview(session: Session) -> dict[str, Any]:
     recent_aliases = _aliases_by_exercise(session, recent_ids)
 
     enrich_rate = round(100.0 * enriched_core / coach_core, 1) if coach_core else 0.0
-    media_rate = round(100.0 * with_start / total, 1) if total else 0.0
+    media_rate = round(100.0 * with_start / len(valid_rows), 1) if valid_rows else 0.0
+    demo_core_rate = round(100.0 * core_with_demo / coach_core, 1) if coach_core else 0.0
 
     return {
         "totals": {
             "exercises": total,
+            "active_exercises": len(active_rows),
             "coach_core": coach_core,
+            "core_with_demo": core_with_demo,
+            "core_missing_demo": max(0, coach_core - core_with_demo),
+            "demo_core_rate": demo_core_rate,
             "with_media_rate": media_rate,
             "with_image_start": with_start,
             "enrich_rate": enrich_rate,
             "enriched_core": enriched_core,
             "needs_review": needs_review,
-            "media_exercise_count": len(media_with_any),
+            "media_exercise_count": len(all_media_maps),
+            "plan_rows_total": len(pub_plan_rows),
+            "plan_rows_missing_demo": plan_rows_missing_demo,
+            "pending_misses": pending_misses,
+            "pending_feedbacks": pending_feedbacks,
+            "studio_processing": studio_processing,
+            "studio_ready": studio_ready,
         },
         "coverage": coverage,
+        "priority_todos": priority_todos,
         "recent": [
             exercise_list_item(
                 ex,
@@ -262,6 +402,8 @@ def list_exercises(
     coach_core: bool | None = None,
     media_state: str | None = None,
     needs_review: bool | None = None,
+    scope: str | None = None,
+    has_demo: bool | None = None,
     sort: str | None = None,
     page: int = 1,
     page_size: int = 50,
@@ -272,13 +414,18 @@ def list_exercises(
 
     stmt = select(Exercise)
     filters = []
+    if scope == "hidden":
+        filters.append(Exercise.is_valid_exercise.is_(False))
+    elif scope in ("active", "pool"):
+        filters.append(Exercise.is_valid_exercise.is_(True))
     if muscle:
         filters.append(Exercise.muscle == muscle)
     if sub_region:
         # 支持多靶区入库（「肩中束、肩后束」），筛选用包含匹配
         filters.append(col(Exercise.sub_region).contains(sub_region))
     if gear:
-        filters.append(Exercise.gear == gear)
+        expanded = expand_gear_filter([gear])
+        filters.append(col(Exercise.gear).in_(expanded))
     if movement_pattern:
         filters.append(Exercise.movement_pattern == movement_pattern)
     if coach_core is not None:
@@ -308,9 +455,8 @@ def list_exercises(
     if filters:
         stmt = stmt.where(and_(*filters))
 
-    # media_state needs post-filter or subquery; for A1 load matching ids then filter in Python if media_state set
-    # For performance without media_state: pure SQL pagination
-    if not media_state:
+    needs_post_filter = bool(media_state) or (scope in ("active", "pool")) or (has_demo is not None)
+    if not needs_post_filter:
         count_stmt = select(func.count()).select_from(Exercise)
         if filters:
             count_stmt = count_stmt.where(and_(*filters))
@@ -331,8 +477,21 @@ def list_exercises(
                 flags["start"] = True
             if not flags["end"] and ex.image_end:
                 flags["end"] = True
-            if _media_state(flags) == media_state:
-                filtered.append(ex)
+            has_any_media = bool(
+                flags["start"] or flags["end"] or flags["demo"] or flags["highlight_video"]
+            )
+            is_curated = bool(ex.coach_core or has_any_media or (ex.text_source or "") == "admin_create")
+            if scope == "active" and not is_curated:
+                continue
+            if scope == "pool" and is_curated:
+                continue
+            if has_demo is True and not flags.get("demo"):
+                continue
+            if has_demo is False and flags.get("demo"):
+                continue
+            if media_state and _media_state(flags) != media_state:
+                continue
+            filtered.append(ex)
         total = len(filtered)
         start = (page - 1) * page_size
         rows = filtered[start : start + page_size]
@@ -418,6 +577,7 @@ def get_exercise_detail(session: Session, exercise_id: str) -> dict[str, Any] | 
         "gear": ex.gear,
         "modality": ex.modality,
         "roles": ex.roles or [],
+        "secondary_muscles": _secondary_muscles_of(ex),
         "slot_roles": list(ex.slot_roles or []),
         "coach_core": ex.coach_core,
         "needs_review": bool(ex.needs_review),

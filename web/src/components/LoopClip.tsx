@@ -7,6 +7,8 @@ type Props = {
   className?: string;
   /** 列表场景：进入视口再播，离开暂停 */
   lazy?: boolean;
+  /** 探测到视频真实宽高比（width / height）时回调 */
+  onAspectRatio?: (ratio: number) => void;
 };
 
 function isLoopVideo(url: string) {
@@ -16,7 +18,7 @@ function isLoopVideo(url: string) {
 /**
  * 动作示范：静音循环小 MP4；存量 jpg/png/gif/webp 自动回退 img。
  */
-export function LoopClip({ src, poster, alt = "", className = "", lazy = false }: Props) {
+export function LoopClip({ src, poster, alt = "", className = "", lazy = false, onAspectRatio }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [inView, setInView] = useState(!lazy);
 
@@ -63,6 +65,12 @@ export function LoopClip({ src, poster, alt = "", className = "", lazy = false }
       autoPlay={!lazy}
       preload="metadata"
       aria-label={alt || undefined}
+      onLoadedMetadata={(e) => {
+        const el = e.currentTarget;
+        if (onAspectRatio && el.videoWidth > 0 && el.videoHeight > 0) {
+          onAspectRatio(el.videoWidth / el.videoHeight);
+        }
+      }}
     />
   );
 }

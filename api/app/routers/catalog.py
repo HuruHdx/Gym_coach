@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/exercises", tags=["exercises"])
 def list_exercises(
     q: str | None = Query(default=None),
     muscle: str | None = Query(default=None),
-    gear: str | None = Query(default=None, description="自重 / 自由重量 / 器械 / 绳索"),
+    gear: str | None = Query(default=None, description="杠铃/哑铃/壶铃/史密斯/固定器械/绳索/自重/弹力带与小器械/有氧器械"),
     modality: str | None = Query(default=None, description="抗阻 / 有氧 / HIIT / 灵活性"),
     coach_core: bool | None = Query(default=None, description="只看主力"),
     page: int = Query(default=1, ge=1),

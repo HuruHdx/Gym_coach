@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 from app.models import ExerciseStats, MyExercise, TrainingSession, TrainingSetLog
 from app.tenancy import current_user_id, get_current_profile
 
-MUSCLES = ("胸", "背", "肩", "腿", "臂", "核心")
+MUSCLES = ("胸", "背", "肩", "臀", "腿", "臂", "核心")
 WEEKDAY_LABELS = ("一", "二", "三", "四", "五", "六", "日")
 
 

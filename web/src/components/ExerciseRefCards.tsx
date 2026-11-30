@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { LoopClip } from "./LoopClip";
 import type { CardBlock } from "../types";
@@ -30,63 +31,96 @@ function RefCardItem({
     null;
   const staticThumb = isVideoUrl(coverUrl) ? null : coverUrl;
 
-  if (preferHighlight) {
-    return (
-      <div className="overflow-hidden rounded-xl border border-line bg-elevated">
-        <div
-          className="relative h-[150px] bg-bg"
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          <video
-            src={highlightUrl}
-            poster={staticThumb || undefined}
-            className="h-full w-full object-contain"
-            controls
-            playsInline
-            preload="metadata"
-          />
-          <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md bg-ink/55 px-1.5 py-0.5 text-[9px] font-bold text-white">
-            教学视频 · 有声
-          </span>
-        </div>
-        <button
-          type="button"
-          disabled={!exerciseId}
-          onClick={() => {
-            if (!exerciseId) return;
-            onOpen(exerciseId);
-          }}
-          className="pressable flex w-full items-center gap-3 px-3.5 py-3 text-left disabled:opacity-50"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-display text-sm font-bold text-ink">{item.title}</p>
-            <p className="mt-0.5 text-[11px] text-muted">
-              {item.subtitle || "查看示范与要领"}
-            </p>
-          </div>
-          <span className="shrink-0 text-[11px] font-extrabold text-accent-text">详情</span>
-        </button>
-      </div>
-    );
-  }
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const isPortrait = aspectRatio !== null && aspectRatio < 0.92;
+  const videoUrl = preferHighlight ? highlightUrl! : preferDemo ? demoUrl! : null;
+  const badgeLabel = preferHighlight ? "教学视频 · 有声" : "静音示范";
 
-  if (preferDemo) {
+  if (videoUrl) {
+    const mediaNode = preferHighlight ? (
+      <video
+        src={videoUrl}
+        poster={staticThumb || undefined}
+        className="relative z-10 h-full w-full object-contain"
+        controls
+        playsInline
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          if (el.videoWidth > 0 && el.videoHeight > 0) {
+            setAspectRatio(el.videoWidth / el.videoHeight);
+          }
+        }}
+      />
+    ) : (
+      <LoopClip
+        src={videoUrl}
+        poster={staticThumb || undefined}
+        lazy
+        onAspectRatio={setAspectRatio}
+        className="relative z-10 h-full w-full object-contain"
+      />
+    );
+
+    const blurBackdrop = staticThumb ? (
+      <img
+        src={staticThumb}
+        alt=""
+        aria-hidden
+        className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-xl"
+      />
+    ) : null;
+
+    if (isPortrait) {
+      return (
+        <div className="flex overflow-hidden rounded-xl border border-line bg-elevated">
+          <div
+            className="relative w-[112px] shrink-0 aspect-[3/4] overflow-hidden bg-bg"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {blurBackdrop}
+            {mediaNode}
+          </div>
+          <button
+            type="button"
+            disabled={!exerciseId}
+            onClick={() => {
+              if (!exerciseId) return;
+              onOpen(exerciseId);
+            }}
+            className="pressable flex min-w-0 flex-1 flex-col justify-between px-3.5 py-3 text-left disabled:opacity-50"
+          >
+            <div>
+              <span className="inline-block rounded bg-tint px-1.5 py-0.5 text-[9.5px] font-bold text-accent-text">
+                {badgeLabel}
+              </span>
+              <p className="mt-1.5 line-clamp-2 font-display text-sm font-bold leading-snug text-ink">
+                {item.title}
+              </p>
+              <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">
+                {item.subtitle || "查看示范与要领"}
+              </p>
+            </div>
+            <div className="mt-2 flex items-center justify-end">
+              <span className="text-[11px] font-extrabold text-accent-text">查看详情 ›</span>
+            </div>
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="overflow-hidden rounded-xl border border-line bg-elevated">
         <div
-          className="relative h-[150px] bg-bg"
+          className="relative aspect-video max-h-[172px] w-full overflow-hidden bg-bg"
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
         >
-          <LoopClip
-            src={demoUrl}
-            poster={staticThumb || undefined}
-            lazy
-            className="h-full w-full object-contain"
-          />
-          <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md bg-ink/55 px-1.5 py-0.5 text-[9px] font-bold text-white">
-            静音示范
+          {blurBackdrop}
+          {mediaNode}
+          <span className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-md bg-ink/55 px-1.5 py-0.5 text-[9px] font-bold text-white">
+            {badgeLabel}
           </span>
         </div>
         <button

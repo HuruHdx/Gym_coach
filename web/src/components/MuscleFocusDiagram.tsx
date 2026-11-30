@@ -30,7 +30,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
   const frontLevels = useMemo(() => {
     const out: Partial<Record<BodyMuscle, number>> = {};
     for (const [k, v] of Object.entries(levels) as [BodyMuscle, number][]) {
-      if (k === "背") continue;
+      if (k === "背" || k === "臀") continue;
       out[k] = v;
     }
     return out;

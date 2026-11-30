@@ -210,6 +210,48 @@ def _backfill_slot_roles() -> None:
             session.commit()
 
 
+def _migrate_taxonomy_v2() -> None:
+    """将旧 4 类器械 / 7 类部位（臀归腿）幂等升级为统一 9 器械 + 8 部位。"""
+    from app.exercise_mapping import map_gear
+    from app.models import Exercise
+    from app.taxonomy import CANONICAL_GEARS
+
+    gear_set = set(CANONICAL_GEARS)
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise)).all()
+        changed = 0
+        for ex in rows:
+            dirty = False
+            # 1) 臀独立出腿
+            target_l = (ex.target or "").strip().lower()
+            if (target_l in ("glutes", "abductors") or ex.sub_region == "臀部") and ex.muscle == "腿":
+                ex.muscle = "臀"
+                roles = [str(r) for r in (ex.roles or []) if r]
+                if "臀" not in roles:
+                    ex.roles = ["臀"] + roles
+                dirty = True
+            elif target_l == "levator scapulae" and ex.muscle == "肩":
+                ex.muscle = "全身"
+                dirty = True
+            # 2) 旧 4 器械升级为 9 器械
+            cur_gear = (ex.gear or "").strip()
+            if cur_gear not in gear_set:
+                ex.gear = map_gear(ex.equipment, name=ex.name_zh)
+                dirty = True
+            # 3) 靶区微调归一化
+            if ex.sub_region == "臀部":
+                ex.sub_region = "臀大肌(丰满)"
+                dirty = True
+            elif ex.sub_region in ("上腹/腹直肌", "下腹"):
+                ex.sub_region = "腹直肌(上/下腹)"
+                dirty = True
+            if dirty:
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -217,9 +259,13 @@ def init_db() -> None:
 
     SQLModel.metadata.create_all(engine)
     _ensure_columns()
+    _migrate_taxonomy_v2()
     _backfill_slot_roles()
     with Session(engine) as session:
         ensure_plan_seeds(session)
+    from app.exercises_catalog import reload_catalog
+
+    reload_catalog()
 
 
 def get_session() -> Generator[Session, None, None]:

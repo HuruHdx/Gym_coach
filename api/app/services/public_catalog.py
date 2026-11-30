@@ -10,6 +10,7 @@ from sqlmodel import Session, col, func, select
 
 from app.models import Exercise, ExerciseAlias, ExerciseMedia
 from app.services.admin_catalog import MEDIA_ROLES, media_url, _published_media_by_exercise
+from app.taxonomy import CANONICAL_MUSCLES, expand_gear_filter
 
 
 def _looks_like_video(url: str | None) -> bool:
@@ -108,7 +109,8 @@ def list_public_exercises(
     if muscle:
         filters.append(Exercise.muscle == muscle)
     if gear:
-        filters.append(Exercise.gear == gear)
+        expanded = expand_gear_filter([gear])
+        filters.append(col(Exercise.gear).in_(expanded))
     if modality:
         filters.append(Exercise.modality == modality)
     if coach_core is True:
@@ -291,11 +293,17 @@ def get_public_exercise(session: Session, exercise_id: str) -> dict[str, Any] | 
     from app.brain.knowledge import TARGET_ZH
 
     secondary_zh: list[str] = []
+    muscle_set = set(CANONICAL_MUSCLES)
+    for r in ex.roles or []:
+        label = str(r or "").strip()
+        if label in muscle_set and label != ex.muscle and label not in secondary_zh:
+            secondary_zh.append(label)
     for item in ex.secondary_muscles or []:
-        key = str(item or "").strip().lower()
+        raw = str(item or "").strip()
+        key = raw.lower()
         if not key:
             continue
-        label = TARGET_ZH.get(key) or str(item).strip()
+        label = raw if raw in muscle_set else (TARGET_ZH.get(key) or raw)
         if label and label not in secondary_zh and label != ex.muscle:
             secondary_zh.append(label)
 

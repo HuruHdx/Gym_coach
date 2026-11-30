@@ -10,10 +10,53 @@ class Muscle(str, Enum):
     CHEST = "胸"
     BACK = "背"
     SHOULDER = "肩"
+    GLUTE = "臀"
     LEG = "腿"
     ARM = "臂"
     CORE = "核心"
     FULL = "全身"
+
+
+CANONICAL_MUSCLES: tuple[str, ...] = ("胸", "背", "肩", "臀", "腿", "臂", "核心", "全身")
+
+CANONICAL_GEARS: tuple[str, ...] = (
+    "杠铃",
+    "哑铃",
+    "壶铃",
+    "史密斯",
+    "固定器械",
+    "绳索",
+    "自重",
+    "弹力带与小器械",
+    "有氧器械",
+)
+
+LEGACY_GEAR_EXPANSION: dict[str, set[str]] = {
+    "自由重量": {"杠铃", "哑铃", "壶铃", "自由重量"},
+    "器械": {"固定器械", "史密斯", "有氧器械", "器械"},
+    "固定器械": {"固定器械", "器械"},
+    "绳索": {"绳索"},
+    "自重": {"自重"},
+    "弹力带": {"弹力带与小器械", "弹力带"},
+    "弹力带与小器械": {"弹力带与小器械", "弹力带"},
+    "杠铃": {"杠铃", "自由重量"},
+    "哑铃": {"哑铃", "自由重量"},
+    "壶铃": {"壶铃", "自由重量"},
+    "史密斯": {"史密斯", "器械"},
+    "有氧器械": {"有氧器械", "器械"},
+}
+
+
+def expand_gear_filter(gears: list[str] | set[str] | None) -> set[str]:
+    """Expand canonical or legacy gear tags for filtering."""
+    out: set[str] = set()
+    for g in gears or ():
+        key = str(g or "").strip()
+        if not key:
+            continue
+        out.add(key)
+        out.update(LEGACY_GEAR_EXPANSION.get(key, set()))
+    return out
 
 
 MUSCLE_ALIASES: dict[str, Muscle] = {
@@ -24,9 +67,16 @@ MUSCLE_ALIASES: dict[str, Muscle] = {
     "背部": Muscle.BACK,
     "肩": Muscle.SHOULDER,
     "肩膀": Muscle.SHOULDER,
+    "臀": Muscle.GLUTE,
+    "臀部": Muscle.GLUTE,
+    "翘臀": Muscle.GLUTE,
+    "臀大肌": Muscle.GLUTE,
+    "臀中肌": Muscle.GLUTE,
     "腿": Muscle.LEG,
     "下肢": Muscle.LEG,
-    "臀": Muscle.LEG,
+    "股四": Muscle.LEG,
+    "腘绳": Muscle.LEG,
+    "小腿": Muscle.LEG,
     "臂": Muscle.ARM,
     "手臂": Muscle.ARM,
     "二头": Muscle.ARM,

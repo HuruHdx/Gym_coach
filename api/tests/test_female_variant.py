@@ -42,6 +42,4 @@ def test_prefer_female_candidates_orders_and_flags():
     ]
     out = prefer_female_candidates(cands, prefer_female=True)
     assert out[0]["id"] == "2"
-    assert any(c["id"] == "1" and c.get("prefer_derive_female") for c in out)
-    male_with_female = next(c for c in out if c["id"] == "3")
-    assert male_with_female["score"] == 72
+    assert all(not c.get("prefer_derive_female") for c in out)

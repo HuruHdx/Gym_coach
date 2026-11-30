@@ -46,7 +46,7 @@ def test_parse_intent_equipment_and_fatigue():
     assert hotel.params.get("flexible") is True
 
     home = parse_intent("家里只有哑铃练胸")
-    assert "自由重量" in home.params.get("equipment", [])
+    assert "哑铃" in home.params.get("equipment", [])
     assert "胸" in home.muscles
 
     tired = parse_intent("今天没劲了练背")

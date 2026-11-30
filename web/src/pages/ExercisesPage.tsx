@@ -25,7 +25,17 @@ type CatalogPage = {
 };
 
 const PAGE_SIZE = 24;
-const GEAR_OPTIONS = ["自由重量", "器械", "绳索", "自重"] as const;
+const GEAR_OPTIONS = [
+  "杠铃",
+  "哑铃",
+  "壶铃",
+  "史密斯",
+  "固定器械",
+  "绳索",
+  "自重",
+  "弹力带与小器械",
+  "有氧器械",
+] as const;
 const MODALITY_OPTIONS = ["抗阻", "有氧", "HIIT", "灵活性"] as const;
 
 export function ExercisesPage() {

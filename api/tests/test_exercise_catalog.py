@@ -13,20 +13,22 @@ from app.exercises_catalog import (
 
 def test_map_muscle_and_modality():
     assert map_muscle("chest", "pectorals") == "胸"
-    assert map_muscle("upper legs", "glutes") == "腿"
+    assert map_muscle("upper legs", "glutes") == "臀"
     assert map_muscle("waist", "abs") == "核心"
     assert map_modality("strength") == "抗阻"
     assert map_modality("cardio") == "有氧"
     assert map_modality("plyometrics") == "HIIT"
     assert map_modality("yoga") == "灵活性"
-    assert map_gear("dumbbell") == "自由重量"
+    assert map_gear("dumbbell") == "哑铃"
     assert map_gear("cable") == "绳索"
     assert map_gear("body weight") == "自重"
-    assert map_gear("leverage machine") == "器械"
+    assert map_gear("leverage machine") == "固定器械"
+    assert map_gear("band") == "弹力带与小器械"
 
 
 def test_deadlift_roles():
     assert "腿" in map_roles("barbell deadlift", "背")
+    assert "臀" in map_roles("barbell deadlift", "背")
     assert "背" in map_roles("barbell romanian deadlift", "腿")
 
 

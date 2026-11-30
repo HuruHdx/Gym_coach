@@ -12,10 +12,13 @@ from typing import Any, Literal, NotRequired, TypedDict
 from app.exercise_mapping import (
     COACH_CORE_BY_EN,
     enrich_raw,
+    injury_joints_for,
     injury_keywords_for,
+    map_gear,
+    map_muscle,
     matches_injury_keywords,
 )
-from app.taxonomy import canonicalize_exercise
+from app.taxonomy import CANONICAL_GEARS, canonicalize_exercise, expand_gear_filter
 
 Modality = Literal["抗阻", "有氧", "HIIT", "灵活性"]
 MODALITIES: tuple[Modality, ...] = ("抗阻", "有氧", "HIIT", "灵活性")
@@ -116,13 +119,14 @@ def looks_like_exercise_name(name: str) -> bool:
 class ExerciseDetail(TypedDict):
     name: str
     muscle: str
-    category: str  # gear: 器械|自由重量|绳索|自重
+    category: str  # gear: 杠铃|哑铃|壶铃|史密斯|固定器械|绳索|自重|弹力带与小器械|有氧器械
     tips: str
     modality: NotRequired[Modality]
     roles: NotRequired[list[str]]
     id: NotRequired[str]
     coach_core: NotRequired[bool]
     name_en: NotRequired[str]
+    joint_stress: NotRequired[dict[str, str]]
 
 
 _lock = threading.Lock()
@@ -145,35 +149,129 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
     modality: Modality = enriched["modality"]  # type: ignore[assignment]
     name = enriched["name_zh"]
     preferred = COACH_CORE_BY_EN.get(name_en)
+    raw_gear = str(enriched.get("gear") or "").strip()
+    gear = raw_gear if raw_gear in CANONICAL_GEARS else map_gear(enriched.get("equipment"), name=name)
+    raw_target = str(enriched.get("target") or "").strip().lower()
+    raw_muscle = str(enriched.get("muscle") or "").strip()
+    if raw_target in ("glutes", "abductors") or enriched.get("sub_region") == "臀部":
+        muscle = "臀"
+    elif raw_target == "levator scapulae":
+        muscle = "全身"
+    else:
+        muscle = raw_muscle or map_muscle(enriched.get("body_part"), enriched.get("target"))
+    roles = list(enriched.get("roles") or [])
+    if muscle == "臀" and "臀" not in roles:
+        roles = ["臀"] + [r for r in roles if r != "臀"]
+    if not roles:
+        roles = [muscle]
+    js = enriched.get("joint_stress")
     detail: ExerciseDetail = {
         "name": name,
-        "muscle": enriched["muscle"],
-        "category": enriched["gear"],
+        "muscle": muscle,
+        "category": gear,
         "tips": _tips_from(enriched),
         "modality": modality,
-        "roles": list(enriched["roles"]),
+        "roles": roles,
         "id": str(enriched.get("id") or ""),
         "coach_core": bool(enriched.get("coach_core") or preferred),
         "name_en": enriched.get("name_en") or "",
+        "joint_stress": dict(js) if isinstance(js, dict) else {},
     }
     return detail
 
 
+def _load_db_exercises() -> tuple[dict[str, ExerciseDetail], set[str]]:
+    """Load DB exercises to overlay onto JSON catalog (live admin edits)."""
+    import sys
+
+    if "app.db" not in sys.modules:
+        return {}, set()
+    try:
+        from sqlalchemy import inspect
+        from sqlmodel import Session, select
+        from app.db import engine
+        from app.models import Exercise
+
+        if not inspect(engine).has_table("exercises"):
+            return {}, set()
+        with Session(engine) as session:
+            rows = session.exec(select(Exercise)).all()
+    except Exception:
+        return {}, set()
+
+    overrides: dict[str, ExerciseDetail] = {}
+    disabled_ids: set[str] = set()
+    for ex in rows:
+        eid = str(ex.id or "").strip()
+        if not eid:
+            continue
+        if not bool(ex.is_valid_exercise):
+            disabled_ids.add(eid)
+            continue
+        # 跳过测试/未初始化空表外的真实记录，保留 name_zh
+        raw_gear = str(ex.gear or "").strip()
+        gear = raw_gear if raw_gear in CANONICAL_GEARS else map_gear(ex.equipment, name=ex.name_zh)
+        roles = [str(r) for r in (ex.roles or []) if r]
+        if ex.muscle and ex.muscle not in roles:
+            roles = [ex.muscle] + roles
+        if not roles:
+            roles = [ex.muscle or "全身"]
+        tips = ""
+        if ex.cues_zh:
+            tips = str(ex.cues_zh[0])[:120]
+        elif ex.instructions_zh:
+            tips = str(ex.instructions_zh[0])[:120]
+        elif ex.description_zh:
+            tips = str(ex.description_zh)[:120]
+        overrides[eid] = {
+            "name": ex.name_zh,
+            "muscle": ex.muscle or "全身",
+            "category": gear,
+            "tips": tips,
+            "modality": (ex.modality or "抗阻"),  # type: ignore[typeddict-item]
+            "roles": roles,
+            "id": eid,
+            "coach_core": bool(ex.coach_core),
+            "name_en": ex.name_en or "",
+            "joint_stress": dict(ex.joint_stress) if isinstance(ex.joint_stress, dict) else {},
+        }
+    return overrides, disabled_ids
+
+
 def _load_from_json() -> list[ExerciseDetail]:
     path = _ENRICHED_JSON if _ENRICHED_JSON.exists() else _LEGACY_JSON
-    if not path.exists():
-        return []
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    base_rows: list[ExerciseDetail] = []
+    if path.exists():
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            if row.get("is_valid_exercise") is False:
+                continue
+            if row.get("muscle") and row.get("gear") and row.get("modality"):
+                detail = _to_detail(row)
+            else:
+                detail = _to_detail(enrich_raw(row))
+            base_rows.append(detail)
+
+    overrides, disabled_ids = _load_db_exercises()
+    if not overrides and not disabled_ids:
+        return base_rows
+
     out: list[ExerciseDetail] = []
-    for row in raw:
-        if not isinstance(row, dict):
+    seen_ids: set[str] = set()
+    for item in base_rows:
+        eid = str(item.get("id") or "")
+        if eid in disabled_ids:
             continue
-        # Enriched rows already carry muscle/gear/modality; enrich_raw stays safe as fallback.
-        if row.get("muscle") and row.get("gear") and row.get("modality"):
-            detail = _to_detail(row)
+        if eid in overrides:
+            out.append(overrides[eid])
+            seen_ids.add(eid)
         else:
-            detail = _to_detail(enrich_raw(row))
-        out.append(detail)
+            out.append(item)
+    for eid, item in overrides.items():
+        if eid not in seen_ids:
+            out.append(item)
     return out
 
 
@@ -317,14 +415,25 @@ def find_catalog_mentions_in_text(text: str) -> list[str]:
     return out[:12]
 
 
+def _matches_high_joint_stress(item: ExerciseDetail | dict[str, Any] | None, bad_joints: set[str]) -> bool:
+    if not item or not bad_joints:
+        return False
+    js = item.get("joint_stress")
+    if not isinstance(js, dict):
+        return False
+    return any(str(js.get(j) or "").strip().lower() == "high" for j in bad_joints)
+
+
 def is_banned_for_injuries(title: str, injuries: list[str]) -> bool:
-    """Keyword soft-ban (no biomechanical load fields)."""
+    """Injury soft-ban: name keywords + high joint_stress from DB/JSON."""
     t = canonicalize_exercise(title)
     detail = _get_by_name().get(t)
     name_zh = detail["name"] if detail else t
     name_en = (detail or {}).get("name_en") or ""
     keywords = injury_keywords_for(injuries)
     if matches_injury_keywords(name_zh, str(name_en), keywords):
+        return True
+    if _matches_high_joint_stress(detail, injury_joints_for(injuries)):
         return True
     for inj in injuries or []:
         if inj and inj.strip() in t:
@@ -359,11 +468,12 @@ def retrieve_candidates(
     want_mods = [m for m in (modalities or []) if m]
     want_muscles = [m for m in (muscles or []) if m and m != "全身"]
     allow_core = "核心" in want_muscles or not want_muscles
-    gear_allow = set(equipment or [])
+    gear_allow = expand_gear_filter(equipment)
     exclude_set = {canonicalize_exercise(x) for x in (exclude or []) if x}
     focus_set = {canonicalize_exercise(x) for x in (focus or []) if x}
     boost_set = {canonicalize_exercise(x) for x in (boost_names or []) if x}
     keywords = injury_keywords_for(injuries)
+    bad_joints = injury_joints_for(injuries)
 
     scored: list[tuple[int, ExerciseDetail, bool]] = []
     for item in _rows:
@@ -382,6 +492,8 @@ def retrieve_candidates(
         if gear_allow and item["category"] not in gear_allow:
             continue
         if keywords and matches_injury_keywords(item["name"], str(item.get("name_en") or ""), keywords):
+            continue
+        if bad_joints and _matches_high_joint_stress(item, bad_joints):
             continue
 
         primary_hit = bool(want_muscles) and any(m == item.get("muscle") for m in want_muscles)

@@ -13,10 +13,10 @@ from app.brain.llm import TEMPERATURE_COPY, TEMPERATURE_STRUCTURED, LLMClient, g
 from app.brain.memory import Intent, parse_intent
 from app.config import settings
 from app.exercises_catalog import MODALITIES
-from app.taxonomy import Muscle
+from app.taxonomy import CANONICAL_GEARS, Muscle
 
 ALLOWED_MUSCLES = {m.value for m in Muscle}
-ALLOWED_EQUIPMENT = {"自重", "自由重量", "器械", "绳索"}
+ALLOWED_EQUIPMENT = set(CANONICAL_GEARS) | {"自重", "自由重量", "器械", "绳索"}
 ALLOWED_AGENTS = {"coach_plan", "coach_chat", "nutrition"}
 ALLOWED_TOPICS = {"plan", "qa", "chitchat"}
 ALLOWED_DOMAINS = {"training", "nutrition", "general"}
@@ -90,12 +90,12 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 只填用户本句或上文指代里明确出现的内容，未提及填 null（列表填 []），不要脑补：
 - goal：本句明确点名的目标（"增肌"|"减脂"|"力量"|"塑形"|"恢复"）。否定句（如「不想上大重量」）填 null。
 - modality：["抗阻"|"有氧"|"HIIT"|"灵活性"]|null。明确练某部位或力量动作填 ["抗阻"]；只说「出出汗」「动一动」未定课型填 null。
-- muscles：["胸"|"背"|"肩"|"腿"|"臂"|"核心"|"全身"]。
-  · 点名了部位，或提到了具体动作（如深蹲→["腿"]、卧推→["胸"]、下拉/划船→["背"]）时填入对应部位。
+- muscles：["胸"|"背"|"肩"|"臀"|"腿"|"臂"|"核心"|"全身"]。
+  · 点名了部位，或提到了具体动作（如深蹲→["腿"]、臀推→["臀"]、卧推→["胸"]、下拉/划船→["背"]）时填入对应部位。
   · 纯有氧或 HIIT 未点部位填 ["全身"] 或 []。
   · 重排（draft_relation="fresh"）但本句未重新点名部位时保持 []，不要把上一张草稿的部位抄进来。
 - split："上半身"|"下半身"|"推日"|"拉日"|null。
-- equipment：["自重"|"自由重量"|"器械"|"绳索"]|null。
+- equipment：["杠铃"|"哑铃"|"壶铃"|"史密斯"|"固定器械"|"绳索"|"自重"|"弹力带与小器械"|"有氧器械"]|null。
 - fatigue：表达累、没劲、状态差时为 true，否则 false。
 - minutes：本句提到的分钟数（整数），否则 null。
 - intensity：明确要求低强度/恢复/轻松填 "low"；明确要求高强度/暴汗/冲刺填 "high"；否则 null。
@@ -107,7 +107,7 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 
 【四、输出格式】
 严格只输出以下单行 JSON，不要代码块或多余文字：
-{"topic":"plan|qa|chitchat","domain":"training|nutrition|general","qa_kind":"explain"|"recall"|"decide"|null,"plan_kind":"today_session"|"recommend_plan"|null,"plan_scene":null,"goal":"增肌"|"减脂"|"力量"|"塑形"|"恢复"|null,"modality":["抗阻"|"有氧"|"HIIT"|"灵活性"]|null,"muscles":["胸"|"背"|"肩"|"腿"|"臂"|"核心"|"全身"],"split":"上半身"|"下半身"|"推日"|"拉日"|null,"equipment":["自重"|"自由重量"|"器械"|"绳索"]|null,"fatigue":false,"minutes":null,"intensity":"low"|"high"|null,"focus_exercises":["深蹲"]|null,"exclude_exercises":["划船机"]|null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":"confirm"|"revise"|"fresh"|null,"session_target":"keep"|"switch"|"ask"|null,"rewrite":"一句话客观描述本轮诉求"}
+{"topic":"plan|qa|chitchat","domain":"training|nutrition|general","qa_kind":"explain"|"recall"|"decide"|null,"plan_kind":"today_session"|"recommend_plan"|null,"plan_scene":null,"goal":"增肌"|"减脂"|"力量"|"塑形"|"恢复"|null,"modality":["抗阻"|"有氧"|"HIIT"|"灵活性"]|null,"muscles":["胸"|"背"|"肩"|"臀"|"腿"|"臂"|"核心"|"全身"],"split":"上半身"|"下半身"|"推日"|"拉日"|null,"equipment":["杠铃"|"哑铃"|"壶铃"|"史密斯"|"固定器械"|"绳索"|"自重"|"弹力带与小器械"|"有氧器械"]|null,"fatigue":false,"minutes":null,"intensity":"low"|"high"|null,"focus_exercises":["深蹲"]|null,"exclude_exercises":["划船机"]|null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":"confirm"|"revise"|"fresh"|null,"session_target":"keep"|"switch"|"ask"|null,"rewrite":"一句话客观描述本轮诉求"}
 
 【五、示例】
 - 「今天随便出出汗」→ {"topic":"plan","domain":"training","plan_kind":"today_session","plan_scene":null,"goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"想运动出汗，课型与部位未说明"}

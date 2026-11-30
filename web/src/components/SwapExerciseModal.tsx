@@ -12,7 +12,18 @@ type Props = {
   onSelect: (newTitle: string, category?: string) => void;
 };
 
-const CATEGORIES = ["全部", "器械", "自由重量", "绳索", "自重"];
+const CATEGORIES = [
+  "全部",
+  "杠铃",
+  "哑铃",
+  "壶铃",
+  "史密斯",
+  "固定器械",
+  "绳索",
+  "自重",
+  "弹力带与小器械",
+  "有氧器械",
+];
 
 export function SwapExerciseModal({
   isOpen,

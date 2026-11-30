@@ -1,4 +1,4 @@
-export const MUSCLE_OPTIONS = ["胸", "背", "肩", "腿", "臂", "核心", "全身"] as const;
+export const MUSCLE_OPTIONS = ["胸", "背", "肩", "臀", "腿", "臂", "核心", "全身"] as const;
 export type Goal = "增肌" | "减脂" | "力量" | "塑形";
 export type Experience = "新手" | "进阶" | "老炮";
 

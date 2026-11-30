@@ -48,15 +48,30 @@ export const INJURY_PRESETS = ["膝盖", "腰", "肩", "手腕", "肘"] as const
  * 引导页已改成「场景」三选一，不再让人逐个勾器械；这里保留导出只为兼容旧引用。
  */
 export const EQUIPMENT_OPTIONS = [
-  { value: "自由重量", sub: "杠铃 / 哑铃 / 壶铃" },
-  { value: "器械", sub: "固定轨迹器械、史密斯" },
-  { value: "绳索", sub: "龙门架、绳索夹胸/面拉" },
+  { value: "杠铃", sub: "卧推、深蹲、硬拉" },
+  { value: "哑铃", sub: "推举、飞鸟、弯举" },
+  { value: "壶铃", sub: "摇摆、高脚杯深蹲" },
+  { value: "史密斯", sub: "导轨稳定复合动作" },
+  { value: "固定器械", sub: "蝴蝶机、高位下拉机等" },
+  { value: "绳索", sub: "龙门架、绳索面拉" },
   { value: "自重", sub: "徒手、引体、俯卧撑" },
+  { value: "弹力带与小器械", sub: "弹力带、泡沫轴、稳定球" },
+  { value: "有氧器械", sub: "跑步机、椭圆机、划船机" },
 ] as const;
 
 export type EquipmentTag = (typeof EQUIPMENT_OPTIONS)[number]["value"];
 
-export const DEFAULT_EQUIPMENT: EquipmentTag[] = ["自由重量", "器械", "绳索", "自重"];
+export const DEFAULT_EQUIPMENT: EquipmentTag[] = [
+  "杠铃",
+  "哑铃",
+  "壶铃",
+  "史密斯",
+  "固定器械",
+  "绳索",
+  "自重",
+  "弹力带与小器械",
+  "有氧器械",
+];
 
 export type SceneId = "gym" | "home" | "bodyweight";
 
@@ -75,14 +90,13 @@ export const SCENES: {
     id: "gym",
     title: "健身房",
     sub: "杠铃 / 哑铃 / 固定器械 / 绳索",
-    preferences: ["自由重量", "器械", "绳索", "自重"],
+    preferences: [...DEFAULT_EQUIPMENT],
   },
   {
     id: "home",
     title: "家里有哑铃",
-    sub: "哑铃 / 弹力带 / 单杠",
-    // 现有器械标签没有「弹力带」，居家落到自由重量 + 自重。
-    preferences: ["自由重量", "自重"],
+    sub: "哑铃 / 弹力带 / 自重",
+    preferences: ["哑铃", "自重", "弹力带与小器械"],
   },
   {
     id: "bodyweight",
@@ -97,9 +111,16 @@ export function preferencesForScene(id: SceneId): string[] {
   return [...scene.preferences];
 }
 
-/** 把库里存的 preferences 读回成场景。不匹配任何规范集合时按健身房处理。 */
+/** 把库里存的 preferences 读回成场景（兼容旧 4 类和统一 9 类）。不匹配时按健身房处理。 */
 export function sceneFromPreferences(prefs: string[] | null | undefined): SceneId {
   const set = new Set(prefs || []);
+  if (set.size === 1 && set.has("自重")) return "bodyweight";
+  if (
+    (set.has("自由重量") && set.has("自重") && set.size === 2) ||
+    (set.has("哑铃") && set.has("自重") && !set.has("杠铃") && !set.has("固定器械"))
+  ) {
+    return "home";
+  }
   const exact = SCENES.find(
     (scene) => scene.preferences.length === set.size && scene.preferences.every((tag) => set.has(tag)),
   );

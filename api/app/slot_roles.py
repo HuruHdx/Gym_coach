@@ -73,7 +73,7 @@ def infer_slot_roles(
     if pattern in _ISOLATION_PATTERNS:
         return ["isolation"]
     if pattern in _COMPOUND_PATTERNS:
-        if gear_s == "自由重量" or coach_core:
+        if gear_s in ("自由重量", "杠铃", "哑铃", "壶铃", "史密斯") or coach_core:
             return ["main", "assist"]
         return ["assist", "main"]
     if modality_s in ("有氧", "HIIT") or pattern == "全身心肺/综合":

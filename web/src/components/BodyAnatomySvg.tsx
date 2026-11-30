@@ -1,6 +1,6 @@
-/** 六大肌群人体解剖示意（纯内联 SVG，无外链）。 */
+/** 七大肌群人体解剖示意（纯内联 SVG，无外链）。 */
 
-export const BODY_MUSCLES = ["胸", "背", "肩", "腿", "臂", "核心"] as const;
+export const BODY_MUSCLES = ["胸", "背", "肩", "臀", "腿", "臂", "核心"] as const;
 export type BodyMuscle = (typeof BODY_MUSCLES)[number];
 export type BodyFace = "front" | "back";
 
@@ -32,22 +32,23 @@ function opacityFor(level: number): number {
   return 1;
 }
 
-/** 将中文肌群 / 别名归一到六大类 */
+/** 将中文肌群 / 别名归一到七大类 */
 export function normalizeBodyMuscle(raw: string | null | undefined): BodyMuscle | null {
   const t = (raw || "").trim();
   if (!t) return null;
   if ((BODY_MUSCLES as readonly string[]).includes(t)) return t as BodyMuscle;
-  if (/胸| pec/i.test(t)) return "胸";
-  if (/背|阔背|斜方|竖脊/i.test(t)) return "背";
-  if (/肩|三角/i.test(t)) return "肩";
-  if (/腿|股|臀|腘|小腿|腘绳/i.test(t)) return "腿";
-  if (/臂|二头|三头|前臂|肱/i.test(t)) return "臂";
-  if (/核心|腹|腰/i.test(t)) return "核心";
+  if (/胸|pec/i.test(t)) return "胸";
+  if (/背|阔背|斜方|竖脊/.test(t)) return "背";
+  if (/肩|三角/.test(t)) return "肩";
+  if (/臀|glute|abductor/i.test(t)) return "臀";
+  if (/腿|股|腘|小腿|腘绳/.test(t)) return "腿";
+  if (/臂|二头|三头|前臂|肱/.test(t)) return "臂";
+  if (/核心|腹|腰/.test(t)) return "核心";
   return null;
 }
 
 export function preferredFaceForMuscle(muscle: BodyMuscle | null): BodyFace {
-  if (muscle === "背") return "back";
+  if (muscle === "背" || muscle === "臀") return "back";
   return "front";
 }
 
@@ -65,9 +66,9 @@ export function BodyAnatomySvg({
   const silhouette = "var(--surface)";
 
   function region(muscle: BodyMuscle, d: string) {
-    // 正面胸、背面背；肩/臂/腿/核心双面都有
+    // 正面胸、背面背与臀；肩/臂/腿/核心双面都有
     if (muscle === "胸" && face !== "front") return null;
-    if (muscle === "背" && face !== "back") return null;
+    if ((muscle === "背" || muscle === "臀") && face !== "back") return null;
     const level = levels[muscle] ?? 0;
     const isActive = active === muscle;
     return (
@@ -131,13 +132,25 @@ export function BodyAnatomySvg({
       {region("胸", "M38 64 C52 56 68 56 82 64 L78 102 C66 112 54 112 42 102 Z")}
       {region("背", "M38 64 C52 56 68 56 82 64 L78 102 C66 112 54 112 42 102 Z")}
       {/* 核心 */}
-      {region("核心", "M44 100 C56 96 64 96 76 100 L74 136 C62 146 58 146 46 136 Z")}
+      {region("核心", "M44 100 C56 96 64 96 76 100 L74 130 C62 138 58 138 46 130 Z")}
+      {/* 臀（仅背面） */}
+      {region("臀", "M39 124 C55 119 65 119 81 124 L83 147 C68 153 52 153 37 147 Z")}
       {/* 臂 */}
       {region("臂", "M28 52 L14 118 L28 122 L38 70 Z")}
       {region("臂", "M92 52 L106 118 L92 122 L82 70 Z")}
-      {/* 腿 */}
-      {region("腿", "M40 138 L34 208 L52 208 L56 150 Z")}
-      {region("腿", "M64 150 L68 208 L86 208 L80 138 Z")}
+      {/* 腿（背面从臀下缘起，正面从髋起） */}
+      {region(
+        "腿",
+        face === "back"
+          ? "M38 151 L34 208 L52 208 L56 154 Z"
+          : "M40 138 L34 208 L52 208 L56 150 Z",
+      )}
+      {region(
+        "腿",
+        face === "back"
+          ? "M64 154 L68 208 L86 208 L82 151 Z"
+          : "M64 150 L68 208 L86 208 L80 138 Z",
+      )}
 
       {/* 简易关节点，增强人体感 */}
       <circle cx="60" cy="22" r="2.2" fill="var(--text-3, var(--muted))" opacity="0.35" />

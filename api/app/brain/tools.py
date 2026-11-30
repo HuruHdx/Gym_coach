@@ -43,7 +43,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "equipment": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "器械限制：自重/自由重量/器械/绳索",
+                        "description": "器械限制：杠铃/哑铃/壶铃/史密斯/固定器械/绳索/自重/弹力带与小器械/有氧器械",
                     },
                     "exclude": {
                         "type": "array",

@@ -72,7 +72,7 @@ class WriteCuesIn(BaseModel):
 
 class AttachDemoIn(BaseModel):
     task_id: int
-    exercise_id: str = Field(min_length=1, max_length=64)
+    exercise_id: str | None = Field(default=None, max_length=64)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     # 优先写回这一行；缺省时按 exercise_id 扫草稿（兼容旧前端）
@@ -83,7 +83,7 @@ class AttachDemoIn(BaseModel):
 
 class AttachHighlightIn(BaseModel):
     task_id: int
-    exercise_id: str = Field(min_length=1, max_length=64)
+    exercise_id: str | None = Field(default=None, max_length=64)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     row_id: str | None = Field(default=None, max_length=64)

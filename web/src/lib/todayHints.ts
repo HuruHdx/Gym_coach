@@ -1,6 +1,6 @@
 import type { MusclePulse, TrainingSession } from "../types";
 
-const BIG = new Set(["胸", "背", "腿"]);
+const BIG = new Set(["胸", "背", "臀", "腿"]);
 const SMALL = new Set(["肩", "臂"]);
 /** 核心/腹可每天练，阈值 0 = 始终 ready */
 const DAILY = new Set(["核心", "腹"]);

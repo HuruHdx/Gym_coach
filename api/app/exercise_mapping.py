@@ -5,7 +5,17 @@ from __future__ import annotations
 from typing import Any, Literal
 
 Modality = Literal["抗阻", "有氧", "HIIT", "灵活性"]
-Gear = Literal["器械", "自由重量", "绳索", "自重"]
+Gear = Literal[
+    "杠铃",
+    "哑铃",
+    "壶铃",
+    "史密斯",
+    "固定器械",
+    "绳索",
+    "自重",
+    "弹力带与小器械",
+    "有氧器械",
+]
 
 # Preferred Chinese display names (coach UX) → openGym name_en (exact preferred)
 COACH_CORE_BY_EN: dict[str, str] = {
@@ -46,7 +56,7 @@ BODY_PART_TO_MUSCLE: dict[str, str] = {
     "upper legs": "腿",
     "lower legs": "腿",
     "waist": "核心",
-    "neck": "肩",
+    "neck": "全身",
     "cardio": "全身",
     "full body": "全身",
 }
@@ -58,15 +68,15 @@ TARGET_TO_MUSCLE: dict[str, str] = {
     "traps": "背",
     "spine": "背",
     "delts": "肩",
-    "levator scapulae": "肩",
+    "levator scapulae": "全身",
     "biceps": "臂",
     "triceps": "臂",
     "forearms": "臂",
+    "glutes": "臀",
+    "abductors": "臀",
     "quads": "腿",
     "hamstrings": "腿",
-    "glutes": "腿",
     "calves": "腿",
-    "abductors": "腿",
     "adductors": "腿",
     "abs": "核心",
     "serratus anterior": "核心",
@@ -91,34 +101,34 @@ CATEGORY_TO_MODALITY: dict[str, Modality] = {
 EQUIPMENT_TO_GEAR: dict[str, Gear] = {
     "body weight": "自重",
     "assisted": "自重",
-    "dumbbell": "自由重量",
-    "barbell": "自由重量",
-    "ez barbell": "自由重量",
-    "kettlebell": "自由重量",
-    "olympic barbell": "自由重量",
-    "trap bar": "自由重量",
-    "weight plate": "自由重量",
-    "weighted": "自由重量",
-    "medicine ball": "自由重量",
+    "barbell": "杠铃",
+    "ez barbell": "杠铃",
+    "olympic barbell": "杠铃",
+    "trap bar": "杠铃",
+    "landmine": "杠铃",
+    "dumbbell": "哑铃",
+    "kettlebell": "壶铃",
+    "smith machine": "史密斯",
+    "leverage machine": "固定器械",
+    "sled machine": "固定器械",
     "cable": "绳索",
-    "rope": "绳索",
-    "resistance band": "绳索",
-    "band": "绳索",
-    "leverage machine": "器械",
-    "smith machine": "器械",
-    "sled machine": "器械",
-    "stationary bike": "器械",
-    "elliptical machine": "器械",
-    "stepmill machine": "器械",
-    "skierg machine": "器械",
-    "bosu ball": "器械",
-    "stability ball": "器械",
-    "roller": "器械",
-    "wheel roller": "器械",
-    "suspension trainer": "器械",
-    "tire": "器械",
-    "hammer": "器械",
-    "landmine": "器械",
+    "band": "弹力带与小器械",
+    "resistance band": "弹力带与小器械",
+    "rope": "弹力带与小器械",
+    "suspension trainer": "弹力带与小器械",
+    "roller": "弹力带与小器械",
+    "stability ball": "弹力带与小器械",
+    "medicine ball": "弹力带与小器械",
+    "bosu ball": "弹力带与小器械",
+    "weight plate": "弹力带与小器械",
+    "weighted": "弹力带与小器械",
+    "wheel roller": "弹力带与小器械",
+    "tire": "弹力带与小器械",
+    "hammer": "弹力带与小器械",
+    "stationary bike": "有氧器械",
+    "elliptical machine": "有氧器械",
+    "stepmill machine": "有氧器械",
+    "skierg machine": "有氧器械",
 }
 
 # Keyword soft-ban for injury-aware retrieval (name_zh + name_en)
@@ -138,17 +148,18 @@ INJURY_NAME_KEYWORDS: dict[str, list[str]] = {
 }
 
 ROLE_OVERRIDES_BY_EN: dict[str, list[str]] = {
-    "barbell deadlift": ["背", "腿", "全身"],
-    "barbell romanian deadlift": ["腿", "背"],
+    "barbell deadlift": ["背", "臀", "腿", "全身"],
+    "barbell romanian deadlift": ["臀", "腿", "背"],
+    "hip thrusts": ["臀", "腿"],
     "push-up": ["胸", "核心"],
     "chin-up": ["背", "臂"],
     "mountain climber": ["核心", "全身"],
-    "kettlebell swing": ["全身", "腿"],
+    "kettlebell swing": ["臀", "全身", "腿"],
     "farmers walk": ["全身", "核心"],
     "bird dog": ["核心", "背"],
     "cat cow stretch": ["背", "核心"],
     "burpee": ["全身"],
-    "jump squat": ["腿", "全身"],
+    "jump squat": ["腿", "臀", "全身"],
 }
 
 MODALITY_OVERRIDE_BY_EN: dict[str, Modality] = {
@@ -160,6 +171,34 @@ MODALITY_OVERRIDE_BY_EN: dict[str, Modality] = {
     "walk (high knees)": "HIIT",
     "battling ropes": "HIIT",
 }
+
+INJURY_JOINT_KEYS: dict[str, tuple[str, ...]] = {
+    "腰": ("waist",),
+    "腰椎": ("waist",),
+    "下背": ("waist",),
+    "脊椎": ("waist",),
+    "膝": ("knee",),
+    "膝盖": ("knee",),
+    "髌骨": ("knee",),
+    "半月板": ("knee",),
+    "肩": ("shoulder",),
+    "肩袖": ("shoulder",),
+    "手腕": ("wrist",),
+    "腕": ("wrist",),
+    "肘": ("elbow",),
+}
+
+
+def injury_joints_for(injuries: list[str] | None) -> set[str]:
+    out: set[str] = set()
+    for inj in injuries or ():
+        clean = (inj or "").strip()
+        if not clean:
+            continue
+        for key, joints in INJURY_JOINT_KEYS.items():
+            if key in clean:
+                out.update(joints)
+    return out
 
 
 def map_muscle(body_part: str | None, target: str | None) -> str:
@@ -174,19 +213,29 @@ def map_modality(category: str | None) -> Modality:
     return CATEGORY_TO_MODALITY.get((category or "").strip().lower(), "抗阻")
 
 
-def map_gear(equipment: str | None) -> Gear:
+def map_gear(equipment: str | None, *, name: str | None = None) -> Gear:
     eq = (equipment or "").strip().lower()
     if eq in EQUIPMENT_TO_GEAR:
         return EQUIPMENT_TO_GEAR[eq]
-    if "cable" in eq or "band" in eq:
+    if "smith" in eq or "史密斯" in (name or ""):
+        return "史密斯"
+    if "cable" in eq or "龙门架" in (name or ""):
         return "绳索"
-    if "machine" in eq or "smith" in eq or "lever" in eq:
-        return "器械"
-    if any(k in eq for k in ("dumbbell", "barbell", "kettle", "plate", "ez ")):
-        return "自由重量"
+    if "dumbbell" in eq or "哑铃" in (name or ""):
+        return "哑铃"
+    if "kettle" in eq or "壶铃" in (name or ""):
+        return "壶铃"
+    if "barbell" in eq or "ez " in eq or "杠铃" in (name or ""):
+        return "杠铃"
+    if any(k in eq for k in ("bike", "elliptical", "stepmill", "skierg", "treadmill", "rower")):
+        return "有氧器械"
+    if any(k in eq for k in ("band", "ball", "roller", "suspension", "rope", "plate", "weighted")):
+        return "弹力带与小器械"
+    if "machine" in eq or "lever" in eq or "sled" in eq:
+        return "固定器械"
     if "body" in eq or eq in ("", "none"):
         return "自重"
-    return "器械"
+    return "固定器械"
 
 
 def map_roles(name_en: str | None, muscle: str) -> list[str]:
@@ -196,10 +245,12 @@ def map_roles(name_en: str | None, muscle: str) -> list[str]:
     # light heuristics
     roles = [muscle]
     if "deadlift" in en:
-        roles = ["背", "腿", "全身"]
+        roles = ["背", "臀", "腿", "全身"]
     elif "romanian" in en:
-        roles = ["腿", "背"]
-    elif "chin-up" in en or "underhand" in en and "pull" in en:
+        roles = ["臀", "腿", "背"]
+    elif "squat" in en and muscle == "腿":
+        roles = ["腿", "臀"]
+    elif "chin-up" in en or ("underhand" in en and "pull" in en):
         roles = ["背", "臂"]
     elif "dip" in en:
         roles = ["胸", "臂"]
@@ -236,7 +287,7 @@ def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     muscle = map_muscle(row.get("body_part"), row.get("target"))
     en_key = name_en.strip().lower()
     modality = MODALITY_OVERRIDE_BY_EN.get(en_key) or map_modality(row.get("category"))
-    gear = map_gear(row.get("equipment"))
+    gear = map_gear(row.get("equipment"), name=name_zh)
     roles = map_roles(name_en, muscle)
     preferred = COACH_CORE_BY_EN.get(en_key)
     coach_core = preferred is not None

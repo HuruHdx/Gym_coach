@@ -664,7 +664,7 @@ def attach_demo_now(
     session: Session,
     *,
     task_id: int,
-    exercise_id: str,
+    exercise_id: str | None = None,
     start: float,
     end: float,
     row_id: str | None = None,
@@ -672,20 +672,12 @@ def attach_demo_now(
 ) -> dict[str, Any]:
     """立刻把选区压成静音小 MP4 + 封面。
 
-    默认只挂草稿/计划行（不盖动作库）；write_to_library=True 才写入 SKU 示范。
+    默认只挂草稿/计划行（不盖动作库，允许未绑库）；write_to_library=True 才写入 SKU 示范。
     仅「动作素材」模式默认仍写库。
     """
     task = session.get(StudioTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if not session.get(Exercise, exercise_id):
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"动作库里没有 ID「{exercise_id}」（可能已删或换号）。"
-                "请在清单重新绑到现有动作后再写入示范。"
-            ),
-        )
     if end <= start:
         raise HTTPException(status_code=400, detail="选区无效：结束须大于开始")
     if end - start > 30:
@@ -701,10 +693,23 @@ def attach_demo_now(
     # 单独拆动作入库：默认写库；计划工坊默认只挂行
     do_library = bool(write_to_library) or mode == "exercise_only"
 
+    eid = (exercise_id or "").strip() or None
     target_row = str(row_id or "").strip()
-    stem = target_row or str(exercise_id)
     if do_library:
-        meta = _attach_demo_media(session, task, exercise_id, float(start), float(end))
+        if not eid or not session.get(Exercise, eid):
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"动作库里没有 ID「{eid or ''}」（可能已删或换号）。"
+                    "请在清单重新绑到现有动作后再写入示范。"
+                ),
+            )
+    elif not eid and not target_row:
+        raise HTTPException(status_code=400, detail="挂本计划时请提供 row_id 或 exercise_id")
+
+    stem = target_row or str(eid)
+    if do_library and eid:
+        meta = _attach_demo_media(session, task, eid, float(start), float(end))
         # 写库后刷新问答索引，避免 JSON 快照没有该 SKU 时检索不到
         try:
             from app.exercises_catalog import reload_all
@@ -727,7 +732,8 @@ def attach_demo_now(
         snip["start"] = float(start)
         snip["end"] = float(end)
         ex["snippet"] = snip
-        ex["exercise_id"] = str(exercise_id)
+        if eid:
+            ex["exercise_id"] = eid
         ex["media_status"] = "clipped"
         ex["attach_demo"] = True
         # replace_demo / write_library：显式写库标记；默认切片不盖 SKU
@@ -748,14 +754,14 @@ def attach_demo_now(
                     continue
                 _write_row(ex)
                 break
-    if not changed:
+    if not changed and eid:
         for block in blocks:
             if not isinstance(block, dict):
                 continue
             for ex in block.get("exercises") or []:
                 if not isinstance(ex, dict):
                     continue
-                if str(ex.get("exercise_id") or "") != str(exercise_id):
+                if str(ex.get("exercise_id") or "") != eid:
                     continue
                 _write_row(ex)
     if changed:
@@ -766,7 +772,7 @@ def attach_demo_now(
     session.commit()
     return {
         "ok": True,
-        "exercise_id": exercise_id,
+        "exercise_id": eid,
         "row_id": target_row or None,
         "demo": meta,
         "write_to_library": do_library,
@@ -778,7 +784,7 @@ def attach_highlight_now(
     session: Session,
     *,
     task_id: int,
-    exercise_id: str,
+    exercise_id: str | None = None,
     start: float,
     end: float,
     row_id: str | None = None,
@@ -787,19 +793,11 @@ def attach_highlight_now(
     """立刻把选区压成带声教学视频 + 封面。
 
     写入 ``ExerciseMedia(role=highlight_video)``，与 demo 槽互不覆盖。
-    默认写库（教学视频主要服务 AI 教练卡 / 详情页）；计划模式也可只挂草稿行。
+    默认写库（教学视频主要服务 AI 教练卡 / 详情页）；计划模式也可只挂草稿行（允许未绑库）。
     """
     task = session.get(StudioTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if not session.get(Exercise, exercise_id):
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"动作库里没有 ID「{exercise_id}」（可能已删或换号）。"
-                "请在清单重新绑到现有动作后再写入教学视频。"
-            ),
-        )
     if end <= start:
         raise HTTPException(status_code=400, detail="选区无效：结束须大于开始")
     dur = float(end) - float(start)
@@ -817,10 +815,23 @@ def attach_highlight_now(
         mode = str(task.mode or "")
     do_library = bool(write_to_library) or mode == "exercise_only"
 
+    eid = (exercise_id or "").strip() or None
     target_row = str(row_id or "").strip()
-    stem = target_row or str(exercise_id)
     if do_library:
-        meta = _attach_highlight_media(session, task, exercise_id, float(start), float(end))
+        if not eid or not session.get(Exercise, eid):
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"动作库里没有 ID「{eid or ''}」（可能已删或换号）。"
+                    "请在清单重新绑到现有动作后再写入教学视频。"
+                ),
+            )
+    elif not eid and not target_row:
+        raise HTTPException(status_code=400, detail="挂草稿时请提供 row_id 或 exercise_id")
+
+    stem = target_row or str(eid)
+    if do_library and eid:
+        meta = _attach_highlight_media(session, task, eid, float(start), float(end))
         try:
             from app.exercises_catalog import reload_all
 
@@ -846,7 +857,8 @@ def attach_highlight_now(
             snip["start"] = float(start)
             snip["end"] = float(end)
             ex["snippet"] = snip
-        ex["exercise_id"] = str(exercise_id)
+        if eid:
+            ex["exercise_id"] = eid
         ex["attach_highlight"] = True
         ex["write_highlight_library"] = bool(do_library)
         ex["highlight_url"] = meta.get("highlight_url")
@@ -864,14 +876,14 @@ def attach_highlight_now(
                     continue
                 _write_row(ex)
                 break
-    if not changed:
+    if not changed and eid:
         for block in blocks:
             if not isinstance(block, dict):
                 continue
             for ex in block.get("exercises") or []:
                 if not isinstance(ex, dict):
                     continue
-                if str(ex.get("exercise_id") or "") != str(exercise_id):
+                if str(ex.get("exercise_id") or "") != eid:
                     continue
                 _write_row(ex)
     if changed:
@@ -882,7 +894,7 @@ def attach_highlight_now(
     session.commit()
     return {
         "ok": True,
-        "exercise_id": exercise_id,
+        "exercise_id": eid,
         "row_id": target_row or None,
         "highlight": meta,
         "write_to_library": do_library,

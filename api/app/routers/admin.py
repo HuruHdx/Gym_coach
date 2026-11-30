@@ -38,6 +38,8 @@ class ExerciseUpdateIn(BaseModel):
     modality: str | None = None
     coach_core: bool | None = None
     needs_review: bool | None = None
+    is_valid_exercise: bool | None = None
+    secondary_muscles: list[str] | None = None
     joint_stress: dict[str, str] | None = None
     instructions_zh: list[str] | None = None
     cues_zh: list[str] | None = None
@@ -122,6 +124,8 @@ class ExerciseCreateIn(BaseModel):
     modality: str | None = None
     coach_core: bool = False
     needs_review: bool = True
+    secondary_muscles: list[str] | None = None
+    slot_roles: list[str] | None = None
     aliases: list[str] | None = None
     instructions_zh: list[str] | None = None
     cues_zh: list[str] | None = None
@@ -192,6 +196,8 @@ def list_exercises(
     coach_core: bool | None = Query(default=None),
     media_state: str | None = Query(default=None),
     needs_review: bool | None = Query(default=None),
+    scope: str | None = Query(default=None),
+    has_demo: bool | None = Query(default=None),
     sort: str | None = Query(default="updated_desc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
@@ -206,6 +212,8 @@ def list_exercises(
         coach_core=coach_core,
         media_state=media_state,
         needs_review=needs_review,
+        scope=scope,
+        has_demo=has_demo,
         sort=sort,
         page=page,
         page_size=page_size,
