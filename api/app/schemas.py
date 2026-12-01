@@ -279,6 +279,7 @@ class EvalTurnOut(BaseModel):
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
     # 本轮卡片标题（= 下一轮会带上的草稿标题）。没出卡时为空，下一轮沿用旧草稿
     draft_title: Optional[str] = None
+    latency_ms: int = 0
 
 
 class EvalThreadOut(BaseModel):
@@ -286,6 +287,8 @@ class EvalThreadOut(BaseModel):
     turns: list[EvalTurnOut] = Field(default_factory=list)
     # 采纳后的落库结果（adopt_after 给了才有）
     adopted: Optional[dict[str, Any]] = None
+    latency_ms: int = 0
+    token_usage: dict[str, int] = Field(default_factory=dict)
     error: Optional[str] = None
 
 

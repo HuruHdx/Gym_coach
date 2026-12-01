@@ -290,7 +290,7 @@ def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     gear = map_gear(row.get("equipment"), name=name_zh)
     roles = map_roles(name_en, muscle)
     preferred = COACH_CORE_BY_EN.get(en_key)
-    coach_core = preferred is not None
+    coach_core = False
     display = preferred or name_zh
     return {
         **row,

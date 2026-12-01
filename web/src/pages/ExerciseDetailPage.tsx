@@ -57,6 +57,21 @@ export function ExerciseDetailPage() {
   const [addMsg, setAddMsg] = useState("");
   const [addErr, setAddErr] = useState("");
   const [highlightOpen, setHighlightOpen] = useState(false);
+  const [topAspect, setTopAspect] = useState<number | null>(null);
+  const [highlightAspect, setHighlightAspect] = useState<number | null>(null);
+  const planExercise = (
+    location.state as {
+      planExercise?: {
+        exercise_name?: string | null;
+        demo_url?: string | null;
+        demo_cover_url?: string | null;
+        highlight_url?: string | null;
+        highlight_cover_url?: string | null;
+        cues_zh?: string[];
+        common_mistakes_zh?: string[];
+      };
+    } | null
+  )?.planExercise;
   const showAddCta =
     Boolean((location.state as { fromCatalog?: boolean } | null)?.fromCatalog) ||
     new URLSearchParams(location.search).get("from") === "catalog";
@@ -73,16 +88,35 @@ export function ExerciseDetailPage() {
     return map;
   }, [data]);
 
-  const demoUrl = slotMap.demo;
-  const startUrl = slotMap.start;
+  const demoUrl = planExercise?.demo_url || slotMap.demo;
+  const startUrl = planExercise?.demo_cover_url || slotMap.start;
   const endUrl = slotMap.end;
-  const highlightUrl = slotMap.highlight_video;
+  const highlightUrl = planExercise?.highlight_url || slotMap.highlight_video;
+  const displayCues = planExercise?.cues_zh?.length ? planExercise.cues_zh : data?.cues_zh ?? [];
+  const displayMistakes = planExercise?.common_mistakes_zh?.length
+    ? planExercise.common_mistakes_zh
+    : data?.common_mistakes_zh ?? [];
   // 顶框：demo 优先 > 起止帧 > 无图时再用教学视频兜底（不与 demo 叠放）
   const topIsDemo = Boolean(demoUrl && isVideo(demoUrl));
   const topIsHighlightFallback = Boolean(
     !demoUrl && !startUrl && !endUrl && highlightUrl && isVideo(highlightUrl),
   );
   const canFlip = Boolean(startUrl && endUrl && !demoUrl && !topIsHighlightFallback);
+
+  useEffect(() => {
+    setTopAspect(null);
+    setHighlightAspect(null);
+  }, [id, demoUrl, highlightUrl]);
+
+  const topIsPortrait = topAspect !== null && topAspect < 0.92;
+  const topIsLandscape = topAspect !== null && topAspect >= 1.25;
+  const topBoxClass = topIsPortrait
+    ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
+    : topIsLandscape
+      ? "relative aspect-video w-full overflow-hidden bg-bg"
+      : "relative aspect-square w-full overflow-hidden bg-bg";
+
+  const highlightIsPortrait = highlightAspect !== null && highlightAspect < 0.92;
 
   useEffect(() => {
     if (!canFlip) return;
@@ -167,7 +201,7 @@ export function ExerciseDetailPage() {
       {data && (
         <>
           <div className="mx-4 overflow-hidden rounded-2xl border border-line bg-elevated">
-            <div className="relative aspect-square overflow-hidden bg-bg">
+            <div className={topBoxClass}>
               {(startUrl || endUrl || (mediaUrl && !isVideo(mediaUrl))) ? (
                 <img
                   src={(startUrl || endUrl || mediaUrl)!}
@@ -181,6 +215,7 @@ export function ExerciseDetailPage() {
                   <LoopClip
                     src={mediaUrl}
                     poster={startUrl || endUrl || undefined}
+                    onAspectRatio={setTopAspect}
                     className="relative z-10 h-full w-full object-contain"
                   />
                 ) : isVideo(mediaUrl) ? (
@@ -191,6 +226,12 @@ export function ExerciseDetailPage() {
                     controls
                     playsInline
                     preload="metadata"
+                    onLoadedMetadata={(e) => {
+                      const el = e.currentTarget;
+                      if (el.videoWidth > 0 && el.videoHeight > 0) {
+                        setTopAspect(el.videoWidth / el.videoHeight);
+                      }
+                    }}
                   />
                 ) : (
                   <img
@@ -280,14 +321,28 @@ export function ExerciseDetailPage() {
               </button>
               {highlightOpen ? (
                 <div className="mt-2 overflow-hidden rounded-xl border border-line bg-bg">
-                  <video
-                    src={highlightUrl}
-                    poster={startUrl || endUrl || undefined}
-                    className="aspect-video w-full object-contain"
-                    controls
-                    playsInline
-                    preload="metadata"
-                  />
+                  <div
+                    className={
+                      highlightIsPortrait
+                        ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
+                        : "relative aspect-video w-full overflow-hidden bg-bg"
+                    }
+                  >
+                    <video
+                      src={highlightUrl}
+                      poster={planExercise?.highlight_cover_url || startUrl || endUrl || undefined}
+                      className="h-full w-full object-contain"
+                      controls
+                      playsInline
+                      preload="metadata"
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        if (el.videoWidth > 0 && el.videoHeight > 0) {
+                          setHighlightAspect(el.videoWidth / el.videoHeight);
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
               ) : null}
             </section>
@@ -314,11 +369,11 @@ export function ExerciseDetailPage() {
             )}
           </section>
 
-          {data.cues_zh.length > 0 ? (
+          {displayCues.length > 0 ? (
             <section className="mt-5 px-4">
               <h2 className="text-[13px] font-extrabold">发力提示</h2>
               <ul className="mt-2 space-y-1.5">
-                {data.cues_zh.map((cue) => (
+                {displayCues.map((cue) => (
                   <li key={cue} className="text-sm text-ink">
                     · {cue}
                   </li>
@@ -327,11 +382,11 @@ export function ExerciseDetailPage() {
             </section>
           ) : null}
 
-          {data.common_mistakes_zh.length > 0 ? (
+          {displayMistakes.length > 0 ? (
             <section className="mt-5 px-4">
               <h2 className="text-[13px] font-extrabold">常见错误</h2>
               <ul className="mt-2 space-y-1.5">
-                {data.common_mistakes_zh.map((item) => (
+                {displayMistakes.map((item) => (
                   <li key={item} className="text-sm text-ink">
                     · {item}
                   </li>

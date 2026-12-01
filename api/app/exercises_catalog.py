@@ -173,7 +173,7 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
         "modality": modality,
         "roles": roles,
         "id": str(enriched.get("id") or ""),
-        "coach_core": bool(enriched.get("coach_core") or preferred),
+        "coach_core": bool(enriched.get("coach_core")),
         "name_en": enriched.get("name_en") or "",
         "joint_stress": dict(js) if isinstance(js, dict) else {},
     }
@@ -486,8 +486,7 @@ def retrieve_candidates(
             continue
         if not allow_core and _is_core_item(item):
             continue
-        roles = roles_of(detail=item)
-        if want_muscles and not any(m in roles for m in want_muscles):
+        if want_muscles and item.get("muscle") not in want_muscles:
             continue
         if gear_allow and item["category"] not in gear_allow:
             continue
@@ -497,7 +496,7 @@ def retrieve_candidates(
             continue
 
         primary_hit = bool(want_muscles) and any(m == item.get("muscle") for m in want_muscles)
-        synergy_only = bool(want_muscles) and not primary_hit
+        synergy_only = False
 
         score = 0
         # 用户点名（模型给出）用子串加权，便于「深蹲」抬起「杠铃深蹲」

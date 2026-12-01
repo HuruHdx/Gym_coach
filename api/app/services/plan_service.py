@@ -253,6 +253,9 @@ def get_plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
                     "note": ex.note,
                     "thumb_url": thumb,
                     "demo_url": getattr(ex, "demo_url", None),
+                    "demo_cover_url": getattr(ex, "demo_cover_url", None),
+                    "highlight_url": getattr(ex, "highlight_url", None),
+                    "highlight_cover_url": getattr(ex, "highlight_cover_url", None),
                     "cues_zh": list(getattr(ex, "cues_zh", None) or []),
                     "common_mistakes_zh": list(
                         getattr(ex, "common_mistakes_zh", None) or []

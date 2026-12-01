@@ -307,6 +307,28 @@ async def post_exercise_media(
     )
 
 
+class BatchCoreIn(BaseModel):
+    ids: list[str] | None = None
+    coach_core: bool = False
+    reset_all: bool = False
+    only_missing_demo: bool = False
+
+
+@router.post("/exercises/batch-core")
+def post_batch_core(
+    body: BatchCoreIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return admin_editor.batch_set_coach_core(
+        session,
+        ids=body.ids,
+        coach_core=body.coach_core,
+        reset_all=body.reset_all,
+        only_missing_demo=body.only_missing_demo,
+    )
+
+
 @router.post("/exercises/{exercise_id}/ai-draft")
 async def post_ai_draft(
     exercise_id: str,

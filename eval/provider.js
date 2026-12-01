@@ -55,8 +55,19 @@ class GymCoachEvalProvider {
         ? `topic=${intent.topic || '-'}  domain=${intent.domain || '-'}  plan_kind=${intent.plan_kind || '-'}  route=${data.route || '-'}`
         : data.answer;
 
+    const usage = data.token_usage || {};
+    const tokenUsage =
+      usage.total || usage.prompt || usage.completion
+        ? {
+            prompt: Number(usage.prompt || 0),
+            completion: Number(usage.completion || 0),
+            total: Number(usage.total || 0),
+          }
+        : undefined;
+
     return {
       output,
+      ...(tokenUsage ? {tokenUsage} : {}),
       metadata: {
         route: data.route,
         branch: data.branch,
@@ -68,6 +79,10 @@ class GymCoachEvalProvider {
         model_called: data.model_called,
         suggestions: data.suggestions,
         stats: data.stats || {queried: false, filter: {}, tool_calls: [], hits: []},
+        // 观测指标：端到端耗时、Token、回复字数
+        latency_ms: Number(data.latency_ms || 0),
+        token_usage: usage,
+        answer_chars: typeof data.answer === 'string' ? data.answer.length : 0,
         // 非契约字段，只给断言区分「该不该搜」
         search_mode: searchMode,
         question: vars.question,

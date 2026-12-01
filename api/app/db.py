@@ -118,6 +118,8 @@ def _ensure_columns() -> None:
         ("plan_exercises", "rest_sec", "INTEGER DEFAULT 90"),
         ("plan_exercises", "demo_url", "VARCHAR"),
         ("plan_exercises", "demo_cover_url", "VARCHAR"),
+        ("plan_exercises", "highlight_url", "VARCHAR"),
+        ("plan_exercises", "highlight_cover_url", "VARCHAR"),
         ("plan_exercises", "cues_zh", "TEXT"),
         ("plan_exercises", "common_mistakes_zh", "TEXT"),
         ("trainingsetlog", "completed_at", "TIMESTAMP"),

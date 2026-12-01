@@ -171,11 +171,43 @@ export function PlanDetailPage() {
           </p>
         </div>
 
-        <ul className="mt-4 divide-y divide-line border-t border-line px-4">
-          {activeBlock.exercises.map((ex) => (
-            <ExerciseRow key={ex.id} exercise={ex} />
-          ))}
-        </ul>
+        {(() => {
+          const warmupRows = activeBlock.exercises.filter((ex) => ex.role === "warmup");
+          const formalRows = activeBlock.exercises.filter((ex) => ex.role !== "warmup");
+          if (warmupRows.length > 0 && formalRows.length > 0) {
+            return (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <p className="px-4 pb-1.5 text-[11px] font-extrabold tracking-wide text-muted">
+                    热身激活 · {warmupRows.length}
+                  </p>
+                  <ul className="divide-y divide-line border-t border-line px-4">
+                    {warmupRows.map((ex) => (
+                      <ExerciseRow key={ex.id} exercise={ex} />
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="px-4 pb-1.5 text-[11px] font-extrabold tracking-wide text-muted">
+                    正式训练 · {formalRows.length}
+                  </p>
+                  <ul className="divide-y divide-line border-t border-line px-4">
+                    {formalRows.map((ex) => (
+                      <ExerciseRow key={ex.id} exercise={ex} />
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <ul className="mt-4 divide-y divide-line border-t border-line px-4">
+              {activeBlock.exercises.map((ex) => (
+                <ExerciseRow key={ex.id} exercise={ex} />
+              ))}
+            </ul>
+          );
+        })()}
 
         <div className="fixed bottom-0 left-0 right-0 z-30 mx-auto max-w-md border-t border-line bg-bg/95 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm">
           <button
@@ -396,7 +428,21 @@ function ExerciseRow({ exercise }: { exercise: PlanExerciseRow }) {
   if (detailPath) {
     return (
       <li>
-        <Link to={detailPath} className="pressable flex items-center gap-3 py-3">
+        <Link
+          to={detailPath}
+          state={{
+            planExercise: {
+              exercise_name: exercise.exercise_name,
+              demo_url: exercise.demo_url,
+              demo_cover_url: exercise.demo_cover_url,
+              highlight_url: exercise.highlight_url,
+              highlight_cover_url: exercise.highlight_cover_url,
+              cues_zh: exercise.cues_zh,
+              common_mistakes_zh: exercise.common_mistakes_zh,
+            },
+          }}
+          className="pressable flex items-center gap-3 py-3"
+        >
           {inner}
         </Link>
       </li>

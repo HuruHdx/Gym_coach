@@ -173,6 +173,8 @@ export type PlanExerciseRow = {
   thumb_url?: string | null;
   demo_url?: string | null;
   demo_cover_url?: string | null;
+  highlight_url?: string | null;
+  highlight_cover_url?: string | null;
   cues_zh?: string[];
   common_mistakes_zh?: string[];
   pending?: boolean;

@@ -96,6 +96,7 @@ def list_public_exercises(
     *,
     q: str | None = None,
     muscle: str | None = None,
+    sub_region: str | None = None,
     gear: str | None = None,
     modality: str | None = None,
     coach_core: bool | None = None,
@@ -108,6 +109,8 @@ def list_public_exercises(
     filters = [Exercise.is_valid_exercise.is_(True)]
     if muscle:
         filters.append(Exercise.muscle == muscle)
+    if sub_region:
+        filters.append(col(Exercise.sub_region).contains(sub_region))
     if gear:
         expanded = expand_gear_filter([gear])
         filters.append(col(Exercise.gear).in_(expanded))

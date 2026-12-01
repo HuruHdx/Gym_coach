@@ -174,38 +174,45 @@ def _eval_body(state: dict) -> dict:
 @router.post("/eval/qa")
 async def eval_qa(body: EvalQaRequest, _: AuthContext = Depends(bind_auth)):
     """评测专用。不写对话、不改记忆、不写 DebugTrace。"""
+    import time
     from sqlmodel import SQLModel, Session, create_engine
 
     from app.brain.graph import invoke_chat_graph
+    from app.brain.llm import track_llm_usage
 
+    t0 = time.perf_counter()
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
-    with Session(engine) as session:
-        session.add(_eval_profile(body))
-        session.commit()
-        state = await invoke_chat_graph(
-            session,
-            user_text=body.question,
-            draft_title=body.draft_title,
-            draft_items=body.draft_items,
-            history=body.history,
-            eval_mode=True,
-            intent_only=body.mode == "intent",
-            search_mode=body.search_mode,
-            search_fixture=[item.model_dump() for item in body.search_fixture],
-            stats_fixture=[item.model_dump() for item in body.stats_fixture],
-        )
-        from app.brain.graph import _intent
-        from app.brain.knowledge_reply import collect_training_stats
+    with track_llm_usage() as usage:
+        with Session(engine) as session:
+            session.add(_eval_profile(body))
+            session.commit()
+            state = await invoke_chat_graph(
+                session,
+                user_text=body.question,
+                draft_title=body.draft_title,
+                draft_items=body.draft_items,
+                history=body.history,
+                eval_mode=True,
+                intent_only=body.mode == "intent",
+                search_mode=body.search_mode,
+                search_fixture=[item.model_dump() for item in body.search_fixture],
+                stats_fixture=[item.model_dump() for item in body.stats_fixture],
+            )
+            from app.brain.graph import _intent
+            from app.brain.knowledge_reply import collect_training_stats
 
-        _text, stats = collect_training_stats(
-            session,
-            _intent(state.get("intent") or {}),
-            body.question,
-            stats_fixture=[item.model_dump() for item in body.stats_fixture],
-        )
-        state = {**state, "stats": stats}
-    return _eval_body(state)
+            _text, stats = collect_training_stats(
+                session,
+                _intent(state.get("intent") or {}),
+                body.question,
+                stats_fixture=[item.model_dump() for item in body.stats_fixture],
+            )
+            state = {**state, "stats": stats}
+    res = _eval_body(state)
+    res["latency_ms"] = int((time.perf_counter() - t0) * 1000)
+    res["token_usage"] = dict(usage)
+    return res
 
 
 def _turn_cards(state: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]]]:
@@ -286,92 +293,103 @@ async def eval_thread(body: EvalThreadRequest, _: AuthContext = Depends(bind_aut
     short_circuit=True 时才复用 /eval/qa 的「只回路由说明」捷径 —— 那条捷径不出卡，
     长对话的改稿/伤痛/采纳断言全部无从谈起。
     """
+    import time
     from sqlmodel import SQLModel, Session, create_engine
 
     from app.brain.graph import invoke_chat_graph
+    from app.brain.llm import track_llm_usage
 
+    t_all = time.perf_counter()
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
     out = EvalThreadOut(name=body.name)
 
-    with Session(engine) as session:
-        session.add(_eval_profile_like(body))
-        session.commit()
+    with track_llm_usage() as usage:
+        with Session(engine) as session:
+            session.add(_eval_profile_like(body))
+            session.commit()
 
-        history: list[dict[str, Any]] = []
-        draft_items: list[ChatDraftItem] = []
-        draft_title: str | None = None
+            history: list[dict[str, Any]] = []
+            draft_items: list[ChatDraftItem] = []
+            draft_title: str | None = None
 
-        for index, turn in enumerate(body.turns):
-            try:
-                state = await invoke_chat_graph(
-                    session,
-                    user_text=turn.text,
-                    draft_title=draft_title,
-                    draft_items=draft_items,
-                    history=history,
-                    eval_mode=body.short_circuit,
-                    search_mode=body.search_mode,
-                    search_fixture=[item.model_dump() for item in body.search_fixture],
-                    stats_fixture=[item.model_dump() for item in body.stats_fixture],
+            for index, turn in enumerate(body.turns):
+                t_turn = time.perf_counter()
+                try:
+                    state = await invoke_chat_graph(
+                        session,
+                        user_text=turn.text,
+                        draft_title=draft_title,
+                        draft_items=draft_items,
+                        history=history,
+                        eval_mode=body.short_circuit,
+                        search_mode=body.search_mode,
+                        search_fixture=[item.model_dump() for item in body.search_fixture],
+                        stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    out.error = f"第 {index + 1} 轮失败：{exc}"
+                    out.latency_ms = int((time.perf_counter() - t_all) * 1000)
+                    out.token_usage = dict(usage)
+                    return out
+
+                turn_out = _thread_turn(index, turn.text, state)
+                turn_out.latency_ms = int((time.perf_counter() - t_turn) * 1000)
+                out.turns.append(turn_out)
+
+                # 累积对话摘要（给下一轮当短期记忆）
+                title, items = _turn_cards(state)
+                answer = ""
+                for block in state.get("blocks") or []:
+                    if block.get("kind") == "text" and block.get("text"):
+                        answer = str(block["text"])
+                        break
+                history.append({"role": "user", "text": turn.text})
+                history.append(
+                    {
+                        "role": "assistant",
+                        "text": answer,
+                        "card_title": title,
+                        "card_items": [str(i.get("title") or "") for i in items],
+                    }
                 )
-            except Exception as exc:  # noqa: BLE001
-                out.error = f"第 {index + 1} 轮失败：{exc}"
-                return out
 
-            out.turns.append(_thread_turn(index, turn.text, state))
+                # 这一轮出了新卡 → 变成下一轮的草稿；没出卡 → 沿用旧草稿（改稿语义）
+                if title:
+                    draft_title = title
+                    draft_items = _to_draft_items(items)
 
-            # 累积对话摘要（给下一轮当短期记忆）
-            title, items = _turn_cards(state)
-            answer = ""
-            for block in state.get("blocks") or []:
-                if block.get("kind") == "text" and block.get("text"):
-                    answer = str(block["text"])
-                    break
-            history.append({"role": "user", "text": turn.text})
-            history.append(
-                {
-                    "role": "assistant",
-                    "text": answer,
-                    "card_title": title,
-                    "card_items": [str(i.get("title") or "") for i in items],
-                }
-            )
+            # 可选：把最后一张草稿真的落成记录，验证「采纳 → 打卡 → 回写」
+            if body.adopt_after is not None and not draft_items:
+                # 没有草稿多半是链路走了短路 / 整条对话没出卡，明确报出来而不是静默跳过
+                out.error = "采纳失败：整条对话没有产出可采纳的卡片"
+            if body.adopt_after is not None and draft_items:
+                from app.schemas import AdoptRequest, DraftItemIn
+                from app.services import session_service as svc
 
-            # 这一轮出了新卡 → 变成下一轮的草稿；没出卡 → 沿用旧草稿（改稿语义）
-            if title:
-                draft_title = title
-                draft_items = _to_draft_items(items)
-
-        # 可选：把最后一张草稿真的落成记录，验证「采纳 → 打卡 → 回写」
-        if body.adopt_after is not None and not draft_items:
-            # 没有草稿多半是链路走了短路 / 整条对话没出卡，明确报出来而不是静默跳过
-            out.error = "采纳失败：整条对话没有产出可采纳的卡片"
-        if body.adopt_after is not None and draft_items:
-            from app.schemas import AdoptRequest, DraftItemIn
-            from app.services import session_service as svc
-
-            try:
-                adopted = svc.adopt_draft(
-                    session,
-                    AdoptRequest(
-                        title=draft_title or "今日计划",
-                        items=[
-                            DraftItemIn(title=i.title, meta=i.meta, selected=True)
-                            for i in draft_items
-                        ],
-                        replace_today=True,
-                    ),
-                )
-                out.adopted = {
-                    "session_id": adopted.id,
-                    "status": adopted.status,
-                    "set_count": len(adopted.sets),
-                    "exercises": sorted({s.exercise_name for s in adopted.sets}),
-                    "progress": adopted.progress,
-                }
-            except Exception as exc:  # noqa: BLE001
-                out.error = f"采纳失败：{exc}"
+                try:
+                    adopted = svc.adopt_draft(
+                        session,
+                        AdoptRequest(
+                            title=draft_title or "今日计划",
+                            items=[
+                                DraftItemIn(title=i.title, meta=i.meta, selected=True)
+                                for i in draft_items
+                            ],
+                            replace_today=True,
+                        ),
+                    )
+                    out.adopted = {
+                        "session_id": adopted.id,
+                        "status": adopted.status,
+                        "set_count": len(adopted.sets),
+                        "exercises": sorted({s.exercise_name for s in adopted.sets}),
+                        "progress": adopted.progress,
+                    }
+                except Exception as exc:  # noqa: BLE001
+                    out.error = f"采纳失败：{exc}"
+    out.latency_ms = int((time.perf_counter() - t_all) * 1000)
+    out.token_usage = dict(usage)
 
     return out
 

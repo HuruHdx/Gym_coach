@@ -1105,3 +1105,56 @@ async def ai_draft(session: Session, exercise_id: str) -> dict[str, Any]:
         "confidence_note": str(raw.get("confidence_note") or "").strip() or None,
         "filled_fields": filled,
     }
+
+
+def batch_set_coach_core(
+    session: Session,
+    *,
+    ids: list[str] | None = None,
+    coach_core: bool = False,
+    reset_all: bool = False,
+    only_missing_demo: bool = False,
+) -> dict[str, Any]:
+    """批量设/取消主力，或一键重置全库主力标记。"""
+    now = datetime.now(timezone.utc)
+    changed = 0
+    if reset_all:
+        rows = list(session.exec(select(Exercise).where(Exercise.coach_core.is_(True))).all())
+        demo_ids: set[str] = set()
+        if only_missing_demo and rows:
+            ex_ids = [r.id for r in rows]
+            media_rows = list(
+                session.exec(
+                    select(ExerciseMedia.exercise_id).where(
+                        col(ExerciseMedia.exercise_id).in_(ex_ids),
+                        ExerciseMedia.status == "published",
+                        ExerciseMedia.role == "demo",
+                    )
+                ).all()
+            )
+            demo_ids = {str(x) for x in media_rows if x}
+        for row in rows:
+            if only_missing_demo and row.id in demo_ids:
+                continue
+            row.coach_core = False
+            row.updated_at = now
+            session.add(row)
+            changed += 1
+        session.commit()
+        exercises_catalog.reload_all()
+        return {"ok": True, "changed": changed, "reset_all": True}
+
+    clean_ids = [str(x).strip() for x in (ids or []) if str(x).strip()]
+    if not clean_ids:
+        return {"ok": True, "changed": 0}
+    rows = list(session.exec(select(Exercise).where(col(Exercise.id).in_(clean_ids))).all())
+    for row in rows:
+        if bool(row.coach_core) != bool(coach_core):
+            row.coach_core = bool(coach_core)
+            row.updated_at = now
+            session.add(row)
+            changed += 1
+    session.commit()
+    if changed:
+        exercises_catalog.reload_all()
+    return {"ok": True, "changed": changed}

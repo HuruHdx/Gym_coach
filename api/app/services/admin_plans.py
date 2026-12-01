@@ -161,6 +161,8 @@ def _exercise_out(session: Session, row: PlanExercise) -> dict[str, Any]:
         "note": row.note,
         "demo_url": plan_demo,
         "demo_cover_url": plan_cover,
+        "highlight_url": getattr(row, "highlight_url", None),
+        "highlight_cover_url": getattr(row, "highlight_cover_url", None),
         "cues_zh": list(getattr(row, "cues_zh", None) or []),
         "common_mistakes_zh": list(getattr(row, "common_mistakes_zh", None) or []),
         "thumb_url": thumb,

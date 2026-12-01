@@ -104,6 +104,11 @@ class ConfirmPlanIn(BaseModel):
     publish: bool = True
 
 
+class SyncPlanIn(BaseModel):
+    draft: dict[str, Any] | None = None
+    mode: str = Field(default="media_only", max_length=24)  # media_only | overwrite
+
+
 class ReplaceSourceIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
@@ -413,4 +418,19 @@ def confirm_plan(
         append_to_plan_id=body.append_to_plan_id,
         merge_task_ids=body.merge_task_ids,
         publish=body.publish,
+    )
+
+
+@router.post("/tasks/{task_id}/sync-plan")
+def sync_plan(
+    task_id: int,
+    body: SyncPlanIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return studio_service.sync_published_plan(
+        session,
+        task_id=task_id,
+        draft=body.draft,
+        mode=body.mode,
     )

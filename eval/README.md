@@ -55,9 +55,10 @@ cd api && uv run uvicorn app.main:app --port 8000      # 终端 A
 cd eval                                                # 终端 B
 export PROMPTFOO_CONFIG_DIR="$PWD/.pf"                 # 必填，否则 SQLITE_READONLY
 export DEEPSEEK_API_KEY=...
-npx promptfoo eval --no-cache                          # 整体 40
-npx promptfoo eval -c promptfooconfig-intent.yaml --no-cache   # 意图 35
-npx promptfoo eval -c promptfooconfig-long.yaml --no-cache     # 长对话 22
+npx promptfoo eval --no-cache -o out/qa.json                     # 整体（含新增黄金题）
+npx promptfoo eval -c promptfooconfig-intent.yaml --no-cache -o out/intent.json   # 意图门禁
+npx promptfoo eval -c promptfooconfig-long.yaml --no-cache -o out/long.json       # 长对话
+node scripts/summarize-eval.mjs out/intent.json                  # 一键输出分维度 Markdown 成绩单（含 P50/P95 耗时与 Token）
 npx promptfoo view
 ```
 

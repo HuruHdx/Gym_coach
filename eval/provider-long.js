@@ -87,11 +87,24 @@ class GymCoachThreadProvider {
       );
     }
 
+    const usage = data.token_usage || {};
+    const tokenUsage =
+      usage.total || usage.prompt || usage.completion
+        ? {
+            prompt: Number(usage.prompt || 0),
+            completion: Number(usage.completion || 0),
+            total: Number(usage.total || 0),
+          }
+        : undefined;
+
     return {
       output: lines.join('\n'),
+      ...(tokenUsage ? { tokenUsage } : {}),
       metadata: {
         turns: data.turns || [],
         adopted: data.adopted || null,
+        latency_ms: Number(data.latency_ms || 0),
+        token_usage: usage,
       },
     };
   }

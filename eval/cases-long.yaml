@@ -456,3 +456,66 @@
     - type: javascript
       value: file://assertions/thread.js
       config: { turn: 2, route: plan, card: exists, items_has: ["颈后"] }
+
+# ── 黄金补强题：局部改稿 / 换器械 / 多轮约束保持（2026-12）──────────────
+- description: "L24 局部改稿：删掉第三个动作（标题不变，第一个动作不动，总数减少）"
+  tags: [long, revise, p0]
+  metadata: {dim: tool_edit, p0: true}
+  vars:
+    name: "L24 删第三个动作"
+    profile: { goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: [] }
+    thread:
+      turns:
+        - "今天练胸"
+        - "把第三个动作去掉"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 1, route: plan, card: exists }
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 2, route: plan, card: exists, keeps_title: true, same_first_item: true, count_delta: -1 }
+
+- description: "L25 局部改稿：换器械（保留标题与第一个动作）"
+  tags: [long, revise]
+  metadata: {dim: tool_edit}
+  vars:
+    name: "L25 局部换器械"
+    profile: { goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: [] }
+    thread:
+      turns:
+        - "今天练背"
+        - "把最后一个动作换成哑铃的"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 1, route: plan, card: exists }
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 2, route: plan, card: exists, keeps_title: true, same_first_item: true }
+
+- description: "L26 多轮改稿后口头采纳：保持上下文不丢草稿"
+  tags: [long, multi_turn, adopt, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "L26 30分钟练胸改稿采纳"
+    profile: { goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: [] }
+    adopt_after: 3
+    thread:
+      turns:
+        - "今天只有30分钟，帮我排个练胸"
+        - "把第二个动作换掉"
+        - "就这个吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 1, route: plan, card: exists }
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 2, route: plan, card: exists, keeps_title: true, same_first_item: true }
+    - type: javascript
+      value: file://assertions/thread.js
+      config: { turn: 3, route: chat, card: none, text_has: ["采纳"] }
+    - type: javascript
+      value: file://assertions/adopt.js
+      config: { status: active, min_sets: 4 }

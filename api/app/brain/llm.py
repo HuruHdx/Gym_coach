@@ -3,11 +3,41 @@ from __future__ import annotations
 import json
 import re
 from abc import ABC, abstractmethod
-from typing import Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator
 
 import httpx
 
 from app.config import settings
+
+_USAGE_TRACKER: ContextVar[dict[str, int] | None] = ContextVar("llm_usage_tracker", default=None)
+
+
+@contextmanager
+def track_llm_usage() -> Iterator[dict[str, int]]:
+    """评测/观测用：在当前协程内累计所有 LLM 调用的真实 Token 与次数。"""
+    bucket = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
+    token = _USAGE_TRACKER.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _USAGE_TRACKER.reset(token)
+
+
+def _record_usage(data: dict[str, Any]) -> None:
+    bucket = _USAGE_TRACKER.get()
+    if bucket is None:
+        return
+    bucket["calls"] += 1
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        p = int(usage.get("prompt_tokens") or 0)
+        c = int(usage.get("completion_tokens") or 0)
+        t = int(usage.get("total_tokens") or (p + c))
+        bucket["prompt"] += p
+        bucket["completion"] += c
+        bucket["total"] += t
 
 # 按用途分档。同一个数字喂给所有调用点是不对的：
 # - 意图提取是槽位/分类任务，要可复现，温度高会让同一句话两次给出不同 topic；
@@ -486,6 +516,7 @@ class OpenAICompatibleLLM(LLMClient):
                 resp = await client.post("/chat/completions", headers=self._headers(), json=body)
             resp.raise_for_status()
             data = resp.json()
+            _record_usage(data)
             content = data["choices"][0]["message"]["content"] or ""
             return _extract_json(content)
 
@@ -512,6 +543,7 @@ class OpenAICompatibleLLM(LLMClient):
                 resp = await client.post("/chat/completions", headers=self._headers(), json=body)
             resp.raise_for_status()
             data = resp.json()
+            _record_usage(data)
             msg = data["choices"][0]["message"] or {}
             content = msg.get("content") or ""
             tool_calls_out: list[dict[str, Any]] = []

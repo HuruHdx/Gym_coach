@@ -766,6 +766,8 @@ def attach_demo_now(
                 _write_row(ex)
     if changed:
         draft["blocks"] = blocks
+        if task.review_state == "published" or _published_plan_id(task):
+            draft["unsynced_changes"] = True
         task.draft_json = draft
         task.updated_at = utcnow()
         session.add(task)
@@ -888,6 +890,8 @@ def attach_highlight_now(
                 _write_row(ex)
     if changed:
         draft["blocks"] = blocks
+        if task.review_state == "published" or _published_plan_id(task):
+            draft["unsynced_changes"] = True
         task.draft_json = draft
         task.updated_at = utcnow()
         session.add(task)
@@ -1946,7 +1950,10 @@ _STUDIO_PARSE_SYSTEM = """你是健身房跟练视频拆课助手。根据带全
 6. cues / mistakes 各 0～3 条，必须来自字幕要领/易错，并带 source_at；没有就空数组，禁止编造。
 7. tempo / intensity 有则摘一句，无则空字符串。
 8. 组次未提及时 target_sets/target_reps 置 null；热身不要瞎填组次。
-9. 混练视频按部位/阶段分块：每个 block 对应一段连续训练（热身 / 胸日 / 背日等）。
+9. 单视频默认 1 个 block（代表一次完整训练）：严禁把热身、正式训练、拉伸拆成不同 block，也严禁因为个别动作涉及不同部位而拆出额外 block；只有视频明确按「第一天/第二天」「推日/拉日/腿日」等多日分化教学时，才拆成多个 block。
+   - ❌ 错误：一条练手臂视频拆成「热身」「臂」「背」3 个 block。
+   - ✅ 正确：只输出 1 个 block（block_title="手臂训练", target_muscle="臂"），热身动作放开头标 scene="warmup", role="warmup"。
+10. block.target_muscle 填本场训练的主题部位（多数正式动作所属部位），不被热身或单个协同动作带偏；注意区分常见易混部位：绳索直臂下压/三头下压归「臂」，直臂下拉/高位下拉归「背」，推肩/推举归「肩」不归「胸」。
 
 只输出 JSON：
 {
@@ -2072,8 +2079,37 @@ def _item_spoken_at(item: dict[str, Any]) -> float:
     return float(item.get("spoken_at") or 0)
 
 
+def _is_multi_day_split(blocks: list[dict[str, Any]]) -> bool:
+    """仅在明确出现多日分化（Day1/Day2、推日/拉日/腿日等）且超过 1 个有效块时保留多块。"""
+    split_markers = ("第一天", "第二天", "第三天", "第四天", "第五天", "day1", "day2", "day 1", "day 2", "推日", "拉日", "腿日", "分化")
+    titled = [str(b.get("block_title") or "").strip().lower() for b in blocks if b.get("exercises")]
+    if len(titled) <= 1:
+        return False
+    hits = sum(1 for t in titled if any(m in t for m in split_markers))
+    return hits >= 2
+
+
+def _dominant_muscle(exs: list[dict[str, Any]]) -> str:
+    counts: dict[str, int] = {}
+    for ex in exs:
+        if str(ex.get("scene") or "") == "warmup" or str(ex.get("role") or "") == "warmup":
+            continue
+        m = str(ex.get("target_muscle") or "").strip()
+        if m in _KNOWN_MUSCLES and m != "全身":
+            counts[m] = counts.get(m, 0) + 1
+    if not counts:
+        for ex in exs:
+            m = str(ex.get("target_muscle") or "").strip()
+            if m in _KNOWN_MUSCLES:
+                counts[m] = counts.get(m, 0) + 1
+    if not counts:
+        return "全身"
+    return max(counts.items(), key=lambda kv: kv[1])[0]
+
+
 def _merge_llm_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """多块结果合并：同 (部位, 名) 仅在 spoken_at 间隔 ≤45s 时择优覆盖；允许热身/正片同名并存。"""
+    """多块结果合并：默认单视频收进 1 个主板块（热身与正式同块不同 role）；同动作仅在 ≤45s 时择优覆盖。"""
+    multi_day = _is_multi_day_split(blocks)
     merged: list[dict[str, Any]] = []
     seen: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for block in blocks:
@@ -2083,13 +2119,20 @@ def _merge_llm_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not isinstance(exs, list) or not exs:
             continue
         bucket_idx: int | None = None
-        for i, b in enumerate(merged):
-            if b.get("target_muscle") == muscle and b.get("block_title") == title:
-                bucket_idx = i
-                break
-        if bucket_idx is None:
-            bucket_idx = len(merged)
-            merged.append({"block_title": title, "target_muscle": muscle, "exercises": []})
+        if not multi_day:
+            if merged:
+                bucket_idx = 0
+            else:
+                bucket_idx = 0
+                merged.append({"block_title": title, "target_muscle": muscle, "exercises": []})
+        else:
+            for i, b in enumerate(merged):
+                if b.get("target_muscle") == muscle and b.get("block_title") == title:
+                    bucket_idx = i
+                    break
+            if bucket_idx is None:
+                bucket_idx = len(merged)
+                merged.append({"block_title": title, "target_muscle": muscle, "exercises": []})
         for item in exs:
             if not isinstance(item, dict):
                 continue
@@ -2102,7 +2145,8 @@ def _merge_llm_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if scene and scene not in _KEEP_SCENES:
                 # 未知 scene 当 teaching，交后端结构校验标可疑
                 item = {**item, "scene": "teaching"}
-            key = (muscle, canonicalize_exercise(spoken))
+            item_muscle = str(item.get("target_muscle") or muscle or "").strip()
+            key = (item_muscle, canonicalize_exercise(spoken))
             at = _item_spoken_at(item)
             slots = seen.setdefault(key, [])
             replaced = False
@@ -2117,7 +2161,16 @@ def _merge_llm_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             slots.append((bucket_idx, len(merged[bucket_idx]["exercises"])))
             merged[bucket_idx]["exercises"].append(item)
-    return [b for b in merged if b.get("exercises")]
+    out = [b for b in merged if b.get("exercises")]
+    if not multi_day and len(out) == 1:
+        dom = _dominant_muscle(out[0]["exercises"])
+        if dom and dom != "全身":
+            out[0]["target_muscle"] = dom
+        # 若原 block_title 只是「热身」，改用主体部位标题避免整套训练叫「热身」
+        t0 = str(out[0].get("block_title") or "").strip()
+        if t0 in ("热身", "热身激活", "激活") and dom != "全身":
+            out[0]["block_title"] = ""
+    return out
 
 
 def _llm_extract_plan(
@@ -3823,6 +3876,7 @@ def update_task_draft(session: Session, task_id: int, draft: dict[str, Any]) -> 
         live = str(tpl.title or "").strip() if tpl else ""
         if live:
             draft["plan_title"] = live
+        draft["unsynced_changes"] = True
     task.draft_json = draft
     # 重算红/黄/绿
     exercises = []
@@ -4080,6 +4134,8 @@ def confirm_plan(
             snip = ex.get("snippet") or {}
             demo_url = (str(ex.get("demo_url") or "").strip() or None)
             demo_cover = (str(ex.get("demo_cover_url") or "").strip() or None)
+            highlight_url = (str(ex.get("highlight_url") or "").strip() or None)
+            highlight_cover = (str(ex.get("highlight_cover_url") or "").strip() or None)
             plan_cues = _line_texts(ex.get("cues"), limit=8)
             plan_mistakes = _line_texts(ex.get("mistakes"), limit=8)
             row = PlanExercise(
@@ -4102,6 +4158,8 @@ def confirm_plan(
                 },
                 demo_url=demo_url,
                 demo_cover_url=demo_cover,
+                highlight_url=highlight_url,
+                highlight_cover_url=highlight_cover,
                 cues_zh=plan_cues,
                 common_mistakes_zh=plan_mistakes,
             )
@@ -4136,6 +4194,8 @@ def confirm_plan(
             session.add(tpl)
 
     # 主任务草稿保持本条内容（合成时不把其它天的板块盖进来）
+    if isinstance(data, dict):
+        data["unsynced_changes"] = False
     task.draft_json = data
     review = "published" if publish else "drafted"
     for t in batch_tasks:
@@ -4155,4 +4215,177 @@ def confirm_plan(
         "plan_id": plan_id,
         "block_ids": created_block_ids,
         "merged_task_ids": [int(x.id) for x in batch_tasks if x.id],
+    }
+
+
+def sync_published_plan(
+    session: Session,
+    *,
+    task_id: int,
+    draft: dict[str, Any] | None = None,
+    mode: str = "media_only",
+) -> dict[str, Any]:
+    """已发布任务同步更新到原计划：media_only 仅同步素材/要点/绑定；overwrite 用草稿重建对应板块。"""
+    task = session.get(StudioTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    plan_id = _published_plan_id(task)
+    if not plan_id:
+        raise HTTPException(status_code=400, detail="该任务尚未关联已发布计划")
+    tpl = session.get(PlanTemplate, plan_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="关联计划不存在")
+
+    data = dict(draft) if isinstance(draft, dict) else dict(task.draft_json or {})
+    blocks_in = [b for b in (data.get("blocks") or []) if isinstance(b, dict)]
+    if not blocks_in:
+        raise HTTPException(status_code=400, detail="草稿没有可同步的板块")
+
+    ref = dict(task.result_ref or {})
+    raw_block_ids = [int(x) for x in (ref.get("block_ids") or []) if str(x).isdigit()]
+    existing_blocks = list(
+        session.exec(
+            select(PlanBlock)
+            .where(PlanBlock.template_id == plan_id)
+            .order_by(col(PlanBlock.order_index), col(PlanBlock.id))
+        ).all()
+    )
+    target_blocks = [b for b in existing_blocks if b.id in raw_block_ids]
+    if not target_blocks:
+        target_blocks = existing_blocks[: len(blocks_in)] or existing_blocks[:1]
+
+    updated_rows = 0
+    if mode == "overwrite":
+        # 原地重建对应板块内的动作行，保留 PlanBlock.id（不破坏已有引用）
+        for idx, b_data in enumerate(blocks_in):
+            if idx < len(target_blocks):
+                pb = target_blocks[idx]
+                pb.title = str(b_data.get("title") or pb.title)
+                pb.muscles = list(b_data.get("muscles") or pb.muscles or [])
+                if b_data.get("cover_url"):
+                    pb.cover_url = str(b_data.get("cover_url"))
+                session.add(pb)
+                old_rows = list(
+                    session.exec(select(PlanExercise).where(PlanExercise.block_id == pb.id)).all()
+                )
+                for r in old_rows:
+                    session.delete(r)
+                session.flush()
+            else:
+                pb = PlanBlock(
+                    template_id=plan_id,
+                    order_index=len(existing_blocks) + idx,
+                    title=str(b_data.get("title") or f"板块{idx + 1}"),
+                    muscles=list(b_data.get("muscles") or []),
+                    cover_url=(str(b_data.get("cover_url") or "").strip() or None),
+                )
+                session.add(pb)
+                session.flush()
+                target_blocks.append(pb)
+            for j, ex in enumerate(b_data.get("exercises") or []):
+                if not isinstance(ex, dict):
+                    continue
+                snip = ex.get("snippet") or {}
+                row = PlanExercise(
+                    block_id=pb.id,
+                    order_index=j,
+                    exercise_id=ex.get("exercise_id") or None,
+                    exercise_name=ex.get("exercise_name") or ex.get("spoken_name"),
+                    role=ex.get("role") or "main",
+                    lock_level="fixed",
+                    target_sets=ex.get("target_sets"),
+                    target_reps=ex.get("target_reps"),
+                    warmup_sets=int(ex.get("warmup_sets") or 0),
+                    target_muscle=ex.get("target_muscle"),
+                    source_kind=ex.get("source_kind") or "spoken",
+                    match_confidence=ex.get("match_confidence"),
+                    source_snippet={
+                        "task_id": task.id,
+                        "start": snip.get("start"),
+                        "end": snip.get("end"),
+                    },
+                    demo_url=(str(ex.get("demo_url") or "").strip() or None),
+                    demo_cover_url=(str(ex.get("demo_cover_url") or "").strip() or None),
+                    highlight_url=(str(ex.get("highlight_url") or "").strip() or None),
+                    highlight_cover_url=(str(ex.get("highlight_cover_url") or "").strip() or None),
+                    cues_zh=_line_texts(ex.get("cues"), limit=8),
+                    common_mistakes_zh=_line_texts(ex.get("mistakes"), limit=8),
+                )
+                session.add(row)
+                updated_rows += 1
+    else:
+        # media_only：按顺序或动作名/id匹配，只更新素材、要点与动作绑定
+        for idx, b_data in enumerate(blocks_in):
+            if idx >= len(target_blocks):
+                break
+            pb = target_blocks[idx]
+            db_rows = list(
+                session.exec(
+                    select(PlanExercise)
+                    .where(PlanExercise.block_id == pb.id)
+                    .order_by(col(PlanExercise.order_index), col(PlanExercise.id))
+                ).all()
+            )
+            draft_exs = [e for e in (b_data.get("exercises") or []) if isinstance(e, dict)]
+            for j, ex in enumerate(draft_exs):
+                ex_id = ex.get("exercise_id") or None
+                ex_name = str(ex.get("exercise_name") or ex.get("spoken_name") or "").strip()
+                matched: PlanExercise | None = None
+                if ex_id:
+                    matched = next((r for r in db_rows if r.exercise_id == ex_id), None)
+                if not matched and ex_name:
+                    matched = next(
+                        (r for r in db_rows if (r.exercise_name or "").strip() == ex_name),
+                        None,
+                    )
+                if not matched and j < len(db_rows):
+                    matched = db_rows[j]
+                if not matched:
+                    continue
+                if ex_id:
+                    matched.exercise_id = ex_id
+                if ex.get("demo_url"):
+                    matched.demo_url = str(ex["demo_url"]).strip()
+                if ex.get("demo_cover_url"):
+                    matched.demo_cover_url = str(ex["demo_cover_url"]).strip()
+                if ex.get("highlight_url"):
+                    matched.highlight_url = str(ex["highlight_url"]).strip()
+                if ex.get("highlight_cover_url"):
+                    matched.highlight_cover_url = str(ex["highlight_cover_url"]).strip()
+                cues = _line_texts(ex.get("cues"), limit=8)
+                mistakes = _line_texts(ex.get("mistakes"), limit=8)
+                if cues:
+                    matched.cues_zh = cues
+                if mistakes:
+                    matched.common_mistakes_zh = mistakes
+                session.add(matched)
+                updated_rows += 1
+
+    # 刷新计划肌群标签与更新时间
+    all_blocks = list(
+        session.exec(select(PlanBlock).where(PlanBlock.template_id == plan_id)).all()
+    )
+    tpl.days_per_week = max(1, len(all_blocks))
+    if mode == "overwrite":
+        tpl.muscle_tags = sorted(
+            {str(m) for b in all_blocks for m in (b.muscles or []) if m}
+        )
+    tpl.updated_at = utcnow()
+    session.add(tpl)
+
+    data["unsynced_changes"] = False
+    data["plan_title"] = tpl.title
+    task.draft_json = data
+    ref["block_ids"] = [int(b.id) for b in target_blocks if b.id]
+    ref["synced_at"] = utcnow().isoformat()
+    task.result_ref = ref
+    task.updated_at = utcnow()
+    session.add(task)
+    session.commit()
+    return {
+        "ok": True,
+        "plan_id": plan_id,
+        "mode": mode,
+        "updated_rows": updated_rows,
+        "task": get_task(session, task_id),
     }
