@@ -128,11 +128,34 @@ def _eval_body(state: dict) -> dict:
             break
     if not answer:
         answer = str(grounding.get("answer") or "")
+    cards: list[dict[str, Any]] = []
+    for block in blocks:
+        if block.get("kind") != "card":
+            continue
+        items = list(block.get("items") or [])
+        cards.append(
+            {
+                "card_type": str(block.get("card_type") or "training_draft"),
+                "title": str(block.get("title") or ""),
+                "item_count": len(items),
+                "items": [
+                    {
+                        "title": str(it.get("title") or ""),
+                        "exercise_id": (it.get("meta") or {}).get("exercise_id"),
+                        "has_video": bool((it.get("meta") or {}).get("has_video")),
+                        "sets": (it.get("meta") or {}).get("sets"),
+                        "reps": (it.get("meta") or {}).get("reps"),
+                    }
+                    for it in items[:8]
+                ],
+            }
+        )
     intent = state.get("intent") or {}
     params = intent.get("params") or {}
     focus = params.get("focus_exercises") or []
     return {
         "answer": answer,
+        "cards": cards,
         "route": state.get("route"),
         "branch": grounding.get("branch") or state.get("route"),
         "model_called": bool(grounding.get("model_called")),

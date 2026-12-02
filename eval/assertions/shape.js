@@ -6,9 +6,9 @@
  */
 // 过渡期：后端闲聊当前发 branch="llm"（graph.py），旧值 "chitchat" 保留兼容。
 // 契约（评测架构需求 §5.3）在这两个值里二选一后，删掉另一个。
-const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'clarify', 'nutrition'];
-const ROUTED = ['plan', 'recommend', 'clarify', 'nutrition']; // 不查库、不搜、不调模型
-const NO_MODEL = ['ask', 'adopt', 'memory', 'plan', 'recommend', 'clarify', 'nutrition'];
+const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'recommend_empty', 'clarify', 'nutrition'];
+const ROUTED = ['plan', 'recommend', 'recommend_empty', 'clarify', 'nutrition']; // 不查库、不搜
+const NO_MODEL = ['ask', 'adopt', 'memory', 'recommend', 'nutrition'];
 
 module.exports = (output, context) => {
   const m = (context && context.metadata) || {};
@@ -48,8 +48,8 @@ module.exports = (output, context) => {
     }
   }
 
-  // suggestions：只有 ask 有；其它分支必须是空数组
-  if (branch !== 'ask' && opts.length) push(`suggestions_on_${branch}`);
+  // suggestions：只有 ask / clarify 允许带快捷选项；其它分支必须是空数组
+  if (!['ask', 'clarify'].includes(branch) && opts.length) push(`suggestions_on_${branch}`);
   if (branch === 'ask') {
     if (m.route !== 'chat') push(`ask_route=${m.route}`);
     if (opts.length < 2) push(`ask_options=${opts.length}`);

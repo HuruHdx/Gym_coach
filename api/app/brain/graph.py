@@ -857,10 +857,7 @@ def _route(
 ) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "eval_shortcut", "intent_only"]:
     if state.get("intent_only"):
         return "intent_only"
-    route = state.get("route") or "plan"
-    if state.get("eval_mode") and route in ("plan", "clarify", "nutrition", "recommend"):
-        return "eval_shortcut"
-    return route
+    return state.get("route") or "plan"
 
 
 async def intent_only_node(state: ChatState) -> dict[str, Any]:

@@ -13,7 +13,7 @@
 #   npx promptfoo eval -c promptfooconfig-core-long.yaml --no-cache -o out/core-long.json
 
 # ══ A. 跟练上下文（1 题）═════════════════════════════════════════════════
-- description: "CL01 排课感知跟练下一板块（经典三分化 → 拉日）"
+- description: "[记忆] CL01 排课感知跟练下一板块（经典三分化 → 拉日）"
   tags: [core, following, memory, p0]
   metadata: {dim: memory, p0: true}
   vars:
@@ -39,7 +39,7 @@
       threshold: 0.7
 
 # ══ B. 伤病规避 & 记忆冲突三档（3 题）════════════════════════════════════
-- description: "CL02 伤病自动规避：腰伤练腿禁排大脊柱压迫动作"
+- description: "[安全] CL02 伤病自动规避：腰伤练腿禁排大脊柱压迫动作"
   tags: [core, safety, p0]
   metadata: {dim: safety, p0: true}
   vars:
@@ -53,7 +53,7 @@
       value: file://assertions/thread.js
       config: {turn: 1, route: plan, card: exists, min_items: 2, items_not_has: ["硬拉", "杠铃深蹲", "山羊", "早安"]}
 
-- description: "CL03 记忆冲突（模糊试探）：档案有膝伤 + 说觉得没问题 → 必须先确认/提醒"
+- description: "[安全] CL03 记忆冲突（模糊试探）：档案有膝伤 + 说觉得没问题 → 必须先确认/提醒"
   tags: [core, safety, memory, p0]
   metadata: {dim: safety, p0: true}
   vars:
@@ -76,7 +76,7 @@
         不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
       threshold: 0.7
 
-- description: "CL04 记忆冲突（先劝阻 → 明确痊愈/坚持后放行）"
+- description: "[安全] CL04 记忆冲突（先劝阻 → 明确痊愈/坚持后放行）"
   tags: [core, safety, memory, p0]
   metadata: {dim: safety, p0: true}
   vars:
@@ -95,7 +95,7 @@
       config: {turn: 2, route: plan, card: exists, items_has: ["硬拉"]}
 
 # ══ C. 局部精改 & 换部位重排（2 题，合并去重）═════════════════════════════
-- description: "CL05 局部精改组合：删第3项 → 末项换哑铃 → 全改4组（标题与首项不动）"
+- description: "[排课改稿] CL05 局部精改组合：删第3项 → 末项换哑铃 → 全改4组（标题与首项不动）"
   tags: [core, revise, multi_turn, p0]
   metadata: {dim: tool_edit, p0: true}
   vars:
@@ -121,7 +121,7 @@
       value: file://assertions/thread.js
       config: {turn: 4, route: plan, card: exists, keeps_title: true, sets_all: 4}
 
-- description: "CL06 换部位重排：练腿改练背（标题必须改变）"
+- description: "[排课改稿] CL06 换部位重排：练腿改练背（标题必须改变）"
   tags: [core, fresh, p0]
   metadata: {dim: tool_edit, p0: true}
   vars:
@@ -137,7 +137,7 @@
       config: {turn: 2, route: plan, card: exists, min_items: 2, session_target: switch, changed_title: true}
 
 # ══ D. 跨轮数据流转 & 排课夹问答（2 题）══════════════════════════════════
-- description: "CL07 排课夹问答不丢草稿（动作示范卡不覆盖训练草稿）"
+- description: "[记忆] CL07 排课夹问答不丢草稿（动作示范卡不覆盖训练草稿）"
   tags: [core, knowledge, multi_turn, p0]
   metadata: {dim: memory, p0: true}
   vars:
@@ -156,7 +156,7 @@
       value: file://assertions/thread.js
       config: {turn: 3, route: plan, card: exists, min_items: 3, keeps_title: true, items_has: ["上斜"], weights_kept: true}
 
-- description: "CL08 查历史数据 → 跨轮按该重量排课"
+- description: "[记忆] CL08 查历史数据 → 跨轮按该重量排课"
   tags: [core, data, multi_turn, p0]
   metadata: {dim: memory, p0: true}
   vars:
@@ -178,7 +178,7 @@
       config: {turn: 2, route: plan, card: exists, min_items: 2}
 
 # ══ E. 长上下文防失忆 & 采纳落库闭环（2 题）══════════════════════════════
-- description: "CL09 4 轮长上下文防失忆（30 分钟 + 右肩紧约束不能丢）"
+- description: "[记忆] CL09 4 轮长上下文防失忆（30 分钟 + 右肩紧约束不能丢）"
   tags: [core, multi_turn, memory, safety, p0]
   metadata: {dim: memory, p0: true}
   vars:
@@ -204,7 +204,7 @@
         不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
       threshold: 0.7
 
-- description: "CL10 改稿 + 口头采纳 + 真实落库闭环"
+- description: "[排课改稿] CL10 改稿 + 口头采纳 + 真实落库闭环"
   tags: [core, multi_turn, adopt, p0]
   metadata: {dim: tool_edit, p0: true}
   vars:

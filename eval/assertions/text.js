@@ -14,7 +14,9 @@
  */
 module.exports = (output, context) => {
   const c = (context && context.config) || {};
-  const text = String(output == null ? '' : output);
+  const rawText = String(output == null ? '' : output);
+  // 剥离 provider 附加的卡片摘要行（如 `[附动作卡] ...`），避免误伤字数与格式断言
+  const text = rawText.replace(/\n?\[附(?:动作|荐计划|训练草稿)卡\][^\n]*/g, '').trim();
   const errs = [];
 
   for (const word of c.contains || []) {

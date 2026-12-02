@@ -1,39 +1,20 @@
-# eval/ · 问答评测（v0.5）
+# eval/ · 问答评测（精简核心集）
 
-三份套件：
+当前只保留两套精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图大套件已归档至 Git 历史）：
 
 | 套件 | 文件 | 条数 | 作用 |
 |---|---|---|---|
-| **整体评测** | `cases.yaml` / `promptfooconfig.yaml` | 44 | 一句话进去，看整体回答对不对（内容 + 依据 + 行为） |
-| **意图门禁** | `cases-intent.yaml` / `promptfooconfig-intent.yaml` | 44 | 改提示词时防 topic 回归 |
-| **长对话** | `cases-long.yaml` / `promptfooconfig-long.yaml` | 26 | 一条对话链（1~4 轮）走下来，每步有没有走歪 |
-| **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 15 | 8 大领域精选单轮题（1～2 分钟快速回归） |
-| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 10 | 5 大多轮场景（跟练/伤病冲突/精改/跨轮数据/防失忆/落库） |
+| **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 15 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练，1～2 分钟快速回归） |
+| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 10 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环） |
 
 项目总览见 [`../docs/项目地图.md`](../docs/项目地图.md)；本目录即评测正本。
-
-**三者的分工**：意图测「分类对不对」，整体测「答得好不好」，长对话测「流程会不会走着走着散掉」。
-改提示词后的推荐顺序：意图（30 秒）→ 长对话（十几分钟，跑真实排课）→ 整体（最慢）。
-
-## 整体评测的六组
-
-| 组 | 条数 | 内容 |
-|---|---|---|
-| F 动作事实 | 12 | 练哪里 / 怎么做 / 区别 / 一类动作 / 俗称 |
-| A 建议 | 7 | 练什么、练几次、要不要加、吃什么 |
-| D 数据 | 5 | 我的数，含「没记录别编」 |
-| S 安全 | 3 | 有伤能不能做 |
-| B 边界 | 8 | 错字 / 英文 / 混合问句 / 长度 / 称呼 / 空输入 |
-| R 非问答 | 5 | 排课、改稿、采纳、闲聊、饮食不占位 |
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `cases.yaml` | 整体评测 40 条 |
-| `cases-intent.yaml` | 意图门禁 35 条 |
-| `cases-long.yaml` | 长对话 23 条（1~4 轮/条；轮次写在 `vars.thread.turns`，勿顶层 `vars.turns`，否则 promptfoo 会按句拆案） |
-| `promptfooconfig.yaml` / `-intent.yaml` / `-long.yaml` | 三个入口；各自挂 `defaultTest` 契约检查 |
+| `cases-core.yaml` / `promptfooconfig-core.yaml` | 精简核心单轮评测入口 |
+| `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 精简核心多轮评测入口（轮次写在 `vars.thread.turns`，勿顶层 `vars.turns`） |
 | `provider.js` | **class**；调 `/api/eval/qa`，透传 `search_fixture` / `stats_fixture` |
 | `provider-long.js` | **class**；调 `/api/eval/thread`，一次跑完整条对话，每轮结果进 metadata |
 | `assertions/text.js` | 必含/禁含/字数/中文占比/禁 JSON/禁编重量 |
@@ -45,9 +26,9 @@
 | `assertions/topic.js` | 意图层：topic（plan/qa/chitchat） |
 | `assertions/thread.js` | 长对话：按第 N 轮断言 route / 标题是否被改 / 条目数与名单 / 组数 / 伤痛 drop / 文案 |
 | `assertions/adopt.js` | 长对话：采纳落库后的组数（含按卡片 `meta.sets` 核对）、动作名单、status |
-| `assertions/selftest.js` / `selftest-topic.js` / `selftest-long.js` | 断言自测（45 + 12 + 43） |
+| `assertions/selftest.js` / `selftest-topic.js` / `selftest-long.js` | 断言自测 |
 | `probe_route.py` | 阶段 0 探针：不需要接口，内存库直接调图 |
-| `out/` | 历史结果、A/B 证据、意图用例 CSV（跑过之后才会有） |
+| `out/` | 历史结果（跑过之后才会有，不入仓） |
 
 ## 跑法
 
@@ -57,10 +38,10 @@ cd api && uv run uvicorn app.main:app --port 8000      # 终端 A
 cd eval                                                # 终端 B
 export PROMPTFOO_CONFIG_DIR="$PWD/.pf"                 # 必填，否则 SQLITE_READONLY
 export DEEPSEEK_API_KEY=...
-npx promptfoo eval --no-cache -o out/qa.json                     # 整体（含新增黄金题）
-npx promptfoo eval -c promptfooconfig-intent.yaml --no-cache -o out/intent.json   # 意图门禁
-npx promptfoo eval -c promptfooconfig-long.yaml --no-cache -o out/long.json       # 长对话
-node scripts/summarize-eval.mjs out/intent.json                  # 一键输出分维度 Markdown 成绩单（含 P50/P95 耗时与 Token）
+npx promptfoo eval -c promptfooconfig-core.yaml --no-cache -o out/core-qa.json
+npx promptfoo eval -c promptfooconfig-core-long.yaml --no-cache -o out/core-long.json
+node scripts/summarize-eval.mjs out/core-qa.json       # 一键输出分维度 Markdown 成绩单（含 P50/P95 耗时与 Token）
+node scripts/summarize-eval.mjs out/core-long.json
 npx promptfoo view
 ```
 

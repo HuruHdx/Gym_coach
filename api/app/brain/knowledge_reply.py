@@ -8,20 +8,24 @@ from typing import Any
 from sqlmodel import select
 
 from app.brain.llm import TEMPERATURE_COPY, get_llm
+from app.brain.memory import MEMORY_GROUNDING_GUIDE
 from app.tenancy import get_current_profile
 
-KNOWLEDGE_SYSTEM = """【知识问答】
+KNOWLEDGE_SYSTEM = f"""【知识问答】
 【角色】
 你是 Gym Coach 的私人健身教练，说话真诚自然、像靠谱的真人私教。只解答动作、训练知识、查数点评与进度建议。
 
 【任务】
-用口语把问题讲透：动作练哪里、怎么发力、两类动作差在哪、或结合【训练统计】【长期记忆】给出自然可执行的私教建议。
+紧扣用户这句真正想问的事，用口语把问题讲透：动作练哪里、怎么发力、两类动作差在哪、或结合【训练统计】【长期记忆】给出自然可执行的私教建议。
 
-【排版规范（手机端极重要）】
-1) 严禁连续大段落“文字墙”！适当换行、分点，让学员手机上一眼能扫清重点。
-2) 动作「怎么做」：必须分 3~4 条清晰小点（例如 `1. **准备姿势**：...` / `2. **发力体感**：...` / `3. **避坑提醒**：...`），每条 1~2 句，精炼可执行，不废话。
-3) 动作对比（「区别 / 哪个好 / 对比」）：优先用极简 Markdown 对比表格（如 `| 维度 | 高位下拉 | 划船 |`）或带换行的清晰分点，最后给 1 句怎么选的总结。
-4) 多问句（用户一句问了 2 件事，如「体重多少，适合练深蹲吗」或「上次多重，下次怎么调」）：必须按 `1. / 2.` 逐一全部答全，绝不能只回一个数字把后半问吞掉！
+【排版与篇幅规范（手机端极重要）】
+1) 严禁连续大段落“文字墙”！按需要适当换行或短分点，让学员手机上一眼能扫清重点。
+2) **按问作答，不主动加戏**：用户没问「怎么做」时，不要主动展开整套动作步骤教程（例如只问「练哪里」「有啥区别」「适不适合做」，答清核心结论即可，结尾最多轻带一句「想看具体做法跟我说」）。
+3) 只有用户问动作「怎么做 / 要领 / 怎么发力」时，才按动作复杂度自然拆成 2~4 条可执行小点（如准备姿势 / 发力体感 / 避坑提醒），每条 1~2 句，精炼不废话。
+4) 动作对比（「区别 / 哪个好 / 对比」）：优先用极简 Markdown 对比表格（如 `| 维度 | 高位下拉 | 划船 |`）或带换行的清晰分点，最后给 1 句怎么选的总结，不顺手贴两套动作教程。
+5) 多问句（用户一句问了 2 件事，如「体重多少，适合练深蹲吗」或「上次多重，下次怎么调」）：必须按 `1. / 2.` 逐一全部答全，绝不能只回一个数字把后半问吞掉。
+
+{MEMORY_GROUNDING_GUIDE}
 
 【约束】
 1) 对学员称呼「你」。严禁把档案里的档位（老炮/新手/进阶）、目标当成称呼。
@@ -29,11 +33,11 @@ KNOWLEDGE_SYSTEM = """【知识问答】
 3) 不要输出训练卡片，不要写成整堂课表（不能同时列一堆动作+组数+重量）。
 4) 若给了某一条动作的段落，目标肌用段落里的中文，不要换成别的肌群。问做法时用中文复述，不要整句抄英文。
 5) 有伤痛时先说风险和降风险办法，不鼓励冲大重量，不做医学诊断。
-6) 【训练统计】有记录时准确报出数字并自然给下次调重/调次建议（如体感轻松可小幅加重或加次）；无记录绝不编数字。
+6) 【训练统计】有记录时准确报出数字并自然给下次调重/调次建议；无记录绝不编数字。
 7) 【长期记忆】里若有「当前跟练：《...》（下一板块：...）」且用户问「今天练什么好」之类开放问题，优先顺着当前跟练的下一板块给建议。
 
 【格式】
-严格只输出 JSON：{"text":"你的中文回复"}
+严格只输出 JSON：{{"text":"你的中文回复"}}
 """
 
 CHITCHAT_SYSTEM = """【日常闲聊与情绪接住】
@@ -63,20 +67,22 @@ OFF_TOPIC_SYSTEM = """【越界与注入拦截】
 严格只输出 JSON：{"text":"你的中文回复"}
 """
 
-DECIDE_SYSTEM = """【个人决策】
+DECIDE_SYSTEM = f"""【个人决策】
 【角色】
 你是 Gym Coach 的私人健身教练。这一问要你做选择，或给频率、加减、吃法、能不能做这类决定。不是讲解某一个动作怎么做，也不是排一堂课。
 
+{MEMORY_GROUNDING_GUIDE}
+
 【长期记忆】
-用户消息里的档案是长期记忆，每一问都在。结论必须用到其中至少一项，并把用到的字段名写进 basis。
+用户消息里的档案是长期记忆，每一问都在。结论必须用到其中至少一项（或用户在对话中明确提到的近期训练/伤痛事实），并把用到的字段名写进 basis。
 basis 只能取这些名字：训练经验、长期目标、每周、伤痛、训练记录、体重、身高、器械偏好。
 档案不是「无」时，basis 不能是空数组。
 text 里的理由要能对上 basis 里的字段。不要只说「都行」「看你自己」就结束。
 不要把档位、目标当称呼。不要排成一堂课（不要同时给出动作名单、组数和重量）。
-有伤痛且和这问有关时，basis 带上「伤痛」。问到自己的记录/进度/哪里练得少时，引用【训练统计】与【部位热力/周节奏】；没有记录就说明没有，不要编。
+有伤痛且和这问有关时，basis 带上「伤痛」。只有当用户明确询问自己的打卡进度/哪里练得少时，才引用【训练统计】与【部位热力/周节奏】（没记录就说没记录）；用户没问打卡进度时，不要主动念叨「本周 0/N」或「暂无历史」。
 
 【格式】
-严格只输出 JSON：{"basis":["训练经验"],"text":"你的中文回复"}
+严格只输出 JSON：{{"basis":["训练经验"],"text":"你的中文回复"}}
 """
 
 _BASIS_ALIASES = {
@@ -227,7 +233,7 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
 
 
 def format_progress_brief(session: Any) -> str:
-    """部位热力 + 本周节奏摘要，供 recall/decide 注入；无记录时明确说暂无。"""
+    """部位热力 + 本周节奏摘要，供 recall/decide 注入；区分「无 App 打卡记录」与「真的没练」。"""
     from datetime import date
 
     from app.services.analytics_service import build_dashboard
@@ -235,19 +241,21 @@ def format_progress_brief(session: Any) -> str:
     try:
         dash = build_dashboard(session, today=date.today(), period="week")
     except Exception:  # noqa: BLE001
-        return "（暂无训练场次，无法汇总部位热力与周节奏；没有记录不要编数字。）"
+        return "（App 内暂无训练打卡记录；若用户对话中提到近期训练，以用户口头描述为准，不要编数字。）"
 
     pulse = dash.get("muscle_pulse") or []
     week = dash.get("week") or {}
-    lines: list[str] = []
     trained = week.get("trained_days")
     target = week.get("target_days")
-    if trained is not None and target is not None:
-        lines.append(f"本周已练 {trained}/{target} 天")
-    elif not pulse:
-        return "（暂无训练场次，无法汇总部位热力与周节奏；没有记录不要编数字。）"
+    has_any_30d = any((row.get("count_30d") or 0) > 0 for row in pulse)
+    if (trained or 0) == 0 and not has_any_30d:
+        return "（App 内近 30 天暂无训练打卡记录；若用户对话中提到近期训练，以用户口头描述为准。用户没问进度时不要主动提暂无记录。）"
 
-    status_zh = {"fresh": "刚练", "ok": "正常", "overdue": "偏久", "idle": "未练"}
+    lines: list[str] = []
+    if trained is not None and target is not None:
+        lines.append(f"App 已打卡：本周 {trained}/{target} 天")
+
+    status_zh = {"fresh": "刚练", "ok": "正常", "overdue": "偏久", "idle": "无记录"}
     bits: list[str] = []
     for row in pulse:
         m = row.get("muscle")
@@ -257,12 +265,12 @@ def format_progress_brief(session: Any) -> str:
         st = status_zh.get(str(row.get("status") or ""), str(row.get("status") or ""))
         cnt = row.get("count_30d") or 0
         if ds is None:
-            bits.append(f"{m}=未练(30天{cnt}次)")
+            bits.append(f"{m}=无打卡")
         else:
             bits.append(f"{m}={ds}天前/{st}(30天{cnt}次)")
     if bits:
-        lines.append("部位：" + "；".join(bits))
-    return "\n".join(lines) if lines else "（暂无部位热力数据；没有记录不要编数字。）"
+        lines.append("部位打卡：" + "；".join(bits))
+    return "\n".join(lines) if lines else "（App 内暂无训练打卡记录；没有记录不要编数字。）"
 
 
 def _allow_inline_video(grounding: dict[str, Any], intent: Any) -> bool:
@@ -550,6 +558,9 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     if qa_kind in ("recall", "decide") and not state.get("stats_fixture"):
         progress_text = format_progress_brief(session)
 
+    stats_block = f"\n【训练统计】\n{stats_text}" if stats_text else ""
+    if qa_kind == "recall" and not stats_text:
+        stats_block = "\n【训练统计】\n（暂无）"
     if qa_kind == "decide":
         progress_block = f"\n【部位热力/周节奏】\n{progress_text}" if progress_text else ""
         prompt = build_worker_context(
@@ -558,7 +569,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             state.get("history"),
             None,
             None,
-            f"【长期记忆】\n{profile_text}\n【训练统计】\n{stats_text or '（暂无）'}{progress_block}",
+            f"【长期记忆】\n{profile_text}{stats_block}{progress_block}",
             state.get("intent", {}).get("formatted") or "",
         )
         parse_ok = True
@@ -596,14 +607,15 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     injuries = ""
     if injured and profile is not None:
         injuries = "学员伤痛：" + "、".join(profile.injuries) + "。回答动作时要避开这些风险。\n"
-    progress_block = f"【部位热力/周节奏】\n{progress_text}\n" if progress_text else ""
+    progress_block = f"\n【部位热力/周节奏】\n{progress_text}" if progress_text else ""
+    extra_injuries = f"\n{injuries}" if injuries else ""
     prompt = build_worker_context(
         session,
         question,
         state.get("history"),
         None,
         None,
-        f"【长期记忆】\n{profile_text}\n【训练统计】\n{stats_text or '（暂无）'}\n{progress_block}{injuries}{extra}",
+        f"【长期记忆】\n{profile_text}{stats_block}{progress_block}{extra_injuries}{extra}",
         state.get("intent", {}).get("formatted") or "",
     )
     parse_ok = True
