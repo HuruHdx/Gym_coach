@@ -111,6 +111,12 @@ expect('shape search 无结果按教练知识答（允许）', run(shape, 'x', w
   model_called: true, search: {...searchMeta.search, results: []}})), true);
 expect('shape off 模式不搜', run(shape, 'x', withMeta(searchMeta, {
   search_mode: 'off', search: {...searchMeta.search, called: false, results: []}, model_called: false})), true);
+expect('shape recommend 路由正常', run(shape, '这句走排课。', {
+  route: 'recommend', branch: 'recommend',
+  kb: {queried: false, hit: false, top_score: 0, margin: 0, reason: 'not_queried', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [], intent: {topic: 'plan', plan_kind: 'recommend_plan'}, model_called: false, suggestions: [],
+}), true);
 
 expect('branch kb 期望命中', run(branch, 'x', kbMeta, {branch: 'kb', reason: 'exact_name'}), true);
 expect('branch 实际 knowledge', run(branch, 'x', knowledgeMeta, {branch: 'kb'}), false);

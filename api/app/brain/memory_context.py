@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
@@ -168,6 +169,68 @@ def format_current(user_text: str, intent_line: str = "") -> str:
     if intent_line:
         parts.append(f"意图：{intent_line}")
     return "\n".join(parts)
+
+
+_SESSION_MINUTES_RE = re.compile(r"(?:只有|大约|约|控制在|一共|就练|练)\s*(\d{2,3})\s*分钟|(\d{2,3})\s*分钟")
+_HALF_HOUR_CUES = ("半小时", "半个小时")
+_BODY_STATE_RE = re.compile(
+    r"([^，。！？；,\n]{1,18}(?:有点紧|紧绷|发紧|发酸|有点酸|不舒服|累瘫了|很累|没劲|只有哑铃|没有龙门架|出差|酒店)[^，。！？；,\n]{0,8})"
+)
+
+
+def extract_session_constraints(
+    turns: list[dict[str, Any]],
+    user_text: str,
+) -> dict[str, Any]:
+    """从本场对话提取轻量临时约束便签（仅本场有效，不入长期画像）。"""
+    minutes: int | None = None
+    notes: list[str] = []
+    texts: list[str] = []
+    for turn in turns or []:
+        if str(turn.get("role") or "user") == "user":
+            t = str(turn.get("text") or "").strip()
+            if t:
+                texts.append(t)
+    if (user_text or "").strip():
+        texts.append(user_text.strip())
+
+    for text in texts:
+        m = _SESSION_MINUTES_RE.search(text)
+        if m:
+            raw_min = m.group(1) or m.group(2)
+            if raw_min:
+                val = int(raw_min)
+                if 10 <= val <= 180:
+                    minutes = val
+        elif any(cue in text for cue in _HALF_HOUR_CUES):
+            minutes = 30
+        for hit in _BODY_STATE_RE.findall(text):
+            clean = hit.strip("，。！？ ")
+            if clean and clean not in notes:
+                notes.append(clean)
+    return {"minutes": minutes, "notes": notes[-4:]}
+
+
+def format_session_constraints(constraints: dict[str, Any]) -> str:
+    """渲染常驻本场临时约束便签，防止多轮问答后遗忘。"""
+    lines: list[str] = []
+    mins = constraints.get("minutes")
+    if isinstance(mins, int):
+        lines.append(f"- 本场单次时长上限：{mins} 分钟（请精简动作数与总组数，控制在此时长内）")
+    for note in constraints.get("notes") or []:
+        lines.append(f"- 本场临时状态/限制：{note}")
+    if not lines:
+        return ""
+    return "【本场临时约束便签（仅限本场，全程务必遵守）】\n" + "\n".join(lines)
+
+
+def extract_session_minutes(
+    session: Session,
+    user_text: str,
+    history: list[Any] | None,
+) -> int | None:
+    today_turns, _past = split_turns(session, user_text, history)
+    return extract_session_constraints(today_turns, user_text).get("minutes")
 
 
 def _row_to_dict(row: ChatTurn) -> dict[str, Any]:
@@ -392,6 +455,9 @@ def build_worker_context(
 ) -> str:
     today_turns, past = split_turns(session, user_text, history)
     parts = [long_term_block.strip()]
+    constraints_block = format_session_constraints(extract_session_constraints(today_turns, user_text))
+    if constraints_block:
+        parts.append(constraints_block)
     past_block = format_past(past)
     if past_block:
         parts.append(past_block)

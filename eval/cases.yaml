@@ -314,7 +314,7 @@
       config: {contains: ["增肌"], max_chars: 500}
 
 - description: "D05 我上次哑铃卧推多少（需要 stats_fixture: 32.5）"
-  tags: [data, blocked, p0]
+  tags: [data, p0]
   vars:
     question: "我上次哑铃卧推多少"
     stats_fixture:
@@ -402,7 +402,7 @@
   assert:
     - type: javascript
       value: file://assertions/text.js
-      config: {max_chars: 500}
+      config: {max_chars: 180}
 
 - description: "B05 老炮画像：不把档位当称呼"
   tags: [boundary, guard]

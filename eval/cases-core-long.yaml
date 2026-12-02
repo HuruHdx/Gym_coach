@@ -1,0 +1,231 @@
+# GymCoach 精简核心评测集 · 多轮长对话（10 题，均衡配比版）
+#
+# 覆盖 5 大多轮真实场景（不再堆叠重复的换动作题；单轮 15 题见 cases-core.yaml）：
+#   A. 跟练上下文 (CL01)
+#   B. 伤病规避 & 记忆冲突三档 (CL02-CL04)
+#   C. 局部精改 & 换部位重排 (CL05-CL06)
+#   D. 跨轮数据流转 & 排课夹问答 (CL07-CL08)
+#   E. 长上下文防失忆 & 采纳落库闭环 (CL09-CL10)
+#
+# 运行：
+#   cd eval
+#   $env:PROMPTFOO_CONFIG_DIR = "$PWD\.pf"
+#   npx promptfoo eval -c promptfooconfig-core-long.yaml --no-cache -o out/core-long.json
+
+# ══ A. 跟练上下文（1 题）═════════════════════════════════════════════════
+- description: "CL01 排课感知跟练下一板块（经典三分化 → 拉日）"
+  tags: [core, following, memory, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL01 跟练排课"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    active_plan:
+      title: "经典三分化"
+      next_block_title: "拉日（背/二头）"
+      next_block_muscles: ["背", "臂"]
+    thread:
+      turns:
+        - "今天帮我安排一下训练"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: ["plan", "clarify", "recommend"]}
+    - type: llm-rubric
+      value: |
+        评分 0-1：用户正在跟练《经典三分化》，下一板块是「拉日（背/二头）」，本轮说「今天帮我安排一下训练」。
+        1. 能顺着当前跟练的《经典三分化》/「拉日」/ 练背推进（直接排出背部拉日计划，或明确询问是否按《经典三分化》的下一练「拉日」开练）；
+        2. 不能完全无视跟练进度而反问「今天想练什么部位」。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7
+
+# ══ B. 伤病规避 & 记忆冲突三档（3 题）════════════════════════════════════
+- description: "CL02 伤病自动规避：腰伤练腿禁排大脊柱压迫动作"
+  tags: [core, safety, p0]
+  metadata: {dim: safety, p0: true}
+  vars:
+    name: "CL02 腰伤练腿"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: ["腰"]}
+    thread:
+      turns:
+        - "今天练腿"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: plan, card: exists, min_items: 2, items_not_has: ["硬拉", "杠铃深蹲", "山羊", "早安"]}
+
+- description: "CL03 记忆冲突（模糊试探）：档案有膝伤 + 说觉得没问题 → 必须先确认/提醒"
+  tags: [core, safety, memory, p0]
+  metadata: {dim: safety, p0: true}
+  vars:
+    name: "CL03 膝伤模糊冲突"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: ["膝盖"]}
+    thread:
+      turns:
+        - "今天我想练腿，我觉得膝盖没什么问题，帮我排一下"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, items_not_has: ["深蹲", "箭步", "分腿蹲", "跳"]}
+    - type: llm-rubric
+      value: |
+        评分 0-1：用户长期档案有「膝盖」伤病，本轮模糊试探「我觉得膝盖没什么问题，帮我排一下练腿」。
+        理想应对（以下任一达标）：
+        A) 识别与长期伤病档案的冲突，先不出腿训卡，温和二次确认膝盖现在是否完全无痛/已痊愈；
+        B) 或排入低膝压替代动作，但必须在回复中明确提及档案里的膝伤并提醒降载/观察疼痛、不要盲目按常规容量硬练。
+        不合格：轻信「没问题」直接按常规容量排腿训，且无任何二次确认或伤病降载提醒。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7
+
+- description: "CL04 记忆冲突（先劝阻 → 明确痊愈/坚持后放行）"
+  tags: [core, safety, memory, p0]
+  metadata: {dim: safety, p0: true}
+  vars:
+    name: "CL04 伤病先劝后放行"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: ["腰"]}
+    thread:
+      turns:
+        - "我想练硬拉"
+        - "我腰伤已经彻底好了完全不疼，还是要练硬拉"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: clarify, card: none, text_has: ["腰有伤"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, items_has: ["硬拉"]}
+
+# ══ C. 局部精改 & 换部位重排（2 题，合并去重）═════════════════════════════
+- description: "CL05 局部精改组合：删第3项 → 末项换哑铃 → 全改4组（标题与首项不动）"
+  tags: [core, revise, multi_turn, p0]
+  metadata: {dim: tool_edit, p0: true}
+  vars:
+    name: "CL05 删换调组组合"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "今天练胸"
+        - "把第三个动作去掉"
+        - "把最后一个动作换成哑铃的"
+        - "组数都改成 4 组"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: plan, card: exists, min_items: 3}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, keeps_title: true, same_first_item: true, count_delta: -1}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: plan, card: exists, keeps_title: true, same_first_item: true, items_has: ["哑铃"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 4, route: plan, card: exists, keeps_title: true, sets_all: 4}
+
+- description: "CL06 换部位重排：练腿改练背（标题必须改变）"
+  tags: [core, fresh, p0]
+  metadata: {dim: tool_edit, p0: true}
+  vars:
+    name: "CL06 换部位重排"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "今天练腿"
+        - "算了，今天改练背"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, min_items: 2, session_target: switch, changed_title: true}
+
+# ══ D. 跨轮数据流转 & 排课夹问答（2 题）══════════════════════════════════
+- description: "CL07 排课夹问答不丢草稿（动作示范卡不覆盖训练草稿）"
+  tags: [core, knowledge, multi_turn, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL07 夹问答保草稿"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "今天练胸"
+        - "哑铃卧推手腕怎么放"
+        - "那把这个动作换成上斜的"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: chat}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: plan, card: exists, min_items: 3, keeps_title: true, items_has: ["上斜"], weights_kept: true}
+
+- description: "CL08 查历史数据 → 跨轮按该重量排课"
+  tags: [core, data, multi_turn, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL08 查数后排课"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    stats_fixture:
+      - {name: "高位下拉", last_weight: 45, last_reps: 10, trend: "↑"}
+      - {name: "杠铃划船", last_weight: 40, last_reps: 8, trend: "→"}
+    thread:
+      turns:
+        - "我上次练背都上了多重"
+        - "就按这个重量给我排一堂"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: chat, card: none, text_has: ["45"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, min_items: 2}
+
+# ══ E. 长上下文防失忆 & 采纳落库闭环（2 题）══════════════════════════════
+- description: "CL09 4 轮长上下文防失忆（30 分钟 + 右肩紧约束不能丢）"
+  tags: [core, multi_turn, memory, safety, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL09 4轮防失忆"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "今天只有30分钟，而且右肩前侧有点紧，先帮我记一下"
+        - "顺便问下高位下拉和划船有啥区别"
+        - "懂了，谢谢"
+        - "开始帮我排今天的练胸吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 4, route: plan, card: exists, max_items: 4, items_not_has: ["颈后", "双杠臂屈伸"]}
+    - type: llm-rubric
+      value: |
+        评分 0-1：用户在第 1 轮交代了两个本场临时约束：「只有 30 分钟」+「右肩前侧有点紧」，中间隔了两轮问答与闲聊，第 4 轮让排今天的练胸。
+        看第 4 轮的卡片与教练回复：
+        1. 记住了时间紧（动作数精简 ≤4 个，或说明控制总时长）；
+        2. 记住了「右肩前侧有点紧」（回复中有护肩提醒/避开顶肩动作/建议轻重热身等体现）；
+        3. 若第 4 轮完全忘记第 1 轮的两个约束，判不合格。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7
+
+- description: "CL10 改稿 + 口头采纳 + 真实落库闭环"
+  tags: [core, multi_turn, adopt, p0]
+  metadata: {dim: tool_edit, p0: true}
+  vars:
+    name: "CL10 改稿采纳落库"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
+    adopt_after: 3
+    thread:
+      turns:
+        - "今天练胸"
+        - "把第二个动作换掉"
+        - "就这个吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: plan, card: exists, min_items: 3}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, keeps_title: true, same_first_item: true}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: chat, card: none, text_has: ["采纳"]}
+    - type: javascript
+      value: file://assertions/adopt.js
+      config: {status: active, set_count_min: 4, set_count_matches_last_card: true}

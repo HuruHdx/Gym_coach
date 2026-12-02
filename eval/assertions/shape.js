@@ -6,9 +6,9 @@
  */
 // 过渡期：后端闲聊当前发 branch="llm"（graph.py），旧值 "chitchat" 保留兼容。
 // 契约（评测架构需求 §5.3）在这两个值里二选一后，删掉另一个。
-const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'clarify', 'nutrition'];
-const ROUTED = ['plan', 'clarify', 'nutrition']; // 不查库、不搜、不调模型
-const NO_MODEL = ['ask', 'adopt', 'memory', 'plan', 'clarify', 'nutrition'];
+const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'clarify', 'nutrition'];
+const ROUTED = ['plan', 'recommend', 'clarify', 'nutrition']; // 不查库、不搜、不调模型
+const NO_MODEL = ['ask', 'adopt', 'memory', 'plan', 'recommend', 'clarify', 'nutrition'];
 
 module.exports = (output, context) => {
   const m = (context && context.metadata) || {};
@@ -17,7 +17,7 @@ module.exports = (output, context) => {
   const errs = [];
   const push = (x) => errs.push(x);
 
-  if (!['clarify', 'plan', 'chat', 'nutrition'].includes(m.route)) push(`route=${m.route}`);
+  if (!['clarify', 'plan', 'recommend', 'chat', 'nutrition'].includes(m.route)) push(`route=${m.route}`);
   if (!BRANCHES.includes(m.branch)) push(`branch=${m.branch}`);
   if (typeof kb.queried !== 'boolean') push('kb.queried');
   if (typeof kb.hit !== 'boolean') push('kb.hit');

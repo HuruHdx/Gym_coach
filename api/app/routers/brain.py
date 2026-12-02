@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.auth import AuthContext, bind_auth
@@ -171,8 +171,41 @@ def _eval_body(state: dict) -> dict:
     }
 
 
+def _seed_eval_active_plan(session: Session, profile: Profile, active_plan: Any) -> None:
+    """评测夹具：把 active_plan 写入内存库，供跟练上下文测试（不动 schemas.py）。"""
+    if not isinstance(active_plan, dict):
+        return
+    title = str(active_plan.get("title") or "").strip()
+    next_title = str(active_plan.get("next_block_title") or "").strip()
+    next_muscles = [str(m).strip() for m in (active_plan.get("next_block_muscles") or []) if str(m).strip()]
+    if not title:
+        return
+    from app.models import PlanBlock, PlanTemplate, utcnow
+
+    tpl_id = "eval-active-plan"
+    session.add(
+        PlanTemplate(
+            id=tpl_id,
+            title=title,
+            days_per_week=int(active_plan.get("days_per_week") or 3),
+            muscle_tags=next_muscles or ["全身"],
+            is_published=True,
+        )
+    )
+    session.add(
+        PlanBlock(
+            template_id=tpl_id,
+            order_index=0,
+            title=next_title or "下一练",
+            muscles=next_muscles,
+        )
+    )
+    profile.active_plan_id = tpl_id
+    profile.active_plan_started_at = utcnow()
+
+
 @router.post("/eval/qa")
-async def eval_qa(body: EvalQaRequest, _: AuthContext = Depends(bind_auth)):
+async def eval_qa(body: EvalQaRequest, raw_request: Request, _: AuthContext = Depends(bind_auth)):
     """评测专用。不写对话、不改记忆、不写 DebugTrace。"""
     import time
     from sqlmodel import SQLModel, Session, create_engine
@@ -180,12 +213,22 @@ async def eval_qa(body: EvalQaRequest, _: AuthContext = Depends(bind_auth)):
     from app.brain.graph import invoke_chat_graph
     from app.brain.llm import track_llm_usage
 
+    raw_json: dict[str, Any] = {}
+    try:
+        parsed = await raw_request.json()
+        if isinstance(parsed, dict):
+            raw_json = parsed
+    except Exception:  # noqa: BLE001
+        pass
+
     t0 = time.perf_counter()
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
     with track_llm_usage() as usage:
         with Session(engine) as session:
-            session.add(_eval_profile(body))
+            profile = _eval_profile(body)
+            session.add(profile)
+            _seed_eval_active_plan(session, profile, raw_json.get("active_plan"))
             session.commit()
             state = await invoke_chat_graph(
                 session,
@@ -216,10 +259,14 @@ async def eval_qa(body: EvalQaRequest, _: AuthContext = Depends(bind_auth)):
 
 
 def _turn_cards(state: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]]]:
-    """从这一轮的 blocks 里取出草稿卡。这张卡就是「前端屏幕上看到的东西」。"""
+    """从这一轮的 blocks 里取出训练草稿卡（忽略动作参考卡/荐模板卡，防止覆盖草稿）。"""
     for block in state.get("blocks") or []:
-        if block.get("kind") == "card":
-            return block.get("title"), list(block.get("items") or [])
+        if block.get("kind") != "card":
+            continue
+        ctype = str(block.get("card_type") or "training_draft")
+        if ctype != "training_draft":
+            continue
+        return block.get("title"), list(block.get("items") or [])
     return None, []
 
 
@@ -281,7 +328,7 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
 
 
 @router.post("/eval/thread", response_model=EvalThreadOut)
-async def eval_thread(body: EvalThreadRequest, _: AuthContext = Depends(bind_auth)):
+async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthContext = Depends(bind_auth)):
     """
     长对话评测：整条对话在同一台内存库里顺序跑。
 
@@ -299,6 +346,14 @@ async def eval_thread(body: EvalThreadRequest, _: AuthContext = Depends(bind_aut
     from app.brain.graph import invoke_chat_graph
     from app.brain.llm import track_llm_usage
 
+    raw_json: dict[str, Any] = {}
+    try:
+        parsed = await raw_request.json()
+        if isinstance(parsed, dict):
+            raw_json = parsed
+    except Exception:  # noqa: BLE001
+        pass
+
     t_all = time.perf_counter()
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
@@ -306,7 +361,9 @@ async def eval_thread(body: EvalThreadRequest, _: AuthContext = Depends(bind_aut
 
     with track_llm_usage() as usage:
         with Session(engine) as session:
-            session.add(_eval_profile_like(body))
+            profile = _eval_profile_like(body)
+            session.add(profile)
+            _seed_eval_active_plan(session, profile, raw_json.get("active_plan"))
             session.commit()
 
             history: list[dict[str, Any]] = []
@@ -354,8 +411,8 @@ async def eval_thread(body: EvalThreadRequest, _: AuthContext = Depends(bind_aut
                     }
                 )
 
-                # 这一轮出了新卡 → 变成下一轮的草稿；没出卡 → 沿用旧草稿（改稿语义）
-                if title:
+                # 这一轮出了有效新训练草稿卡 → 变成下一轮的草稿；没出卡或失败空卡 → 沿用旧草稿
+                if title and items:
                     draft_title = title
                     draft_items = _to_draft_items(items)
 

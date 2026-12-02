@@ -149,6 +149,44 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "patch_training_draft",
+            "description": (
+                "局部修改「当前屏幕上的草稿」后直接结束排课。删一项、改组数、或只替换指定动作时优先用此工具，"
+                "自动保留原标题与其他动作顺序及重量；replace/add 仍需填写 retrieve_exercises 里的标准中文动作名。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "一句话说明本次局部修改。"},
+                    "title": {"type": "string", "description": "可选；改稿默认留空自动沿用原标题。"},
+                    "ops": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": {
+                                    "type": "string",
+                                    "enum": ["remove", "replace", "add", "update_sets"],
+                                },
+                                "target_index": {"type": "integer", "description": "从 1 开始的序号（如第 3 个传 3，最后一个传 -1）。"},
+                                "target_name": {"type": "string", "description": "要修改/删除的原动作名关键字。"},
+                                "new_title": {"type": "string", "description": "replace/add 时的标准中文动作名。"},
+                                "sets": {"type": "integer"},
+                                "reps": {"type": "string"},
+                                "weight": {"type": "number"},
+                                "muscle": {"type": "string"},
+                            },
+                            "required": ["action"],
+                        },
+                    },
+                },
+                "required": ["text", "ops"],
+            },
+        },
+    },
 ]
 
 
@@ -159,6 +197,8 @@ class ToolContext:
     intent: Intent
     injuries: list[str] = field(default_factory=list)
     avoid: list[str] = field(default_factory=list)
+    draft_title: str | None = None
+    draft_items: list[dict[str, Any]] = field(default_factory=list)
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -337,11 +377,122 @@ def tool_submit_training_draft(_ctx: ToolContext, args: dict[str, Any]) -> dict[
     }
 
 
+def _resolve_patch_idx(items: list[dict[str, Any]], op: dict[str, Any]) -> int | None:
+    raw_idx = op.get("target_index")
+    if isinstance(raw_idx, int) and items:
+        if raw_idx < 0:
+            pos = len(items) + raw_idx
+            return pos if 0 <= pos < len(items) else None
+        if 1 <= raw_idx <= len(items):
+            return raw_idx - 1
+    target_name = str(op.get("target_name") or "").strip()
+    if target_name:
+        for i, it in enumerate(items):
+            if target_name in str(it.get("title") or ""):
+                return i
+    return None
+
+
+def tool_patch_training_draft(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """局部 Patch 改草稿：不重排整张表，保留原标题与未改动动作/重量。"""
+    if not ctx.draft_items:
+        return {"ok": False, "error": "当前没有可修改的草稿，请改用 retrieve_exercises + submit_training_draft。"}
+    items: list[dict[str, Any]] = []
+    for i, raw in enumerate(ctx.draft_items):
+        meta = dict((raw.get("meta") if isinstance(raw, dict) else getattr(raw, "meta", None)) or {})
+        title_i = str(raw.get("title") if isinstance(raw, dict) else getattr(raw, "title", "") or f"动作{i+1}")
+        items.append(
+            {
+                "id": (raw.get("id") if isinstance(raw, dict) else getattr(raw, "id", None)) or f"c{i+1}",
+                "title": title_i,
+                "subtitle": "",
+                "selected": True,
+                "meta": meta,
+            }
+        )
+
+    ops = args.get("ops") or []
+    if not isinstance(ops, list) or not ops:
+        return {"ok": False, "error": "ops 不能为空"}
+
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        action = str(op.get("action") or "").strip()
+        if action == "remove":
+            idx = _resolve_patch_idx(items, op)
+            if idx is not None:
+                items.pop(idx)
+        elif action == "update_sets":
+            new_sets = op.get("sets")
+            if new_sets is None:
+                continue
+            idx = _resolve_patch_idx(items, op)
+            targets = [items[idx]] if idx is not None else items
+            for row in targets:
+                row["meta"]["sets"] = int(new_sets)
+        elif action == "replace":
+            idx = _resolve_patch_idx(items, op)
+            new_title = str(op.get("new_title") or "").strip()
+            if idx is None or not new_title:
+                continue
+            old_meta = dict(items[idx].get("meta") or {})
+            if op.get("sets") is not None:
+                old_meta["sets"] = int(op["sets"])
+            if op.get("reps"):
+                old_meta["reps"] = str(op["reps"])
+            if op.get("weight") is not None:
+                old_meta["weight"] = float(op["weight"])
+            if op.get("muscle"):
+                old_meta["muscle"] = str(op["muscle"])
+            items[idx] = {
+                "id": items[idx].get("id") or f"c{idx+1}",
+                "title": new_title,
+                "subtitle": "",
+                "selected": True,
+                "meta": old_meta,
+            }
+        elif action == "add":
+            new_title = str(op.get("new_title") or "").strip()
+            if not new_title:
+                continue
+            meta = {
+                "sets": int(op.get("sets") or 3),
+                "reps": str(op.get("reps") or "8-12"),
+                "muscle": str(op.get("muscle") or (ctx.intent.muscles[0] if ctx.intent.muscles else "全身")),
+            }
+            if op.get("weight") is not None:
+                meta["weight"] = float(op["weight"])
+            items.append(
+                {
+                    "id": f"c{len(items)+1}",
+                    "title": new_title,
+                    "subtitle": "",
+                    "selected": True,
+                    "meta": meta,
+                }
+            )
+
+    card_title = str(args.get("title") or "").strip() or (ctx.draft_title or "训练")
+    return {
+        "ok": True,
+        "plan": {
+            "text": str(args.get("text") or "已按你的要求微调草稿。"),
+            "card": {
+                "card_type": "training_draft",
+                "title": card_title,
+                "items": items,
+            },
+        },
+    }
+
+
 _HANDLERS = {
     "retrieve_exercises": tool_retrieve_exercises,
     "get_related_stats": tool_get_related_stats,
     "get_recent_sets": tool_get_recent_sets,
     "submit_training_draft": tool_submit_training_draft,
+    "patch_training_draft": tool_patch_training_draft,
 }
 
 
@@ -356,13 +507,26 @@ def execute_tool(name: str, args: dict[str, Any] | None, ctx: ToolContext) -> di
     return result
 
 
-def build_tool_context(session: Session, intent: Intent, profile: Profile | None) -> ToolContext:
+def build_tool_context(
+    session: Session,
+    intent: Intent,
+    profile: Profile | None,
+    *,
+    draft_title: str | None = None,
+    draft_items: list[Any] | None = None,
+) -> ToolContext:
     injuries = list(profile.injuries) if profile and profile.injuries else []
     avoid = list(getattr(profile, "avoid_exercises", None) or []) if profile else []
+    norm_draft = [
+        it.model_dump(mode="json") if hasattr(it, "model_dump") else dict(it)
+        for it in (draft_items or [])
+    ]
     return ToolContext(
         session=session,
         profile=profile,
         intent=intent,
         injuries=injuries,
         avoid=avoid,
+        draft_title=draft_title,
+        draft_items=norm_draft,
     )

@@ -1,0 +1,22 @@
+# GymCoach 精简核心评测 · 多轮长对话入口（10 题）
+#
+#   cd api && .\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+#   cd eval && $env:PROMPTFOO_CONFIG_DIR="$PWD\.pf" && npx promptfoo eval -c promptfooconfig-core-long.yaml --no-cache -o out/core-long.json
+#   node scripts/summarize-eval.mjs out/core-long.json
+
+description: "gym-coach · 精简核心评测（多轮长对话 10 题）"
+
+prompts:
+  - "{{name}}"
+
+providers:
+  - file://provider-long.js
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assertions/shape-long.js
+  options:
+    provider: "deepseek:deepseek-chat"
+
+tests: file://cases-core-long.yaml

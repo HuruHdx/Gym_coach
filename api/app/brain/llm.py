@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from abc import ABC, abstractmethod
@@ -56,6 +57,7 @@ class LLMClient(ABC):
         user: str,
         *,
         temperature: float = TEMPERATURE_COPY,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -94,7 +96,9 @@ class MockLLM(LLMClient):
         user: str,
         *,
         temperature: float = TEMPERATURE_COPY,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
+        del max_tokens
         # 意图改写槽：与规则解析对齐，便于本地 hybrid 稳定可测；接真模型后走真实语义
         if "【AI_OPS_MISS_DIAGNOSE】" in system:
             return {
@@ -483,11 +487,47 @@ class MockLLM(LLMClient):
 
 
 class OpenAICompatibleLLM(LLMClient):
+    _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+
     def _headers(self) -> dict[str, str]:
         return {
             "Authorization": f"Bearer {settings.llm_api_key}",
             "Content-Type": "application/json",
         }
+
+    async def _post_with_retry(
+        self,
+        body: dict[str, Any],
+        *,
+        max_retries: int = 2,
+    ) -> dict[str, Any]:
+        """POST /chat/completions with bounded backoff on transient errors."""
+        last_exc: Exception | None = None
+        async with httpx.AsyncClient(base_url=settings.llm_base_url, timeout=90) as client:
+            for attempt in range(max_retries + 1):
+                payload = dict(body)
+                try:
+                    resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
+                    if resp.status_code == 400 and ("thinking" in payload or "response_format" in payload):
+                        payload.pop("thinking", None)
+                        payload.pop("response_format", None)
+                        resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
+                    if resp.status_code in self._RETRYABLE_STATUS and attempt < max_retries:
+                        await asyncio.sleep(0.6 * (2**attempt))
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    _record_usage(data)
+                    return data
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_exc = exc
+                    if attempt < max_retries:
+                        await asyncio.sleep(0.6 * (2**attempt))
+                        continue
+                    raise
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("LLM request failed unexpectedly")
 
     async def complete_json(
         self,
@@ -495,6 +535,7 @@ class OpenAICompatibleLLM(LLMClient):
         user: str,
         *,
         temperature: float = TEMPERATURE_COPY,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         # DeepSeek Flash: disable thinking for faster structured JSON
         body: dict[str, Any] = {
@@ -507,16 +548,15 @@ class OpenAICompatibleLLM(LLMClient):
             ],
             "thinking": {"type": "disabled"},
         }
-        async with httpx.AsyncClient(base_url=settings.llm_base_url, timeout=90) as client:
-            resp = await client.post("/chat/completions", headers=self._headers(), json=body)
-            if resp.status_code >= 400:
-                # Retry without thinking / response_format for stricter gateways
-                body.pop("thinking", None)
-                body.pop("response_format", None)
-                resp = await client.post("/chat/completions", headers=self._headers(), json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            _record_usage(data)
+        if max_tokens is not None and max_tokens > 0:
+            body["max_tokens"] = int(max_tokens)
+        data = await self._post_with_retry(body)
+        content = data["choices"][0]["message"]["content"] or ""
+        try:
+            return _extract_json(content)
+        except (ValueError, json.JSONDecodeError):
+            retry_body = {**body, "temperature": 0.0}
+            data = await self._post_with_retry(retry_body, max_retries=1)
             content = data["choices"][0]["message"]["content"] or ""
             return _extract_json(content)
 
@@ -536,32 +576,25 @@ class OpenAICompatibleLLM(LLMClient):
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
-        async with httpx.AsyncClient(base_url=settings.llm_base_url, timeout=90) as client:
-            resp = await client.post("/chat/completions", headers=self._headers(), json=body)
-            if resp.status_code >= 400:
-                body.pop("thinking", None)
-                resp = await client.post("/chat/completions", headers=self._headers(), json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            _record_usage(data)
-            msg = data["choices"][0]["message"] or {}
-            content = msg.get("content") or ""
-            tool_calls_out: list[dict[str, Any]] = []
-            for tc in msg.get("tool_calls") or []:
-                fn = tc.get("function") or {}
-                raw_args = fn.get("arguments") or "{}"
-                try:
-                    arguments = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
-                except json.JSONDecodeError:
-                    arguments = {}
-                tool_calls_out.append(
-                    {
-                        "id": tc.get("id") or "",
-                        "name": fn.get("name") or "",
-                        "arguments": arguments,
-                    }
-                )
-            return {"content": content, "tool_calls": tool_calls_out}
+        data = await self._post_with_retry(body)
+        msg = data["choices"][0]["message"] or {}
+        content = msg.get("content") or ""
+        tool_calls_out: list[dict[str, Any]] = []
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            raw_args = fn.get("arguments") or "{}"
+            try:
+                arguments = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+            except json.JSONDecodeError:
+                arguments = {}
+            tool_calls_out.append(
+                {
+                    "id": tc.get("id") or "",
+                    "name": fn.get("name") or "",
+                    "arguments": arguments,
+                }
+            )
+        return {"content": content, "tool_calls": tool_calls_out}
 
 
 def get_llm() -> LLMClient:

@@ -518,4 +518,4 @@
       config: { turn: 3, route: chat, card: none, text_has: ["采纳"] }
     - type: javascript
       value: file://assertions/adopt.js
-      config: { status: active, min_sets: 4 }
+      config: { status: active, set_count_min: 4, set_count_matches_last_card: true }

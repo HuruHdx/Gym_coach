@@ -36,6 +36,7 @@ from app.brain.memory import (
     assemble_memory,
     draft_title_for_intent,
     format_intent_for_prompt,
+    get_following_context,
     stamp_exclude_mode,
 )
 from app.brain.pipeline import (
@@ -46,6 +47,7 @@ from app.brain.pipeline import (
 )
 from app.brain.memory import build_profile_summary
 from app.brain.validate import (
+    ambiguous_injury_dismissal,
     apply_heavy_demand_text,
     apply_injury_insist,
     carry_forward_weights,
@@ -160,7 +162,7 @@ def is_draft_revision_safe(intent: Intent) -> bool:
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     profile = get_current_profile(_session())
-    from app.brain.memory_context import build_intent_context
+    from app.brain.memory_context import build_intent_context, extract_session_minutes
 
     context = build_intent_context(
         _session(),
@@ -187,13 +189,70 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
         ),
         state.get("draft_items") or [],
     )
+    if intent.params.get("session_minutes") is None:
+        hist_min = extract_session_minutes(_session(), state["user_text"], state.get("history"))
+        if hist_min is not None:
+            intent.params["session_minutes"] = hist_min
+            intent.params["minutes_source"] = "utterance"
+
     has_draft = bool(state.get("draft_items"))
     injuries = list(profile.injuries) if profile else []
     raw_text = intent.raw or state["user_text"]
     if injuries and user_demands_heavier(raw_text, state.get("history")):
         intent.params["intensity_demand"] = "heavy"
-    formatted = format_intent_for_prompt(intent, profile=profile)
     route = _pick_route(intent, has_draft=has_draft)
+
+    # 跟练上下文：无草稿且未点名具体部位的模糊排课，直接顺着当前跟练下一板块推进
+    if (
+        route == "clarify"
+        and not has_draft
+        and not intent.muscles
+        and intent.params.get("topic") == "plan"
+        and intent.params.get("plan_kind") != "recommend_plan"
+    ):
+        follow = get_following_context(_session(), profile)
+        if follow and follow.get("next_block_muscles"):
+            intent = Intent(
+                expert=intent.expert,
+                muscles=list(follow["next_block_muscles"]),
+                raw=intent.raw,
+                params={
+                    **dict(intent.params or {}),
+                    "ready": True,
+                    "following_plan_title": follow["plan_title"],
+                    "following_next_block": follow["next_block_title"],
+                },
+            )
+            route = "plan"
+
+    formatted = format_intent_for_prompt(intent, profile=profile)
+
+    # 复合意图（安全风险/弹响疑问 + 顺便排课）：先解释风险并确认痛感前提，不跳过风险直接盲排
+    if intent.params.get("safety_precondition") and route in ("plan", "clarify"):
+        route = "clarify"
+        if "弹响" in raw_text or "膝" in raw_text:
+            intent.params["safety_clarify"] = {
+                "text": (
+                    "膝盖弹响要先分两种情况：\n"
+                    "1. **无痛弹响**：多半是肌腱/关节滑过，热身充分、控制幅度和重量一般可以练。\n"
+                    "2. **伴随疼痛、肿胀或卡顿**：建议先停训观察，别硬上腿训。\n\n"
+                    "排今天腿训前跟你确认一下：**现在上下楼或屈膝时有痛感吗？** "
+                    "如果无痛，告诉我一声，我按低膝压动作帮你排。"
+                ),
+                "suggestions": [
+                    {"label": "无痛，按低膝压排腿训", "prompt": "膝盖没有痛感，帮我按低膝压动作排今天练腿"},
+                    {"label": "有点疼，今天先不练腿", "prompt": "有点疼，今天改练上半身吧"},
+                ],
+            }
+        else:
+            intent.params["safety_clarify"] = {
+                "text": "这个部位目前有不适或风险提示，排课前先确认一下：现在做日常活动时有明显疼痛或卡顿吗？无痛我再按低负担动作帮你排。",
+                "suggestions": [
+                    {"label": "无痛，稳妥排一版", "prompt": f"现在不疼，帮我稳妥排一版{''.join(intent.muscles) or ''}训练"},
+                    {"label": "还是有点疼", "prompt": "有点疼，今天换别的部位或休息"},
+                ],
+            }
+
     named = named_banned_exercises(raw_text, list(intent.params.get("focus_exercises") or []), injuries)
     if route == "plan" and named and not user_insists(raw_text, state.get("history"), named):
         route = "clarify"
@@ -204,14 +263,18 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
             list(intent.params.get("focus_exercises") or []),
             state.get("draft_title"),
         )
-    elif (
-        route == "plan"
-        and injuries
-        and is_intensity_raise(raw_text)
-        and not intent.params.get("intensity_demand")
-    ):
-        route = "clarify"
-        intent.params["intensity_advice"] = intensity_advice(injuries)
+    elif route == "plan":
+        dismissal = ambiguous_injury_dismissal(raw_text, injuries, list(intent.muscles))
+        if dismissal is not None:
+            route = "clarify"
+            intent.params["injury_confirm"] = dismissal
+        elif (
+            injuries
+            and is_intensity_raise(raw_text)
+            and not intent.params.get("intensity_demand")
+        ):
+            route = "clarify"
+            intent.params["intensity_advice"] = intensity_advice(injuries)
     payload = {
         "expert": intent.expert,
         "muscles": list(intent.muscles),
@@ -299,7 +362,11 @@ def _after_recommend(state: ChatState) -> Literal["assemble_memory", "done"]:
 async def clarify_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     intent = _intent(state["intent"])
-    confirm = intent.params.get("injury_confirm") or intent.params.get("intensity_advice")
+    confirm = (
+        intent.params.get("injury_confirm")
+        or intent.params.get("intensity_advice")
+        or intent.params.get("safety_clarify")
+    )
     if isinstance(confirm, dict) and str(confirm.get("text") or "").strip():
         text = str(confirm["text"]).strip()
         options = list(confirm.get("suggestions") or [])
@@ -394,7 +461,13 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
         session = _session()
         profile = get_current_profile(session)
         intent = _intent(state["intent"])
-        ctx = build_tool_context(session, intent, profile)
+        ctx = build_tool_context(
+            session,
+            intent,
+            profile,
+            draft_title=state.get("draft_title"),
+            draft_items=state.get("draft_items"),
+        )
         raw, tool_trace = await draft_plan_with_tools(
             get_llm(),
             state.get("prompt_user") or "",
@@ -404,8 +477,7 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
         parse_ok = False
         error = str(exc)
         raw = {
-            "text": f"生成失败：{exc}",
-            "card": {"card_type": "training_draft", "title": "草稿", "items": []},
+            "text": "抱歉，刚才模型响应超时了，请再发一次我立刻帮你排。",
         }
     preview = str(raw.get("text") or "")[:80]
     return {
@@ -443,8 +515,28 @@ _PROGRESS_CUES = (
 _NUTRITION_TEXT = "营养师还没上线。饮食相关以后会单独接；现在先问训练计划或动作问题。"
 
 
+_FOLLOWUP_CUES = (
+    "怎么调",
+    "加多重",
+    "加多少",
+    "涨了",
+    "适合",
+    "能做吗",
+    "能练吗",
+    "可以吗",
+    "行不行",
+    "建议",
+    "怎么办",
+    "怎么练",
+)
+
+
 def _is_memory_question(text: str) -> bool:
     return any(cue in (text or "") for cue in _MEMORY_CUES)
+
+
+def _has_followup_question(text: str) -> bool:
+    return any(cue in (text or "") for cue in _FOLLOWUP_CUES)
 
 
 def _is_progress_question(text: str) -> bool:
@@ -484,10 +576,18 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话
         decided = Grounding(branch="llm", reason="chitchat", queried=False, hit=False)
-    elif _is_memory_question(state.get("user_text") or "") and not _is_progress_question(
-        state.get("user_text") or ""
+    elif (
+        _is_memory_question(state.get("user_text") or "")
+        and not _is_progress_question(state.get("user_text") or "")
+        and not _has_followup_question(state.get("user_text") or "")
     ):
         decided = Grounding(branch="memory", reason="not_queried", queried=False, hit=False)
+    elif _is_memory_question(state.get("user_text") or "") and _has_followup_question(
+        state.get("user_text") or ""
+    ):
+        # 查数/档案 + 追问建议（如「上次卧推多重，下次怎么调」「体重多少，适合练深蹲吗」）：
+        # 走 knowledge 分支交模型把数字和建议一起答全，避免 ask 消歧或 memory 截断
+        decided = Grounding(branch="knowledge", reason="memory_followup", queried=True, hit=False)
     else:
         decided = ground_question(state.get("user_text") or "", state.get("history"))
         mode = state.get("search_mode") or "off"

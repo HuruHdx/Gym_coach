@@ -131,16 +131,52 @@ def _drop_name(current: list[str] | None, name: str) -> list[str] | None:
     return [item for item in items if item != name]
 
 
+_CHRONIC_INJURY_CUES = (
+    "旧伤",
+    "老毛病",
+    "有伤",
+    "受伤",
+    "拉伤",
+    "扭伤",
+    "扭到",
+    "肌腱炎",
+    "筋膜炎",
+    "滑膜炎",
+    "半月板",
+    "韧带",
+    "突出",
+    "膨出",
+    "积液",
+    "长期",
+    "一直",
+    "慢性",
+    "确诊",
+    "记一下",
+    "记住",
+)
+_TRANSIENT_FEELING_CUES = ("有点紧", "紧绷", "发紧", "发酸", "酸痛", "酸胀", "练完", "昨天练", "今天有点")
+
+
 def _injuries(text: str) -> tuple[list[str], list[str]]:
+    """区分长期/确诊伤病与单次肌肉紧酸：单次紧酸不静默污染长期画像。"""
     add: list[str] = []
     remove: list[str] = []
+    is_chronic = any(cue in text for cue in _CHRONIC_INJURY_CUES)
+    is_transient = any(cue in text for cue in _TRANSIENT_FEELING_CUES) and not is_chronic
     for name in _INJURIES:
-        if re.search(rf"{name}.{{0,4}}(好了|不疼了|不痛了|没事了)", text):
+        if re.search(rf"{name}.{{0,8}}(彻底好了|完全好了|完全不疼|完全不痛|痊愈|好了|不疼了|不痛了|没事了)", text):
             remove.append(name)
             continue
-        if re.search(rf"{name}.{{0,6}}(疼|痛|不舒服|有伤|受伤|不好|有问题)", text) or re.search(
-            rf"(伤了|伤到|扭了).{{0,4}}{name}", text
+        if is_transient:
+            continue
+        if is_chronic and (
+            name in text
+            or (name == "膝盖" and "膝" in text)
+            or (name == "手腕" and "腕" in text)
         ):
+            add.append(name)
+            continue
+        if re.search(rf"(旧伤|有伤|受伤|拉伤|扭了|伤到|伤了).{{0,6}}{name}", text):
             add.append(name)
     return add, remove
 

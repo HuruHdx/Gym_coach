@@ -34,6 +34,7 @@ class GymCoachEvalProvider {
     stats_fixture: vars.stats_fixture || [],
     };
     if (vars.thresholds) body.thresholds = vars.thresholds;
+    if (vars.active_plan) body.active_plan = vars.active_plan;
     const mode = vars.mode || this.mode;
     if (mode) body.mode = mode;
 

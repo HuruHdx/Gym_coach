@@ -156,12 +156,9 @@ def _as_name_list(value: Any) -> list[str]:
     return out
 
 
-def _following_soft_line(session: Session | None, profile: Profile | None) -> str | None:
-    """跟练软背景：仅作上下文，不加硬门禁。"""
-    if session is None or profile is None:
-        return None
-    active_id = getattr(profile, "active_plan_id", None)
-    if not active_id:
+def get_following_context(session: Session | None, profile: Profile | None) -> dict[str, Any] | None:
+    """读取当前正在跟练的计划及下一板块（供意图路由、排课与问答共享）。"""
+    if session is None or profile is None or not getattr(profile, "active_plan_id", None):
         return None
     try:
         from app.services.plan_service import get_following_progress
@@ -172,10 +169,23 @@ def _following_soft_line(session: Session | None, profile: Profile | None) -> st
     if not following.get("active_plan_id"):
         return None
     plan = following.get("plan") or {}
-    title = str(plan.get("title") or "").strip() or str(active_id)
     week = following.get("week") or {}
     next_block = week.get("next_block") or {}
-    next_title = str(next_block.get("title") or "").strip()
+    return {
+        "plan_id": following.get("active_plan_id"),
+        "plan_title": str(plan.get("title") or "").strip() or str(profile.active_plan_id),
+        "next_block_title": str(next_block.get("title") or "").strip(),
+        "next_block_muscles": [str(m).strip() for m in (next_block.get("muscles") or []) if str(m).strip()],
+    }
+
+
+def _following_soft_line(session: Session | None, profile: Profile | None) -> str | None:
+    """跟练软背景：仅作上下文，不加硬门禁。"""
+    ctx = get_following_context(session, profile)
+    if not ctx:
+        return None
+    title = ctx["plan_title"]
+    next_title = ctx["next_block_title"]
     if next_title:
         return f"当前跟练：《{title}》（下一板块：{next_title}）"
     return f"当前跟练：《{title}》"
@@ -800,6 +810,11 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
         elif intent.params.get("cardio"):
             parts.append("处方=时长与强度（如20分钟·RPE5）")
 
+    if intent.params.get("following_next_block"):
+        parts.append(
+            f"跟练续练=《{intent.params.get('following_plan_title') or '当前计划'}》"
+            f"下一板块「{intent.params['following_next_block']}」"
+        )
     if title and not intent.params.get("focus_exercises"):
         parts.append(f"标题={title}")
 
@@ -851,7 +866,7 @@ def assemble_memory(
     """
     mods = session_modalities(intent)
     strength = is_strength_session(intent)
-    profile_summary = build_profile_summary(profile, modalities=mods or None)
+    profile_summary = build_profile_summary(profile, modalities=mods or None, session=session)
     derived: list[str] = []
     logs: list[str] = []
     candidates_block = ""

@@ -717,3 +717,59 @@ def apply_injury_insist(
         else:
             out.append(block)
     return out
+
+
+_DISMISSAL_CUES = ("没什么问题", "没啥问题", "应该没事", "感觉还好", "问题不大", "没事吧", "影响不大", "能练吧")
+_RECOVERY_CLEAR_CUES = ("彻底好了", "完全好了", "完全不疼", "完全不痛", "痊愈", "已经好透", "早好了")
+_INJURY_MUSCLE_MAP = {
+    "膝": ("腿", "臀", "全身"),
+    "腰": ("背", "腿", "臀", "核心", "全身"),
+    "肩": ("肩", "胸", "背", "臂", "全身"),
+    "腕": ("胸", "背", "肩", "臂", "全身"),
+    "肘": ("胸", "背", "臂", "全身"),
+    "踝": ("腿", "全身"),
+}
+
+
+def ambiguous_injury_dismissal(
+    raw: str,
+    injuries: list[str],
+    muscles: list[str],
+) -> dict[str, Any] | None:
+    """伤病档案还在，但用户模糊试探「觉得没问题」：先二次确认，不直接盲排。"""
+    if not injuries:
+        return None
+    text = raw or ""
+    if any(cue in text for cue in _RECOVERY_CLEAR_CUES):
+        return None
+    if not any(cue in text for cue in _DISMISSAL_CUES):
+        return None
+    matched_sites: list[str] = []
+    for inj in injuries:
+        site = str(inj).strip()
+        if not site:
+            continue
+        site_hit = site in text or (site == "膝盖" and "膝" in text) or (site == "手腕" and "腕" in text)
+        muscle_hit = any(
+            m in target_muscles
+            for key, target_muscles in _INJURY_MUSCLE_MAP.items()
+            if key in site
+            for m in (muscles or [])
+        )
+        if site_hit or muscle_hit:
+            matched_sites.append(site)
+    if not matched_sites:
+        return None
+    spoken = "、".join(matched_sites)
+    safer_label, safer_offer = _safer_offer(matched_sites)
+    return {
+        "text": (
+            f"档案里还记着你{spoken}有伤，这次安排前想先跟你确认一下："
+            f"现在做弯折或发力动作时是已经**完全无痛**了吗？"
+            f"如果彻底好了告诉我一声我就正常排；要是还有一点不确定，我建议先按{safer_offer}来排更稳。"
+        ),
+        "suggestions": [
+            {"label": "已完全无痛，放心排", "prompt": f"我{spoken}彻底好了完全不疼，按正常练吧"},
+            {"label": safer_label, "prompt": f"还是稳妥点，避开对{spoken}压力大的动作"},
+        ],
+    }

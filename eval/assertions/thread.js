@@ -18,6 +18,7 @@
  *   min_items / max_items  卡片条目数范围
  *   items_has / items_not_has  卡片动作名单必须含 / 必须不含（子串匹配）
  *   fewer_items_than_prev  条目数必须比上一轮少（「删掉一项」）
+ *   count_delta            条目数相对上一轮的精确变化（如 -1 表示恰好少 1 项）
  *   same_first_item        第一个动作必须和上一轮相同（「把第二个换掉」不该动第一个）
  *   sets_all / sets_min / sets_max  卡片 meta.sets（需要接口返回 card_items_meta）
  *   all_selected 卡片里的动作是否全部 selected
@@ -117,6 +118,16 @@ module.exports = (output, context) => {
       errs.push(`${tag} 上一轮没有卡片，无法比较条目数`);
     } else if (!(t.card_item_count < prev.card_item_count)) {
       errs.push(`${tag} 条目数没变少：${prev.card_item_count} → ${t.card_item_count}`);
+    }
+  }
+  if (c.count_delta !== undefined) {
+    if (!prev || !prev.card_item_count) {
+      errs.push(`${tag} 上一轮没有卡片，无法比较条目数变化`);
+    } else {
+      const actualDelta = t.card_item_count - prev.card_item_count;
+      if (actualDelta !== Number(c.count_delta)) {
+        errs.push(`${tag} 条目数变化为 ${actualDelta}（期望 ${c.count_delta}）：${prev.card_item_count} → ${t.card_item_count}`);
+      }
     }
   }
   if (c.same_first_item) {

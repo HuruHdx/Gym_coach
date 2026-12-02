@@ -48,6 +48,7 @@ class GymCoachThreadProvider {
       stats_fixture: vars.stats_fixture || [],
     };
     if (vars.adopt_after !== undefined) body.adopt_after = vars.adopt_after;
+    if (vars.active_plan) body.active_plan = vars.active_plan;
     // 只跑意图、不跑排课（不出卡）。默认 false：长对话必须走真实链路
     if (vars.short_circuit !== undefined) body.short_circuit = Boolean(vars.short_circuit);
 
@@ -69,16 +70,27 @@ class GymCoachThreadProvider {
       return { error: data.error };
     }
 
-    // 可读摘要：命令行里能直接看出每一轮发生了什么
+    // 可读摘要：网页端与裁判模型均可直接看清每轮的卡片动作名单与教练正文
     const lines = (data.turns || []).map((t) => {
-      const sets = (t.card_items_meta || [])
-        .map((it) => (it.meta && it.meta.sets !== undefined ? it.meta.sets : '-'))
-        .join(',');
-      const card = t.card_title
-        ? ` card=${t.card_title}(${t.card_item_count}项/选${t.selected_count}${sets ? ` sets=${sets}` : ''})`
-        : ' card=-';
-      const drop = t.dropped && t.dropped.length ? ` dropped=${t.dropped.join('+')}` : '';
-      return `[${t.index + 1}] "${t.text}" → route=${t.route} topic=${t.topic || '-'}${card}${drop}`;
+      const head = `[${t.index + 1}] 用户：「${t.text}」 → route=${t.route} topic=${t.topic || '-'}`;
+      const sub = [];
+      if (t.card_title) {
+        const metas = Array.isArray(t.card_items_meta) ? t.card_items_meta : [];
+        const names = metas.length
+          ? metas.map((it) => {
+              const s = it.meta && it.meta.sets !== undefined ? `${it.meta.sets}组` : '';
+              return s ? `${it.title}(${s})` : String(it.title || '');
+            })
+          : (t.card_items || []).map(String);
+        const drop = t.dropped && t.dropped.length ? ` | 规避=${t.dropped.join('+')}` : '';
+        sub.push(
+          `    卡片《${t.card_title}》(${t.card_item_count}项/选${t.selected_count}${drop})：${names.join('、')}`,
+        );
+      }
+      if (t.text_block && String(t.text_block).trim()) {
+        sub.push(`    教练：${String(t.text_block).trim().replace(/\n+/g, ' ')}`);
+      }
+      return sub.length ? `${head}\n${sub.join('\n')}` : head;
     });
     if (data.adopted) {
       lines.push(
