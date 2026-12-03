@@ -1,0 +1,408 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import type { SetLog, TrainingSession } from "../../types";
+
+const THUMB_TONES = [
+  "from-[#cdbcf7] to-[#a98fe9]",
+  "from-[#c9dcf8] to-[#96bdf1]",
+  "from-[#c3ecd7] to-[#8fd6b4]",
+  "from-[#f9d9c9] to-[#f0ad8d]",
+  "from-[#f6c9e0] to-[#e793bd]",
+];
+
+function parseDefaultReps(targetReps?: string | null): number {
+  if (!targetReps) return 10;
+  const cleaned = targetReps.replace(/[^0-9-~至到]/g, "");
+  const matchRange = cleaned.match(/(\d+)[-~至到](\d+)/);
+  if (matchRange) return parseInt(matchRange[2], 10);
+  const matchNum = cleaned.match(/(\d+)/);
+  if (matchNum) return parseInt(matchNum[1], 10);
+  return 10;
+}
+
+function prevSetHint(
+  sessions: TrainingSession[],
+  exerciseName: string,
+  setIndex: number,
+  excludeSessionId?: number | null,
+): string | null {
+  for (const s of sessions) {
+    if (s.status !== "done" || s.id === excludeSessionId) continue;
+    const hit = s.sets.find(
+      (row) =>
+        row.exercise_name === exerciseName &&
+        row.set_index === setIndex &&
+        row.completed &&
+        row.actual_reps != null,
+    );
+    if (hit && hit.actual_reps != null) {
+      const w = hit.actual_weight ?? hit.target_weight;
+      return w != null && w > 0 ? `${w}×${hit.actual_reps}` : `自重×${hit.actual_reps}`;
+    }
+  }
+  return null;
+}
+
+export function ExerciseCheckCard({
+  group,
+  active,
+  tone,
+  thumb,
+  exerciseId,
+  open,
+  locked,
+  historySessions,
+  excludeSessionId,
+  onToggle,
+  onPatch,
+  onExerciseFeedback,
+}: {
+  group: { name: string; muscle?: string | null; sets: SetLog[] };
+  active: boolean;
+  tone: number;
+  thumb?: string | null;
+  exerciseId?: string | null;
+  open: boolean;
+  locked: boolean;
+  historySessions: TrainingSession[];
+  excludeSessionId?: number | null;
+  onToggle: () => void;
+  onPatch: (id: number, body: Record<string, unknown>, options?: { propagateWeight?: boolean }) => Promise<void>;
+  onExerciseFeedback: (
+    exerciseName: string,
+    payload: { feeling?: string | null; note?: string | null },
+  ) => Promise<void>;
+}) {
+  const navigate = useNavigate();
+  const doneCount = group.sets.filter((set) => set.completed).length;
+  const allDone = doneCount === group.sets.length && group.sets.length > 0;
+  const first = group.sets[0];
+  const planHint = [
+    group.muscle,
+    first?.target_weight != null ? `${first.target_weight}kg` : null,
+    first?.target_reps ? `${first.target_reps}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const workingSets = group.sets.filter((s) => !s.is_warmup);
+  const feelingSource = workingSets.length ? workingSets : group.sets;
+  const activeFeeling = feelingSource.find((s) => s.feeling)?.feeling ?? null;
+  const existingNote = feelingSource.find((s) => s.note && s.note.trim())?.note?.trim() ?? "";
+  const [noteOpen, setNoteOpen] = useState(Boolean(existingNote));
+  const [noteDraft, setNoteDraft] = useState(existingNote);
+
+  useEffect(() => {
+    setNoteDraft(existingNote);
+    if (existingNote) setNoteOpen(true);
+  }, [existingNote]);
+
+  let workingSeq = 0;
+
+  return (
+    <div className="py-1">
+      <div className="flex items-center gap-3 py-2">
+        <button
+          type="button"
+          className="shrink-0"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (exerciseId) navigate(`/exercises/${encodeURIComponent(exerciseId)}`);
+          }}
+          aria-label={`${group.name} 详情`}
+        >
+          <ThumbTile src={thumb} tone={tone} />
+        </button>
+        <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <div className="min-w-0 flex-1">
+            <p className={`truncate text-[14.5px] font-bold ${active ? "text-accent-text" : "text-ink"}`}>
+              {group.name}
+            </p>
+            {planHint ? <p className="mt-0.5 truncate text-[11px] text-muted">{planHint}</p> : null}
+          </div>
+          <span
+            className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-extrabold ${
+              allDone
+                ? "bg-done-bg text-ok"
+                : active
+                  ? "bg-tint text-accent-text"
+                  : "border border-line-strong text-soft"
+            }`}
+          >
+            {allDone ? "✓" : active ? String(doneCount || "·") : ""}
+          </span>
+          <span className="num w-8 shrink-0 text-right text-[12px] font-bold text-muted">
+            {doneCount}/{group.sets.length}
+          </span>
+        </button>
+      </div>
+
+      {open && (
+        <div className="mb-2.5 rounded-2xl border border-line bg-elevated p-2.5">
+          {/* 表头 */}
+          <div className="grid grid-cols-[26px_minmax(48px,1fr)_74px_64px_44px] items-center gap-1.5 px-1 pb-1.5 text-[10.5px] font-semibold text-soft">
+            <span>组</span>
+            <span>上次</span>
+            <span className="text-center">重量kg</span>
+            <span className="text-center">次数</span>
+            <span className="text-center">完成</span>
+          </div>
+
+          <ul className="space-y-1.5">
+            {group.sets.map((set) => {
+              const label = set.is_warmup ? "W" : String(++workingSeq);
+              const prev = prevSetHint(historySessions, group.name, set.set_index, excludeSessionId);
+              return (
+                <FlatSetRow
+                  key={set.id}
+                  set={set}
+                  rowLabel={label}
+                  prevHint={prev}
+                  disabled={locked}
+                  onPatch={onPatch}
+                />
+              );
+            })}
+          </ul>
+
+          {/* 动作底栏：体感 + 备注 */}
+          <div className="mt-2.5 border-t border-line pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted">体感</span>
+                {(["轻松", "合适", "力竭"] as const).map((tag) => {
+                  const on = activeFeeling === tag;
+                  const activeCls =
+                    tag === "力竭"
+                      ? "border-danger bg-danger text-white"
+                      : tag === "轻松"
+                        ? "border-ok bg-done-bg text-ok"
+                        : "border-accent bg-accent text-accent-ink";
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      disabled={locked}
+                      onClick={() =>
+                        void onExerciseFeedback(group.name, {
+                          feeling: on ? null : tag,
+                        })
+                      }
+                      className={`pressable rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        on ? activeCls : "border-line bg-bg text-muted"
+                      } disabled:opacity-50`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!locked && (
+                <button
+                  type="button"
+                  onClick={() => setNoteOpen((v) => !v)}
+                  className="text-[11px] font-bold text-accent-text"
+                >
+                  {noteOpen ? "收起备注" : existingNote ? "改备注" : "+ 备注"}
+                </button>
+              )}
+            </div>
+
+            {noteOpen && (
+              <input
+                type="text"
+                disabled={locked}
+                value={noteDraft}
+                placeholder="记录本动作感受，如：左肩略紧 / 下次可加 2.5kg"
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = noteDraft.trim();
+                  if (trimmed === existingNote) return;
+                  void onExerciseFeedback(group.name, { note: trimmed || null });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="mt-2 w-full rounded-lg border border-line bg-bg px-3 py-2 text-[16px] text-ink outline-none placeholder:text-[12px] placeholder:text-soft"
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FlatSetRow({
+  set,
+  rowLabel,
+  prevHint,
+  disabled,
+  onPatch,
+}: {
+  set: SetLog;
+  rowLabel: string;
+  prevHint: string | null;
+  disabled: boolean;
+  onPatch: (id: number, body: Record<string, unknown>, options?: { propagateWeight?: boolean }) => Promise<void>;
+}) {
+  const defaultReps = useMemo(() => parseDefaultReps(set.target_reps), [set.target_reps]);
+  const weightVal = set.actual_weight ?? set.target_weight ?? null;
+  const repsVal = set.actual_reps ?? defaultReps;
+
+  const [weightInput, setWeightInput] = useState(weightVal != null ? String(weightVal) : "");
+  const [repsInput, setRepsInput] = useState(String(repsVal));
+
+  useEffect(() => {
+    setWeightInput(weightVal != null ? String(weightVal) : "");
+  }, [weightVal]);
+
+  useEffect(() => {
+    setRepsInput(String(repsVal));
+  }, [repsVal]);
+
+  async function commitWeight() {
+    if (disabled) return;
+    const raw = weightInput.trim();
+    if (raw === "") {
+      if (weightVal != null) {
+        await onPatch(set.id, { actual_weight: null }, { propagateWeight: !set.is_warmup && !set.completed });
+      }
+      return;
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0 || num > 500) {
+      setWeightInput(weightVal != null ? String(weightVal) : "");
+      return;
+    }
+    const rounded = Math.round(num * 10) / 10;
+    if (rounded !== weightVal) {
+      await onPatch(set.id, { actual_weight: rounded }, { propagateWeight: !set.is_warmup && !set.completed });
+    }
+  }
+
+  async function commitReps() {
+    if (disabled) return;
+    const num = Number(repsInput.trim());
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+      setRepsInput(String(repsVal));
+      return;
+    }
+    const rounded = Math.round(num);
+    if (rounded !== set.actual_reps) {
+      await onPatch(set.id, { actual_reps: rounded });
+    }
+  }
+
+  async function toggleDone() {
+    if (disabled) return;
+    const nextCompleted = !set.completed;
+    const body: Record<string, unknown> = { completed: nextCompleted };
+    if (nextCompleted) {
+      if (set.actual_reps == null) body.actual_reps = repsVal;
+      if (set.actual_weight == null && weightVal != null) body.actual_weight = weightVal;
+    }
+    await onPatch(set.id, body);
+  }
+
+  return (
+    <li
+      className={`grid grid-cols-[26px_minmax(48px,1fr)_74px_64px_44px] items-center gap-1.5 rounded-xl px-1 py-1 transition-colors ${
+        set.completed ? "bg-done-bg/60" : "bg-bg/70"
+      }`}
+    >
+      <span
+        className={`num grid h-6 w-6 place-items-center rounded-md text-[11px] font-bold ${
+          set.is_warmup
+            ? "bg-tint text-accent-text"
+            : set.completed
+              ? "text-ok"
+              : "text-muted"
+        }`}
+      >
+        {rowLabel}
+      </span>
+
+      <span className="num truncate text-[11px] text-soft">
+        {prevHint || (set.target_weight != null ? `${set.target_weight}×${set.target_reps || defaultReps}` : set.target_reps || "—")}
+      </span>
+
+      <input
+        type="number"
+        step="0.5"
+        min={0}
+        max={500}
+        inputMode="decimal"
+        disabled={disabled}
+        value={weightInput}
+        placeholder="自重"
+        aria-label={`${set.exercise_name} 第${rowLabel}组重量`}
+        onChange={(e) => setWeightInput(e.target.value)}
+        onBlur={() => void commitWeight()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        className="num h-9 w-full rounded-lg border border-line bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60"
+      />
+
+      <input
+        type="number"
+        min={0}
+        max={100}
+        inputMode="numeric"
+        disabled={disabled}
+        value={repsInput}
+        aria-label={`${set.exercise_name} 第${rowLabel}组次数`}
+        onChange={(e) => setRepsInput(e.target.value)}
+        onBlur={() => void commitReps()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        className="num h-9 w-full rounded-lg border border-line bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60"
+      />
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => void toggleDone()}
+        aria-label={set.completed ? "取消完成本组" : "完成本组"}
+        className={`pressable grid h-9 w-full place-items-center rounded-lg border text-[13px] font-extrabold transition-colors ${
+          set.completed
+            ? "border-ok bg-ok text-white"
+            : "border-line-strong bg-elevated text-muted"
+        } disabled:opacity-50`}
+      >
+        {set.completed ? "✓" : "○"}
+      </button>
+    </li>
+  );
+}
+
+function ThumbTile({ src, tone }: { src?: string | null; tone: number }) {
+  const grad = THUMB_TONES[tone % THUMB_TONES.length];
+  return (
+    <div className="shrink-0 overflow-hidden">
+      {src ? (
+        <img src={src} alt="" className="h-9 w-9 rounded-[11px] object-cover" />
+      ) : (
+        <div className={`grid h-9 w-9 place-items-center rounded-[11px] bg-gradient-to-br ${grad}`}>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="white"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden
+          >
+            <path d="M6.5 6.5v11M17.5 6.5v11M4 9.5v5M20 9.5v5M6.5 12h11" />
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+}

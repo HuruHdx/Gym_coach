@@ -54,6 +54,9 @@ class Profile(SQLModel, table=True):
     experience: Experience = Experience.NOVICE
     weight_kg: Optional[float] = None
     height_cm: Optional[float] = None
+    gender: Optional[str] = Field(default=None, max_length=16)  # 男 | 女
+    birth_date: Optional[str] = Field(default=None, max_length=16)  # YYYY-MM-DD
+    activity_level: Optional[str] = Field(default=None, max_length=16)  # sedentary|light|moderate|high
     days_per_week: int = 4
     session_minutes: Optional[int] = None
     # 器械/场景偏好：统一 9 项器械标签（兼容旧 4 类）
@@ -191,6 +194,7 @@ class TrainingSession(SQLModel, table=True):
     total_volume: Optional[float] = None
     session_outcome: Optional[str] = None  # 未记录 | 未完成 | 偏吃力 | 完成 | 有突破
     summary: Optional[str] = None
+    insight_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     duration_seconds: int = 0
     timer_started_at: Optional[NaiveDatetime] = None
     duration_minutes: Optional[int] = None

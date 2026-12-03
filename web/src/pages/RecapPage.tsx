@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { toPng } from "html-to-image";
 import { TrainingPoster, buildPosterModel } from "../components/TrainingPoster";
+import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import { api } from "../lib/api";
 import { feedbackError, toast } from "../feedback";
 import type { TrainingSession } from "../types";
@@ -60,7 +61,6 @@ export function RecapPage() {
   });
   const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<TrainingSession | null>(null);
-  const [showDetail, setShowDetail] = useState(false);
   const [saving, setSaving] = useState(false);
   const posterRef = useRef<HTMLDivElement>(null);
   const [editingTime, setEditingTime] = useState(false);
@@ -124,7 +124,6 @@ export function RecapPage() {
       });
       setLocal(next);
       qc.setQueryData(["training-today"], next);
-      setShowDetail(true);
     } catch (error) {
       toast.err(feedbackError(error));
     } finally {
@@ -188,40 +187,33 @@ export function RecapPage() {
             </div>
           )}
 
-          {showDetail && (
-            <div className="mt-4 rounded-2xl border border-line bg-elevated p-4 rise-in">
-              <p className="text-micro font-semibold tracking-[0.16em] text-accent-text">教练判断</p>
-              <p className="mt-3 font-display text-title font-semibold leading-snug text-ink">
-                {busy
-                  ? "正在重写这场…"
-                  : line || "这场的教练总结还没出来。可以点下面再生成一次。"}
-              </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void regenerate()}
-                className="pressable mt-4 w-full rounded-full border border-line py-2.5 text-xs font-semibold text-muted disabled:opacity-50"
-              >
-                {busy ? "生成中…" : "重新生成总结"}
-              </button>
-            </div>
-          )}
+          <div className="mt-4">
+            <SessionInsightCard
+              session={current}
+              busy={busy}
+              onSessionUpdated={(next) => {
+                setLocal(next);
+                qc.setQueryData(["training-today"], next);
+              }}
+              onRegenerate={regenerate}
+            />
+          </div>
 
-          <div className="mt-5 flex items-center gap-2">
+          <div className="mt-5 flex items-center gap-2.5">
             <button
               type="button"
               disabled={saving}
               onClick={() => void savePoster()}
-              className="pressable shrink-0 rounded-full border border-line px-4 py-3.5 text-xs font-semibold text-ink disabled:opacity-50"
+              className="pressable flex-1 rounded-full bg-accent py-3.5 font-display text-sm font-semibold text-accent-ink shadow-card disabled:opacity-50"
             >
-              {saving ? "生成中…" : "保存海报"}
+              {saving ? "生成中…" : "保存打卡海报"}
             </button>
             <button
               type="button"
-              onClick={() => setShowDetail((open) => !open)}
-              className="pressable flex-1 rounded-full bg-accent py-3.5 font-display text-sm font-semibold text-accent-ink shadow-card"
+              onClick={goBack}
+              className="pressable shrink-0 rounded-full border border-line px-5 py-3.5 text-xs font-semibold text-ink"
             >
-              {showDetail ? "收起详细总结" : "查看详细总结"}
+              回到今日
             </button>
           </div>
 

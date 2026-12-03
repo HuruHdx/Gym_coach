@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     )
     # 后台 gym-admin 登录口令；空则回落到 app_token
     admin_password: str = ""
+    # 可选 Redis（家里 Docker 跑实战演练；未配置或断连时自动优雅降级，不阻塞公司机开发）
+    redis_url: str = ""
     # 配了 key 才把同一张图送到 LangSmith；本地 Debug 轨迹始终写库
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""

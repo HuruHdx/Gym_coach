@@ -5,6 +5,7 @@ import { DateWheelPickerSheet } from "../components/WheelPickerSheet";
 import { api } from "../lib/api";
 import { feedbackError, toast } from "../feedback";
 import {
+  ACTIVITY_LEVELS,
   AVOID_PARTS,
   DAY_OPTIONS,
   EXPERIENCE_OPTIONS,
@@ -13,16 +14,15 @@ import {
   SCENES,
   displayNameOf,
   formatBirthDateLabel,
+  inferActivityLevel,
   injuriesToSave,
   injuryNote,
   partSelected,
-  readProfileExtras,
   sceneFromPreferences,
-  writeProfileExtras,
   type AuthUser,
   type SceneId,
 } from "../lib/profileView";
-import type { Experience, Goal, Profile } from "../types";
+import type { ActivityLevel, Experience, Goal, Profile } from "../types";
 
 type Props = {
   profile: Profile;
@@ -37,7 +37,6 @@ function preferencesFor(id: SceneId): string[] {
 export function ProfileEditPage({ profile, onUpdated }: Props) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const extras = readProfileExtras();
   const { data: me } = useQuery({
     queryKey: ["me"],
     queryFn: () => api<AuthUser>("/api/auth/me"),
@@ -45,6 +44,9 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
   const [goal, setGoal] = useState<Goal>(profile.goal);
   const [experience, setExperience] = useState<Experience>(profile.experience);
   const [days, setDays] = useState(profile.days_per_week);
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
+    (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
+  );
   const [minuteText, setMinuteText] = useState(
     profile.session_minutes != null ? String(profile.session_minutes) : "",
   );
@@ -61,8 +63,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
   const [heightText, setHeightText] = useState(
     profile.height_cm != null ? String(profile.height_cm) : "",
   );
-  const [gender, setGender] = useState<string | null>(extras.gender);
-  const [birthDate, setBirthDate] = useState<string | null>(extras.birthDate);
+  const [gender, setGender] = useState<string | null>(profile.gender ?? null);
+  const [birthDate, setBirthDate] = useState<string | null>(profile.birth_date ?? null);
   const [nick, setNick] = useState("");
   const [picker, setPicker] = useState<"gender" | "birth" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -124,14 +126,16 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
           goal,
           experience,
           days_per_week: days,
+          activity_level: activityLevel,
           session_minutes,
           preferences: preferencesFor(scene),
           injuries: injuriesToSave(parts, note),
           weight_kg,
           height_cm,
+          gender,
+          birth_date: birthDate,
         }),
       });
-      writeProfileExtras({ gender, birthDate });
       await qc.invalidateQueries({ queryKey: ["me"] });
       await qc.invalidateQueries({ queryKey: ["weight-history"] });
       await onUpdated();
@@ -208,6 +212,30 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
               {item}
             </Pill>
           ))}
+        </div>
+      </Card>
+
+      <Card>
+        <FieldLabel>日常活动量（计算热量参考用）</FieldLabel>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {ACTIVITY_LEVELS.map((item) => {
+            const active = activityLevel === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => setActivityLevel(item.value)}
+                className={`rounded-md border px-3 py-2.5 text-left ${
+                  active ? "border-accent bg-accent text-accent-ink" : "border-line bg-bg"
+                }`}
+              >
+                <b className="block text-[13px] font-bold">{item.label}</b>
+                <span className={`mt-0.5 block text-[10.5px] ${active ? "opacity-80" : "text-muted"}`}>
+                  {item.sub}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </Card>
 

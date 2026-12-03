@@ -113,7 +113,7 @@ function quoteLine(coach: string, summary?: string | null): string {
   const source = coach.trim() || (summary || "").trim();
   if (!source) return "这场按计划做完了。";
   const sentence = source.split(/[。！？\n]/).map((part) => part.trim()).find(Boolean) || source;
-  return sentence.length > 28 ? `${sentence.slice(0, 28)}…` : sentence;
+  return sentence.length > 26 ? `${sentence.slice(0, 26)}…` : sentence;
 }
 
 export function buildPosterModel(
@@ -152,7 +152,7 @@ export function buildPosterModel(
     minutes: current.duration_minutes != null && current.duration_minutes >= 1 ? current.duration_minutes : null,
     records,
     streak,
-    quote: quoteLine(coach, current.summary),
+    quote: quoteLine(current.insight?.headline || coach, current.summary),
   };
 }
 

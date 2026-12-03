@@ -7,8 +7,6 @@ import type {
 
 const TOKEN_KEY = "gym-app-token";
 const AUTH_FLAG = "gym-authed";
-/** 与 profileView 里本机性别/生日 key 对齐，登出时清掉避免串号 */
-const PROFILE_EXTRAS_KEY = "gym-coach-profile-extras";
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -21,7 +19,6 @@ export function setToken(token: string) {
 export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(AUTH_FLAG);
-  localStorage.removeItem(PROFILE_EXTRAS_KEY);
   try {
     sessionStorage.removeItem("last_reply");
   } catch {

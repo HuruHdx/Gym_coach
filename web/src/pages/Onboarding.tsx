@@ -14,6 +14,7 @@ import {
 import { DateWheelPickerSheet, WheelPickerSheet, numberRange } from "../components/WheelPickerSheet";
 import { api } from "../lib/api";
 import {
+  ACTIVITY_LEVELS,
   DAY_OPTIONS,
   DEFAULT_PROFILE_CREATE,
   EXPERIENCES,
@@ -22,11 +23,12 @@ import {
   SCENES,
   SESSION_MINUTE_OPTIONS,
   exercisesForMinutes,
+  inferActivityLevel,
   preferencesForScene,
   type SceneId,
 } from "../lib/profileOptions";
-import { formatBirthDateLabel, writeProfileExtras } from "../lib/profileView";
-import type { Experience, Goal } from "../types";
+import { formatBirthDateLabel } from "../lib/profileView";
+import type { ActivityLevel, Experience, Goal } from "../types";
 
 type Props = { onDone: () => void };
 
@@ -44,6 +46,8 @@ export function Onboarding({ onDone }: Props) {
   const [goal, setGoal] = useState<Goal>("增肌");
   const [experience, setExperience] = useState<Experience>("进阶");
   const [days, setDays] = useState(4);
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>("moderate");
+  const [activityTouched, setActivityTouched] = useState(false);
   const [minutes, setMinutes] = useState<number | null>(null);
   const [customMinutes, setCustomMinutes] = useState(false);
   const [customText, setCustomText] = useState("");
@@ -117,7 +121,6 @@ export function Onboarding({ onDone }: Props) {
     try {
       await api("/api/profile", { method: "POST", body: JSON.stringify(payload) });
       await saveDisplayName();
-      writeProfileExtras({ gender, birthDate });
       onDone();
     } catch (e) {
       // 409 = 画像已存在（刷新重进），直接放行
@@ -127,7 +130,6 @@ export function Onboarding({ onDone }: Props) {
         } catch {
           /* ignore */
         }
-        writeProfileExtras({ gender, birthDate });
         onDone();
       } else {
         setError(String(e));
@@ -151,6 +153,9 @@ export function Onboarding({ onDone }: Props) {
       experience,
       weight_kg: Math.round(weight * 10) / 10,
       height_cm: Math.round(height),
+      gender,
+      birth_date: birthDate,
+      activity_level: activityLevel,
       days_per_week: days,
       session_minutes: minutes,
       preferences: preferencesForScene(scene),
@@ -236,9 +241,39 @@ export function Onboarding({ onDone }: Props) {
                     value={item}
                     unit="天"
                     selected={days === item}
-                    onClick={() => setDays(item)}
+                    onClick={() => {
+                      setDays(item);
+                      if (!activityTouched) setActivityLevel(inferActivityLevel(item));
+                    }}
                   />
                 ))}
+              </div>
+
+              <p className="mt-5 text-[11px] font-semibold tracking-wide text-soft">
+                平时日常活动量（算每天热量参考用）
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {ACTIVITY_LEVELS.map((item) => {
+                  const on = activityLevel === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        setActivityTouched(true);
+                        setActivityLevel(item.value);
+                      }}
+                      className={`pressable rounded-md border px-3 py-2.5 text-left transition-[background-color,border-color] duration-state ${
+                        on ? "border-accent bg-tint" : "border-line bg-elevated"
+                      }`}
+                    >
+                      <span className={`block text-[12.5px] font-semibold ${on ? "text-accent-text" : "text-ink"}`}>
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 block text-[10.5px] text-muted">{item.sub}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <p className="mt-5 text-[11px] font-semibold tracking-wide text-soft">单次多久（可不选）</p>

@@ -42,11 +42,29 @@ class AuthTokenOut(BaseModel):
 # ---------- Profile ----------
 
 
+class NutritionTargetsOut(BaseModel):
+    bmr: int
+    tdee: int
+    target_kcal: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+    activity_level: str
+    activity_label: str
+    pal_factor: float
+    goal_delta_kcal: int
+    age: int
+    formula_note: str
+
+
 class ProfileCreate(BaseModel):
     goal: Goal = Goal.BULK
     experience: Experience = Experience.NOVICE
     weight_kg: Optional[float] = Field(default=None, gt=30, lt=300)
     height_cm: Optional[float] = Field(default=None, gt=100, lt=250)
+    gender: Optional[Literal["男", "女"]] = None
+    birth_date: Optional[str] = None
+    activity_level: Optional[Literal["sedentary", "light", "moderate", "high"]] = None
     days_per_week: int = Field(ge=1, le=7, default=4)
     session_minutes: Optional[int] = Field(default=None, ge=15, le=180)
     injuries: list[str] = Field(default_factory=list)
@@ -61,6 +79,9 @@ class ProfileUpdate(BaseModel):
     experience: Optional[Experience] = None
     weight_kg: Optional[float] = Field(default=None, gt=30, lt=300)
     height_cm: Optional[float] = Field(default=None, gt=100, lt=250)
+    gender: Optional[Literal["男", "女"]] = None
+    birth_date: Optional[str] = None
+    activity_level: Optional[Literal["sedentary", "light", "moderate", "high"]] = None
     days_per_week: Optional[int] = Field(default=None, ge=1, le=7)
     session_minutes: Optional[int] = Field(default=None, ge=15, le=180)
     # set fields: merge semantics
@@ -83,6 +104,9 @@ class ProfileOut(BaseModel):
     experience: Experience
     weight_kg: Optional[float]
     height_cm: Optional[float]
+    gender: Optional[str] = None
+    birth_date: Optional[str] = None
+    activity_level: Optional[str] = None
     days_per_week: int
     session_minutes: Optional[int]
     injuries: list[str]
@@ -91,6 +115,7 @@ class ProfileOut(BaseModel):
     avoid_foods: list[str]
     protein_target_g: Optional[float]
     calorie_target: Optional[float]
+    nutrition: Optional[NutritionTargetsOut] = None
     created_at: datetime
     updated_at: datetime
 
@@ -395,6 +420,27 @@ class SetOut(BaseModel):
     is_warmup: bool = False
 
 
+class ExerciseFeedbackRequest(BaseModel):
+    exercise_name: str = Field(min_length=1, max_length=120)
+    feeling: Optional[str] = Field(default=None, max_length=20)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class InsightPointOut(BaseModel):
+    kind: Literal["highlight", "caution", "next"]
+    label: str
+    text: str
+
+
+class SessionInsightOut(BaseModel):
+    status: Literal["pending", "ready", "failed"] = "ready"
+    headline: str = ""
+    points: list[InsightPointOut] = Field(default_factory=list)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    source: str = "rule"  # llm | rule | pending
+    generated_at: Optional[str] = None
+
+
 class SessionOut(BaseModel):
     id: int
     session_date: str
@@ -405,6 +451,9 @@ class SessionOut(BaseModel):
     total_volume: Optional[float] = None
     session_outcome: Optional[str] = None
     summary: Optional[str] = None
+    insight: Optional[SessionInsightOut] = None
+    estimated_kcal_min: Optional[int] = None
+    estimated_kcal_max: Optional[int] = None
     duration_seconds: int = 0
     timer_started_at: Optional[str] = None
     duration_minutes: Optional[int] = None

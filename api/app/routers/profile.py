@@ -9,7 +9,13 @@ from sqlmodel import Session, select
 from app.auth import AuthContext, bind_auth
 from app.db import get_session
 from app.models import Profile, ProfileHistory, utcnow
-from app.schemas import ProfileCreate, ProfileOut, ProfileUpdate, WeightLogIn, WeightPoint
+from app.schemas import NutritionTargetsOut, ProfileCreate, ProfileOut, ProfileUpdate, WeightLogIn, WeightPoint
+from app.services.nutrition_calc import (
+    compute_profile_nutrition,
+    infer_activity_level,
+    normalize_birth_date,
+    sync_profile_nutrition_targets,
+)
 from app.tenancy import current_user_id
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
@@ -19,10 +25,22 @@ SCALAR_FIELDS = (
     "experience",
     "weight_kg",
     "height_cm",
+    "gender",
+    "birth_date",
+    "activity_level",
     "days_per_week",
     "session_minutes",
     "protein_target_g",
     "calorie_target",
+)
+
+NULLABLE_SCALARS = (
+    "height_cm",
+    "weight_kg",
+    "session_minutes",
+    "gender",
+    "birth_date",
+    "activity_level",
 )
 
 ALLOWED_EQUIPMENT = {"器械", "自由重量", "绳索", "自重"}
@@ -53,7 +71,10 @@ def _out(p: Profile) -> ProfileOut:
     p.injuries = _as_str_list(p.injuries)
     p.avoid_exercises = _as_str_list(getattr(p, "avoid_exercises", None))
     p.avoid_foods = _as_str_list(p.avoid_foods)
-    return ProfileOut.model_validate(p, from_attributes=True)
+    out = ProfileOut.model_validate(p, from_attributes=True)
+    nut = compute_profile_nutrition(p)
+    out.nutrition = NutritionTargetsOut.model_validate(nut) if nut else None
+    return out
 
 
 def _clean_tags(items: list[str] | None) -> list[str]:
@@ -101,6 +122,13 @@ def create_profile(
     if existing:
         raise HTTPException(status_code=409, detail="Profile already exists; use PATCH")
     data = body.model_dump()
+    if data.get("birth_date"):
+        try:
+            data["birth_date"] = normalize_birth_date(data["birth_date"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+    if not data.get("activity_level"):
+        data["activity_level"] = infer_activity_level(data.get("days_per_week"))
     data["preferences"] = _clean_equipment(data.get("preferences"))
     data["injuries"] = _clean_tags(data.get("injuries"))
     data["avoid_foods"] = _clean_tags(data.get("avoid_foods"))
@@ -108,6 +136,8 @@ def create_profile(
     if auth.user_id is not None:
         data["user_id"] = auth.user_id
     p = Profile(**data)
+    if p.calorie_target is None or p.protein_target_g is None:
+        sync_profile_nutrition_targets(p)
     session.add(p)
     session.flush()
     if p.weight_kg is not None:
@@ -135,13 +165,18 @@ def update_profile(
         raise HTTPException(status_code=404, detail="No profile")
 
     data = body.model_dump(exclude_unset=True)
+    if "birth_date" in data and data["birth_date"]:
+        try:
+            data["birth_date"] = normalize_birth_date(data["birth_date"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     now = utcnow()
 
     for field in SCALAR_FIELDS:
-        # height/weight/时长允许显式清空为 null；其余标量忽略 None
+        # 身体/个人基础信息允许显式清空为 null；其余标量忽略 None
         if field not in data:
             continue
-        if data[field] is None and field not in ("height_cm", "weight_kg", "session_minutes"):
+        if data[field] is None and field not in NULLABLE_SCALARS:
             continue
         old = getattr(p, field)
         new = data[field]
@@ -169,6 +204,8 @@ def update_profile(
         )
 
     p.avoid_foods = _merge_list(p.avoid_foods, body.avoid_foods_add, body.avoid_foods_remove)
+    if "calorie_target" not in data and "protein_target_g" not in data:
+        sync_profile_nutrition_targets(p)
     p.updated_at = now
     session.add(p)
     session.commit()
@@ -212,6 +249,7 @@ def log_weight(
             )
         )
         p.weight_kg = new
+        sync_profile_nutrition_targets(p)
         p.updated_at = utcnow()
         session.add(p)
         session.commit()

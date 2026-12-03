@@ -4,9 +4,10 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy.orm import object_session
 from sqlmodel import Session, col, or_, select
 
-from app.models import ExerciseStats, MyExercise, TrainingSession, TrainingSetLog, utcnow
+from app.models import Exercise, ExerciseStats, MyExercise, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id, get_current_profile
 from app.performance import (
     build_session_summary,
@@ -16,7 +17,9 @@ from app.performance import (
     reference_set,
     session_volume,
 )
-from app.schemas import AdoptRequest, DraftItemIn, SessionOut, SetOut, SetPatch
+from app.schemas import AdoptRequest, DraftItemIn, SessionInsightOut, SessionOut, SetOut, SetPatch
+from app.services.insight_service import prepare_pending_insight
+from app.services.nutrition_calc import estimate_session_kcal_range
 from app.taxonomy import canonicalize_exercise
 
 
@@ -115,8 +118,48 @@ def _freeze_timer(sess: TrainingSession) -> int:
     return elapsed
 
 
+def _parse_insight(raw: Any) -> SessionInsightOut | None:
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        import json
+
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return SessionInsightOut.model_validate(raw)
+    except Exception:
+        return None
+
+
 def session_to_out(sess: TrainingSession, sets: list[TrainingSetLog]) -> SessionOut:
     done = sum(1 for s in sets if s.completed)
+    ordered = ordered_sets(sets)
+    kcal_min: int | None = None
+    kcal_max: int | None = None
+    if sess.status == "done" and sess.source != "rest" and sess.duration_minutes:
+        db_sess = object_session(sess)
+        if db_sess is not None:
+            profile = get_current_profile(db_sess)
+            weight_kg = profile.weight_kg if profile else None
+            if weight_kg:
+                names = list({s.exercise_name for s in ordered if s.exercise_name})
+                mod_map: dict[str, str] = {}
+                if names:
+                    ex_rows = db_sess.exec(
+                        select(Exercise.name_zh, Exercise.modality).where(col(Exercise.name_zh).in_(names))
+                    ).all()
+                    mod_map = {str(n): str(m) for n, m in ex_rows if n and m}
+                kcal_min, kcal_max = estimate_session_kcal_range(
+                    weight_kg,
+                    sess.duration_minutes,
+                    ordered,
+                    modalities_by_name=mod_map,
+                )
     return SessionOut(
         id=sess.id or 0,
         session_date=sess.session_date.isoformat(),
@@ -127,13 +170,16 @@ def session_to_out(sess: TrainingSession, sets: list[TrainingSetLog]) -> Session
         total_volume=sess.total_volume,
         session_outcome=sess.session_outcome,
         summary=sess.summary,
+        insight=_parse_insight(getattr(sess, "insight_json", None)),
+        estimated_kcal_min=kcal_min,
+        estimated_kcal_max=kcal_max,
         duration_seconds=int(sess.duration_seconds or 0),
         timer_started_at=_utc_iso(sess.timer_started_at),
         duration_minutes=sess.duration_minutes,
         plan_template_id=sess.plan_template_id,
         plan_block_id=sess.plan_block_id,
         plan_type=sess.plan_type,
-        sets=[set_to_out(s) for s in ordered_sets(sets)],
+        sets=[set_to_out(s) for s in ordered],
         progress={"done": done, "total": len(sets)},
     )
 
@@ -510,13 +556,19 @@ def recompute_stats_for_exercise(
         outcome = None
         manual = None
 
-    rows = session.exec(
+    uid = current_user_id()
+    rows_q = (
         select(TrainingSetLog)
+        .join(TrainingSession, TrainingSetLog.session_id == TrainingSession.id)
         .where(TrainingSetLog.exercise_name == name)
         .where(TrainingSetLog.completed == True)  # noqa: E712
-        .order_by(TrainingSetLog.id.desc())
-        .limit(20)
-    ).all()
+        .where(TrainingSetLog.is_warmup == False)  # noqa: E712
+        .where(TrainingSession.status != "abandoned")
+        .where(TrainingSession.source != "rest")
+    )
+    if uid is not None:
+        rows_q = rows_q.where(TrainingSession.user_id == uid)
+    rows = session.exec(rows_q.order_by(TrainingSetLog.id.desc()).limit(20)).all()
     if not rows:
         return
     latest = rows[0]
@@ -530,7 +582,6 @@ def recompute_stats_for_exercise(
         elif latest.actual_weight < prev:
             trend = "↓"
 
-    uid = current_user_id()
     stats_q = select(ExerciseStats).where(ExerciseStats.exercise_name == name)
     if uid is not None:
         stats_q = stats_q.where(ExerciseStats.user_id == uid)
@@ -622,6 +673,38 @@ def set_recorded_duration(session: Session, session_id: int, duration_minutes: i
     return session_to_out(sess, sets)
 
 
+def set_exercise_feedback(
+    session: Session,
+    session_id: int,
+    exercise_name: str,
+    *,
+    feeling: str | None = None,
+    has_feeling: bool = False,
+    note: str | None = None,
+    has_note: bool = False,
+) -> SessionOut:
+    """Update exercise-level feeling and/or note cleanly across working sets."""
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
+    sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
+    target_rows = [s for s in ordered_sets(sets) if s.exercise_name == exercise_name]
+    if not target_rows:
+        raise KeyError("exercise not found")
+    working = [s for s in target_rows if not s.is_warmup] or target_rows
+    if has_feeling:
+        for row in working:
+            row.feeling = feeling
+            session.add(row)
+    if has_note:
+        cleaned = note.strip() if isinstance(note, str) and note.strip() else None
+        for idx, row in enumerate(working):
+            row.note = cleaned if idx == 0 else None
+            session.add(row)
+    session.commit()
+    session.refresh(sess)
+    refreshed = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
+    return session_to_out(sess, refreshed)
+
+
 def complete_session(
     session: Session,
     session_id: int,
@@ -657,8 +740,14 @@ def complete_session(
     groups = [(name, outcome, by_name[name]) for name, outcome in outcomes]
     sess.total_volume = volume
     sess.session_outcome = session_outcome
-    sess.summary = build_session_summary(sess.split_label, groups, recorded_minutes)
     sess.status = "done"
+    sess.add(sess)
+    session.flush()
+
+    insight = prepare_pending_insight(session, session_id, uid=current_user_id())
+    sess.insight_json = insight
+    headline = str(insight.get("headline") or "").strip() if isinstance(insight, dict) else ""
+    sess.summary = headline or build_session_summary(sess.split_label, groups, recorded_minutes)
     session.add(sess)
     session.commit()
     session.refresh(sess)
@@ -751,15 +840,21 @@ def build_coach_session_context(session: Session, session_id: int) -> str:
             exercise_lines.append(f"- 【{name}】：计划{len(group)}组，全部跳过/未执行。")
             continue
 
+        prev_q = (
+            select(TrainingSetLog)
+            .join(TrainingSession, TrainingSetLog.session_id == TrainingSession.id)
+            .where(TrainingSetLog.exercise_name == name)
+            .where(TrainingSetLog.session_id != session_id)
+            .where(TrainingSetLog.completed == True)  # noqa: E712
+            .where(TrainingSetLog.is_warmup == False)  # noqa: E712
+            .where(TrainingSession.status == "done")
+            .where(TrainingSession.source != "rest")
+        )
+        owner_uid = sess.user_id if sess.user_id is not None else current_user_id()
+        if owner_uid is not None:
+            prev_q = prev_q.where(TrainingSession.user_id == owner_uid)
         prev_logs = list(
-            session.exec(
-                select(TrainingSetLog)
-                .where(TrainingSetLog.exercise_name == name)
-                .where(TrainingSetLog.session_id != session_id)
-                .where(TrainingSetLog.completed == True)  # noqa: E712
-                .order_by(col(TrainingSetLog.id).desc())
-                .limit(20)
-            ).all()
+            session.exec(prev_q.order_by(col(TrainingSetLog.id).desc()).limit(20)).all()
         )
 
         weights = [s.actual_weight for s in done_sets if s.actual_weight is not None]

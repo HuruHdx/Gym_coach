@@ -4,7 +4,7 @@
  * 其他页面（我的 / 编辑资料）从这里取，不要各写一份。
  */
 
-import type { Experience, Goal } from "../types";
+import type { ActivityLevel, Experience, Goal } from "../types";
 
 /** 4.1-1 目标 → 次数区间与强度区间 */
 export const GOALS: { value: Goal; sub: string }[] = [
@@ -30,6 +30,29 @@ export const EXPERIENCE_OPTIONS: { value: Experience; label: string }[] = EXPERI
 
 /** 4.1-3 每周天数（2~7）。只参与单次容量，不做周配额。 */
 export const DAY_OPTIONS = [2, 3, 4, 5, 6, 7] as const;
+
+export const ACTIVITY_LEVELS: { value: ActivityLevel; label: string; sub: string }[] = [
+  { value: "sedentary", label: "久坐为主", sub: "多坐班、日常走动少" },
+  { value: "light", label: "轻度活动", sub: "坐班 + 每周练 1~2 次" },
+  { value: "moderate", label: "中度活跃", sub: "每周练 3~5 次或步数多" },
+  { value: "high", label: "高频/体力", sub: "每周 6~7 练或体力工作" },
+];
+
+export function inferActivityLevel(daysPerWeek: number | null | undefined): ActivityLevel {
+  const d = Number(daysPerWeek ?? 4);
+  if (d <= 0) return "sedentary";
+  if (d <= 2) return "light";
+  if (d <= 5) return "moderate";
+  return "high";
+}
+
+export function activityLabelOf(
+  level: string | null | undefined,
+  daysPerWeek?: number | null,
+): string {
+  const key = (level || inferActivityLevel(daysPerWeek)) as ActivityLevel;
+  return ACTIVITY_LEVELS.find((item) => item.value === key)?.label ?? "中度活跃";
+}
 
 /** 4.1-4 单次时长 → 动作个数（40 约 4 个，60 约 5，90 约 7） */
 export const SESSION_MINUTE_OPTIONS = [40, 60, 75, 90] as const;

@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { DateWheelPickerSheet } from "../components/WheelPickerSheet";
 import { api } from "../lib/api";
 import {
+  ACTIVITY_LEVELS,
   DEFAULT_EQUIPMENT,
   EQUIPMENT_OPTIONS,
   EXPERIENCES,
   GOALS,
   SESSION_MINUTE_OPTIONS,
+  activityLabelOf,
+  inferActivityLevel,
   type EquipmentTag,
 } from "../lib/profileOptions";
-import type { Profile } from "../types";
+import { formatBirthDateLabel } from "../lib/profileView";
+import type { ActivityLevel, Profile } from "../types";
 import { feedbackError, toast } from "../feedback";
 
 type Props = { profile: Profile; onUpdated: () => void; onResetOnboarding: () => void };
@@ -26,10 +31,15 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
   const [rhythmOpen, setRhythmOpen] = useState(false);
   const [heightOpen, setHeightOpen] = useState(false);
   const [weightOpen, setWeightOpen] = useState(false);
+  const [genderOpen, setGenderOpen] = useState(false);
+  const [birthOpen, setBirthOpen] = useState(false);
   const [heightDraft, setHeightDraft] = useState(String(profile.height_cm ?? ""));
   const [weightDraft, setWeightDraft] = useState(profile.weight_kg ?? 70);
   const [daysDraft, setDaysDraft] = useState(profile.days_per_week);
   const [minutesDraft, setMinutesDraft] = useState(profile.session_minutes ?? 60);
+  const [activityDraft, setActivityDraft] = useState<ActivityLevel>(
+    (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
+  );
   const equipment = currentEquipment(profile);
 
   useEffect(() => {
@@ -37,7 +47,16 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
     setWeightDraft(profile.weight_kg ?? 70);
     setDaysDraft(profile.days_per_week);
     setMinutesDraft(profile.session_minutes ?? 60);
-  }, [profile.height_cm, profile.weight_kg, profile.days_per_week, profile.session_minutes]);
+    setActivityDraft(
+      (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
+    );
+  }, [
+    profile.height_cm,
+    profile.weight_kg,
+    profile.days_per_week,
+    profile.session_minutes,
+    profile.activity_level,
+  ]);
 
   async function patch(body: Record<string, unknown>, label?: string) {
     setBusy(true);
@@ -102,6 +121,49 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             </p>
           </button>
         </div>
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setGenderOpen(true)}
+            className="pressable text-left"
+          >
+            <p className="text-[12px] text-muted">性别</p>
+            <p className="mt-0.5 text-sm font-bold">
+              {profile.gender || "未填"}{" "}
+              <span className="text-[11px] font-bold text-accent-text">修改 ›</span>
+            </p>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setBirthOpen(true)}
+            className="pressable text-right"
+          >
+            <p className="text-[12px] text-muted">出生日期</p>
+            <p className="num mt-0.5 text-sm font-bold">
+              {formatBirthDateLabel(profile.birth_date ?? null)}{" "}
+              <span className="text-[11px] font-bold text-accent-text">修改 ›</span>
+            </p>
+          </button>
+        </div>
+        {profile.nutrition ? (
+          <div className="mt-3 rounded-lg bg-tint/50 px-3 py-2.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-accent-text">每日热量参考（估算）</span>
+              <span className="num font-bold text-ink">
+                目标 {profile.nutrition.target_kcal} kcal
+              </span>
+            </div>
+            <p className="num mt-1 text-[11px] text-muted">
+              BMR {profile.nutrition.bmr} · TDEE {profile.nutrition.tdee} · 碳 {profile.nutrition.carbs_g}g / 蛋 {profile.nutrition.protein_g}g / 脂 {profile.nutrition.fat_g}g
+            </p>
+          </div>
+        ) : (
+          <p className="mt-3 text-[11px] text-muted">
+            补全性别、出生日期、身高与体重后，即可在今日页解锁每日热量参考。
+          </p>
+        )}
       </section>
 
       <section className="mt-3">
@@ -159,9 +221,10 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
       <section className="mt-4 rounded-xl border border-line bg-elevated px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="text-[11px] font-bold text-muted">节奏</p>
+            <p className="text-[11px] font-bold text-muted">节奏与活动量</p>
             <p className="mt-1 text-sm font-bold">
-              每周 {profile.days_per_week} 天 · 每次 {profile.session_minutes ?? 60} 分钟
+              每周 {profile.days_per_week} 天 · 每次 {profile.session_minutes ?? 60} 分钟 ·{" "}
+              {activityLabelOf(profile.activity_level, profile.days_per_week)}
             </p>
           </div>
           <button
@@ -333,13 +396,35 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 </button>
               ))}
             </div>
+            <p className="mt-4 text-[11px] font-bold text-muted">平时日常活动量（算热量用）</p>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              {ACTIVITY_LEVELS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setActivityDraft(item.value)}
+                  className={`rounded-md px-3 py-2 text-left text-xs ${
+                    activityDraft === item.value
+                      ? "bg-accent text-accent-ink"
+                      : "border border-line bg-elevated text-ink"
+                  }`}
+                >
+                  <b className="block font-bold">{item.label}</b>
+                  <span className="mt-0.5 block text-[10px] opacity-75">{item.sub}</span>
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               disabled={busy}
               className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-extrabold text-accent-ink disabled:opacity-50"
               onClick={() => {
                 void patch(
-                  { days_per_week: daysDraft, session_minutes: minutesDraft },
+                  {
+                    days_per_week: daysDraft,
+                    session_minutes: minutesDraft,
+                    activity_level: activityDraft,
+                  },
                   "节奏已更新",
                 ).then(() => setRhythmOpen(false));
               }}
@@ -349,6 +434,43 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
           </Sheet>,
           document.body,
         )}
+
+      {genderOpen &&
+        createPortal(
+          <Sheet onClose={() => setGenderOpen(false)} title="修改性别">
+            <div className="mt-4 flex gap-2">
+              {(["男", "女"] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void patch({ gender: g }, "性别已更新").then(() => setGenderOpen(false))}
+                  className={`flex-1 rounded-md py-3 text-sm font-bold ${
+                    profile.gender === g
+                      ? "bg-accent text-accent-ink"
+                      : "border border-line bg-bg text-ink"
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </Sheet>,
+          document.body,
+        )}
+
+      <DateWheelPickerSheet
+        open={birthOpen}
+        title="选择出生日期"
+        value={profile.birth_date ?? null}
+        onClose={() => setBirthOpen(false)}
+        onConfirm={(next) => {
+          setBirthOpen(false);
+          if (next !== profile.birth_date) {
+            void patch({ birth_date: next }, "出生日期已更新");
+          }
+        }}
+      />
     </div>
   );
 }

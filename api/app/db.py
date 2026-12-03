@@ -32,6 +32,7 @@ def _promote_text_to_jsonb(conn) -> None:  # type: ignore[no-untyped-def]
     columns = (
         ("chatturn", "card", "NULL"),
         ("chatturn", "suggestions", "'[]'::jsonb"),
+        ("trainingsession", "insight_json", "NULL"),
     )
     for table, column, empty_sql in columns:
         if not conn.execute(text("SELECT to_regclass(:name)"), {"name": table}).scalar():
@@ -74,6 +75,7 @@ def _ensure_columns() -> None:
         ("trainingsession", "total_volume", "REAL"),
         ("trainingsession", "session_outcome", "VARCHAR"),
         ("trainingsession", "summary", "TEXT"),
+        ("trainingsession", "insight_json", "TEXT"),
         ("trainingsession", "duration_minutes", "INTEGER"),
         ("trainingsession", "duration_source", "VARCHAR"),
         ("trainingsession", "duration_seconds", "INTEGER"),
@@ -84,6 +86,9 @@ def _ensure_columns() -> None:
         ("trainingsetlog", "exercise_order", "INTEGER"),
         ("trainingsetlog", "is_warmup", "BOOLEAN"),
         ("profile", "height_cm", "REAL"),
+        ("profile", "gender", "VARCHAR"),
+        ("profile", "birth_date", "VARCHAR"),
+        ("profile", "activity_level", "VARCHAR"),
         ("profile", "session_minutes", "INTEGER DEFAULT 45"),
         ("profile", "avoid_exercises", "TEXT"),
         ("profile", "user_id", "INTEGER"),
@@ -135,6 +140,7 @@ def _ensure_columns() -> None:
         if not url.startswith("sqlite") and (table, column) in {
             ("chatturn", "card"),
             ("chatturn", "suggestions"),
+            ("trainingsession", "insight_json"),
             ("exercises", "joint_stress"),
             ("exercises", "cues_zh"),
             ("exercises", "common_mistakes_zh"),

@@ -1,0 +1,158 @@
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { api } from "../../lib/api";
+import type { InsightPoint, TrainingSession } from "../../types";
+
+type Props = {
+  session: TrainingSession;
+  onSessionUpdated?: (next: TrainingSession) => void;
+  onRegenerate?: () => Promise<void> | void;
+  busy?: boolean;
+};
+
+const POINT_BADGE: Record<InsightPoint["kind"], { cls: string; fallback: string }> = {
+  highlight: { cls: "bg-done-bg text-ok", fallback: "亮点" },
+  caution: { cls: "bg-tint text-[color:var(--warn)]", fallback: "留意" },
+  next: { cls: "bg-tint text-accent-text", fallback: "下次" },
+};
+
+export function SessionInsightCard({
+  session,
+  onSessionUpdated,
+  onRegenerate,
+  busy = false,
+}: Props) {
+  const insight = session.insight;
+  const isPending = insight?.status === "pending";
+  const [polling, setPolling] = useState(false);
+
+  useEffect(() => {
+    if (!isPending || !session.id) {
+      setPolling(false);
+      return;
+    }
+    let stopped = false;
+    let attempts = 0;
+    setPolling(true);
+    const id = window.setInterval(async () => {
+      if (stopped) return;
+      attempts += 1;
+      try {
+        const latest = await api<TrainingSession>(`/api/training/sessions/${session.id}`);
+        if (stopped) return;
+        if (latest.insight && latest.insight.status !== "pending") {
+          setPolling(false);
+          onSessionUpdated?.(latest);
+          window.clearInterval(id);
+          return;
+        }
+      } catch {
+        /* 轮询失败忽略，等下次或停止 */
+      }
+      if (attempts >= 8) {
+        setPolling(false);
+        window.clearInterval(id);
+      }
+    }, 1500);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+    };
+  }, [isPending, session.id, onSessionUpdated]);
+
+  const metrics = insight?.metrics;
+  const volDelta = metrics?.volume_delta_pct;
+  const prCount = metrics?.pr_count ?? 0;
+  const hasKcal =
+    session.estimated_kcal_min != null &&
+    session.estimated_kcal_max != null &&
+    session.estimated_kcal_min > 0;
+  const headline = insight?.headline || session.summary || "";
+  const points = insight?.points || [];
+
+  if (!headline && points.length === 0 && !isPending && !hasKcal) {
+    return null;
+  }
+
+  return (
+    <section
+      aria-label="私教复盘"
+      className="rounded-[20px] border border-line bg-elevated p-4 rise-in"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
+            私教复盘
+          </span>
+          {volDelta != null && volDelta !== 0 && (
+            <span
+              className={`num rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                volDelta > 0 ? "bg-done-bg text-ok" : "bg-bg text-muted"
+              }`}
+            >
+              容量 {volDelta > 0 ? `+${volDelta}%` : `${volDelta}%`}
+            </span>
+          )}
+          {prCount > 0 && (
+            <span className="num rounded-full bg-done-bg px-2 py-0.5 text-[10.5px] font-extrabold text-ok">
+              PR ×{prCount}
+            </span>
+          )}
+        </div>
+
+        {onRegenerate && (
+          <button
+            type="button"
+            disabled={busy || polling}
+            onClick={() => void onRegenerate()}
+            className="pressable inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-[10.5px] font-semibold text-muted disabled:opacity-50"
+            aria-label="重新生成复盘"
+          >
+            <RefreshCw size={11} className={busy || polling ? "animate-spin" : ""} />
+            {busy ? "生成中" : "重写"}
+          </button>
+        )}
+      </div>
+
+      {headline && (
+        <h3 className="mt-2.5 font-display text-[16px] font-bold leading-snug text-ink">
+          {headline}
+        </h3>
+      )}
+
+      {isPending || busy ? (
+        <div className="mt-3 space-y-2" aria-busy="true">
+          <div className="h-3.5 w-11/12 animate-pulse rounded bg-line" />
+          <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
+          <p className="text-[11px] text-soft">教练正在结合你的历史数据整理复盘…</p>
+        </div>
+      ) : points.length > 0 ? (
+        <ul className="mt-3 space-y-2">
+          {points.map((pt, idx) => {
+            const style = POINT_BADGE[pt.kind] ?? POINT_BADGE.highlight;
+            return (
+              <li key={idx} className="flex items-start gap-2 text-[12.5px] leading-snug">
+                <span
+                  className={`mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${style.cls}`}
+                >
+                  {pt.label || style.fallback}
+                </span>
+                <span className="text-ink">{pt.text}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+
+      {hasKcal && (
+        <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-muted">
+          <span>本场训练消耗（按动作类型估算）</span>
+          <span className="num font-bold text-ink">
+            约 {session.estimated_kcal_min}–{session.estimated_kcal_max} kcal
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}

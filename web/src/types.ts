@@ -1,6 +1,22 @@
 export const MUSCLE_OPTIONS = ["胸", "背", "肩", "臀", "腿", "臂", "核心", "全身"] as const;
 export type Goal = "增肌" | "减脂" | "力量" | "塑形";
 export type Experience = "新手" | "进阶" | "老炮";
+export type ActivityLevel = "sedentary" | "light" | "moderate" | "high";
+
+export type NutritionTargets = {
+  bmr: number;
+  tdee: number;
+  target_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  activity_level: ActivityLevel | string;
+  activity_label: string;
+  pal_factor: number;
+  goal_delta_kcal: number;
+  age: number;
+  formula_note: string;
+};
 
 export type Profile = {
   id: number;
@@ -8,6 +24,9 @@ export type Profile = {
   experience: Experience;
   weight_kg: number | null;
   height_cm: number | null;
+  gender?: string | null;
+  birth_date?: string | null;
+  activity_level?: ActivityLevel | string | null;
   days_per_week: number;
   session_minutes: number | null;
   injuries: string[];
@@ -17,6 +36,7 @@ export type Profile = {
   avoid_foods: string[];
   protein_target_g: number | null;
   calorie_target: number | null;
+  nutrition?: NutritionTargets | null;
 };
 
 export type CardItem = {
@@ -85,6 +105,34 @@ export type SetLog = {
   is_warmup?: boolean;
 };
 
+export type InsightPoint = {
+  kind: "highlight" | "caution" | "next";
+  label: string;
+  text: string;
+};
+
+export type SessionInsightMetrics = {
+  completion_pct?: number;
+  done_sets?: number;
+  total_sets?: number;
+  working_volume_kg?: number;
+  volume_delta_pct?: number | null;
+  prev_same_date?: string | null;
+  pr_count?: number;
+  pr_lifts?: { name: string; kind: string; value: number; delta: number }[];
+  sessions_14d?: number;
+  primary_muscle?: string | null;
+};
+
+export type SessionInsight = {
+  status: "pending" | "ready" | "failed";
+  headline: string;
+  points: InsightPoint[];
+  metrics?: SessionInsightMetrics;
+  source?: string;
+  generated_at?: string | null;
+};
+
 export type TrainingSession = {
   id: number;
   session_date: string;
@@ -95,6 +143,9 @@ export type TrainingSession = {
   total_volume?: number | null;
   session_outcome?: string | null;
   summary?: string | null;
+  insight?: SessionInsight | null;
+  estimated_kcal_min?: number | null;
+  estimated_kcal_max?: number | null;
   duration_seconds?: number;
   timer_started_at?: string | null;
   duration_minutes?: number | null;

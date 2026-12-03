@@ -56,11 +56,14 @@ export function displayNameOf(user: AuthUser | null | undefined): string {
 
 // 选项目录统一在 profileOptions.ts。这里只做转发，避免两处各写一份后分叉。
 export {
+  ACTIVITY_LEVELS,
   DAY_OPTIONS,
   EXPERIENCE_OPTIONS,
   GOAL_OPTIONS,
   SESSION_MINUTE_OPTIONS,
   SCENES,
+  activityLabelOf,
+  inferActivityLevel,
   preferencesForScene,
   sceneFromPreferences,
   type SceneId,
@@ -195,25 +198,6 @@ export function insightDetail(profile: Profile): string {
   return `${bits.join("，")}。`;
 }
 
-const EXTRAS_KEY = "gym-coach-profile-extras";
-
-export type ProfileExtras = {
-  gender: string | null;
-  /** YYYY-MM-DD；用来算年龄（热量等）。兼容旧字段 birthYear。 */
-  birthDate: string | null;
-};
-
-function normalizeBirthDate(raw: { birthDate?: unknown; birthYear?: unknown }): string | null {
-  if (typeof raw.birthDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.birthDate)) {
-    return raw.birthDate;
-  }
-  // 旧版只存了出生年 → 当成当年 1 月 1 日，编辑页可再改准
-  if (typeof raw.birthYear === "number" && raw.birthYear > 1900 && raw.birthYear < 2020) {
-    return `${raw.birthYear}-01-01`;
-  }
-  return null;
-}
-
 export function ageFromBirthDate(iso: string | null, today = new Date()): number | null {
   if (!iso) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -236,25 +220,4 @@ export function formatBirthDateLabel(iso: string | null): string {
   const age = ageFromBirthDate(iso);
   const date = `${m[1]}.${m[2]}.${m[3]}`;
   return age != null ? `${date} · ${age}岁` : date;
-}
-
-export function readProfileExtras(): ProfileExtras {
-  try {
-    const raw = localStorage.getItem(EXTRAS_KEY);
-    if (!raw) return { gender: null, birthDate: null };
-    const parsed = JSON.parse(raw) as { gender?: unknown; birthDate?: unknown; birthYear?: unknown };
-    const gender = parsed.gender === "男" || parsed.gender === "女" ? parsed.gender : null;
-    return { gender, birthDate: normalizeBirthDate(parsed) };
-  } catch {
-    return { gender: null, birthDate: null };
-  }
-}
-
-export function writeProfileExtras(extras: ProfileExtras) {
-  // TODO: 性别、出生日期还不在 /api/profile。先记本机，热量阶段再入库。
-  localStorage.setItem(EXTRAS_KEY, JSON.stringify(extras));
-}
-
-export function clearProfileExtras() {
-  localStorage.removeItem(EXTRAS_KEY);
 }
