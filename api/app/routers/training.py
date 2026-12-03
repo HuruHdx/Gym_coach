@@ -9,7 +9,7 @@ from app.auth import AuthContext, bind_auth
 from app.db import get_session
 from app.exercises_catalog import alternatives, alternatives_rich
 from app.models import ExerciseStats, MyExercise
-from app.tenancy import current_user_id, get_current_profile
+from app.tenancy import current_user_id, get_current_profile, set_current_user_id
 from app.schemas import (
     AddExerciseRequest,
     AdoptRequest,
@@ -22,6 +22,7 @@ from app.schemas import (
     SessionOut,
     SetOut,
     SetPatch,
+    StartTodayRequest,
     TimerRequest,
     TrainingDashboardOut,
 )
@@ -29,6 +30,7 @@ from app.services.public_catalog import thumbs_by_ids
 from app.services import session_service as svc
 from app.services.analytics_service import build_dashboard, recent_top_weights
 from app.services.insight_service import generate_session_insight, run_session_insight_background
+from app.services.report_service import get_or_build_period_report
 
 log = logging.getLogger("gym.session")
 
@@ -41,6 +43,45 @@ def today_session(
     _: AuthContext = Depends(bind_auth),
 ):
     return svc.get_today_active(session)
+
+
+@router.get("/tomorrow", response_model=SessionOut | None)
+def tomorrow_session(
+    session: Session = Depends(get_session),
+    _: AuthContext = Depends(bind_auth),
+):
+    return svc.get_tomorrow_active(session)
+
+
+@router.post("/sessions/{session_id}/start-today", response_model=SessionOut)
+def start_session_today(
+    session_id: int,
+    body: StartTodayRequest | None = None,
+    session: Session = Depends(get_session),
+    _: AuthContext = Depends(bind_auth),
+):
+    try:
+        return svc.promote_session_to_today(
+            session,
+            session_id,
+            append_today=bool(body.append_today) if body else False,
+            force_replace_done=bool(body.force_replace_done) if body else False,
+        )
+    except KeyError:
+        raise HTTPException(404, "session not found") from None
+
+
+@router.delete("/sessions/{session_id}")
+def delete_active_session(
+    session_id: int,
+    session: Session = Depends(get_session),
+    _: AuthContext = Depends(bind_auth),
+):
+    try:
+        svc.abandon_session_by_id(session, session_id)
+        return {"ok": True}
+    except KeyError:
+        raise HTTPException(404, "session not found") from None
 
 
 @router.post("/adopt", response_model=SessionOut)
@@ -212,6 +253,21 @@ def training_dashboard(
     if period not in ("week", "month"):
         period = "week"
     return TrainingDashboardOut.model_validate(build_dashboard(session, period=period))
+
+
+@router.get("/report")
+async def training_period_report(
+    period: str = "week",
+    offset: int = 0,
+    session: Session = Depends(get_session),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """Keep 风格周/月周期训练报告（封板永久缓存，当前周期按天缓存）。"""
+    if auth.user_id is not None:
+        set_current_user_id(auth.user_id)
+    if period not in ("week", "month"):
+        period = "week"
+    return await get_or_build_period_report(session, period=period, offset=offset)
 
 
 @router.get("/sessions", response_model=list[SessionOut])

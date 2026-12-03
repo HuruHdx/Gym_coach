@@ -32,6 +32,44 @@ export function PlanRecommendCard({ card }: Props) {
   const activePlanId = followingQuery.data?.active_plan_id ?? null;
   /** 已选过跟练：本张推荐卡结束加入流程，仅可查看 */
   const cardSpent = Boolean(activePlanId);
+  const isAttached =
+    Boolean(card.meta?.attached) || card.meta?.source === "plan_recommend_attach";
+
+  if (isAttached) {
+    return (
+      <div className="rounded-xl border border-line bg-bg/85 px-3 py-2">
+        <ul className="divide-y divide-line">
+          {card.items.map((item) => {
+            const planId = planIdOf(item);
+            return (
+              <li key={item.id} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold text-ink">
+                    <span className="mr-1.5 text-[10.5px] font-semibold text-muted">参考单日计划</span>
+                    {item.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!planId}
+                  onClick={() => {
+                    if (planId) {
+                      navigate(`/plans/${encodeURIComponent(planId)}`, {
+                        state: { from: "coach" },
+                      });
+                    }
+                  }}
+                  className="pressable shrink-0 text-[11.5px] font-bold text-accent-text disabled:opacity-40"
+                >
+                  查看 ›
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  }
 
   async function onFollow(planId: string, title: string) {
     if (!planId || busyId || cardSpent) return;

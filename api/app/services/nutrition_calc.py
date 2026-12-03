@@ -143,8 +143,12 @@ def sync_profile_nutrition_targets(profile: Any) -> dict[str, Any] | None:
 
 def _met_for_set(muscle: Optional[str], modality: Optional[str] = None) -> float:
     mod = (modality or "").strip()
+    if mod == "HIIT":
+        return 8.0
     if mod == "有氧":
-        return 6.5
+        return 7.0
+    if mod == "灵活性":
+        return 2.5
     m = (muscle or "").strip()
     if m in ("腿", "臀", "全身"):
         return 5.5
@@ -158,6 +162,7 @@ def estimate_session_kcal_range(
     duration_minutes: Optional[int],
     sets: Iterable[Any],
     modalities_by_name: Optional[dict[str, str]] = None,
+    split_label: Optional[str] = None,
 ) -> tuple[Optional[int], Optional[int]]:
     """Estimate session energy expenditure range (min, max) using weighted METs.
 
@@ -184,6 +189,12 @@ def estimate_session_kcal_range(
         avg_met = sum(mets) / len(mets)
     else:
         avg_met = 4.5
+
+    label_up = (split_label or "").upper()
+    if "HIIT" in label_up:
+        avg_met = max(avg_met, 8.0)
+    elif "有氧" in label_up:
+        avg_met = max(avg_met, 6.8)
 
     mid = avg_met * float(weight_kg) * (float(duration_minutes) / 60.0)
     low = max(10, int(round((mid * 0.85) / 5.0) * 5))

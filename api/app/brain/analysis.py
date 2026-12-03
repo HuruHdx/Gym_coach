@@ -1,0 +1,377 @@
+"""Training analysis specialist branch: session review + period drill-down (read-only tools)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date, timedelta
+from typing import Any, Optional
+
+from sqlmodel import Session, col, select
+
+from app.brain.llm import TEMPERATURE_COPY, _extract_json, get_llm, supports_tool_loop
+from app.brain.memory import MEMORY_GROUNDING_GUIDE, format_profile_for_llm
+from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
+from app.models import Profile, TrainingSession, TrainingSetLog
+from app.services.analytics_service import build_dashboard
+from app.services.insight_service import build_session_insight_facts
+from app.tenancy import current_user_id
+
+log = logging.getLogger("gym.analysis")
+
+ANALYSIS_SYSTEM = f"""【训练分析专家】
+【角色】
+你是 Gym Coach 的私人健身教练，当前正与学员针对他的真实训练记录做深度复盘分析。说话像靠谱的真人私教，紧扣数据、直接给有价值的洞见和可执行建议。
+
+{MEMORY_GROUNDING_GUIDE}
+
+【分析铁律（极重要）】
+1. **绝不排课、绝不输出卡片**：当前处于复盘分析模式，不要输出训练草稿 JSON，也不要列一整份含具体动作+组数+重量的完整课表；如果学员想按建议排下一练，答完分析后轻带一句「点下方『按这场排下一练』或直接说今天/明天想练什么，我马上帮你排」。
+2. **绝不下医学诊断**：面对组间掉力、肩紧、腰酸、关节不适备注时，只做**训练学归因**（如热身不足、前序复合动作消耗大、组间休息过短、动作幅度或负荷偏高导致代偿），提出降载/调整/热身建议；严禁确诊「肌腱炎」「半月板损伤」「腰椎间盘突出」等医学名词；若疼痛持续或加重，提醒及时停训并线下就医评估。
+3. **工具按需钻取**：
+   - 上下文已经注入了「本场逐组明细」和「近30天场次索引 + 周期概览」。
+   - 问本场表现、为什么掉力、或问近 30 天宏观趋势/哪几场练得不错时，**直接基于上下文分析**，不要盲目调用 `get_session_detail`。
+   - 仅当学员追问「上一场深蹲」「某天那场」的**具体逐组细节/备注**而当前上下文没展开时，才按 `session_id` 调用 `get_session_detail` 钻取。
+4. **手机端易读**：短段落或 `1. / 2. / 3.` 分点，突出具体数字与可执行调整，总字数一般控制在 100~220 字，不写空洞套话。
+
+【输出格式】
+严格只输出 JSON：{{"text":"你的中文复盘回复"}}
+"""
+
+
+def _format_set_compact(rows: list[TrainingSetLog]) -> str:
+    """将同一动作的各组压成紧凑单行，直观保留热身、衰减、体感与备注。"""
+    warmups: list[str] = []
+    workings: list[str] = []
+    feelings: list[str] = []
+    notes: list[str] = []
+    for r in rows:
+        w_str = f"{r.actual_weight:g}kg" if (r.actual_weight is not None and r.actual_weight > 0) else "自重"
+        rep_str = str(r.actual_reps) if r.actual_reps is not None else (r.target_reps or "-")
+        unit = "" if r.actual_reps is None and r.target_reps and not r.target_reps.isdigit() else "次"
+        done_tag = "" if r.completed else "(未完)"
+        token = f"{w_str}×{rep_str}{unit}{done_tag}"
+        if r.is_warmup:
+            warmups.append(token)
+        else:
+            workings.append(token)
+        if r.feeling and r.feeling not in feelings:
+            feelings.append(r.feeling)
+        if r.note and r.note.strip() and r.note.strip() not in notes:
+            notes.append(r.note.strip())
+    parts: list[str] = []
+    if warmups:
+        parts.append(f"[热身 {' / '.join(warmups)}]")
+    if workings:
+        parts.append(f"正式 {' / '.join(workings)}")
+    if feelings:
+        parts.append(f"体感:{'/'.join(feelings)}")
+    if notes:
+        parts.append(f"备注「{'；'.join(notes[:2])}」")
+    return " | ".join(parts)
+
+
+def _has_rep_or_weight_drop(rows: list[TrainingSetLog]) -> bool:
+    work = [r for r in rows if not r.is_warmup and r.completed]
+    if len(work) < 2:
+        return False
+    first_w = work[0].actual_weight or 0
+    last_w = work[-1].actual_weight or 0
+    first_r = work[0].actual_reps or 0
+    last_r = work[-1].actual_reps or 0
+    return (first_w > 0 and last_w < first_w) or (first_r > 0 and last_r <= first_r - 2)
+
+
+def format_compact_session_detail(
+    session: Session,
+    session_id: int,
+    *,
+    uid: int | None = None,
+) -> tuple[dict[str, Any] | None, str, list[dict[str, str]]]:
+    """构建单场紧凑逐组明细（~250~400 Token）与 2～3 个动态追问胶囊。"""
+    sess = session.get(TrainingSession, session_id)
+    if not sess:
+        return None, "", []
+    owner = uid if uid is not None else current_user_id()
+    if owner is not None and sess.user_id is not None and sess.user_id != owner:
+        return None, "", []
+
+    sets = list(
+        session.exec(
+            select(TrainingSetLog)
+            .where(TrainingSetLog.session_id == session_id)
+            .order_by(
+                col(TrainingSetLog.exercise_order),
+                col(TrainingSetLog.set_index),
+                col(TrainingSetLog.id),
+            )
+        ).all()
+    )
+    by_name: dict[str, list[TrainingSetLog]] = {}
+    for row in sets:
+        by_name.setdefault(row.exercise_name, []).append(row)
+
+    metrics, _facts = build_session_insight_facts(session, session_id, uid=owner)
+    headline = ""
+    if isinstance(sess.insight_json, dict):
+        headline = str(sess.insight_json.get("headline") or "").strip()
+    if not headline:
+        headline = (sess.summary or "").strip()
+
+    done_cnt = sum(1 for s in sets if s.completed)
+    brief = {
+        "id": sess.id or session_id,
+        "session_date": sess.session_date.isoformat(),
+        "split_label": sess.split_label or "训练",
+        "duration_minutes": sess.duration_minutes,
+        "done_sets": done_cnt,
+        "total_sets": len(sets),
+        "headline": headline or None,
+    }
+
+    dur = f"{sess.duration_minutes}分钟" if sess.duration_minutes else "未记时长"
+    lines = [
+        f"【本场深聊对象 #{brief['id']}】{brief['session_date']} · {brief['split_label']} · {done_cnt}/{len(sets)}组 · {dur}"
+    ]
+    if headline:
+        lines.append(f"结算短评：{headline}")
+    if metrics.get("pr_lifts"):
+        prs = "、".join(f"{p['name']}(+{p['delta']:g}kg)" for p in metrics["pr_lifts"])
+        lines.append(f"本场新高：{prs}")
+
+    drop_names: list[str] = []
+    note_items: list[tuple[str, str]] = []
+    exhausted_names: list[str] = []
+    for name, rows in by_name.items():
+        lines.append(f"- {name}：{_format_set_compact(rows)}")
+        if _has_rep_or_weight_drop(rows):
+            drop_names.append(name)
+        for r in rows:
+            if r.note and r.note.strip() and not any(n == name for n, _ in note_items):
+                note_items.append((name, r.note.strip()))
+            if r.feeling == "力竭" and name not in exhausted_names:
+                exhausted_names.append(name)
+
+    prompts: list[dict[str, str]] = []
+    if note_items:
+        ex_n, note_txt = note_items[0]
+        short_note = note_txt[:10] + ("…" if len(note_txt) > 10 else "")
+        prompts.append({
+            "label": f"{ex_n}「{short_note}」怎么调",
+            "prompt": f"这场{ex_n}备注写了「{note_txt}」，这是什么原因，下次动作或重量怎么调整？",
+        })
+    if drop_names:
+        ex_d = drop_names[0]
+        prompts.append({
+            "label": f"{ex_d}后面掉力正常吗",
+            "prompt": f"这场{ex_d}后面几组次数或重量掉了，这正常吗？下次组间和负荷怎么安排？",
+        })
+    if metrics.get("pr_lifts") and len(prompts) < 2:
+        pr_n = metrics["pr_lifts"][0]["name"]
+        prompts.append({
+            "label": f"{pr_n}突破后下次加多少",
+            "prompt": f"这场{pr_n}突破新高了，下次训练建议直接加重量还是先稳住次数？",
+        })
+    if len(prompts) < 2:
+        prompts.append({
+            "label": "亮点与下次改进点",
+            "prompt": "结合我最近的记录，客观复盘一下这场练得好的地方和下次最该改的 1 个点。",
+        })
+    if exhausted_names and len(prompts) < 3:
+        prompts.append({
+            "label": "多久能恢复再练",
+            "prompt": f"这场练得挺拼的（{exhausted_names[0]}打到力竭了），这个部位建议歇几天再练？",
+        })
+    elif len(prompts) < 3:
+        prompts.append({
+            "label": "对比近期表现如何",
+            "prompt": "对比我最近几场的训练记录，这场处于什么水平？",
+        })
+
+    return brief, "\n".join(lines), prompts[:3]
+
+
+def build_recent_period_overview(session: Session, *, uid: int | None = None) -> str:
+    """构造近 30 天已完成场次索引 + 周期概览，避免宏观问乱调 get_session_detail。"""
+    owner = uid if uid is not None else current_user_id()
+    today = date.today()
+    cutoff = today - timedelta(days=30)
+    stmt = (
+        select(TrainingSession)
+        .where(TrainingSession.status == "done")
+        .where(TrainingSession.source != "rest")
+        .where(TrainingSession.session_date >= cutoff)
+        .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
+        .limit(16)
+    )
+    if owner is not None:
+        stmt = stmt.where(TrainingSession.user_id == owner)
+    rows = list(session.exec(stmt).all())
+    if not rows:
+        return "【近30天训练索引】\n暂无已完成训练场次。"
+
+    lines = [f"【近30天训练索引（共 {len(rows)} 场，需要单场逐组细节时再按 id 调 get_session_detail）】"]
+    for s in rows[:12]:
+        outcome = s.session_outcome or "完成"
+        dur = f"{s.duration_minutes}m" if s.duration_minutes else "-"
+        headline = ""
+        if isinstance(s.insight_json, dict):
+            headline = str(s.insight_json.get("headline") or "").strip()
+        bit = f"｜{headline}" if headline else ""
+        lines.append(f"- #{s.id} | {s.session_date.isoformat()} | {s.split_label or '训练'} | {dur} | {outcome}{bit}")
+
+    try:
+        dash = build_dashboard(session, period="month")
+        pulse = dash.get("muscle_pulse") or []
+        pulse_bits = [f"{p['muscle']}:{p.get('sessions_30d', 0)}次" for p in pulse if p.get("sessions_30d")]
+        if pulse_bits:
+            lines.append("近30天各部位次数：" + "、".join(pulse_bits))
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n".join(lines)
+
+
+async def run_analysis_reply(
+    session: Session,
+    *,
+    user_text: str,
+    profile: Profile | None,
+    context_session_id: int | None = None,
+    history: list[Any] | None = None,
+    intent: Any | None = None,
+    eval_mode: bool = False,
+) -> dict[str, Any]:
+    """训练分析子线主循环：只读工具 + 紧凑明细注入，绝不输出排课卡。"""
+    uid = current_user_id()
+    parts: list[str] = []
+    if profile is not None:
+        parts.append("【学员档案】\n" + format_profile_for_llm(profile, session=session))
+    if context_session_id is not None:
+        _brief, detail_block, _prompts = format_compact_session_detail(
+            session, context_session_id, uid=uid
+        )
+        if detail_block:
+            parts.append(detail_block)
+    overview = build_recent_period_overview(session, uid=uid)
+    if overview:
+        parts.append(overview)
+    if history:
+        recent_lines: list[str] = []
+        for turn in list(history)[-6:]:
+            role = turn.get("role") if isinstance(turn, dict) else getattr(turn, "role", "user")
+            text = turn.get("text") if isinstance(turn, dict) else getattr(turn, "text", "")
+            if text:
+                who = "用户" if role == "user" else "教练"
+                recent_lines.append(f"{who}：{str(text).strip()[:240]}")
+        if recent_lines:
+            parts.append("【本段分析对话】\n" + "\n".join(recent_lines))
+    parts.append(f"【当前问题】\n{user_text.strip()}")
+    user_prompt = "\n\n".join(parts)
+
+    llm = get_llm()
+    tool_trace: list[dict[str, Any]] = []
+    answer = ""
+    model_called = False
+    if llm is not None:
+        ctx = build_tool_context(
+            session,
+            intent,
+            profile,
+        )
+        try:
+            if supports_tool_loop(llm):
+                messages: list[dict[str, Any]] = [
+                    {"role": "system", "content": ANALYSIS_SYSTEM},
+                    {"role": "user", "content": user_prompt},
+                ]
+                for _step in range(3):
+                    resp = await llm.chat_turn(
+                        messages,
+                        tools=ANALYSIS_TOOL_SCHEMAS,
+                        temperature=TEMPERATURE_COPY,
+                    )
+                    model_called = True
+                    tool_calls = resp.get("tool_calls") or []
+                    content = str(resp.get("content") or "")
+                    if not tool_calls:
+                        answer = _extract_analysis_text(content)
+                        break
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": content or None,
+                            "tool_calls": [
+                                {
+                                    "id": tc.get("id") or f"call_{i}",
+                                    "type": "function",
+                                    "function": {
+                                        "name": tc["name"],
+                                        "arguments": json.dumps(
+                                            tc.get("arguments") or {},
+                                            ensure_ascii=False,
+                                        ),
+                                    },
+                                }
+                                for i, tc in enumerate(tool_calls)
+                            ],
+                        }
+                    )
+                    for i, tc in enumerate(tool_calls):
+                        name = str(tc.get("name") or "")
+                        raw_args = tc.get("arguments")
+                        args = raw_args if isinstance(raw_args, dict) else {}
+                        # 二次保险：即使模型强吐排课工具名也拦截
+                        if name not in ("get_related_stats", "get_recent_sets", "get_session_detail"):
+                            res: dict[str, Any] = {"error": "当前为分析模式，禁止调用排课工具"}
+                        else:
+                            res = execute_tool(name, args, ctx)
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.get("id") or f"call_{i}",
+                                "content": json.dumps(res, ensure_ascii=False),
+                            }
+                        )
+                tool_trace = list(ctx.tool_trace)
+                if not answer:
+                    # 若工具循环满 3 轮仍未吐正文，收尾总结一次
+                    raw = await llm.complete_json(
+                        ANALYSIS_SYSTEM,
+                        user_prompt + "\n\n请直接基于以上数据给出中文分析总结。",
+                        temperature=TEMPERATURE_COPY,
+                    )
+                    answer = str(raw.get("text") or "").strip()
+            else:
+                raw = await llm.complete_json(
+                    ANALYSIS_SYSTEM,
+                    user_prompt,
+                    temperature=TEMPERATURE_COPY,
+                )
+                model_called = True
+                answer = str(raw.get("text") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("analysis_reply failed: %s", exc)
+
+    if not answer:
+        answer = "我看了你这场的记录，整体完成度不错；如果有具体哪一组感觉吃力或发紧，告诉我动作名，我帮你细拆原因。"
+
+    return {
+        "text": answer,
+        "tool_trace": tool_trace,
+        "model_called": model_called,
+        "prompt": user_prompt,
+    }
+
+
+def _extract_analysis_text(content: str) -> str:
+    raw = (content or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("{") or "```" in raw:
+        try:
+            obj = _extract_json(raw)
+            if isinstance(obj, dict) and obj.get("text"):
+                return str(obj["text"]).strip()
+        except (ValueError, json.JSONDecodeError):
+            pass
+    return raw

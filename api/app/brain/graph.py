@@ -13,6 +13,7 @@ import operator
 import os
 import time
 from contextvars import ContextVar
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
 from langgraph.graph import END, StateGraph
@@ -74,7 +75,9 @@ class ChatState(TypedDict, total=False):
     draft_title: str | None
     draft_items: list[dict[str, Any]]
     intent: dict[str, Any]
-    route: Literal["clarify", "plan", "chat", "nutrition"]
+    route: Literal["clarify", "plan", "chat", "nutrition", "recommend", "analysis"]
+    chat_mode: str
+    context_session_id: int | None
     injuries: list[str]
     suggestions: list[dict[str, str]]
     memory: dict[str, Any]
@@ -159,6 +162,75 @@ def is_draft_revision_safe(intent: Intent) -> bool:
     return is_draft_revision(intent.raw, intent.params)
 
 
+def _detect_target_date_offset(
+    user_text: str,
+    history: list[Any] | None,
+    draft_relation: str | None,
+) -> int:
+    """识别本轮排课是今天(0)还是明天(1)；局部改稿/重排时沿用上一轮明日意图。"""
+    text = (user_text or "").strip()
+    if any(k in text for k in ("今天", "今日", "待会", "一会", "等下", "马上")):
+        return 0
+    if any(k in text for k in ("明天", "明日", "明早", "明晚")):
+        return 1
+    if draft_relation in ("revise", "fresh") and history:
+        for turn in reversed(list(history)[-4:]):
+            t_text = (
+                str(turn.get("text") or "")
+                if isinstance(turn, dict)
+                else str(getattr(turn, "text", "") or "")
+            )
+            c_title = (
+                str(turn.get("card_title") or "")
+                if isinstance(turn, dict)
+                else str(getattr(turn, "card_title", "") or "")
+            )
+            blob = f"{t_text} {c_title}"
+            if any(k in blob for k in ("今天", "今日")):
+                return 0
+            if any(k in blob for k in ("明天", "明日", "明早", "明晚")):
+                return 1
+    return 0
+
+
+def _wants_explicit_plan_in_review(raw_text: str, intent: Intent, has_draft: bool) -> bool:
+    """单场深聊模式下，只有显式要求排课或修改已出草稿时才切回排课分支（R04）。"""
+    params = intent.params or {}
+    if params.get("draft_relation") == "confirm":
+        return False
+    if has_draft and params.get("draft_relation") in ("revise", "fresh"):
+        return True
+    if params.get("topic") != "plan" or params.get("plan_kind") == "recommend_plan":
+        return False
+    explicit_cues = (
+        "帮我排",
+        "给我排",
+        "排一场",
+        "排一版",
+        "排个",
+        "排一套",
+        "出一份",
+        "出一套",
+        "安排一场",
+        "按这场排",
+        "排明天",
+        "排今天",
+        "直接排",
+    )
+    return any(cue in (raw_text or "") for cue in explicit_cues)
+
+
+def _is_macro_analysis_query(raw_text: str, intent: Intent) -> bool:
+    """常规会话里针对多场/周期记录的宏观分析问句，按需路由至训练分析分支。"""
+    params = intent.params or {}
+    if params.get("topic") != "qa" or params.get("off_topic"):
+        return False
+    if params.get("focus_exercises"):
+        return False
+    cues = ("哪几场", "最近几场", "近几场", "这段时间练", "训练复盘", "周期总结", "这周练得怎么样", "本月练得怎么样")
+    return any(cue in (raw_text or "") for cue in cues)
+
+
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     profile = get_current_profile(_session())
@@ -198,9 +270,50 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     has_draft = bool(state.get("draft_items"))
     injuries = list(profile.injuries) if profile else []
     raw_text = intent.raw or state["user_text"]
+    # 硬护栏：当前没有待采纳草稿时，绝不能把新请求误判成 confirm/adopt_hint
+    if not has_draft and (
+        intent.params.get("draft_relation") == "confirm" or intent.params.get("adopt_hint")
+    ):
+        from app.brain.memory import parse_intent
+
+        cleaned_params = dict(intent.params or {})
+        cleaned_params.pop("adopt_hint", None)
+        cleaned_params.pop("draft_relation", None)
+        cleaned_params["topic"] = "plan"
+        cleaned_params["agent"] = "coach_plan"
+        fallback = parse_intent(raw_text)
+        muscles = list(intent.muscles) or list(fallback.muscles)
+        if not cleaned_params.get("has_focus_detail") and fallback.params.get("has_focus_detail"):
+            cleaned_params["has_focus_detail"] = True
+        if muscles and not cleaned_params.get("ready"):
+            cleaned_params["ready"] = True
+        intent = Intent(
+            expert="training",
+            muscles=muscles,
+            raw=raw_text,
+            params=cleaned_params,
+        )
+    intent.params["target_date_offset"] = _detect_target_date_offset(
+        raw_text,
+        state.get("history"),
+        intent.params.get("draft_relation"),
+    )
     if injuries and user_demands_heavier(raw_text, state.get("history")):
         intent.params["intensity_demand"] = "heavy"
     route = _pick_route(intent, has_draft=has_draft)
+
+    chat_mode = state.get("chat_mode") or "coach"
+    ctx_sid = state.get("context_session_id")
+    if chat_mode == "review_session" and ctx_sid is not None:
+        if intent.params.get("off_topic"):
+            route = "chat"
+        elif _wants_explicit_plan_in_review(raw_text, intent, has_draft):
+            if route not in ("plan", "clarify"):
+                route = "plan"
+        else:
+            route = "analysis"
+    elif _is_macro_analysis_query(raw_text, intent):
+        route = "analysis"
 
     # 跟练上下文：无草稿且未点名具体部位的模糊排课，直接顺着当前跟练下一板块推进
     if (
@@ -228,7 +341,7 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     formatted = format_intent_for_prompt(intent, profile=profile)
 
     # 复合意图（安全风险/弹响疑问 + 顺便排课）：先解释风险并确认痛感前提，不跳过风险直接盲排
-    if intent.params.get("safety_precondition") and route in ("plan", "clarify"):
+    if route != "analysis" and intent.params.get("safety_precondition") and route in ("plan", "clarify"):
         route = "clarify"
         if "弹响" in raw_text or "膝" in raw_text:
             intent.params["safety_clarify"] = {
@@ -819,24 +932,37 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
                 break
         if not prefixed:
             dumped.insert(0, {"kind": "text", "text": note})
-    # 有草稿卡时，按结构化部位附 1～2 套相关成品模板（库中无则不加）
+    # 明日排课标：透出给前端草稿卡，按钮切换为「设为明日待练」
+    target_offset = int(intent.params.get("target_date_offset") or 0)
+    if target_offset == 1:
+        target_day = (date.today() + timedelta(days=1)).isoformat()
+        for b in dumped:
+            if b.get("kind") == "card" and b.get("card_type") == "training_draft":
+                meta = dict(b.get("meta") or {})
+                meta["target_date_offset"] = 1
+                meta["target_date"] = target_day
+                b["meta"] = meta
+
+    # 有草稿卡时，按结构化部位附 1～2 套同部位单日专项模板（局部改稿时不刷屏）
     has_draft = any(b.get("kind") == "card" and b.get("card_type") == "training_draft" for b in dumped)
-    if has_draft and intent.params.get("plan_kind") != "recommend_plan" and not intent.params.get(
-        "recommend_fallback"
+    if (
+        has_draft
+        and intent.params.get("plan_kind") != "recommend_plan"
+        and not intent.params.get("recommend_fallback")
+        and intent.params.get("draft_relation") != "revise"
     ):
         from app.brain.plan_recommend import related_plan_card_blocks
 
-        attached = related_plan_card_blocks(_session(), muscles=list(intent.muscles), limit=2)
+        db_sess = _session()
+        prof = get_current_profile(db_sess)
+        attached = related_plan_card_blocks(
+            db_sess,
+            muscles=list(intent.muscles),
+            gender=getattr(prof, "gender", None) if prof else None,
+            limit=2,
+        )
         if attached:
             dumped.extend(attached)
-            # 主文案后补一句，避免抢过草稿确认
-            for block in dumped:
-                if block.get("kind") == "text" and block.get("text"):
-                    tip = "下面还有相关完整计划可跟，不跟也行，先确认这场动作即可。"
-                    text = str(block["text"])
-                    if tip not in text:
-                        block["text"] = f"{text.rstrip()} {tip}"
-                    break
     titles = [b.get("title") for b in dumped if b.get("kind") == "card"]
     return {
         "blocks": dumped,
@@ -854,10 +980,46 @@ def _after_ground(state: ChatState) -> Literal["chat_reply", "knowledge_reply"]:
 
 def _route(
     state: ChatState,
-) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "eval_shortcut", "intent_only"]:
+) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "analysis", "eval_shortcut", "intent_only"]:
     if state.get("intent_only"):
         return "intent_only"
     return state.get("route") or "plan"
+
+
+async def analysis_reply_node(state: ChatState) -> dict[str, Any]:
+    """训练分析分支：注入单场逐组明细 + 只读工具，绝不输出排课卡。"""
+    started = time.perf_counter()
+    from app.brain.analysis import run_analysis_reply
+
+    db_sess = _session()
+    profile = get_current_profile(db_sess)
+    intent = _intent(state.get("intent") or {})
+    ctx_sid = state.get("context_session_id")
+    res = await run_analysis_reply(
+        db_sess,
+        user_text=state["user_text"],
+        profile=profile,
+        context_session_id=ctx_sid,
+        history=state.get("history") or [],
+        intent=intent,
+        eval_mode=bool(state.get("eval_mode")),
+    )
+    text = str(res.get("text") or "").strip()
+    tool_trace = list(res.get("tool_trace") or [])
+    return {
+        "blocks": [{"kind": "text", "text": text}],
+        "suggestions": [],
+        "grounding": {
+            "branch": "analysis",
+            "model_called": bool(res.get("model_called")),
+            "tool_calls": tool_trace,
+            "context_session_id": ctx_sid,
+            "answer": text,
+        },
+        "prompt_user": str(res.get("prompt") or ""),
+        "parse_ok": True,
+        **_step("analysis_reply", started, tools=len(tool_trace)),
+    }
 
 
 async def intent_only_node(state: ChatState) -> dict[str, Any]:
@@ -900,6 +1062,7 @@ def build_chat_graph():
     graph.add_node("intent_only", intent_only_node)
     graph.add_node("nutrition_reply", nutrition_reply_node)
     graph.add_node("recommend_plans", recommend_plans_node)
+    graph.add_node("analysis_reply", analysis_reply_node)
     graph.set_entry_point("rewrite_intent")
     graph.add_conditional_edges(
         "rewrite_intent",
@@ -910,6 +1073,7 @@ def build_chat_graph():
             "chat": "ground_knowledge",
             "nutrition": "nutrition_reply",
             "recommend": "recommend_plans",
+            "analysis": "analysis_reply",
             "eval_shortcut": "eval_shortcut",
             "intent_only": "intent_only",
         },
@@ -925,6 +1089,7 @@ def build_chat_graph():
     graph.add_edge("chat_reply", END)
     graph.add_edge("knowledge_reply", END)
     graph.add_edge("nutrition_reply", END)
+    graph.add_edge("analysis_reply", END)
     graph.add_conditional_edges(
         "recommend_plans",
         _after_recommend,
@@ -966,6 +1131,8 @@ async def invoke_chat_graph(
     draft_title: str | None,
     draft_items: list[Any],
     history: list[Any] | None = None,
+    chat_mode: str = "coach",
+    context_session_id: int | None = None,
     eval_mode: bool = False,
     intent_only: bool = False,
     search_mode: str = "off",
@@ -989,6 +1156,8 @@ async def invoke_chat_graph(
                 "history": turns,
                 "draft_title": draft_title,
                 "draft_items": items,
+                "chat_mode": chat_mode or "coach",
+                "context_session_id": context_session_id,
                 "steps": [],
                 "eval_mode": eval_mode,
                 "intent_only": intent_only,

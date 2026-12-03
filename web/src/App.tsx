@@ -10,6 +10,7 @@ import { TodayPage } from "./pages/TodayPage";
 import { CoachPage } from "./pages/CoachPage";
 import { TrainingPage } from "./pages/TrainingPage";
 import { TrainingRecordsPage } from "./pages/TrainingRecordsPage";
+import { TrainingReportPage } from "./pages/TrainingReportPage";
 import { TrainingLiftsPage } from "./pages/TrainingLiftsPage";
 import { ExerciseTrendPage } from "./pages/ExerciseTrendPage";
 import { ExercisesPage } from "./pages/ExercisesPage";
@@ -119,6 +120,7 @@ export default function App() {
         <Route path="/" element={<TodayPage />} />
         <Route path="/coach" element={<CoachPage profile={data} />} />
         <Route path="/training" element={<TrainingPage />} />
+        <Route path="/training/report" element={<TrainingReportPage />} />
         <Route path="/training/records" element={<TrainingRecordsPage />} />
         <Route path="/training/lifts" element={<TrainingLiftsPage />} />
         <Route path="/training/form-check" element={<FormCheckPage />} />

@@ -14,8 +14,9 @@ from app.exercises_catalog import (
     retrieve_candidates,
     roles_of,
 )
-from app.models import ExerciseStats, Profile, TrainingSetLog
+from app.models import ExerciseStats, Profile, TrainingSession, TrainingSetLog
 from app.taxonomy import canonicalize_exercise
+from app.tenancy import current_user_id
 
 # OpenAI-compatible tool schemas
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -280,7 +281,11 @@ def tool_get_related_stats(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     limit = max(1, min(int(args.get("limit") or 6), 12))
     lines: list[str] = []
     hits: list[dict[str, Any]] = []
-    for s in ctx.session.exec(select(ExerciseStats).limit(80)).all():
+    uid = current_user_id()
+    stmt = select(ExerciseStats)
+    if uid is not None:
+        stmt = stmt.where(ExerciseStats.user_id == uid)
+    for s in ctx.session.exec(stmt.limit(80)).all():
         if not _stats_match_modalities(s.exercise_name, modalities):
             continue
         if muscles and not _stats_match_muscles(s.exercise_name, muscles):
@@ -312,15 +317,17 @@ def tool_get_recent_sets(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
     modalities = _default_modalities(ctx, args)
     limit = max(1, min(int(args.get("limit") or 5), 12))
     lines: list[str] = []
+    uid = current_user_id()
+    q = (
+        select(TrainingSetLog)
+        .join(TrainingSession, TrainingSetLog.session_id == TrainingSession.id)
+        .where(TrainingSession.status == "done")
+    )
+    if uid is not None:
+        q = q.where(TrainingSession.user_id == uid)
     if muscles:
-        q = (
-            select(TrainingSetLog)
-            .where(TrainingSetLog.muscle.in_(muscles))  # type: ignore[attr-defined]
-            .order_by(TrainingSetLog.id.desc())
-            .limit(40)
-        )
-    else:
-        q = select(TrainingSetLog).order_by(TrainingSetLog.id.desc()).limit(40)
+        q = q.where(TrainingSetLog.muscle.in_(muscles))  # type: ignore[attr-defined]
+    q = q.order_by(TrainingSetLog.id.desc()).limit(40)
     for r in ctx.session.exec(q).all():
         if muscles and r.muscle and r.muscle not in muscles:
             continue
@@ -487,13 +494,52 @@ def tool_patch_training_draft(ctx: ToolContext, args: dict[str, Any]) -> dict[st
     }
 
 
+def tool_get_session_detail(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """按需钻取某一场历史训练的紧凑逐组明细（只读、按 user_id 隔离）。"""
+    raw_id = args.get("session_id")
+    try:
+        sid = int(raw_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "session_id 必须是整数"}
+    from app.brain.analysis import format_compact_session_detail
+
+    uid = current_user_id()
+    brief, detail_text, _prompts = format_compact_session_detail(ctx.session, sid, uid=uid)
+    if not brief:
+        return {"ok": False, "error": f"未找到 session_id={sid} 的训练记录"}
+    return {"ok": True, "session": brief, "text": detail_text}
+
+
 _HANDLERS = {
     "retrieve_exercises": tool_retrieve_exercises,
     "get_related_stats": tool_get_related_stats,
     "get_recent_sets": tool_get_recent_sets,
+    "get_session_detail": tool_get_session_detail,
     "submit_training_draft": tool_submit_training_draft,
     "patch_training_draft": tool_patch_training_draft,
 }
+
+# 训练分析分支专用只读工具集：物理屏蔽 submit_training_draft / patch_training_draft
+ANALYSIS_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    *[s for s in TOOL_SCHEMAS if s["function"]["name"] in ("get_related_stats", "get_recent_sets")],
+    {
+        "type": "function",
+        "function": {
+            "name": "get_session_detail",
+            "description": (
+                "按 session_id 钻取某一场历史训练的完整逐组重量、次数、体感与备注。"
+                "只有当用户明确追问某一场具体细节/某一动作表现时才调用；宏观周期总结直接看上下文索引，不要无故逐场调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "integer", "description": "要钻取的训练场次 id"},
+                },
+                "required": ["session_id"],
+            },
+        },
+    },
+]
 
 
 def execute_tool(name: str, args: dict[str, Any] | None, ctx: ToolContext) -> dict[str, Any]:

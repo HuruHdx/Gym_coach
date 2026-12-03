@@ -153,7 +153,7 @@ def decode_access_token(token: str) -> int:
     return user_id
 
 
-def require_auth(
+async def require_auth(
     creds: HTTPAuthorizationCredentials | None = Security(_bearer),
 ) -> AuthContext:
     """企业常规：校验请求头 Authorization: Bearer <token>。"""
@@ -178,12 +178,13 @@ def require_token(auth: AuthContext = Depends(require_auth)) -> str:
     return auth.token
 
 
-def bind_auth(auth: AuthContext = Depends(require_auth)) -> AuthContext:
-    """同步路由专用：在接口所在线程再次绑定 user_id。
+async def bind_auth(auth: AuthContext = Depends(require_auth)) -> AuthContext:
+    """必须在事件循环协程中绑定 user_id，不能用 sync def。
 
-    FastAPI 会把 sync 依赖和 sync 接口丢进不同线程池工人，
-    ContextVar 在依赖里 set 后接口里读不到，导致 user 过滤失效、旧数据串号。
-    接口 Depends(bind_auth) 后，tenancy.current_user_id() 才可靠。
+    FastAPI 执行 sync 依赖时会 copy_context() 放进 AnyIO 线程池，依赖里
+    set_current_user_id(...) 只会改副本而无法回传给请求上下文或后续 sync 路由。
+    用 async def 会在当前请求 Task 的 Context 上执行，随后无论是 async 还是
+    run_in_threadpool 拷贝执行的 sync 路由，都能读到正确的 current_user_id()。
     """
     set_current_user_id(auth.user_id)
     return auth

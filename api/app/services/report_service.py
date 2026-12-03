@@ -1,0 +1,328 @@
+"""Period training report service (week/month) with sealed & daily DB caching."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from typing import Any, Optional
+
+from sqlmodel import Session, col, or_, select
+
+from app.brain.llm import TEMPERATURE_COPY, get_llm
+from app.models import ExerciseStats, MyExercise, Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog, utcnow
+from app.services.analytics_service import (
+    MUSCLES,
+    SessionSnap,
+    _period_bounds,
+    _to_snap,
+    build_key_lifts,
+    build_muscle_pulse,
+    muscles_from_session,
+)
+from app.tenancy import current_user_id, get_current_profile
+
+log = logging.getLogger("gym.report")
+
+REPORT_SYSTEM_PROMPT = """你是一位专业、克制的私人健身教练，正在为学员生成阶段训练报告诊断。
+严格只输出 JSON：
+{
+  "headline": "不超过20字的周期总评（有节奏感、不写空话）",
+  "volume_comment": "不超过42字，点评本周期练了几天/几场、时长或重点部位投入",
+  "balance_comment": "不超过42字，结合部位分布指出练得足与偏少的肌群（无偏科就夸平衡）",
+  "next_period_focus": "不超过42字，给下一周期 1~2 个具体可执行的安排或重点"
+}
+
+硬性规则：
+1. 只能基于输入数据点评，严禁编造动作、重量或场次；
+2. 禁止“系统综合评估…”等模板腔，称呼用「你」。"""
+
+
+def _shifted_anchor(today: date, period: str, offset: int) -> date:
+    if offset == 0:
+        return today
+    if period == "month":
+        y, m = today.year, today.month
+        total_m = y * 12 + (m - 1) + offset
+        ny, nm = divmod(total_m, 12)
+        nm += 1
+        return date(ny, nm, 15)
+    return today + timedelta(days=7 * offset)
+
+
+def _period_key(start: date, period: str) -> str:
+    if period == "month":
+        return start.strftime("%Y-%m")
+    iso_year, iso_week, _ = start.isocalendar()
+    return f"{iso_year}-W{iso_week:02d}"
+
+
+def _period_label(start: date, end: date, period: str, offset: int) -> str:
+    if period == "month":
+        if offset == 0:
+            return f"本月（{start.month}月）"
+        return f"{start.year}年{start.month}月"
+    span = f"{start.month}/{start.day}–{end.month}/{end.day}"
+    if offset == 0:
+        return f"本周（{span}）"
+    if offset == -1:
+        return f"上周（{span}）"
+    return span
+
+
+def _rule_period_summary(
+    *,
+    period_label: str,
+    sessions_cnt: int,
+    trained_days: int,
+    target_days: int,
+    total_minutes: int,
+    pr_count: int,
+    pulse: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if pr_count > 0:
+        headline = f"{period_label}稳步进阶，拿下 {pr_count} 个新高"
+    elif trained_days >= target_days and target_days > 0:
+        headline = f"{period_label}节奏拉满，{trained_days} 练达标"
+    else:
+        headline = f"{period_label}完成 {sessions_cnt} 练，保持节奏"
+
+    dur_txt = f"累计 {total_minutes} 分钟" if total_minutes > 0 else "保持了稳定打卡"
+    vol_comment = f"本周期共练了 {sessions_cnt} 场（{trained_days} 天），{dur_txt}。"
+
+    active_m = [p for p in pulse if (p.get("count_period") or 0) > 0]
+    cold_m = [p["muscle"] for p in pulse if (p.get("count_30d") or 0) == 0 and p["muscle"] in ("胸", "背", "腿")]
+    if active_m:
+        top = sorted(active_m, key=lambda x: -int(x.get("count_period") or 0))[0]
+        bal_tail = f"；{'/'.join(cold_m)}近期偏少可适当补上。" if cold_m else "，整体分布较均衡。"
+        balance_comment = f"本周期练得最多的是「{top['muscle']}」（{top.get('count_period', 0)} 次）{bal_tail}"
+    else:
+        balance_comment = "各部位暂无明显偏科，注意大肌群间隔 2～3 天恢复。"
+
+    if cold_m:
+        next_focus = f"下周期优先把「{'/'.join(cold_m[:2])}」安排进周初主练，主项稳住组次质量。"
+    elif trained_days < target_days:
+        next_focus = f"下周期争取稳住每周 {target_days} 练节奏，主项优先保质保量。"
+    else:
+        next_focus = "延续当前分化节奏，主力动作达标后小幅递增负荷或次数。"
+
+    return {
+        "headline": headline,
+        "volume_comment": vol_comment,
+        "balance_comment": balance_comment,
+        "next_period_focus": next_focus,
+        "source": "rule",
+    }
+
+
+async def _generate_ai_summary(
+    *,
+    profile: Profile | None,
+    period_label: str,
+    stats: dict[str, Any],
+    pulse: list[dict[str, Any]],
+    key_lifts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    fallback = _rule_period_summary(
+        period_label=period_label,
+        sessions_cnt=int(stats.get("sessions") or 0),
+        trained_days=int(stats.get("trained_days") or 0),
+        target_days=int(stats.get("target_days") or 4),
+        total_minutes=int(stats.get("total_minutes") or 0),
+        pr_count=int(stats.get("pr_count") or 0),
+        pulse=pulse,
+    )
+    llm = get_llm()
+    if llm is None:
+        return fallback
+
+    goal_val = profile.goal.value if profile and hasattr(profile.goal, "value") else "增肌"
+    pulse_line = "、".join(
+        f"{p['muscle']}本周期{p.get('count_period', 0)}次/近30天{p.get('count_30d', 0)}次"
+        for p in pulse
+    )
+    lift_line = "、".join(
+        f"{l['exercise_name']} {l['load']}({l['delta_label']})"
+        for l in key_lifts[:4]
+    )
+    prompt = (
+        f"周期：{period_label} | 目标：{goal_val}\n"
+        f"汇总：完成 {stats['sessions']} 场（{stats['trained_days']}/{stats['target_days']} 天），"
+        f"总时长 {stats['total_minutes']} 分钟，完成 {stats['total_sets']} 组，PR {stats['pr_count']} 个。\n"
+        f"部位分布：{pulse_line}\n"
+        f"主力动作：{lift_line or '暂无对比'}"
+    )
+    try:
+        raw = await llm.complete_json(REPORT_SYSTEM_PROMPT, prompt, temperature=TEMPERATURE_COPY)
+        headline = str(raw.get("headline") or "").strip()
+        vol_c = str(raw.get("volume_comment") or "").strip()
+        bal_c = str(raw.get("balance_comment") or "").strip()
+        nxt_c = str(raw.get("next_period_focus") or "").strip()
+        if headline and vol_c and bal_c and nxt_c:
+            return {
+                "headline": headline[:24],
+                "volume_comment": vol_c[:64],
+                "balance_comment": bal_c[:64],
+                "next_period_focus": nxt_c[:64],
+                "source": "llm",
+            }
+    except Exception as exc:  # noqa: BLE001
+        log.warning("period report llm failed: %s", exc)
+    return fallback
+
+
+async def get_or_build_period_report(
+    session: Session,
+    *,
+    period: str = "week",
+    offset: int = 0,
+) -> dict[str, Any]:
+    clean_period = "month" if period == "month" else "week"
+    clean_offset = max(-12, min(0, int(offset)))
+    today = date.today()
+    anchor = _shifted_anchor(today, clean_period, clean_offset)
+    start, end, _prev_s, _prev_e, _cmp_lbl, _span = _period_bounds(anchor, clean_period)
+    pkey = _period_key(start, clean_period)
+    plabel = _period_label(start, end, clean_period, clean_offset)
+    is_sealed = end < today
+
+    uid = current_user_id()
+    profile = get_current_profile(session)
+    target_days = profile.days_per_week if profile else 4
+    body_weight = profile.weight_kg if profile else None
+
+    # 读用户近90天记录算周期内指标 + 近30天冷启动判断
+    sess_q = select(TrainingSession).where(TrainingSession.user_id == uid)
+    rows = list(
+        session.exec(
+            sess_q
+            .where(TrainingSession.status == "done")
+            .where(TrainingSession.source != "rest")
+            .where(TrainingSession.session_date <= today)
+            .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
+            .limit(120)
+        ).all()
+    )
+
+    period_rows = [r for r in rows if start <= r.session_date <= end]
+    recent_30d_rows = [r for r in rows if r.session_date >= (today - timedelta(days=29))]
+    completed_count = len(period_rows)
+    recent_30d_count = len(recent_30d_rows)
+    locked = completed_count == 0 or recent_30d_count < 3
+
+    # 缓存命中：已封板周期永久命中；当前周期当天且完成场数未变直接命中
+    cached = session.exec(
+        select(TrainingPeriodReport)
+        .where(TrainingPeriodReport.user_id == uid)
+        .where(TrainingPeriodReport.period_type == clean_period)
+        .where(TrainingPeriodReport.period_key == pkey)
+        .limit(1)
+    ).first()
+    if cached and not locked:
+        cached_cnt = int((cached.metrics_json or {}).get("stats", {}).get("sessions") or 0)
+        if cached.is_sealed or (cached.report_date == today and cached_cnt == completed_count):
+            payload = dict(cached.metrics_json or {})
+            payload["ai_summary"] = dict(cached.ai_summary_json or {})
+            payload["is_sealed"] = bool(is_sealed)
+            return payload
+
+    # 计算周期详细统计
+    snaps: list[SessionSnap] = []
+    for r in rows:
+        sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == r.id)).all())
+        snaps.append(_to_snap(r, sets))
+
+    period_snaps = [s for s in snaps if start <= s.session_date <= end]
+    trained_days = len({s.session_date for s in period_snaps})
+    total_minutes = sum(
+        s.duration_minutes for s in period_snaps if s.duration_minutes is not None and s.duration_minutes >= 1
+    )
+    total_sets = sum(sum(1 for st in s.sets if st.completed) for s in period_snaps)
+
+    # 每个部位在当前周期的出现场次
+    period_muscle_cnt: dict[str, int] = {m: 0 for m in MUSCLES}
+    for s in period_snaps:
+        for m in muscles_from_session(s):
+            if m in period_muscle_cnt:
+                period_muscle_cnt[m] += 1
+
+    pulse_30d = build_muscle_pulse(snaps, today, body_weight=body_weight)
+    for row in pulse_30d:
+        row["count_period"] = period_muscle_cnt.get(row["muscle"], 0)
+
+    stats_rows = list(session.exec(select(ExerciseStats).where(ExerciseStats.user_id == uid)).all())
+    mine = {m.name: m.muscle for m in session.exec(select(MyExercise)).all()}
+    lifts = build_key_lifts(snaps, stats_rows, mine, today)
+    pr_count = sum(1 for l in lifts if l.get("is_pr"))
+
+    stats = {
+        "sessions": completed_count,
+        "trained_days": trained_days,
+        "target_days": target_days,
+        "total_minutes": total_minutes,
+        "total_sets": total_sets,
+        "pr_count": pr_count,
+    }
+
+    if locked:
+        return {
+            "period": clean_period,
+            "offset": clean_offset,
+            "period_key": pkey,
+            "period_label": plabel,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "is_sealed": is_sealed,
+            "locked": True,
+            "completed_count": min(recent_30d_count, 3) if completed_count > 0 else 0,
+            "min_required": 3,
+            "stats": stats,
+            "muscle_pulse": pulse_30d,
+            "key_lifts": lifts[:4],
+            "ai_summary": None,
+        }
+
+    ai_summary = await _generate_ai_summary(
+        profile=profile,
+        period_label=plabel,
+        stats=stats,
+        pulse=pulse_30d,
+        key_lifts=lifts,
+    )
+    metrics_payload = {
+        "period": clean_period,
+        "offset": clean_offset,
+        "period_key": pkey,
+        "period_label": plabel,
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "is_sealed": is_sealed,
+        "locked": False,
+        "completed_count": completed_count,
+        "min_required": 3,
+        "stats": stats,
+        "muscle_pulse": pulse_30d,
+        "key_lifts": lifts[:4],
+    }
+
+    if cached:
+        cached.is_sealed = is_sealed
+        cached.report_date = today
+        cached.metrics_json = metrics_payload
+        cached.ai_summary_json = ai_summary
+        cached.updated_at = utcnow()
+        session.add(cached)
+    else:
+        session.add(
+            TrainingPeriodReport(
+                user_id=uid,
+                period_type=clean_period,
+                period_key=pkey,
+                is_sealed=is_sealed,
+                report_date=today,
+                metrics_json=metrics_payload,
+                ai_summary_json=ai_summary,
+            )
+        )
+    session.commit()
+
+    return {**metrics_payload, "ai_summary": ai_summary}

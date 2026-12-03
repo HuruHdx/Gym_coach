@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { AgentReply, CardBlock, CardItem, TrainingSession } from "../types";
 import { MUSCLE_OPTIONS, rebuildSubtitle } from "../types";
@@ -23,6 +24,7 @@ function isLocked(status: string | undefined) {
 
 export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Props) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -31,6 +33,9 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
   const [thumbs, setThumbs] = useState<Record<string, ResolvedThumb>>({});
   const locked = isLocked(card.status);
   const todayDone = todayStatus === "done";
+  const isTomorrow = Number(card.meta?.target_date_offset || 0) === 1;
+  const editingTomorrow = Boolean(card.meta?.editing_tomorrow);
+  const adoptedForTomorrow = Boolean(card.meta?.adopted_for_tomorrow);
 
   // 替换动作弹窗状态
   const [swapTarget, setSwapTarget] = useState<CardItem | null>(null);
@@ -127,34 +132,56 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
     setAdding(false);
   }
 
-  async function adopt(opts?: { forceReplaceDone?: boolean; appendToday?: boolean }) {
+  async function adopt(opts?: {
+    forceReplaceDone?: boolean;
+    appendToday?: boolean;
+    targetDateOffset?: 0 | 1;
+  }) {
     const forceReplaceDone = Boolean(opts?.forceReplaceDone);
     const appendToday = Boolean(opts?.appendToday);
+    const targetDateOffset = opts?.targetDateOffset ?? 0;
     const selected = card.items.filter((i) => i.selected);
     if (!selected.length) {
       alert("至少勾选一个动作再采纳");
       return;
     }
-    if (todayDone && !forceReplaceDone && !appendToday) {
-      return;
+    if (targetDateOffset === 1 && !editingTomorrow) {
+      let existingTmr = qc.getQueryData<TrainingSession | null>(["training-tomorrow"]);
+      if (existingTmr === undefined) {
+        try {
+          existingTmr = await api<TrainingSession | null>("/api/training/tomorrow");
+        } catch {
+          existingTmr = null;
+        }
+      }
+      if (existingTmr) {
+        const label = existingTmr.split_label ? `（${existingTmr.split_label}）` : "";
+        const ok = confirm(`明天已有一份待练计划${label}，确定替换成这套吗？`);
+        if (!ok) return;
+      }
     }
-    if (todayDone && appendToday) {
-      const ok = confirm(
-        "今天已完成过训练。将保留刚才的记录，再开一场新的训练，确定吗？",
-      );
-      if (!ok) return;
-    }
-    if (todayDone && forceReplaceDone) {
-      const ok = confirm(
-        "确定要取消今天已完成的训练记录并重新开练吗？原场次会作废，统计里不再计入。",
-      );
-      if (!ok) return;
-    }
-    if (todayStatus === "active" && !appendToday) {
-      const ok = confirm(
-        "当前还有未完成的训练。确定取消这场并重新开练吗？未完成的进度会作废。",
-      );
-      if (!ok) return;
+    if (targetDateOffset === 0) {
+      if (todayDone && !forceReplaceDone && !appendToday) {
+        return;
+      }
+      if (todayDone && appendToday) {
+        const ok = confirm(
+          "今天已完成过训练。将保留刚才的记录，再开一场新的训练，确定吗？",
+        );
+        if (!ok) return;
+      }
+      if (todayDone && forceReplaceDone) {
+        const ok = confirm(
+          "确定要取消今天已完成的训练记录并重新开练吗？原场次会作废，统计里不再计入。",
+        );
+        if (!ok) return;
+      }
+      if (todayStatus === "active" && !appendToday) {
+        const ok = confirm(
+          "当前还有未完成的训练。确定取消这场并重新开练吗？未完成的进度会作废。",
+        );
+        if (!ok) return;
+      }
     }
     setBusy(true);
     try {
@@ -176,9 +203,10 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
               ? card.title.split("·").pop()?.trim()
               : card.title.replace(/训$/, "") || null),
           items: selected,
-          replace_today: !appendToday,
-          append_today: appendToday,
-          force_replace_done: forceReplaceDone,
+          replace_today: targetDateOffset === 1 ? true : !appendToday,
+          append_today: targetDateOffset === 1 ? false : appendToday,
+          force_replace_done: targetDateOffset === 1 ? false : forceReplaceDone,
+          target_date_offset: targetDateOffset,
           plan_template_id: planTemplateId,
           plan_block_id: planBlockId,
           plan_type: planType,
@@ -194,6 +222,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
           ...card.meta,
           adopted_at: new Date().toISOString(),
           adopted_session_id: session.id,
+          adopted_for_tomorrow: targetDateOffset === 1,
         },
       };
       onAdopted(session, confirmedCard);
@@ -206,7 +235,12 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
 
   if (locked) {
     const selected = card.items.filter((i) => i.selected);
-    const label = card.status === "expired" ? "昨日草稿已失效" : "已采纳";
+    const label =
+      card.status === "expired"
+        ? "昨日草稿已失效"
+        : adoptedForTomorrow
+          ? "已设为明日"
+          : "已采纳";
     return (
       <div className="rounded-xl border border-line bg-elevated/80 p-4 opacity-90">
         <div className="flex items-center justify-between gap-2">
@@ -226,7 +260,9 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
         <p className="mt-2 text-[11px] text-muted">
           {card.status === "expired"
             ? "请重新跟教练说今天想练什么。"
-            : "已进入今日执行；如需改计划，请新开一版草稿。"}
+            : adoptedForTomorrow
+              ? "已设为明日待练；明天打开「今日」即可直接开练。"
+              : "已进入今日执行；如需改计划，请新开一版草稿。"}
         </p>
       </div>
     );
@@ -235,12 +271,12 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
   return (
     <>
       <div className="rounded-xl border border-line bg-elevated p-4 shadow-[0_12px_40px_rgba(18,20,15,0.08)] pop-in">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="grid h-2 w-2 rounded-full bg-accent animate-pulse" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
             <h2 className="font-display text-lg font-bold">{card.title}</h2>
           </div>
-          <span className="rounded bg-accent/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-accent-ink">
+          <span className="shrink-0 whitespace-nowrap rounded bg-accent/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-accent-ink">
             可定制草稿
           </span>
         </div>
@@ -504,7 +540,30 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
           </button>
         )}
 
-        {todayDone ? (
+        {isTomorrow ? (
+          <div className="mt-4 space-y-2">
+            <button
+              type="button"
+              disabled={busy || !card.items.some((i) => i.selected)}
+              onClick={() => void adopt({ targetDateOffset: 1 })}
+              className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+            >
+              {busy ? "正在保存明日待练…" : editingTomorrow ? "保存明日待练修改" : "设为明日待练"}
+            </button>
+            {!editingTomorrow && (
+              <button
+                type="button"
+                disabled={busy || !card.items.some((i) => i.selected)}
+                onClick={() =>
+                  void adopt(todayDone ? { appendToday: true, targetDateOffset: 0 } : { targetDateOffset: 0 })
+                }
+                className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+              >
+                {todayDone ? "今天有空？作为今日第 2 练开练" : "今天有空？直接采纳到今日开练"}
+              </button>
+            )}
+          </div>
+        ) : todayDone ? (
           <div className="mt-4 space-y-2">
             <div className="rounded-lg border border-line bg-bg px-3 py-3 text-center">
               <p className="font-display text-sm font-extrabold">今日已完成过一场</p>

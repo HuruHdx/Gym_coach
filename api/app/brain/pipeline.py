@@ -317,9 +317,10 @@ async def run_chat_pipeline(
     history: list[Any] | None = None,
 ) -> AgentReply:
     from app.brain.graph import invoke_chat_graph
-    from app.brain.memory_context import save_exchange
+    from app.brain.memory_context import get_active_chat_meta, save_exchange
     from app.brain.memory_write import apply_user_memory
 
+    chat_meta = get_active_chat_meta(session)
     effect = apply_user_memory(session, user_text)
     state = await invoke_chat_graph(
         session,
@@ -327,6 +328,8 @@ async def run_chat_pipeline(
         draft_title=draft_title,
         draft_items=draft_items or [],
         history=history or [],
+        chat_mode=chat_meta["mode"],
+        context_session_id=chat_meta["context_session_id"],
     )
     blocks = _blocks_from_state(state.get("blocks") or [])
     if effect.note:

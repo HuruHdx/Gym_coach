@@ -118,3 +118,23 @@ export function followPlan(id: string) {
 export function unfollowPlan() {
   return api<FollowingProgress>("/api/plans/follow", { method: "DELETE" });
 }
+
+export function startReviewSessionChat(sessionId: number) {
+  return api<import("../types").ConversationState>("/api/chat/conversation", {
+    method: "POST",
+    body: JSON.stringify({ mode: "review_session", session_id: sessionId }),
+  });
+}
+
+export function resetCoachChat() {
+  return api<import("../types").ConversationState>("/api/chat/conversation", {
+    method: "POST",
+    body: JSON.stringify({ mode: "coach" }),
+  });
+}
+
+export function fetchPeriodReport(period: "week" | "month", offset = 0) {
+  return api<import("../types").TrainingPeriodReport>(
+    `/api/training/report?period=${period}&offset=${offset}`,
+  );
+}

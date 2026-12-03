@@ -190,6 +190,22 @@ class AgentReply(BaseModel):
 
 class MarkCardAdopted(BaseModel):
     session_id: int
+    adopted_for_tomorrow: bool = False
+
+
+class NewConversationRequest(BaseModel):
+    mode: Literal["coach", "review_session"] = "coach"
+    session_id: Optional[int] = None
+
+
+class SessionReviewBriefOut(BaseModel):
+    id: int
+    session_date: str
+    split_label: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    done_sets: int = 0
+    total_sets: int = 0
+    headline: Optional[str] = None
 
 
 class ChatDraftItem(BaseModel):
@@ -372,12 +388,19 @@ class AdoptRequest(BaseModel):
     force_replace_done: bool = False
     # 今日已完成后追加第 2 练：保留 done，新建 active（与 force_replace_done 互斥优先）
     append_today: bool = False
+    # 目标日期偏移：0=今天（默认），1=明天（设为明日待练，不覆盖今日状态）
+    target_date_offset: int = Field(default=0, ge=0, le=1)
     # 计划模板溯源（H5 从模板展开采纳时写入）
     plan_template_id: Optional[str] = Field(default=None, max_length=32)
     plan_block_id: Optional[int] = None
     plan_type: Optional[str] = Field(default=None, max_length=16)  # custom | framework | fixed
     # B2 教练原话：采纳时写入 session.note，今日页展示；完成后 summary 会覆盖总结语义
     coach_quote: Optional[str] = Field(default=None, max_length=200)
+
+
+class StartTodayRequest(BaseModel):
+    append_today: bool = False
+    force_replace_done: bool = False
 
 
 class ReorderRequest(BaseModel):
@@ -397,7 +420,7 @@ class CompleteRequest(BaseModel):
 class SetPatch(BaseModel):
     completed: Optional[bool] = None
     actual_weight: Optional[float] = Field(default=None, ge=0, le=500)
-    actual_reps: Optional[int] = Field(default=None, ge=0, le=100)
+    actual_reps: Optional[int] = Field(default=None, ge=0, le=600)
     feeling: Optional[str] = Field(default=None, max_length=20)
     note: Optional[str] = Field(default=None, max_length=500)
     muscle: Optional[str] = Field(default=None, max_length=20)

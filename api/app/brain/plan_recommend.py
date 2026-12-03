@@ -75,6 +75,25 @@ def resolve_plan_scene(
     return None
 
 
+def _gender_conflict(card: dict[str, Any], gender: str | None, *, allow_opposite: bool = False) -> bool:
+    """男画像默认不推女性专项，女画像默认不推男性专项；明确点名时放行。"""
+    if allow_opposite or not gender:
+        return False
+    scene = str(card.get("scene_tag") or "").strip()
+    if gender == "男" and scene == "女性专项":
+        return True
+    if gender == "女" and scene == "男性专项":
+        return True
+    return False
+
+
+def _is_single_day_plan(card: dict[str, Any]) -> bool:
+    """单次排课附带推荐只推单日专项计划，不塞多日大分化。"""
+    blocks = card.get("block_count")
+    dpw = card.get("days_per_week")
+    return blocks == 1 or dpw == 1
+
+
 def retrieve_plans(
     session: Session,
     *,
@@ -83,6 +102,9 @@ def retrieve_plans(
     days_per_week: int | None = None,
     muscles: list[str] | None = None,
     q: str | None = None,
+    gender: str | None = None,
+    allow_opposite_gender: bool = False,
+    single_day_only: bool = False,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
     """只查已发布计划，按粗匹配打分后取前 limit 张摘要。"""
@@ -96,6 +118,10 @@ def retrieve_plans(
     muscle_set = {str(m).strip() for m in (muscles or []) if m and m != "全身"}
     scored: list[tuple[int, dict[str, Any]]] = []
     for card in cards:
+        if _gender_conflict(card, gender, allow_opposite=allow_opposite_gender):
+            continue
+        if single_day_only and not _is_single_day_plan(card):
+            continue
         score = 0
         title = str(card.get("title") or "")
         subtitle = str(card.get("subtitle") or "")
@@ -212,13 +238,20 @@ def related_plan_card_blocks(
     session: Session,
     *,
     muscles: list[str] | None,
+    gender: str | None = None,
     limit: int = 2,
 ) -> list[dict[str, Any]]:
-    """今日草稿后的附卡：按结构化部位取相关模板；无命中则空。"""
+    """今日草稿后的附卡：仅附同部位且符合性别的单日专项模板；无命中则空。"""
     muscle_list = [m for m in (muscles or []) if m and m != "全身"]
     if not muscle_list:
         return []
-    hits = retrieve_plans(session, muscles=muscle_list[:1], limit=limit)
+    hits = retrieve_plans(
+        session,
+        muscles=muscle_list[:1],
+        gender=gender,
+        single_day_only=True,
+        limit=max(limit, 5),
+    )
     # 至少有一个 muscle_tags 与部位相交才附，避免「全库前两名」乱挂
     filtered: list[dict[str, Any]] = []
     want = set(muscle_list)
@@ -234,7 +267,7 @@ def related_plan_card_blocks(
         {
             "kind": "card",
             "card_type": "plan_recommend",
-            "title": f"也可跟这 {n} 套相关完整计划",
+            "title": f"库里有 {n} 套同部位单日计划",
             "status": "draft",
             "items": items,
             "actions": [],
@@ -248,9 +281,13 @@ def recommend_plans_reply(
     intent: Any,
 ) -> dict[str, Any]:
     """返回 blocks + suggestions；可能是澄清、推荐卡、或空库 fallback。"""
+    from app.tenancy import get_current_profile
+
     params = dict(getattr(intent, "params", None) or {})
     raw = str(getattr(intent, "raw", "") or "")
     muscles = list(getattr(intent, "muscles", None) or [])
+    profile = get_current_profile(session)
+    gender = getattr(profile, "gender", None) if profile else None
     facets = aggregate_plan_facets(session)
     total = int(facets.get("total") or 0)
 
@@ -258,6 +295,10 @@ def recommend_plans_reply(
         raw=raw,
         facets=facets,
         plan_scene=params.get("plan_scene"),
+    )
+    allow_opposite = bool(
+        scene_tag in ("女性专项", "男性专项")
+        or any(k in raw for k in ("女性", "女生", "男性", "男生"))
     )
     # 天数/水平不靠口语词表猜；有则来自意图槽位（由模型填）
     level = params.get("plan_level") if params.get("plan_level") in (
@@ -306,6 +347,8 @@ def recommend_plans_reply(
         days_per_week=days_per_week,
         muscles=muscles or None,
         q=None,
+        gender=gender,
+        allow_opposite_gender=allow_opposite,
         limit=3,
     )
     if not hits:

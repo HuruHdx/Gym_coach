@@ -15,7 +15,7 @@ from app.brain.memory_context import (
 from app.brain.pipeline import run_chat_pipeline
 from app.db import get_session
 from app.brain.feedback import list_feedback, submit_feedback
-from app.models import DebugTrace, Experience, Goal, Profile
+from app.models import DebugTrace, Experience, Goal, Profile, TrainingSession, TrainingSetLog
 from app.schemas import (
     AgentReply,
     ChatDraftItem,
@@ -27,6 +27,7 @@ from app.schemas import (
     EvalTurnOut,
     FeedbackOut,
     FeedbackRequest,
+    NewConversationRequest,
 )
 from app.tenancy import set_current_user_id
 
@@ -76,13 +77,31 @@ def get_conversation(
 
 @router.post("/chat/conversation")
 def new_conversation(
+    body: NewConversationRequest | None = None,
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    """新对话：开新 conversation_id，旧流水保留。"""
-    _bind_chat_user(auth)
-    cid = start_new_conversation(session)
-    return {"conversation_id": cid, "messages": []}
+    """新对话：开新 conversation_id，旧流水保留；支持 mode=review_session 绑定某场深聊。"""
+    uid = _bind_chat_user(auth)
+    mode = body.mode if body else "coach"
+    ctx_sid = body.session_id if body else None
+    if mode == "review_session":
+        if ctx_sid is None:
+            raise HTTPException(status_code=400, detail="review_session 模式必须提供 session_id")
+        sess = session.get(TrainingSession, ctx_sid)
+        if not sess or (sess.user_id is not None and sess.user_id != uid):
+            raise HTTPException(status_code=404, detail="训练场次不存在")
+        start_new_conversation(session, mode="review_session", context_session_id=ctx_sid)
+        return load_conversation_messages(session)
+    cid = start_new_conversation(session, mode="coach", context_session_id=None)
+    return {
+        "conversation_id": cid,
+        "mode": "coach",
+        "context_session_id": None,
+        "context_session": None,
+        "suggested_prompts": [],
+        "messages": [],
+    }
 
 
 @router.post("/chat/turns/{turn_id}/adopted")
@@ -94,7 +113,12 @@ def mark_adopted_card(
 ):
     """把已采纳的卡片写回会话，刷新后不再显示采纳按钮。"""
     _bind_chat_user(auth)
-    if not mark_card_adopted(session, turn_id, body.session_id):
+    if not mark_card_adopted(
+        session,
+        turn_id,
+        body.session_id,
+        adopted_for_tomorrow=bool(body.adopted_for_tomorrow),
+    ):
         raise HTTPException(status_code=404, detail="卡片不存在")
     return {"ok": True}
 
@@ -190,8 +214,68 @@ def _eval_body(state: dict) -> dict:
             "query": search.get("query"),
             "results": search.get("results") or [],
         },
+        "analysis": {
+            "tool_calls": list(grounding.get("tool_calls") or []),
+            "context_session_id": grounding.get("context_session_id"),
+        },
         "citations": list(grounding.get("citations") or []),
     }
+
+
+def _seed_eval_history(session: Session, history_fixture: Any) -> int | None:
+    """评测夹具：写入内存库历史训练场次与逐组明细，返回最新一场 session_id。"""
+    if not isinstance(history_fixture, list) or not history_fixture:
+        return None
+    from datetime import date, timedelta
+
+    today = date.today()
+    latest_id: int | None = None
+    for row in history_fixture:
+        if not isinstance(row, dict):
+            continue
+        days_ago = int(row.get("days_ago") or 1)
+        s_date = today - timedelta(days=days_ago)
+        if row.get("session_date"):
+            try:
+                s_date = date.fromisoformat(str(row["session_date"]))
+            except ValueError:
+                pass
+        sess = TrainingSession(
+            id=int(row["id"]) if row.get("id") is not None else None,
+            user_id=None,
+            session_date=s_date,
+            split_label=str(row.get("split_label") or "训练"),
+            source="adopted",
+            status=str(row.get("status") or "done"),
+            duration_minutes=int(row["duration_minutes"]) if row.get("duration_minutes") is not None else 45,
+            session_outcome=str(row.get("session_outcome") or "完成"),
+            summary=row.get("summary"),
+            insight_json=row.get("insight_json"),
+        )
+        session.add(sess)
+        session.flush()
+        latest_id = sess.id
+        for idx, st in enumerate(row.get("sets") or [], start=1):
+            if not isinstance(st, dict):
+                continue
+            session.add(
+                TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=str(st.get("exercise_name") or "杠铃卧推"),
+                    muscle=st.get("muscle"),
+                    exercise_order=int(st.get("exercise_order") or 1),
+                    set_index=int(st.get("set_index") or idx),
+                    target_reps=str(st.get("target_reps") or "8-10"),
+                    target_weight=st.get("target_weight"),
+                    actual_weight=st.get("actual_weight"),
+                    actual_reps=st.get("actual_reps"),
+                    completed=bool(st.get("completed", True)),
+                    feeling=st.get("feeling"),
+                    note=st.get("note"),
+                    is_warmup=bool(st.get("is_warmup", False)),
+                )
+            )
+    return latest_id
 
 
 def _seed_eval_active_plan(session: Session, profile: Profile, active_plan: Any) -> None:
@@ -252,13 +336,20 @@ async def eval_qa(body: EvalQaRequest, raw_request: Request, _: AuthContext = De
             profile = _eval_profile(body)
             session.add(profile)
             _seed_eval_active_plan(session, profile, raw_json.get("active_plan"))
+            latest_sid = _seed_eval_history(session, raw_json.get("history_fixture"))
             session.commit()
+            chat_mode = str(raw_json.get("chat_mode") or "coach")
+            ctx_sid = raw_json.get("review_session_id")
+            if ctx_sid is None and chat_mode == "review_session":
+                ctx_sid = latest_sid
             state = await invoke_chat_graph(
                 session,
                 user_text=body.question,
                 draft_title=body.draft_title,
                 draft_items=body.draft_items,
                 history=body.history,
+                chat_mode=chat_mode,
+                context_session_id=int(ctx_sid) if ctx_sid is not None else None,
                 eval_mode=True,
                 intent_only=body.mode == "intent",
                 search_mode=body.search_mode,
@@ -387,7 +478,13 @@ async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthCont
             profile = _eval_profile_like(body)
             session.add(profile)
             _seed_eval_active_plan(session, profile, raw_json.get("active_plan"))
+            latest_sid = _seed_eval_history(session, raw_json.get("history_fixture"))
             session.commit()
+
+            chat_mode = str(raw_json.get("chat_mode") or "coach")
+            ctx_sid = raw_json.get("review_session_id")
+            if ctx_sid is None and chat_mode == "review_session":
+                ctx_sid = latest_sid
 
             history: list[dict[str, Any]] = []
             draft_items: list[ChatDraftItem] = []
@@ -402,6 +499,8 @@ async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthCont
                         draft_title=draft_title,
                         draft_items=draft_items,
                         history=history,
+                        chat_mode=chat_mode,
+                        context_session_id=int(ctx_sid) if ctx_sid is not None else None,
                         eval_mode=body.short_circuit,
                         search_mode=body.search_mode,
                         search_fixture=[item.model_dump() for item in body.search_fixture],

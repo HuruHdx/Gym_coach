@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
-import { api } from "../../lib/api";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { MessageSquare, RefreshCw } from "lucide-react";
+import { api, startReviewSessionChat } from "../../lib/api";
+import { feedbackError, toast } from "../../feedback";
 import type { InsightPoint, TrainingSession } from "../../types";
 
 type Props = {
@@ -22,9 +25,26 @@ export function SessionInsightCard({
   onRegenerate,
   busy = false,
 }: Props) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
   const insight = session.insight;
   const isPending = insight?.status === "pending";
   const [polling, setPolling] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
+
+  async function openDeepReview() {
+    if (!session.id || openingChat) return;
+    setOpeningChat(true);
+    try {
+      const next = await startReviewSessionChat(session.id);
+      qc.setQueriesData({ queryKey: ["chat-conversation"] }, next);
+      navigate("/coach");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setOpeningChat(false);
+    }
+  }
 
   useEffect(() => {
     if (!isPending || !session.id) {
@@ -151,6 +171,20 @@ export function SessionInsightCard({
           <span className="num font-bold text-ink">
             约 {session.estimated_kcal_min}–{session.estimated_kcal_max} kcal
           </span>
+        </div>
+      )}
+
+      {session.status === "done" && session.id > 0 && (
+        <div className="mt-3 border-t border-line pt-2.5">
+          <button
+            type="button"
+            disabled={openingChat}
+            onClick={() => void openDeepReview()}
+            className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-bg py-2 text-[12px] font-bold text-accent-text disabled:opacity-50"
+          >
+            <MessageSquare size={13} />
+            {openingChat ? "正在进入深聊…" : "找教练深聊这场 ›"}
+          </button>
         </div>
       )}
     </section>

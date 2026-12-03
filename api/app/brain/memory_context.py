@@ -291,25 +291,73 @@ def get_or_create_active_conversation_id(session: Session) -> str:
     return cid
 
 
-def start_new_conversation(session: Session) -> str:
-    """开新对话段：旧流水保留，活跃指针切到新 id。"""
+def get_active_chat_meta(session: Session) -> dict[str, Any]:
+    """返回当前活跃对话 id 与会话模式（coach | review_session）。"""
+    cid = get_or_create_active_conversation_id(session)
+    active = session.exec(_active_chat_q().limit(1)).first()
+    mode = (getattr(active, "mode", None) or "coach") if active else "coach"
+    ctx_sid = getattr(active, "context_session_id", None) if active else None
+    return {
+        "conversation_id": cid,
+        "mode": mode,
+        "context_session_id": ctx_sid,
+    }
+
+
+def start_new_conversation(
+    session: Session,
+    *,
+    mode: str = "coach",
+    context_session_id: int | None = None,
+) -> str:
+    """开新对话段：旧流水保留，活跃指针切到新 id（可绑定单场深聊模式）。"""
     uid = current_user_id()
     cid = str(uuid4())
     active = session.exec(_active_chat_q().limit(1)).first()
     now = utcnow()
+    clean_mode = mode if mode in ("coach", "review_session") else "coach"
+    ctx_id = context_session_id if clean_mode == "review_session" else None
     if active:
         active.conversation_id = cid
+        active.mode = clean_mode
+        active.context_session_id = ctx_id
         active.updated_at = now
         session.add(active)
     else:
-        session.add(ActiveChat(user_id=uid, conversation_id=cid, updated_at=now))
+        session.add(
+            ActiveChat(
+                user_id=uid,
+                conversation_id=cid,
+                mode=clean_mode,
+                context_session_id=ctx_id,
+                updated_at=now,
+            )
+        )
     session.commit()
     return cid
 
 
 def load_conversation_messages(session: Session, conversation_id: str | None = None) -> dict[str, Any]:
     """当前段里、今天的气泡（给前端渲染）。"""
-    cid = conversation_id or get_or_create_active_conversation_id(session)
+    meta = get_active_chat_meta(session)
+    cid = conversation_id or meta["conversation_id"]
+    mode = meta["mode"]
+    ctx_sid = meta["context_session_id"]
+    context_session = None
+    suggested_prompts: list[dict[str, str]] = []
+    if mode == "review_session" and ctx_sid is not None:
+        from app.brain.analysis import format_compact_session_detail
+
+        brief, _detail, prompts = format_compact_session_detail(
+            session, ctx_sid, uid=current_user_id()
+        )
+        if brief:
+            context_session = brief
+            suggested_prompts = prompts
+        else:
+            mode = "coach"
+            ctx_sid = None
+
     today = date.today()
     rows = [
         row
@@ -363,7 +411,14 @@ def load_conversation_messages(session: Session, conversation_id: str | None = N
                 "trace_id": row.trace_id,
             }
         )
-    return {"conversation_id": cid, "messages": messages}
+    return {
+        "conversation_id": cid,
+        "mode": mode,
+        "context_session_id": ctx_sid,
+        "context_session": context_session,
+        "suggested_prompts": suggested_prompts,
+        "messages": messages,
+    }
 
 
 def split_turns(
@@ -544,7 +599,13 @@ def save_exchange(
     return assistant.id
 
 
-def mark_card_adopted(session: Session, turn_id: int, adopted_session_id: int) -> bool:
+def mark_card_adopted(
+    session: Session,
+    turn_id: int,
+    adopted_session_id: int,
+    *,
+    adopted_for_tomorrow: bool = False,
+) -> bool:
     """采纳后把这张卡片标成已采纳，再进教练页不会又出现采纳按钮。"""
     turn = session.get(ChatTurn, turn_id)
     if turn is None or turn.role != "assistant" or not isinstance(turn.card, dict):
@@ -555,6 +616,8 @@ def mark_card_adopted(session: Session, turn_id: int, adopted_session_id: int) -
     card = dict(turn.card)
     meta = dict(card.get("meta") or {})
     meta["adopted_session_id"] = adopted_session_id
+    if adopted_for_tomorrow:
+        meta["adopted_for_tomorrow"] = True
     card["status"] = "confirmed"
     card["actions"] = []
     card["meta"] = meta

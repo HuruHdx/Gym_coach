@@ -1,6 +1,9 @@
-import { useMemo } from "react";
-import { Link } from "react-router-dom";
-import { X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { MessageSquare, X } from "lucide-react";
+import { startReviewSessionChat } from "../../lib/api";
+import { feedbackError, toast } from "../../feedback";
 import type { SetLog, TrainingSession } from "../../types";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -21,7 +24,25 @@ export function SessionDetailSheet({
   onClose: () => void;
   onOpenExercise: (name: string) => void;
 }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [openingChat, setOpeningChat] = useState(false);
   const groups = useMemo(() => groupSets(session.sets), [session.sets]);
+
+  async function openDeepReview() {
+    if (!session.id || openingChat) return;
+    setOpeningChat(true);
+    try {
+      const next = await startReviewSessionChat(session.id);
+      qc.setQueriesData({ queryKey: ["chat-conversation"] }, next);
+      onClose();
+      navigate("/coach");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setOpeningChat(false);
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim sm:items-center sm:p-4">
@@ -125,7 +146,18 @@ export function SessionDetailSheet({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-line px-5 py-3">
+        <div className="shrink-0 space-y-2 border-t border-line px-5 py-3">
+          {session.status === "done" && session.id > 0 && (
+            <button
+              type="button"
+              disabled={openingChat}
+              onClick={() => void openDeepReview()}
+              className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-accent py-2.5 font-display text-sm font-extrabold text-accent-ink disabled:opacity-50"
+            >
+              <MessageSquare size={14} />
+              {openingChat ? "正在进入深聊…" : "找教练深聊这场"}
+            </button>
+          )}
           {session.status === "active" ? (
             <Link
               to="/"
@@ -138,7 +170,7 @@ export function SessionDetailSheet({
             <Link
               to="/recap"
               onClick={onClose}
-              className="pressable block w-full rounded-md border border-line py-3 text-center text-sm font-bold"
+              className="pressable block w-full rounded-md border border-line py-2.5 text-center text-sm font-bold"
             >
               打开今日结算海报
             </Link>
@@ -146,7 +178,7 @@ export function SessionDetailSheet({
             <button
               type="button"
               onClick={onClose}
-              className="pressable w-full rounded-md border border-line py-3 text-sm font-bold"
+              className="pressable w-full rounded-md border border-line py-2.5 text-sm font-bold"
             >
               关闭
             </button>

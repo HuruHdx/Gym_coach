@@ -84,9 +84,54 @@ export type ConversationMessage = {
   trace_id?: number | null;
 };
 
+export type SessionReviewBrief = {
+  id: number;
+  session_date: string;
+  split_label?: string | null;
+  duration_minutes?: number | null;
+  done_sets: number;
+  total_sets: number;
+  headline?: string | null;
+};
+
 export type ConversationState = {
   conversation_id: string;
+  mode?: "coach" | "review_session";
+  context_session_id?: number | null;
+  context_session?: SessionReviewBrief | null;
+  suggested_prompts?: Suggestion[];
   messages: ConversationMessage[];
+};
+
+export type TrainingPeriodReport = {
+  period: "week" | "month";
+  offset: number;
+  period_key: string;
+  period_label: string;
+  start_date: string;
+  end_date: string;
+  is_sealed: boolean;
+  locked: boolean;
+  completed_count: number;
+  min_required: number;
+  stats: {
+    sessions: number;
+    trained_days: number;
+    target_days: number;
+    total_minutes: number;
+    total_sets: number;
+    pr_count: number;
+    volume_delta_pct?: number | null;
+  };
+  muscle_pulse: MusclePulse[];
+  key_lifts: KeyLift[];
+  ai_summary?: {
+    headline: string;
+    volume_comment: string;
+    balance_comment: string;
+    next_period_focus: string;
+    source?: string;
+  } | null;
 };
 
 export type SetLog = {
@@ -197,6 +242,7 @@ export type FollowingWeekProgress = {
   total_blocks: number;
   completed_count: number;
   today_block_id?: number | null;
+  today_block_order?: number | null;
   progress_label?: string | null;
 };
 

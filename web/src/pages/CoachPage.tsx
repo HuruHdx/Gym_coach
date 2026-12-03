@@ -12,7 +12,7 @@ import {
   StretchHorizontal,
   Zap,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, resetCoachChat } from "../lib/api";
 import { COACH_NAME } from "../lib/brand";
 import { CoachMark } from "../components/CoachMark";
 import { DraftCard } from "../components/DraftCard";
@@ -265,15 +265,19 @@ export function CoachPage({ profile }: Props) {
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const convIdRef = useRef<string | null>(null);
 
   // 换账号后必须重新灌库，不能沿用上一用户的 hydrated 气泡
   useEffect(() => {
+    convIdRef.current = null;
     setMessages([]);
     setHydrated(false);
   }, [me?.id]);
 
   useEffect(() => {
-    if (!conversation || hydrated) return;
+    if (!conversation) return;
+    if (hydrated && convIdRef.current === conversation.conversation_id) return;
+    convIdRef.current = conversation.conversation_id;
     setMessages(fromApiMessages(conversation.messages || []));
     setHydrated(true);
   }, [conversation, hydrated]);
@@ -282,7 +286,7 @@ export function CoachPage({ profile }: Props) {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);
 
-  // 今日页胶囊带话术进来：灌入并自动发送一次
+  // 今日页胶囊带话术进来：普通前缀自动发送；__INPUT__: 只填入输入框不自动发送
   useEffect(() => {
     if (!hydrated || busy) return;
     let raw = "";
@@ -293,6 +297,10 @@ export function CoachPage({ profile }: Props) {
       return;
     }
     if (!raw.trim()) return;
+    if (raw.startsWith("__INPUT__:")) {
+      setInputVal(raw.slice("__INPUT__:".length));
+      return;
+    }
     void handleSend(raw);
     // 只在会话灌完后消费一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -440,25 +448,43 @@ export function CoachPage({ profile }: Props) {
       ),
     );
     const id = turnIdOf(msgId, turnId);
+    qc.setQueryData<ConversationState>(["chat-conversation", me?.id], (prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        messages: prev.messages.map((row) =>
+          row.id === msgId || (id != null && row.turn_id === id)
+            ? { ...row, card: confirmedCard }
+            : row,
+        ),
+      };
+    });
     if (id) {
       void api(`/api/chat/turns/${id}/adopted`, {
         method: "POST",
-        body: JSON.stringify({ session_id: session.id }),
+        body: JSON.stringify({
+          session_id: session.id,
+          adopted_for_tomorrow: Boolean(confirmedCard.meta?.adopted_for_tomorrow),
+        }),
       }).catch(() => undefined);
     }
     void qc.invalidateQueries({ queryKey: ["training-today"] });
+    void qc.invalidateQueries({ queryKey: ["training-tomorrow"] });
     void qc.invalidateQueries({ queryKey: ["training-sessions"] });
     void qc.invalidateQueries({ queryKey: ["training-dashboard"] });
     void qc.invalidateQueries({ queryKey: ["exercises"] });
+    if (confirmedCard.meta?.adopted_for_tomorrow) {
+      toast.ok("已设为明日待练，明天打开「今日」即可开练");
+      return;
+    }
     navigate("/");
   }
 
   async function startNewChat() {
     if (busy) return;
     try {
-      const next = await api<ConversationState>("/api/chat/conversation", {
-        method: "POST",
-      });
+      const next = await resetCoachChat();
+      convIdRef.current = next.conversation_id;
       setMessages(fromApiMessages(next.messages || []));
       setHydrated(true);
       void qc.setQueryData(["chat-conversation", me?.id], next);
@@ -480,6 +506,10 @@ export function CoachPage({ profile }: Props) {
     flash("即将上线");
   }
 
+  const isReviewMode =
+    conversation?.mode === "review_session" && Boolean(conversation?.context_session);
+  const reviewSession = conversation?.context_session ?? null;
+  const reviewPrompts = conversation?.suggested_prompts ?? [];
   const showThread = hydrated && messages.length > 0;
   const showWelcome = hydrated && messages.length === 0 && !conversationLoading;
 
@@ -499,7 +529,7 @@ export function CoachPage({ profile }: Props) {
         </div>
         <button
           type="button"
-          disabled={busy || (!showThread && !conversationLoading)}
+          disabled={busy || (!showThread && !isReviewMode && !conversationLoading)}
           onClick={() => void startNewChat()}
           aria-label="新对话"
           title="新对话"
@@ -509,13 +539,80 @@ export function CoachPage({ profile }: Props) {
         </button>
       </header>
 
+      {isReviewMode && reviewSession && (
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-line bg-elevated px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+                复盘深聊
+              </span>
+              <span className="truncate text-[12px] font-bold text-ink">
+                {reviewSession.session_date.slice(5)} · {reviewSession.split_label || "训练"}
+              </span>
+              <span className="shrink-0 text-[11px] text-muted">
+                {reviewSession.done_sets}/{reviewSession.total_sets}组
+              </span>
+            </div>
+            {reviewSession.headline ? (
+              <p className="mt-0.5 truncate text-[11px] text-muted">{reviewSession.headline}</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void startNewChat()}
+            className="pressable shrink-0 rounded-lg border border-line bg-bg px-2 py-1 text-[11px] font-bold text-muted hover:text-ink disabled:opacity-50"
+          >
+            退出深聊
+          </button>
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain py-3">
           {conversationLoading && !hydrated && (
             <p className="text-center text-meta text-muted">加载对话…</p>
           )}
 
-          {showWelcome && (
+          {showWelcome && isReviewMode && reviewSession && (
+            <div className="rise-in space-y-3">
+              <div className="rounded-xl border border-line bg-elevated p-3.5 shadow-card">
+                <p className="text-[13px] font-bold text-ink">
+                  我已调出你 {reviewSession.session_date.slice(5)} 这场「{reviewSession.split_label || "训练"}」的逐组记录。
+                </p>
+                <p className="mt-1 text-[12px] text-muted">
+                  想聊哪组掉力、备注体感还是下次调整？点下面胶囊或直接打字问我。
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {reviewPrompts.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSend(p.prompt)}
+                      className="pressable rounded-full border border-line bg-bg px-3 py-1.5 text-[12px] font-semibold text-ink"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void handleSend(
+                        `按这场「${reviewSession.split_label || "训练"}」的表现和问题，直接帮我排下一场训练`,
+                      )
+                    }
+                    className="pressable rounded-full bg-tint px-3 py-1.5 text-[12px] font-bold text-accent-text"
+                  >
+                    按这场排下一练 ›
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showWelcome && !isReviewMode && (
             <div className="rise-in">
               <div className="px-3 py-2 text-center">
                 <p className="font-display text-title font-semibold leading-snug text-accent-text">
@@ -637,7 +734,9 @@ export function CoachPage({ profile }: Props) {
                         <div className="mt-2.5">
                           <DraftCard
                             card={
-                              isDraftLocked(m.card.status) || !cardMatchesToday(m.card, todaySession)
+                              isDraftLocked(m.card.status) ||
+                              Number(m.card.meta?.target_date_offset || 0) === 1 ||
+                              !cardMatchesToday(m.card, todaySession)
                                 ? m.card
                                 : { ...m.card, status: "confirmed" }
                             }
@@ -656,13 +755,19 @@ export function CoachPage({ profile }: Props) {
                         </div>
                       )}
 
-                      {(m.companionCards || []).map((extra, idx) =>
-                        extra.card_type === "plan_recommend" ? (
-                          <div key={`${m.id}-extra-${idx}`} className="mt-2.5">
-                            <PlanRecommendCard card={extra} />
-                          </div>
-                        ) : null,
-                      )}
+                      {!(
+                        m.card?.card_type === "training_draft" &&
+                        (isDraftLocked(m.card.status) ||
+                          (Number(m.card.meta?.target_date_offset || 0) !== 1 &&
+                            cardMatchesToday(m.card, todaySession)))
+                      ) &&
+                        (m.companionCards || []).map((extra, idx) =>
+                          extra.card_type === "plan_recommend" ? (
+                            <div key={`${m.id}-extra-${idx}`} className="mt-2.5">
+                              <PlanRecommendCard card={extra} />
+                            </div>
+                          ) : null,
+                        )}
 
                       {m.card && m.card.card_type === "exercise_ref" && (
                         <ExerciseRefCards card={m.card} />
@@ -682,20 +787,48 @@ export function CoachPage({ profile }: Props) {
 
         <div className="shrink-0 border-t border-line bg-bg pt-2">
           <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto py-0.5">
-            {bottomChips.map((item) => (
-              <button
-                key={`chip-${item.id}`}
-                type="button"
-                disabled={busy}
-                onClick={() => runAction(item)}
-                className={`pressable flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-1.5 text-micro font-semibold text-ink ${
-                  item.kind === "soon" ? "opacity-50" : ""
-                }`}
-              >
-                <span className="text-accent-text">{item.icon}</span>
-                {item.title}
-              </button>
-            ))}
+            {isReviewMode && reviewSession ? (
+              <>
+                {reviewPrompts.map((p) => (
+                  <button
+                    key={`rev-${p.label}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSend(p.prompt)}
+                    className="pressable shrink-0 rounded-full border border-line bg-elevated px-2.5 py-1.5 text-micro font-semibold text-ink"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleSend(
+                      `按这场「${reviewSession.split_label || "训练"}」的表现和问题，直接帮我排下一场训练`,
+                    )
+                  }
+                  className="pressable shrink-0 rounded-full bg-tint px-2.5 py-1.5 text-micro font-bold text-accent-text"
+                >
+                  按这场排下一练
+                </button>
+              </>
+            ) : (
+              bottomChips.map((item) => (
+                <button
+                  key={`chip-${item.id}`}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runAction(item)}
+                  className={`pressable flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-1.5 text-micro font-semibold text-ink ${
+                    item.kind === "soon" ? "opacity-50" : ""
+                  }`}
+                >
+                  <span className="text-accent-text">{item.icon}</span>
+                  {item.title}
+                </button>
+              ))
+            )}
           </div>
 
           <div className="flex items-center gap-2 rounded-lg border border-line bg-elevated px-3 py-1.5 shadow-card">

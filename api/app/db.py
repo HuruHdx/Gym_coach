@@ -94,6 +94,8 @@ def _ensure_columns() -> None:
         ("profile", "user_id", "INTEGER"),
         ("trainingsession", "user_id", "INTEGER"),
         ("activechat", "user_id", "INTEGER"),
+        ("activechat", "mode", "VARCHAR"),
+        ("activechat", "context_session_id", "INTEGER"),
         ("chatturn", "user_id", "INTEGER"),
         ("profilehistory", "user_id", "INTEGER"),
         ("exercisestats", "user_id", "INTEGER"),
@@ -168,6 +170,7 @@ def _ensure_columns() -> None:
                             f"ALTER TABLE {table} ADD COLUMN {column} {_patch_type(table, column, coltype)}"
                         )
                     )
+            _ensure_exercisestats_non_unique(conn, is_sqlite=True)
             return
         # Postgres：已有库补列；表还不存在时跳过（create_all 会带上新字段）
         for table, column, coltype in patches:
@@ -188,6 +191,32 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE profile ALTER COLUMN height_cm DROP NOT NULL"))
             conn.execute(text("ALTER TABLE profile ALTER COLUMN session_minutes DROP NOT NULL"))
         _promote_text_to_jsonb(conn)
+        _ensure_exercisestats_non_unique(conn, is_sqlite=False)
+
+
+def _ensure_exercisestats_non_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]
+    """早期单用户建表给 exercisestats.exercise_name 加了全局唯一索引，多用户同动作统计会冲突；幂等降级为普通索引。"""
+    if is_sqlite:
+        idx_rows = conn.execute(text("PRAGMA index_list('exercisestats')")).fetchall()
+        for row in idx_rows:
+            idx_name = row[1]
+            is_unique = bool(row[2])
+            if idx_name == "ix_exercisestats_exercise_name" and is_unique:
+                conn.execute(text("DROP INDEX IF EXISTS ix_exercisestats_exercise_name"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exercisestats_exercise_name ON exercisestats (exercise_name)"))
+                break
+        return
+    if not conn.execute(text("SELECT to_regclass(:name)"), {"name": "exercisestats"}).scalar():
+        return
+    idx_def = conn.execute(
+        text(
+            "SELECT indexdef FROM pg_indexes "
+            "WHERE tablename = 'exercisestats' AND indexname = 'ix_exercisestats_exercise_name'"
+        )
+    ).scalar()
+    if idx_def and "UNIQUE" in str(idx_def).upper():
+        conn.execute(text("DROP INDEX IF EXISTS ix_exercisestats_exercise_name"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exercisestats_exercise_name ON exercisestats (exercise_name)"))
 
 
 def _backfill_slot_roles() -> None:

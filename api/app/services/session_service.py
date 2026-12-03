@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import HTTPException
@@ -159,6 +159,7 @@ def session_to_out(sess: TrainingSession, sets: list[TrainingSetLog]) -> Session
                     sess.duration_minutes,
                     ordered,
                     modalities_by_name=mod_map,
+                    split_label=sess.split_label,
                 )
     return SessionOut(
         id=sess.id or 0,
@@ -371,14 +372,18 @@ def add_exercise_to_today(
 
 
 def adopt_draft(session: Session, body: AdoptRequest) -> SessionOut:
-    day = date.today()
+    offset = int(getattr(body, "target_date_offset", 0) or 0)
+    day = date.today() + timedelta(days=offset)
     selected = [it for it in body.items if it.selected]
     if not selected:
         selected = list(body.items)
 
     append_today = bool(body.append_today)
-    # 追加第 2 练：保留已完成；覆盖未完成仍走 replace 分支
-    if append_today:
+    if offset == 1:
+        # 设为明日待练：仅替换明日待练，绝不覆盖今日进行中或已完成记录
+        abandon_today_active(session, day)
+    elif append_today:
+        # 追加第 2 练：保留已完成；覆盖未完成仍走 replace 分支
         # 若仍有 active，先强行清掉再开新场（不并行两条 active）
         abandon_today_active(session, day)
     else:
@@ -741,7 +746,7 @@ def complete_session(
     sess.total_volume = volume
     sess.session_outcome = session_outcome
     sess.status = "done"
-    sess.add(sess)
+    session.add(sess)
     session.flush()
 
     insight = prepare_pending_insight(session, session_id, uid=current_user_id())
@@ -755,9 +760,67 @@ def complete_session(
     return session_to_out(sess, sets)
 
 
+def get_tomorrow_active(session: Session) -> Optional[SessionOut]:
+    """明日待练：返回明天的最新 active 场次（不干扰今日）。"""
+    day = date.today() + timedelta(days=1)
+    sess = session.exec(
+        _sessions_q()
+        .where(TrainingSession.session_date == day)
+        .where(TrainingSession.status == "active")
+        .order_by(col(TrainingSession.id).desc())
+    ).first()
+    if not sess:
+        return None
+    sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
+    return session_to_out(sess, sets)
+
+
+def promote_session_to_today(
+    session: Session,
+    session_id: int,
+    *,
+    append_today: bool = False,
+    force_replace_done: bool = False,
+) -> SessionOut:
+    """将明日待练提前挪到今天开练（沿用今日冲突保护）。"""
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
+    if sess.status != "active":
+        raise HTTPException(status_code=400, detail="只能将待练场次提前到今天")
+    today = date.today()
+    if sess.session_date != today:
+        if append_today:
+            abandon_today_active(session, today)
+        else:
+            if today_has_done(session, today) and not force_replace_done:
+                raise HTTPException(
+                    status_code=409,
+                    detail="今日训练已完成。若要再开一场请用 append_today；若要覆盖重来请确认 force_replace_done。",
+                )
+            abandon_today_active(session, today)
+            if force_replace_done:
+                abandon_today_done(session, today)
+        sess.session_date = today
+        session.add(sess)
+        session.commit()
+        session.refresh(sess)
+    sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
+    return session_to_out(sess, sets)
+
+
+def abandon_session_by_id(session: Session, session_id: int) -> None:
+    """取消未完成的待练计划（如明日待练预约），不动已完成历史。"""
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
+    if sess.status != "active":
+        raise HTTPException(status_code=400, detail="只能取消进行中或待练计划")
+    sess.status = "abandoned"
+    session.add(sess)
+    session.commit()
+
+
 def list_sessions(session: Session, limit: int = 20) -> list[SessionOut]:
     rows = session.exec(
         _sessions_q()
+        .where(TrainingSession.session_date <= date.today())
         .where(or_(TrainingSession.status == "active", TrainingSession.status == "done"))
         .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
         .limit(limit)

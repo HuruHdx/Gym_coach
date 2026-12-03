@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.brain.llm import TEMPERATURE_PLAN, LLMClient, MockLLM, _extract_json
+from app.brain.llm import TEMPERATURE_PLAN, LLMClient, _extract_json, supports_tool_loop
 from app.brain.tools import TOOL_SCHEMAS, ToolContext, execute_tool
 
 
@@ -51,13 +51,6 @@ PLAN_TOOL_SYSTEM = """【PLAN_TOOLS】
 """
 
 
-def _supports_tool_loop(llm: LLMClient) -> bool:
-    if isinstance(llm, MockLLM):
-        return False
-    meth = getattr(type(llm), "chat_turn", None)
-    return callable(meth) and meth is not LLMClient.chat_turn
-
-
 async def draft_plan_with_tools(
     llm: LLMClient,
     user_prompt: str,
@@ -66,7 +59,7 @@ async def draft_plan_with_tools(
     max_rounds: int = 6,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Returns (plan_json, tool_trace)."""
-    if not _supports_tool_loop(llm):
+    if not supports_tool_loop(llm):
         return await _prefetch_then_json(llm, user_prompt, ctx)
 
     messages: list[dict[str, Any]] = [

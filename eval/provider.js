@@ -35,6 +35,9 @@ class GymCoachEvalProvider {
     };
     if (vars.thresholds) body.thresholds = vars.thresholds;
     if (vars.active_plan) body.active_plan = vars.active_plan;
+    if (vars.history_fixture) body.history_fixture = vars.history_fixture;
+    if (vars.chat_mode) body.chat_mode = vars.chat_mode;
+    if (vars.review_session_id !== undefined) body.review_session_id = vars.review_session_id;
     const mode = vars.mode || this.mode;
     if (mode) body.mode = mode;
 
@@ -104,6 +107,7 @@ class GymCoachEvalProvider {
         suggestions: data.suggestions,
         cards,
         stats: data.stats || {queried: false, filter: {}, tool_calls: [], hits: []},
+        analysis: data.analysis || {tool_calls: [], context_session_id: null},
         // 观测指标：端到端耗时、Token、回复字数
         latency_ms: Number(data.latency_ms || 0),
         token_usage: usage,

@@ -10,14 +10,18 @@ const THUMB_TONES = [
   "from-[#f6c9e0] to-[#e793bd]",
 ];
 
-function parseDefaultReps(targetReps?: string | null): number {
+export function parseDefaultReps(targetReps?: string | null): number {
   if (!targetReps) return 10;
-  const cleaned = targetReps.replace(/[^0-9-~至到]/g, "");
-  const matchRange = cleaned.match(/(\d+)[-~至到](\d+)/);
-  if (matchRange) return parseInt(matchRange[2], 10);
-  const matchNum = cleaned.match(/(\d+)/);
-  if (matchNum) return parseInt(matchNum[1], 10);
+  // 先匹配紧凑数字区间（如 8-12），避免把 "40秒（歇20秒）" 里的 40 和 20 拼成 4020
+  const matchRange = targetReps.match(/(\d+)\s*[-~至到]\s*(\d+)/);
+  if (matchRange) return Math.min(600, Math.max(1, parseInt(matchRange[2], 10)));
+  const matchNum = targetReps.match(/(\d+)/);
+  if (matchNum) return Math.min(600, Math.max(1, parseInt(matchNum[1], 10)));
   return 10;
+}
+
+function isTimedTarget(targetReps?: string | null): boolean {
+  return Boolean(targetReps && /(秒|分钟|分|sec|\bs\b)/i.test(targetReps));
 }
 
 function prevSetHint(
@@ -86,6 +90,17 @@ export function ExerciseCheckCard({
     .join(" · ");
 
   const workingSets = group.sets.filter((s) => !s.is_warmup);
+  const isTimed = useMemo(
+    () => group.sets.some((s) => isTimedTarget(s.target_reps)),
+    [group.sets],
+  );
+  const hideWeight = useMemo(
+    () => isTimed && group.sets.every((s) => s.target_weight == null && s.actual_weight == null),
+    [isTimed, group.sets],
+  );
+  const gridColsCls = hideWeight
+    ? "grid-cols-[26px_minmax(0,1fr)_64px_44px]"
+    : "grid-cols-[26px_minmax(48px,1fr)_74px_64px_44px]";
   const feelingSource = workingSets.length ? workingSets : group.sets;
   const activeFeeling = feelingSource.find((s) => s.feeling)?.feeling ?? null;
   const existingNote = feelingSource.find((s) => s.note && s.note.trim())?.note?.trim() ?? "";
@@ -140,11 +155,11 @@ export function ExerciseCheckCard({
       {open && (
         <div className="mb-2.5 rounded-2xl border border-line bg-elevated p-2.5">
           {/* 表头 */}
-          <div className="grid grid-cols-[26px_minmax(48px,1fr)_74px_64px_44px] items-center gap-1.5 px-1 pb-1.5 text-[10.5px] font-semibold text-soft">
+          <div className={`grid ${gridColsCls} items-center gap-1.5 px-1 pb-1.5 text-[10.5px] font-semibold text-soft`}>
             <span>组</span>
             <span>上次</span>
-            <span className="text-center">重量kg</span>
-            <span className="text-center">次数</span>
+            {!hideWeight && <span className="text-center">重量kg</span>}
+            <span className="text-center">{isTimed ? "秒数" : "次数"}</span>
             <span className="text-center">完成</span>
           </div>
 
@@ -159,6 +174,8 @@ export function ExerciseCheckCard({
                   rowLabel={label}
                   prevHint={prev}
                   disabled={locked}
+                  hideWeight={hideWeight}
+                  gridColsCls={gridColsCls}
                   onPatch={onPatch}
                 />
               );
@@ -241,12 +258,16 @@ function FlatSetRow({
   rowLabel,
   prevHint,
   disabled,
+  hideWeight,
+  gridColsCls,
   onPatch,
 }: {
   set: SetLog;
   rowLabel: string;
   prevHint: string | null;
   disabled: boolean;
+  hideWeight: boolean;
+  gridColsCls: string;
   onPatch: (id: number, body: Record<string, unknown>, options?: { propagateWeight?: boolean }) => Promise<void>;
 }) {
   const defaultReps = useMemo(() => parseDefaultReps(set.target_reps), [set.target_reps]);
@@ -287,7 +308,7 @@ function FlatSetRow({
   async function commitReps() {
     if (disabled) return;
     const num = Number(repsInput.trim());
-    if (!Number.isFinite(num) || num < 0 || num > 100) {
+    if (!Number.isFinite(num) || num < 0 || num > 600) {
       setRepsInput(String(repsVal));
       return;
     }
@@ -310,7 +331,7 @@ function FlatSetRow({
 
   return (
     <li
-      className={`grid grid-cols-[26px_minmax(48px,1fr)_74px_64px_44px] items-center gap-1.5 rounded-xl px-1 py-1 transition-colors ${
+      className={`grid ${gridColsCls} items-center gap-1.5 rounded-xl px-1 py-1 transition-colors ${
         set.completed ? "bg-done-bg/60" : "bg-bg/70"
       }`}
     >
@@ -330,28 +351,30 @@ function FlatSetRow({
         {prevHint || (set.target_weight != null ? `${set.target_weight}×${set.target_reps || defaultReps}` : set.target_reps || "—")}
       </span>
 
-      <input
-        type="number"
-        step="0.5"
-        min={0}
-        max={500}
-        inputMode="decimal"
-        disabled={disabled}
-        value={weightInput}
-        placeholder="自重"
-        aria-label={`${set.exercise_name} 第${rowLabel}组重量`}
-        onChange={(e) => setWeightInput(e.target.value)}
-        onBlur={() => void commitWeight()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        className="num h-9 w-full rounded-lg border border-line bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60"
-      />
+      {!hideWeight && (
+        <input
+          type="number"
+          step="0.5"
+          min={0}
+          max={500}
+          inputMode="decimal"
+          disabled={disabled}
+          value={weightInput}
+          placeholder="自重"
+          aria-label={`${set.exercise_name} 第${rowLabel}组重量`}
+          onChange={(e) => setWeightInput(e.target.value)}
+          onBlur={() => void commitWeight()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className="num h-9 w-full rounded-lg border border-line bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60"
+        />
+      )}
 
       <input
         type="number"
         min={0}
-        max={100}
+        max={600}
         inputMode="numeric"
         disabled={disabled}
         value={repsInput}

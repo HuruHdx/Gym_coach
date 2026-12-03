@@ -49,6 +49,9 @@ class GymCoachThreadProvider {
     };
     if (vars.adopt_after !== undefined) body.adopt_after = vars.adopt_after;
     if (vars.active_plan) body.active_plan = vars.active_plan;
+    if (vars.history_fixture) body.history_fixture = vars.history_fixture;
+    if (vars.chat_mode) body.chat_mode = vars.chat_mode;
+    if (vars.review_session_id !== undefined) body.review_session_id = vars.review_session_id;
     // 只跑意图、不跑排课（不出卡）。默认 false：长对话必须走真实链路
     if (vars.short_circuit !== undefined) body.short_circuit = Boolean(vars.short_circuit);
 

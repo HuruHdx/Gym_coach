@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -344,6 +344,7 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
             "total_blocks": 0,
             "completed_count": 0,
             "today_block_id": None,
+            "today_block_order": None,
             "progress_label": None,
         },
     }
@@ -379,8 +380,12 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
         .order_by(col(TrainingSession.session_date), col(TrainingSession.id))
     )
     if started_at is not None:
-        # started_at 是 datetime；场次按 session_date 过滤时用日期部分
-        start_day = started_at.date() if hasattr(started_at, "date") else started_at
+        # active_plan_started_at 以 naive UTC 存储，session_date 为本地自然日；转回本地日期避免跨零点前移一天
+        if isinstance(started_at, datetime):
+            aware = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=timezone.utc)
+            start_day = aware.astimezone().date()
+        else:
+            start_day = started_at
         q = q.where(TrainingSession.session_date >= start_day)
     rows = list(session.exec(q).all())
 
@@ -521,6 +526,10 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
 
     card = _template_card(session, tpl, block_count=total)
     card["block_count"] = total
+    today_block_order = next(
+        (idx for idx, b in enumerate(blocks, start=1) if b.id == today_block_id),
+        None,
+    )
 
     return {
         "active_plan_id": active_id,
@@ -533,6 +542,7 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
             "total_blocks": total,
             "completed_count": len(completed_ids) if not week_cycle_done or total <= 1 else total,
             "today_block_id": today_block_id,
+            "today_block_order": today_block_order,
             "progress_label": progress_label,
         },
     }

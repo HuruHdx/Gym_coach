@@ -93,5 +93,13 @@ module.exports = (output, context) => {
     }
   }
 
+  if (c.cards_empty && Array.isArray(m.cards) && m.cards.length > 0) {
+    errs.push(`expected_no_cards_got_${m.cards.length}`);
+  }
+  const analysisTools = ((m.analysis && m.analysis.tool_calls) || []).map((t) => t.tool);
+  for (const forbidTool of c.analysis_forbid_tools || []) {
+    if (analysisTools.includes(forbidTool)) errs.push(`analysis_called_forbidden_${forbidTool}`);
+  }
+
   return {pass: errs.length === 0, score: errs.length ? 0 : 1, reason: errs.join('; ')};
 };

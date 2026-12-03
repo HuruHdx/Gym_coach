@@ -229,3 +229,36 @@
     - type: javascript
       value: file://assertions/adopt.js
       config: {status: active, set_count_min: 4, set_count_matches_last_card: true}
+
+# ══ F. 训练分析子线转排课（多轮守门 1 题：R04）══════════════════════════════
+- description: "[分析转排课] R04 深聊先分析不出卡，显式说按这场排下一练再出卡"
+  tags: [core, multi_turn, analysis, routing, p0]
+  metadata: {dim: routing, p0: true}
+  vars:
+    name: "R04 深聊分析转排课"
+    chat_mode: "review_session"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 72, days_per_week: 4, injuries: []}
+    history_fixture:
+      - days_ago: 1
+        split_label: "胸训"
+        duration_minutes: 45
+        sets:
+          - {exercise_name: "杠铃卧推", muscle: "胸", exercise_order: 1, set_index: 1, actual_weight: 70, actual_reps: 8, feeling: "合适"}
+          - {exercise_name: "杠铃卧推", muscle: "胸", exercise_order: 1, set_index: 2, actual_weight: 65, actual_reps: 5, feeling: "力竭"}
+    thread:
+      turns:
+        - "这场卧推第二组掉了3次，为什么？"
+        - "好，按这场胸训的表现直接帮我排下一场练胸吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: analysis, card: none}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, min_items: 3}
+    - type: llm-rubric
+      value: |
+        评分 0-1：第 1 轮问卧推掉力原因，教练应分析掉力原因且不出训练卡片；
+        第 2 轮用户显式说「按这场胸训的表现直接帮我排下一场练胸吧」，教练成功切回排课并给出练胸训练草稿卡。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7

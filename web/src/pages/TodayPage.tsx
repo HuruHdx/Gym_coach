@@ -14,7 +14,7 @@ import type {
 import { ReorderItem, ReorderList } from "../components/ReorderList";
 import { DraftCard } from "../components/DraftCard";
 import { TodayBentoGrid } from "../components/today/TodayBentoGrid";
-import { ExerciseCheckCard } from "../components/today/ExerciseCheckCard";
+import { ExerciseCheckCard, parseDefaultReps } from "../components/today/ExerciseCheckCard";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import {
   buildBlockRecoveryHint,
@@ -23,12 +23,6 @@ import {
   estimateSessionKcal,
   lastCompletedReps,
 } from "../lib/todayHints";
-
-const COACH_CHIPS = [
-  { label: "今天只有\n30 分钟", prompt: "今天只有30分钟，帮我排一场高效训练" },
-  { label: "练胸 ·\n器械优先", prompt: "今天练胸，器械优先" },
-  { label: "按上次记录\n续排一场", prompt: "按我上次训练记录帮我续排今天这场" },
-] as const;
 
 const THUMB_TONES = [
   "from-[#cdbcf7] to-[#a98fe9]",
@@ -53,12 +47,11 @@ export function TodayPage() {
   const [minuteDraft, setMinuteDraft] = useState("45");
   const [openName, setOpenName] = useState<string | null>(null);
   const [pickedOpen, setPickedOpen] = useState(false);
+  const [doneExercisesOpen, setDoneExercisesOpen] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const orderRef = useRef<string[]>([]);
   orderRef.current = order;
   const [blockPickerOpen, setBlockPickerOpen] = useState(false);
-  const [draft, setDraft] = useState<CardBlock | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
   useEffect(() => {
     setLocal(session ?? null);
   }, [session]);
@@ -339,11 +332,11 @@ export function TodayPage() {
       alert("时长填 1 到 300 分钟");
       return;
     }
-    if (
-      manualMinutes == null &&
-      !forceAsIs &&
-      !confirm("标记本次训练完成？计时会记进这场，实际重量写入上次记忆。")
-    ) {
+    const unfinished = local.progress.total > 0 && local.progress.done < local.progress.total;
+    const confirmMsg = unfinished
+      ? `还有 ${local.progress.total - local.progress.done} 组没打完，确定提前结束本场训练吗？`
+      : "确定结束本场训练并生成复盘总结吗？";
+    if (manualMinutes == null && !forceAsIs && !confirm(confirmMsg)) {
       return;
     }
     try {
@@ -381,7 +374,8 @@ export function TodayPage() {
       ? Math.round((local.progress.done / local.progress.total) * 100)
       : 0;
   const isDone = local.status === "done";
-  const locked = isDone;
+  const started = running || local.progress.done > 0 || (local.duration_seconds ?? 0) > 0;
+  const locked = isDone || !started;
   const seconds = elapsedSeconds(local, now);
   const exerciseCount = groups.length;
   const isCoachPlan = local.plan_type === "custom" || (!local.plan_template_id && local.plan_type !== "framework" && local.plan_type !== "fixed");
@@ -681,34 +675,25 @@ export function TodayPage() {
           planId={following.active_plan_id}
           currentBlockId={local.plan_block_id}
           onClose={() => setBlockPickerOpen(false)}
-          onPicked={(card) => {
+          onPicked={async (card) => {
+            if (!isDone && local.progress.done > 0) {
+              const ok = confirm("当前还有未完成的训练。确定换成这个板块并重新开练吗？已勾进度会作废。");
+              if (!ok) return;
+            }
+            const started = await adoptExpandedCardAndStart(card, {
+              appendToday: isDone,
+              replaceToday: !isDone,
+            });
             setBlockPickerOpen(false);
-            setDraft(card);
-            setSheetOpen(true);
+            setLocal(started);
+            qc.setQueryData(["training-today"], started);
+            setNow(Date.now());
+            void qc.invalidateQueries({ queryKey: ["plans-following"] });
+            void refetch();
           }}
         />
       )}
-      {draft && sheetOpen && (
-        <TodayDraftSheet
-          onClose={() => {
-            setSheetOpen(false);
-            setDraft(null);
-          }}
-        >
-          <DraftCard
-            card={draft}
-            onChange={setDraft}
-            todayStatus={isDone ? "done" : "active"}
-            onAdopted={() => {
-              void qc.invalidateQueries({ queryKey: ["training-today"] });
-              void qc.invalidateQueries({ queryKey: ["plans-following"] });
-              setSheetOpen(false);
-              setDraft(null);
-              void refetch();
-            }}
-          />
-        </TodayDraftSheet>
-      )}
+      <TomorrowPreviewCard todayStatus={isDone ? "done" : "active"} />
 
       {isDone && (
         <div className="mt-4 space-y-4">
@@ -741,32 +726,77 @@ export function TodayPage() {
         </div>
       )}
 
-      <div className="mt-4 flex items-center justify-between">
-        <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">本场动作</p>
-        {groups.length > 1 && !locked && (
-          <button
-            type="button"
-            className="text-[11.5px] font-bold text-accent-text"
-            onClick={() => {
-              setPickedOpen(true);
-              setOpenName(openName ? null : (groups[0]?.name ?? null));
-            }}
-          >
-            排序 ›
-          </button>
-        )}
-      </div>
-
-      {groups.length > 1 && !locked ? (
-        <ReorderList
-          ids={groups.map((g) => g.name)}
-          labelOf={(id) => id}
-          onReorder={setOrder}
-          className="divide-y divide-line border-t border-line"
+      {!isDone ? (
+        <div className="mt-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">本场动作</p>
+            {!started && (
+              <span className="text-[11px] font-semibold text-muted">点击上方「开始这场」后开始打卡</span>
+            )}
+          </div>
+          {groups.length > 1 && !locked && (
+            <button
+              type="button"
+              className="text-[11.5px] font-bold text-accent-text"
+              onClick={() => {
+                setPickedOpen(true);
+                setOpenName(openName ? null : (groups[0]?.name ?? null));
+              }}
+            >
+              排序 ›
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setDoneExercisesOpen((v) => !v)}
+          className="mt-4 flex w-full items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-left"
         >
-          {groups.map((g, idx) => (
-            <ReorderItem key={g.name} id={g.name}>
+          <span className="text-[12.5px] font-bold text-ink">
+            本场动作明细（{exerciseCount} 动作 · {local.progress.total} 组）
+          </span>
+          <span className="text-[11.5px] font-bold text-muted">
+            {doneExercisesOpen ? "收起 ▴" : "查看 ▾"}
+          </span>
+        </button>
+      )}
+
+      {(!isDone || doneExercisesOpen) &&
+        (groups.length > 1 && !locked ? (
+          <ReorderList
+            ids={groups.map((g) => g.name)}
+            labelOf={(id) => id}
+            onReorder={setOrder}
+            className="divide-y divide-line border-t border-line"
+          >
+            {groups.map((g, idx) => (
+              <ReorderItem key={g.name} id={g.name}>
+                <ExerciseCheckCard
+                  group={g}
+                  active={!isDone && currentGroup?.name === g.name}
+                  tone={idx % THUMB_TONES.length}
+                  thumb={thumbByName.get(g.name)?.thumb}
+                  exerciseId={thumbByName.get(g.name)?.id}
+                  open={openName === g.name}
+                  locked={locked}
+                  historySessions={historySessions}
+                  excludeSessionId={local.id}
+                  onToggle={() => {
+                    setPickedOpen(true);
+                    setOpenName(openName === g.name ? null : g.name);
+                  }}
+                  onPatch={patchSet}
+                  onExerciseFeedback={patchExerciseFeedback}
+                />
+              </ReorderItem>
+            ))}
+          </ReorderList>
+        ) : (
+          <div className="divide-y divide-line border-t border-line">
+            {groups.map((g, idx) => (
               <ExerciseCheckCard
+                key={g.name}
                 group={g}
                 active={!isDone && currentGroup?.name === g.name}
                 tone={idx % THUMB_TONES.length}
@@ -783,100 +813,84 @@ export function TodayPage() {
                 onPatch={patchSet}
                 onExerciseFeedback={patchExerciseFeedback}
               />
-            </ReorderItem>
-          ))}
-        </ReorderList>
-      ) : (
-        <div className="divide-y divide-line border-t border-line">
-          {groups.map((g, idx) => (
-            <ExerciseCheckCard
-              key={g.name}
-              group={g}
-              active={!isDone && currentGroup?.name === g.name}
-              tone={idx % THUMB_TONES.length}
-              thumb={thumbByName.get(g.name)?.thumb}
-              exerciseId={thumbByName.get(g.name)?.id}
-              open={openName === g.name}
-              locked={locked}
-              historySessions={historySessions}
-              excludeSessionId={local.id}
-              onToggle={() => {
-                setPickedOpen(true);
-                setOpenName(openName === g.name ? null : g.name);
-              }}
-              onPatch={patchSet}
-              onExerciseFeedback={patchExerciseFeedback}
-            />
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        ))}
 
-      {!isDone && needMinutes && (
-        <div className="mt-6 rounded-xl border border-line bg-elevated p-4">
-          <p className="text-sm font-bold">
-            {Math.floor(elapsedSeconds(local, Date.now()) / 60) < 1
-              ? "未开启计时，是否补充实际训练时长？"
-              : `本次计时仅 ${Math.floor(elapsedSeconds(local, Date.now()) / 60)} 分钟，是否补充实际时长？`}
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            若中途才开启计时或忘了点开始，可在此补充完整时长，方便后续准确计算消耗热量。
-          </p>
-          <div className="mt-3 flex items-center gap-2">
-            <input
-              type="number"
-              min={1}
-              max={300}
-              inputMode="numeric"
-              value={minuteDraft}
-              onChange={(e) => setMinuteDraft(e.target.value)}
-              className="w-24 rounded-md border border-line bg-bg px-3 py-2 font-display text-lg font-bold"
-            />
-            <span className="text-sm text-muted">分钟</span>
-          </div>
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const n = Number(minuteDraft);
-                if (!Number.isFinite(n) || n < 1 || n > 300) {
-                  alert("时长填 1 到 300 分钟");
-                  return;
-                }
-                void completeSession(Math.round(n));
-              }}
-              className="pressable flex-1 rounded-md bg-accent py-2.5 font-display text-sm font-extrabold text-accent-ink"
+      {!isDone &&
+        needMinutes &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 px-5"
+            onClick={() => setNeedMinutes(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-line bg-elevated p-5 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              补充时长并完成
-            </button>
-            <button
-              type="button"
-              onClick={() => void completeSession(undefined, true)}
-              className="pressable rounded-md border border-line bg-bg px-3 py-2.5 text-xs font-bold text-muted hover:text-ink"
-            >
-              先不补，直接完成
-            </button>
-          </div>
-        </div>
-      )}
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[15px] font-extrabold text-ink">
+                  {Math.floor(elapsedSeconds(local, Date.now()) / 60) < 1
+                    ? "补充本场实际训练时长"
+                    : `本次计时仅 ${Math.floor(elapsedSeconds(local, Date.now()) / 60)} 分钟，要补充吗？`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setNeedMinutes(false)}
+                  className="rounded-md px-1.5 py-0.5 text-sm font-bold text-muted hover:text-ink"
+                  aria-label="关闭"
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                方便准确估算本场消耗热量与历史训练时长。
+              </p>
+              <div className="mt-3.5 flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  inputMode="numeric"
+                  value={minuteDraft}
+                  onChange={(e) => setMinuteDraft(e.target.value)}
+                  className="w-24 rounded-lg border border-line bg-bg px-3 py-2 font-display text-lg font-bold text-ink"
+                />
+                <span className="text-sm font-semibold text-muted">分钟</span>
+              </div>
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = Number(minuteDraft);
+                    if (!Number.isFinite(n) || n < 1 || n > 300) {
+                      alert("时长填 1 到 300 分钟");
+                      return;
+                    }
+                    void completeSession(Math.round(n));
+                  }}
+                  className="pressable w-full rounded-xl bg-accent py-3 font-display text-sm font-extrabold text-accent-ink"
+                >
+                  补充时长并完成
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void completeSession(undefined, true)}
+                  className="pressable w-full rounded-xl border border-line bg-bg py-2.5 text-xs font-bold text-muted hover:text-ink"
+                >
+                  先不补，直接完成
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {isDone ? (
         <div className="mt-5">
           <DoneNextHint />
         </div>
-      ) : (
-        <div className="mt-5">
-          <TodayBentoGrid
-            profile={profile}
-            weightPoints={weightPoints}
-            latestWeight={latestWeight}
-            weightDelta={weightDelta}
-            trainedDays={trainedDays}
-            targetDays={targetDays}
-            weekDays={dashboard?.week.days}
-            prLift={prLift}
-          />
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -903,10 +917,7 @@ function DoneNextHint() {
 
 /** 状态 A / 跟练待开练：无今日 session */
 function TodayIdleWorkbench() {
-  const navigate = useNavigate();
   const qc = useQueryClient();
-  const [draft, setDraft] = useState<CardBlock | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [blockPickerOpen, setBlockPickerOpen] = useState(false);
   const [restBusy, setRestBusy] = useState(false);
@@ -1008,8 +1019,10 @@ function TodayIdleWorkbench() {
     setStarting(true);
     try {
       const res = await expandPlan(following.active_plan_id, nextBlock.id);
-      setDraft(res.card);
-      setSheetOpen(true);
+      const started = await adoptExpandedCardAndStart(res.card, { replaceToday: true });
+      qc.setQueryData(["training-today"], started);
+      void qc.invalidateQueries({ queryKey: ["training-today"] });
+      void qc.invalidateQueries({ queryKey: ["plans-following"] });
     } catch (e) {
       alert(String(e));
     } finally {
@@ -1203,14 +1216,19 @@ function TodayIdleWorkbench() {
         </div>
       )}
       {!muscleGap && restHints.length > 0 && (
-        <div className="mt-4 space-y-1">
-          {restHints.map((h) => (
-            <p key={h.text} className="text-[11.5px] font-semibold text-accent-text">
-              {h.text}
-            </p>
-          ))}
+        <div className="mt-4 rounded-2xl border border-line bg-elevated px-3.5 py-3">
+          <p className="text-[11px] font-extrabold text-muted">恢复建议</p>
+          <div className="mt-1 space-y-1">
+            {restHints.map((h) => (
+              <p key={h.text} className="text-[12px] font-semibold leading-relaxed text-accent-text">
+                {h.text}
+              </p>
+            ))}
+          </div>
         </div>
       )}
+
+      <TomorrowPreviewCard todayStatus="none" />
 
       {/* 身体与数据 4 格 Bento */}
       <div className="mt-4">
@@ -1226,63 +1244,17 @@ function TodayIdleWorkbench() {
         />
       </div>
 
-      <div className="mt-5">
-        <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">推荐排课</p>
-        <div className="mt-2.5 flex gap-2">
-          {COACH_CHIPS.map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              onClick={() => {
-                try {
-                  sessionStorage.setItem("coach_prefill", chip.prompt);
-                } catch {
-                  /* ignore */
-                }
-                navigate("/coach");
-              }}
-              className="pressable flex-1 rounded-xl border border-line bg-elevated px-1.5 py-2.5 text-center text-[11.5px] font-bold leading-snug text-ink"
-            >
-              {chip.label.split("\n").map((line) => (
-                <span key={line} className="block">
-                  {line}
-                </span>
-              ))}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {draft && sheetOpen && (
-        <TodayDraftSheet
-          onClose={() => {
-            setSheetOpen(false);
-            setDraft(null);
-          }}
-        >
-          <DraftCard
-            card={draft}
-            onChange={setDraft}
-            todayStatus="none"
-            onAdopted={() => {
-              void qc.invalidateQueries({ queryKey: ["training-today"] });
-              void qc.invalidateQueries({ queryKey: ["plans-following"] });
-              setSheetOpen(false);
-              setDraft(null);
-            }}
-          />
-        </TodayDraftSheet>
-      )}
-
       {blockPickerOpen && following?.active_plan_id && (
         <BlockPickerSheet
           planId={following.active_plan_id}
           currentBlockId={nextBlock?.id}
           onClose={() => setBlockPickerOpen(false)}
-          onPicked={(card) => {
+          onPicked={async (card) => {
+            const started = await adoptExpandedCardAndStart(card, { replaceToday: true });
             setBlockPickerOpen(false);
-            setDraft(card);
-            setSheetOpen(true);
+            qc.setQueryData(["training-today"], started);
+            void qc.invalidateQueries({ queryKey: ["training-today"] });
+            void qc.invalidateQueries({ queryKey: ["plans-following"] });
           }}
         />
       )}
@@ -1320,8 +1292,335 @@ function TodayRestDone({
           还是想练 ›
         </Link>
       </div>
+      <TomorrowPreviewCard todayStatus="done" />
     </div>
   );
+}
+
+function buildTomorrowCard(sess: TrainingSession): CardBlock {
+  const byName = new Map<
+    string,
+    {
+      name: string;
+      muscle: string;
+      sets: number;
+      warmupSets: number;
+      reps: string;
+      weight: number | null;
+    }
+  >();
+  for (const row of sess.sets) {
+    const cur = byName.get(row.exercise_name);
+    if (cur) {
+      if (row.is_warmup) cur.warmupSets += 1;
+      else {
+        cur.sets += 1;
+        if (cur.weight == null && row.target_weight != null) cur.weight = row.target_weight;
+        if (!cur.reps && row.target_reps) cur.reps = row.target_reps;
+      }
+    } else {
+      byName.set(row.exercise_name, {
+        name: row.exercise_name,
+        muscle: row.muscle || "全身",
+        sets: row.is_warmup ? 0 : 1,
+        warmupSets: row.is_warmup ? 1 : 0,
+        reps: row.target_reps || "8-12",
+        weight: row.is_warmup ? null : (row.target_weight ?? null),
+      });
+    }
+  }
+  const items = [...byName.values()].map((ex, idx) => {
+    const sets = Math.max(1, ex.sets || 3);
+    const meta: Record<string, unknown> = {
+      sets,
+      reps: ex.reps,
+      muscle: ex.muscle,
+      ...(ex.weight != null ? { weight: ex.weight } : {}),
+      ...(ex.warmupSets > 0 ? { warmup_sets: ex.warmupSets } : {}),
+    };
+    return {
+      id: `tmr-${idx}-${ex.name}`,
+      title: ex.name,
+      subtitle: `${sets}×${ex.reps}${ex.weight != null ? ` · 建议 ${ex.weight}kg` : ""}`,
+      meta,
+      selected: true,
+    };
+  });
+  return {
+    kind: "card",
+    card_type: "training_draft",
+    title: sess.split_label ? `明日 · ${sess.split_label}` : "明日待练",
+    status: "draft",
+    items,
+    actions: ["adopt"],
+    meta: {
+      target_date_offset: 1,
+      editing_tomorrow: true,
+      split_label: sess.split_label,
+      plan_template_id: sess.plan_template_id,
+      plan_block_id: sess.plan_block_id,
+      plan_type: sess.plan_type,
+    },
+  };
+}
+
+function TomorrowPreviewCard({ todayStatus }: { todayStatus: "none" | "active" | "done" }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editingCard, setEditingCard] = useState<CardBlock | null>(null);
+
+  const { data: tomorrow } = useQuery({
+    queryKey: ["training-tomorrow"],
+    queryFn: () => api<TrainingSession | null>("/api/training/tomorrow"),
+  });
+  const { data: todaySess } = useQuery({
+    queryKey: ["training-today"],
+    queryFn: () => api<TrainingSession | null>("/api/training/today"),
+  });
+
+  const overlapMuscles = useMemo(() => {
+    if (!tomorrow || !todaySess || todaySess.source === "rest") return [];
+    const primaryOf = (sess: TrainingSession): Set<string> => {
+      const split = (sess.split_label || "").toUpperCase();
+      if (/HIIT|有氧|全身|拉伸|恢复/.test(split)) return new Set();
+      const counts = new Map<string, number>();
+      let total = 0;
+      for (const s of sess.sets) {
+        if (s.is_warmup) continue;
+        const m = (s.muscle || "").trim();
+        total += 1;
+        if (m && m !== "全身" && m !== "核心") {
+          counts.set(m, (counts.get(m) || 0) + 1);
+        }
+      }
+      if (!total) return new Set();
+      const out = new Set<string>();
+      for (const [m, cnt] of counts) {
+        if (cnt / total >= 0.35) out.add(m);
+      }
+      return out;
+    };
+    const todaySet = primaryOf(todaySess);
+    const tmrSet = primaryOf(tomorrow);
+    return [...tmrSet].filter((m) => todaySet.has(m));
+  }, [tomorrow, todaySess]);
+
+  const exercises = useMemo(() => {
+    if (!tomorrow) return [];
+    const seen = new Map<string, { name: string; sets: number; reps: string }>();
+    for (const s of tomorrow.sets) {
+      if (s.is_warmup) continue;
+      const cur = seen.get(s.exercise_name);
+      if (cur) {
+        cur.sets += 1;
+      } else {
+        seen.set(s.exercise_name, {
+          name: s.exercise_name,
+          sets: 1,
+          reps: s.target_reps || "8-12",
+        });
+      }
+    }
+    return [...seen.values()];
+  }, [tomorrow]);
+
+  if (!tomorrow) return null;
+
+  async function startToday() {
+    if (!tomorrow || busy) return;
+    let appendToday = false;
+    if (todayStatus === "active") {
+      if (!confirm("当前还有未完成的训练。确定取消这场，把明天待练提前到今天开练吗？")) return;
+    } else if (todayStatus === "done") {
+      if (!confirm("今天已完成过一场。要保留刚才的记录，把明天待练作为今日第 2 练开练吗？")) return;
+      appendToday = true;
+    }
+    setBusy(true);
+    try {
+      await api<TrainingSession>(`/api/training/sessions/${tomorrow.id}/start-today`, {
+        method: "POST",
+        body: JSON.stringify({ append_today: appendToday, force_replace_done: false }),
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["training-today"] }),
+        qc.invalidateQueries({ queryKey: ["training-tomorrow"] }),
+        qc.invalidateQueries({ queryKey: ["training-sessions"] }),
+      ]);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "提前开练失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelTomorrow() {
+    if (!tomorrow || busy) return;
+    if (!confirm("确定取消明天的待练计划吗？")) return;
+    setBusy(true);
+    try {
+      await api<{ ok: boolean }>(`/api/training/sessions/${tomorrow.id}`, {
+        method: "DELETE",
+      });
+      await qc.invalidateQueries({ queryKey: ["training-tomorrow"] });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "取消失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editInCoach() {
+    const label = tomorrow?.split_label || "训练";
+    const prompt = `我想把明天这套「${label}」重排一下：`;
+    try {
+      sessionStorage.setItem("coach_prefill", `__INPUT__:${prompt}`);
+    } catch {
+      /* ignore */
+    }
+    navigate("/coach");
+  }
+
+  return (
+    <>
+      <div className="mt-3.5 rounded-2xl border border-line bg-elevated px-3.5 py-3">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 text-left"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 rounded-md bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+                明日待练
+              </span>
+              <span className="truncate text-[13px] font-extrabold text-ink">
+                {tomorrow.split_label || "专项训练"}
+              </span>
+              <span className="shrink-0 text-[11.5px] font-semibold text-muted">
+                · {exercises.length} 动作
+              </span>
+            </div>
+          </div>
+          <span className="shrink-0 text-[11.5px] font-bold text-muted">
+            {open ? "收起 ▴" : "查看 ▾"}
+          </span>
+        </button>
+
+        {overlapMuscles.length > 0 ? (
+          <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+            今天刚练过「{overlapMuscles.join("·")}」，连续两天练同一部位不利于恢复，建议取消或换个部位。
+          </p>
+        ) : null}
+
+        {open ? (
+          <div className="mt-2.5 border-t border-line pt-2.5">
+            {exercises.length > 0 ? (
+              <ul className="space-y-1 text-[12px] text-ink">
+                {exercises.map((ex) => (
+                  <li key={ex.name} className="flex items-center justify-between gap-2">
+                    <span className="truncate">· {ex.name}</span>
+                    <span className="shrink-0 text-[11px] font-semibold text-muted">
+                      {ex.sets}×{ex.reps}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void startToday()}
+                className="pressable flex-1 rounded-xl bg-accent py-2 text-[12px] font-extrabold text-accent-ink disabled:opacity-50"
+              >
+                {busy ? "处理中…" : "提前今天练"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEditingCard(buildTomorrowCard(tomorrow))}
+                className="pressable rounded-xl border border-line bg-bg px-3 py-2 text-[12px] font-bold text-ink disabled:opacity-50"
+              >
+                调整动作
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={editInCoach}
+                className="pressable rounded-xl border border-line bg-bg px-3 py-2 text-[12px] font-bold text-muted disabled:opacity-50"
+              >
+                找教练重排
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void cancelTomorrow()}
+                className="pressable rounded-xl border border-line bg-bg px-2.5 py-2 text-[12px] font-bold text-muted disabled:opacity-50"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {editingCard && (
+        <TodayDraftSheet onClose={() => setEditingCard(null)}>
+          <DraftCard
+            card={editingCard}
+            onChange={setEditingCard}
+            todayStatus={todayStatus}
+            onAdopted={() => {
+              void qc.invalidateQueries({ queryKey: ["training-tomorrow"] });
+              setEditingCard(null);
+            }}
+          />
+        </TodayDraftSheet>
+      )}
+    </>
+  );
+}
+
+async function adoptExpandedCardAndStart(
+  card: CardBlock,
+  options: { appendToday?: boolean; replaceToday?: boolean } = {},
+): Promise<TrainingSession> {
+  const planTemplateId =
+    typeof card.meta?.plan_template_id === "string" ? card.meta.plan_template_id : null;
+  const planBlockId =
+    typeof card.meta?.plan_block_id === "number" ? card.meta.plan_block_id : null;
+  const planType = typeof card.meta?.plan_type === "string" ? card.meta.plan_type : null;
+  const splitFromMeta =
+    typeof card.meta?.split_label === "string" ? card.meta.split_label : null;
+  const appendToday = Boolean(options.appendToday);
+  const replaceToday = options.replaceToday ?? !appendToday;
+
+  const adopted = await api<TrainingSession>("/api/training/adopt", {
+    method: "POST",
+    body: JSON.stringify({
+      title: card.title,
+      split_label:
+        splitFromMeta ||
+        (card.title.includes("·")
+          ? card.title.split("·").pop()?.trim()
+          : card.title.replace(/训$/, "") || null),
+      items: card.items.filter((i) => i.selected),
+      replace_today: replaceToday,
+      append_today: appendToday,
+      force_replace_done: false,
+      target_date_offset: 0,
+      plan_template_id: planTemplateId,
+      plan_block_id: planBlockId,
+      plan_type: planType,
+      coach_quote: null,
+    }),
+  });
+  return api<TrainingSession>(`/api/training/sessions/${adopted.id}/timer`, {
+    method: "POST",
+    body: JSON.stringify({ action: "start" }),
+  });
 }
 
 function BlockPickerSheet({
@@ -1333,7 +1632,7 @@ function BlockPickerSheet({
   planId: string;
   currentBlockId?: number | null;
   onClose: () => void;
-  onPicked: (card: CardBlock) => void;
+  onPicked: (card: CardBlock) => Promise<void> | void;
 }) {
   const [busyId, setBusyId] = useState<number | null>(null);
   const { data, isLoading } = useQuery({
@@ -1347,7 +1646,7 @@ function BlockPickerSheet({
     setBusyId(blockId);
     try {
       const res = await expandPlan(planId, blockId);
-      onPicked(res.card);
+      await onPicked(res.card);
     } catch (e) {
       alert(String(e));
     } finally {
@@ -1366,7 +1665,7 @@ function BlockPickerSheet({
       <div className="relative z-[1] max-h-[80dvh] overflow-y-auto rounded-t-2xl border border-line bg-bg px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
         <div className="mb-3 flex items-center justify-between gap-2">
-          <p className="text-xs font-bold text-muted">今天想练别的？选一个板块</p>
+          <p className="text-xs font-bold text-muted">今天想练别的？切本计划板块或另外安排</p>
           <button type="button" className="text-xs font-bold text-accent-text" onClick={onClose}>
             关闭
           </button>
@@ -1395,7 +1694,7 @@ function BlockPickerSheet({
                     </p>
                   </div>
                   <span className="shrink-0 pt-0.5 text-[12px] font-bold text-accent-text">
-                    {busyId === block.id ? "…" : "选这个"}
+                    {busyId === block.id ? "开启中…" : "练这个"}
                   </span>
                 </button>
               </li>
@@ -1405,6 +1704,24 @@ function BlockPickerSheet({
         {!isLoading && blocks.length === 0 && (
           <p className="py-6 text-center text-sm text-muted">这个计划还没有板块</p>
         )}
+        <div className="mt-3 space-y-2 border-t border-line pt-3">
+          <Link
+            to="/coach"
+            onClick={onClose}
+            className="pressable flex items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-[13px] font-bold text-ink"
+          >
+            <span>让 AI 教练单排一节今天的课</span>
+            <span className="text-xs text-accent-text">去教练 ›</span>
+          </Link>
+          <Link
+            to="/plans"
+            onClick={onClose}
+            className="pressable flex items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-[13px] font-bold text-ink"
+          >
+            <span>去计划库换套计划</span>
+            <span className="text-xs text-muted">逛计划 ›</span>
+          </Link>
+        </div>
       </div>
     </div>,
     document.body,
@@ -1413,17 +1730,35 @@ function BlockPickerSheet({
 
 function buildSourceLine(
   session: TrainingSession,
-  following: { plan?: { title?: string | null } | null; week?: { progress_label?: string | null; completed_count?: number; total_blocks?: number } } | null,
+  following: {
+    plan?: { title?: string | null } | null;
+    week?: {
+      progress_label?: string | null;
+      completed_count?: number;
+      total_blocks?: number;
+      today_block_id?: number | null;
+      today_block_order?: number | null;
+    };
+  } | null,
 ): string {
   if (session.plan_type === "custom" || (!session.plan_template_id && session.plan_type !== "framework" && session.plan_type !== "fixed")) {
     return "教练排的 · 按你今天的状态";
   }
   const title = following?.plan?.title;
+  const totalBlocks = following?.week?.total_blocks;
+  const currentOrder =
+    session.plan_block_id != null &&
+    following?.week?.today_block_id === session.plan_block_id &&
+    following.week.today_block_order
+      ? following.week.today_block_order
+      : null;
   const progress =
-    following?.week?.progress_label ||
-    (following?.week?.total_blocks
-      ? `第 ${Math.min((following.week.completed_count || 0) + 1, following.week.total_blocks)} 个板块`
-      : null);
+    currentOrder && totalBlocks
+      ? `本套第 ${currentOrder}/${totalBlocks} 个板块`
+      : following?.week?.progress_label ||
+        (totalBlocks
+          ? `第 ${Math.min((following?.week?.completed_count || 0) + 1, totalBlocks)} 个板块`
+          : null);
   if (title && progress) return `${title} · ${progress}`;
   if (title) return title;
   if (session.plan_type === "framework" || session.plan_type === "fixed") return "计划场次";
@@ -1577,20 +1912,6 @@ function formatTodayLabel(): string {
   const d = new Date();
   const week = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
   return `${d.getMonth() + 1}月${d.getDate()}日 周${week}`;
-}
-
-function parseDefaultReps(targetReps?: string | null): number {
-  if (!targetReps) return 10;
-  const cleaned = targetReps.replace(/[^0-9-~至到]/g, "");
-  const matchRange = cleaned.match(/(\d+)[-~至到](\d+)/);
-  if (matchRange) {
-    return parseInt(matchRange[2], 10);
-  }
-  const matchNum = cleaned.match(/(\d+)/);
-  if (matchNum) {
-    return parseInt(matchNum[1], 10);
-  }
-  return 10;
 }
 
 function elapsedSeconds(session: TrainingSession, now: number): number {

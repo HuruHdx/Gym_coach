@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.brain.analysis import build_recent_period_overview, format_compact_session_detail
+from app.brain.graph import _is_macro_analysis_query, _wants_explicit_plan_in_review
+from app.brain.memory import Intent
+from app.brain.memory_context import get_active_chat_meta, load_conversation_messages, start_new_conversation
+from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
+from app.models import Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog
+from app.services.report_service import get_or_build_period_report
+from app.tenancy import set_current_user_id
+
+
+def _seed_done_session(
+    db: Session,
+    *,
+    uid: int | None,
+    days_ago: int,
+    split_label: str,
+    exercises: list[tuple[str, str, list[tuple[float, int, bool, str | None, str | None]]]],
+) -> int:
+    sess = TrainingSession(
+        user_id=uid,
+        session_date=date.today() - timedelta(days=days_ago),
+        split_label=split_label,
+        source="adopted",
+        status="done",
+        duration_minutes=45,
+        session_outcome="完成",
+    )
+    db.add(sess)
+    db.flush()
+    for order, (ex_name, muscle, sets) in enumerate(exercises, start=1):
+        for s_idx, (w, reps, is_w, feel, note) in enumerate(sets, start=1):
+            db.add(
+                TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=ex_name,
+                    muscle=muscle,
+                    exercise_order=order,
+                    set_index=s_idx,
+                    target_reps="8-10",
+                    target_weight=w,
+                    actual_weight=w,
+                    actual_reps=reps,
+                    completed=True,
+                    is_warmup=is_w,
+                    feeling=feel,
+                    note=note,
+                )
+            )
+    db.commit()
+    return sess.id or 0
+
+
+def test_session_review_context_isolation_and_read_only_tools():
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add(Profile(user_id=1, weight_kg=72))
+        db.add(Profile(user_id=2, weight_kg=80))
+        db.commit()
+
+        s1 = _seed_done_session(
+            db,
+            uid=1,
+            days_ago=1,
+            split_label="推日",
+            exercises=[
+                (
+                    "杠铃卧推",
+                    "胸",
+                    [
+                        (40.0, 10, True, None, None),
+                        (80.0, 8, False, "合适", None),
+                        (80.0, 7, False, "合适", None),
+                        (75.0, 6, False, "力竭", "右肩前侧略紧"),
+                    ],
+                )
+            ],
+        )
+        s2_other = _seed_done_session(
+            db,
+            uid=2,
+            days_ago=1,
+            split_label="腿训",
+            exercises=[("杠铃深蹲", "腿", [(150.0, 5, False, "合适", "别人记录")])],
+        )
+
+        # 分析工具白名单物理屏蔽排课/改稿工具
+        tool_names = {s["function"]["name"] for s in ANALYSIS_TOOL_SCHEMAS}
+        assert tool_names == {"get_related_stats", "get_recent_sets", "get_session_detail"}
+        assert "submit_training_draft" not in tool_names
+        assert "patch_training_draft" not in tool_names
+
+        set_current_user_id(1)
+        try:
+            brief, detail, prompts = format_compact_session_detail(db, s1, uid=1)
+            assert brief is not None
+            assert brief["split_label"] == "推日"
+            assert "[热身" in detail
+            assert "右肩前侧略紧" in detail
+            assert 2 <= len(prompts) <= 3
+
+            # 跨用户隔离：user 1 拿不到 user 2 的场次详情
+            other_brief, _, _ = format_compact_session_detail(db, s2_other, uid=1)
+            assert other_brief is None
+
+            ctx = build_tool_context(db, Intent(expert="chat", muscles=[], raw="查明细"), None)
+            bad = execute_tool("get_session_detail", {"session_id": s2_other}, ctx)
+            assert bad["ok"] is False
+            good = execute_tool("get_session_detail", {"session_id": s1}, ctx)
+            assert good["ok"] is True
+            assert "杠铃卧推" in good["text"]
+
+            # 绑定深聊会话并加载状态，切回 coach 后清空
+            start_new_conversation(db, mode="review_session", context_session_id=s1)
+            meta = get_active_chat_meta(db)
+            assert meta["mode"] == "review_session"
+            assert meta["context_session_id"] == s1
+            loaded = load_conversation_messages(db)
+            assert loaded["mode"] == "review_session"
+            assert loaded["context_session"]["id"] == s1
+            assert len(loaded["suggested_prompts"]) >= 2
+
+            start_new_conversation(db, mode="coach")
+            meta2 = get_active_chat_meta(db)
+            assert meta2["mode"] == "coach"
+            assert meta2["context_session_id"] is None
+        finally:
+            set_current_user_id(None)
+
+
+def test_review_route_guards():
+    # R01/R02: 问掉力、怎么调、分析均不触发排课
+    q_drop = Intent(expert="training", muscles=["胸"], raw="为什么卧推后面两组掉力了，下次怎么调整？", params={"topic": "plan"})
+    assert _wants_explicit_plan_in_review(q_drop.raw, q_drop, has_draft=False) is False
+
+    # R04: 显式说按这场排下一练 → 允许切回排课出卡
+    q_plan = Intent(expert="training", muscles=["胸"], raw="按这场表现直接帮我排下一场训练", params={"topic": "plan", "plan_kind": "today_session"})
+    assert _wants_explicit_plan_in_review(q_plan.raw, q_plan, has_draft=False) is True
+
+    # R03: 宏观周期问句
+    q_macro = Intent(expert="chat", muscles=[], raw="近期哪几场练得不错？", params={"topic": "qa", "qa_kind": "recall"})
+    assert _is_macro_analysis_query(q_macro.raw, q_macro) is True
+
+
+def test_period_report_cold_start_and_caching(monkeypatch):
+    import asyncio
+    from app.services import report_service
+
+    monkeypatch.setattr(report_service, "get_llm", lambda: None)
+
+    async def _run() -> None:
+        engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(engine)
+        with Session(engine) as db:
+            db.add(Profile(user_id=1, weight_kg=72, days_per_week=4))
+            db.commit()
+            set_current_user_id(1)
+            try:
+                # 只有 1 场时冷启动锁定（<3场），不瞎编
+                _seed_done_session(
+                    db,
+                    uid=1,
+                    days_ago=0,
+                    split_label="胸训",
+                    exercises=[("杠铃卧推", "胸", [(60.0, 10, False, "合适", None)])],
+                )
+                r_locked = await get_or_build_period_report(db, period="week", offset=0)
+                assert r_locked["locked"] is True
+                assert r_locked["ai_summary"] is None
+
+                # 补够 3 场后解锁并写入 DB 缓存
+                _seed_done_session(
+                    db,
+                    uid=1,
+                    days_ago=1,
+                    split_label="背训",
+                    exercises=[("高位下拉", "背", [(50.0, 10, False, "合适", None)])],
+                )
+                _seed_done_session(
+                    db,
+                    uid=1,
+                    days_ago=2,
+                    split_label="腿训",
+                    exercises=[("杠铃深蹲", "腿", [(80.0, 8, False, "合适", None)])],
+                )
+                r1 = await get_or_build_period_report(db, period="month", offset=0)
+                assert r1["locked"] is False
+                assert r1["stats"]["sessions"] == 3
+                assert r1["ai_summary"]["headline"]
+
+                rows = db.exec(select(TrainingPeriodReport)).all()
+                assert len(rows) == 1
+                # 再次读取命中同日缓存
+                r2 = await get_or_build_period_report(db, period="month", offset=0)
+                assert r2["ai_summary"]["headline"] == r1["ai_summary"]["headline"]
+            finally:
+                set_current_user_id(None)
+
+    asyncio.run(_run())
+
+
+def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
+    import asyncio
+    from app.brain import analysis as analysis_mod
+    from app.brain.llm import LLMClient
+
+    class _FakeToolLLM(LLMClient):
+        def __init__(self, sid: int) -> None:
+            self.sid = sid
+            self.step = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.step += 1
+            if self.step == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "c1", "name": "get_session_detail", "arguments": {"session_id": self.sid}}
+                    ],
+                }
+            # 验证第二轮确实收到了 tool_calls 序列化和 tool 结果
+            assert any(m.get("role") == "tool" and "杠铃卧推" in m.get("content", "") for m in messages)
+            return {
+                "content": '{"text": "第3组70kg掉到5次属于前序力竭累积，下次组间歇3分钟。"}',
+                "tool_calls": [],
+            }
+
+    async def _run() -> None:
+        engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(engine)
+        with Session(engine) as db:
+            prof = Profile(user_id=1, weight_kg=72, days_per_week=4)
+            db.add(prof)
+            db.commit()
+            sid = _seed_done_session(
+                db,
+                uid=1,
+                days_ago=1,
+                split_label="推日",
+                exercises=[("杠铃卧推", "胸", [(70.0, 8, False, "合适", None), (70.0, 5, False, "力竭", None)])],
+            )
+            fake_llm = _FakeToolLLM(int(sid))
+            monkeypatch.setattr(analysis_mod, "get_llm", lambda: fake_llm)
+            set_current_user_id(1)
+            try:
+                res = await analysis_mod.run_analysis_reply(
+                    db,
+                    user_text="这场卧推为什么后面掉力了？",
+                    profile=prof,
+                    context_session_id=int(sid),
+                )
+                assert res["model_called"] is True
+                assert "70kg" in res["text"]
+                assert res["tool_trace"] and res["tool_trace"][0]["tool"] == "get_session_detail"
+            finally:
+                set_current_user_id(None)
+
+    asyncio.run(_run())

@@ -597,6 +597,14 @@ class OpenAICompatibleLLM(LLMClient):
         return {"content": content, "tool_calls": tool_calls_out}
 
 
+def supports_tool_loop(llm: LLMClient | None) -> bool:
+    """True when llm implements native tool-calling via chat_turn (not MockLLM)."""
+    if llm is None or isinstance(llm, MockLLM):
+        return False
+    meth = getattr(type(llm), "chat_turn", None)
+    return callable(meth) and meth is not LLMClient.chat_turn
+
+
 def get_llm() -> LLMClient:
     if settings.llm_provider == "openai_compatible" and settings.llm_api_key:
         return OpenAICompatibleLLM()

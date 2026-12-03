@@ -251,6 +251,25 @@ class ActiveChat(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: Optional[int] = Field(default=None, index=True)
     conversation_id: str = Field(index=True)
+    mode: str = Field(default="coach", max_length=32)  # coach | review_session
+    context_session_id: Optional[int] = Field(default=None, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class TrainingPeriodReport(SQLModel, table=True):
+    """周/月周期训练报告持久化缓存：已封板周期永久缓存，当前周期按天刷新。"""
+
+    __tablename__ = "training_period_reports"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: Optional[int] = Field(default=None, index=True)
+    period_type: str = Field(index=True, max_length=16)  # week | month
+    period_key: str = Field(index=True, max_length=24)  # YYYY-Www | YYYY-MM
+    is_sealed: bool = Field(default=False, index=True)
+    report_date: date = Field(index=True)
+    metrics_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    ai_summary_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, ChevronRight, ClipboardList, Video } from "lucide-react";
+import { BarChart2, BookOpen, ChevronRight, ClipboardList, Video } from "lucide-react";
 import { api, fetchPlans } from "../lib/api";
 import { planCadenceLabel, planCornerBadge, planMuscleLine } from "../lib/planCardMeta";
 import { Sparkline } from "../components/dashboard/TrainingDashboard";
@@ -85,7 +85,11 @@ export function TrainingPage() {
       </div>
 
       {/* 本周/月概览 */}
-      <SectionHead title={period === "month" ? "本月概览" : "本周概览"} />
+      <SectionHead
+        title={period === "month" ? "本月概览" : "本周概览"}
+        more="训练报告 ›"
+        onMore={() => navigate("/training/report")}
+      />
       {dashboard && hasOverview ? (
         <div className="border-t border-line">
           <div className="flex items-center gap-3.5 py-2">
@@ -189,6 +193,12 @@ export function TrainingPage() {
           title="动作库"
           sub="要领示范"
           onClick={() => navigate("/exercises")}
+        />
+        <ResourceRow
+          icon={<BarChart2 size={18} />}
+          title="周期训练报告"
+          sub="周报 / 月报与部位平衡"
+          onClick={() => navigate("/training/report")}
         />
         <ResourceRow
           icon={<ClipboardList size={18} />}

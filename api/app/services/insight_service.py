@@ -33,7 +33,8 @@ INSIGHT_SYSTEM_PROMPT = """你是一位专业、克制、重数据的专属私�
 1. points 固定输出 2 到 3 条，kind 只能是 highlight / caution / next。
 2. 严禁编造输入中不存在的动作名、重量或百分比；没有对比历史时不要硬说“破纪录”。
 3. 只有当输入写明「计时器记录」时，才允许评价时长或组间节奏；否则禁止提“练得仓促”或时长评价。
-4. 禁止“今天主要是…”“系统综合状态…”等机器模板腔，总字数控制在 60~100 字内。"""
+4. 禁止在 headline 或 points 中孤立报出“容量XXXXkg”或“总容量XXXXkg”（对用户无直观意义）；重点写具体动作重量/次数表现、体感反馈和下次微调建议。
+5. 禁止“今天主要是…”“系统综合状态…”等机器模板腔，总字数控制在 60~100 字内。"""
 
 
 def _epley_1rm(weight: Optional[float], reps: Optional[int]) -> Optional[float]:
@@ -249,10 +250,22 @@ def build_session_insight_facts(
     else:
         dur_text = "未记录时长（勿提时长与节奏）"
 
-    vol_line = f"正式组总容量:{curr_vol:g}kg"
-    if volume_delta_pct is not None and prev_same_date:
+    weighted_done = sum(
+        1
+        for s in done_working
+        if s.actual_weight is not None and s.actual_weight > 0 and s.actual_reps is not None and s.actual_reps > 0
+    )
+    weights_complete = len(done_working) > 0 and weighted_done * 2 >= len(done_working)
+    if not weights_complete:
+        volume_delta_pct = None
+
+    if not weights_complete:
+        vol_line = "重量记录不完整（勿提总容量）"
+    elif volume_delta_pct is not None and prev_same_date:
         sign = "+" if volume_delta_pct > 0 else ""
-        vol_line += f"（较上次同部位 {prev_same_date} {sign}{volume_delta_pct}%）"
+        vol_line = f"同部位容量较上次({prev_same_date}) {sign}{volume_delta_pct}%"
+    else:
+        vol_line = "首次记录该部位容量（勿单独报总容量kg）"
 
     metrics: dict[str, Any] = {
         "completion_pct": completion_pct,

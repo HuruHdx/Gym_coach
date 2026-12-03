@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 if TYPE_CHECKING:
     from sqlmodel import Session
@@ -30,4 +30,4 @@ def get_current_profile(session: Session) -> Profile | None:
     uid = current_user_id()
     if uid is not None:
         return session.exec(select(Profile).where(Profile.user_id == uid)).first()
-    return session.exec(select(Profile).limit(1)).first()
+    return session.exec(select(Profile).order_by(col(Profile.id)).limit(1)).first()
