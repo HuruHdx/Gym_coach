@@ -92,9 +92,13 @@ def test_session_review_context_isolation_and_read_only_tools():
 
         # 分析工具白名单物理屏蔽排课/改稿工具
         tool_names = {s["function"]["name"] for s in ANALYSIS_TOOL_SCHEMAS}
-        assert tool_names == {"get_related_stats", "get_recent_sets", "get_session_detail"}
-        assert "submit_training_draft" not in tool_names
-        assert "patch_training_draft" not in tool_names
+        assert tool_names == {
+            "history_get_exercise_stats",
+            "history_get_recent_sets",
+            "history_get_session_detail",
+        }
+        assert "draft_create" not in tool_names
+        assert "draft_patch" not in tool_names
 
         set_current_user_id(1)
         try:
@@ -110,9 +114,9 @@ def test_session_review_context_isolation_and_read_only_tools():
             assert other_brief is None
 
             ctx = build_tool_context(db, Intent(expert="chat", muscles=[], raw="查明细"), None)
-            bad = execute_tool("get_session_detail", {"session_id": s2_other}, ctx)
+            bad = execute_tool("history_get_session_detail", {"session_id": s2_other}, ctx)
             assert bad["ok"] is False
-            good = execute_tool("get_session_detail", {"session_id": s1}, ctx)
+            good = execute_tool("history_get_session_detail", {"session_id": s1}, ctx)
             assert good["ok"] is True
             assert "杠铃卧推" in good["text"]
 
@@ -224,7 +228,7 @@ def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
                 return {
                     "content": "",
                     "tool_calls": [
-                        {"id": "c1", "name": "get_session_detail", "arguments": {"session_id": self.sid}}
+                        {"id": "c1", "name": "history_get_session_detail", "arguments": {"session_id": self.sid}}
                     ],
                 }
             # 验证第二轮确实收到了 tool_calls 序列化和 tool 结果
@@ -260,7 +264,7 @@ def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
                 )
                 assert res["model_called"] is True
                 assert "70kg" in res["text"]
-                assert res["tool_trace"] and res["tool_trace"][0]["tool"] == "get_session_detail"
+                assert res["tool_trace"] and res["tool_trace"][0]["tool"] == "history_get_session_detail"
             finally:
                 set_current_user_id(None)
 

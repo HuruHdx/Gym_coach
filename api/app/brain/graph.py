@@ -79,6 +79,7 @@ class ChatState(TypedDict, total=False):
     chat_mode: str
     context_session_id: int | None
     injuries: list[str]
+    session_injuries: list[str]
     suggestions: list[dict[str, str]]
     memory: dict[str, Any]
     prompt_user: str
@@ -234,7 +235,12 @@ def _is_macro_analysis_query(raw_text: str, intent: Intent) -> bool:
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     profile = get_current_profile(_session())
-    from app.brain.memory_context import build_intent_context, extract_session_minutes
+    from app.brain.memory_context import (
+        build_intent_context,
+        extract_session_injuries,
+        extract_session_minutes,
+        split_turns,
+    )
 
     context = build_intent_context(
         _session(),
@@ -269,6 +275,8 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
 
     has_draft = bool(state.get("draft_items"))
     injuries = list(profile.injuries) if profile else []
+    today_turns, _past_turns = split_turns(_session(), state["user_text"], state.get("history"))
+    session_injuries = extract_session_injuries(today_turns, state["user_text"])
     raw_text = intent.raw or state["user_text"]
     # 硬护栏：当前没有待采纳草稿时，绝不能把新请求误判成 confirm/adopt_hint
     if not has_draft and (
@@ -399,6 +407,7 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
         "intent": payload,
         "route": route,
         "injuries": list(profile.injuries) if profile else [],
+        "session_injuries": session_injuries,
         **_step(
             node="rewrite_intent",
             started=started,
@@ -580,6 +589,7 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
             profile,
             draft_title=state.get("draft_title"),
             draft_items=state.get("draft_items"),
+            session_injuries=list(state.get("session_injuries") or []),
         )
         raw, tool_trace = await draft_plan_with_tools(
             get_llm(),
@@ -856,13 +866,16 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
     intent = _intent(state["intent"])
     stamp_exclude_mode(intent)
     injuries = list(state.get("injuries") or [])
+    effective_injuries = list(
+        dict.fromkeys([*injuries, *(state.get("session_injuries") or [])])
+    )
     raw_text = intent.raw or state.get("user_text") or ""
     focus = list(intent.params.get("focus_exercises") or [])
     named = named_banned_exercises(raw_text, focus, injuries)
     insist = user_insists(raw_text, state.get("history"), named)
     blocks = validate_and_build_blocks(
         state.get("raw") or {},
-        injuries,
+        effective_injuries,
         allow=named if insist else None,
     )
     suggestions: list[dict[str, str]] = []

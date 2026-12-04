@@ -289,6 +289,26 @@ def _migrate_taxonomy_v2() -> None:
             session.commit()
 
 
+def _migrate_joint_stress_high_risk() -> None:
+    """幂等修正底库明显标偏低的腰/肩高危动作压力（双机拉代码重启自动同步，不覆盖后台其他字段）。"""
+    from app.exercise_mapping import patch_high_risk_joint_stress
+    from app.models import Exercise
+
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise)).all()
+        changed = 0
+        for ex in rows:
+            patched, dirty = patch_high_risk_joint_stress(
+                ex.name_zh, ex.name_en, ex.joint_stress
+            )
+            if dirty:
+                ex.joint_stress = patched
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -298,6 +318,7 @@ def init_db() -> None:
     _ensure_columns()
     _migrate_taxonomy_v2()
     _backfill_slot_roles()
+    _migrate_joint_stress_high_risk()
     with Session(engine) as session:
         ensure_plan_seeds(session)
     from app.exercises_catalog import reload_catalog

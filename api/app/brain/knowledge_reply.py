@@ -138,7 +138,7 @@ async def _complete_decision(prompt: str, *, profile_present: bool) -> tuple[str
 
 
 def collect_training_stats(session: Any, intent: Any, question: str, stats_fixture: list[dict] | None = None) -> tuple[str, dict[str, Any]]:
-    """点名动作精确取，不够再按部位复用 get_related_stats。不把整张统计表倒进提示词。
+    """点名动作精确取，不够再按部位复用 history_get_exercise_stats。不把整张统计表倒进提示词。
     stats_fixture：评测用假数据，传了就优先用它，不查数据库。"""
     from sqlmodel import select
 
@@ -203,7 +203,7 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
         profile = get_current_profile(session)
         ctx = build_tool_context(session, intent, profile)
         args = {"muscles": list(intent.muscles), "limit": 4}
-        got = execute_tool("get_related_stats", args, ctx)
+        got = execute_tool("history_get_exercise_stats", args, ctx)
         tool_calls = [
             {"tool": item.get("tool"), "args": item.get("args")} for item in ctx.tool_trace[-1:]
         ]

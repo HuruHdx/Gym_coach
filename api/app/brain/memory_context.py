@@ -12,6 +12,7 @@ from sqlmodel import Session, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.brain.memory import format_profile_for_llm
+from app.exercise_mapping import INJURY_JOINT_KEYS
 from app.models import ActiveChat, ChatTurn, Profile, utcnow
 from app.tenancy import current_user_id
 
@@ -174,8 +175,25 @@ def format_current(user_text: str, intent_line: str = "") -> str:
 _SESSION_MINUTES_RE = re.compile(r"(?:只有|大约|约|控制在|一共|就练|练)\s*(\d{2,3})\s*分钟|(\d{2,3})\s*分钟")
 _HALF_HOUR_CUES = ("半小时", "半个小时")
 _BODY_STATE_RE = re.compile(
-    r"([^，。！？；,\n]{1,18}(?:有点紧|紧绷|发紧|发酸|有点酸|不舒服|累瘫了|很累|没劲|只有哑铃|没有龙门架|出差|酒店)[^，。！？；,\n]{0,8})"
+    r"([^，。！？；,\n]{1,18}(?:有点紧|紧绷|发紧|发酸|有点酸|酸痛|不太舒服|不舒服|不适|微痛|隐隐作痛|累瘫了|很累|没劲|只有哑铃|没有龙门架|出差|酒店)[^，。！？；,\n]{0,8})"
 )
+_DISCOMFORT_CUES = (
+    "有点紧",
+    "紧绷",
+    "发紧",
+    "发酸",
+    "有点酸",
+    "酸痛",
+    "不太舒服",
+    "不舒服",
+    "不适",
+    "微痛",
+    "隐隐作痛",
+    "僵硬",
+    "疼",
+    "痛",
+)
+_ORDERED_INJURY_KEYS = tuple(sorted(INJURY_JOINT_KEYS.keys(), key=len, reverse=True))
 
 
 def extract_session_constraints(
@@ -222,6 +240,30 @@ def format_session_constraints(constraints: dict[str, Any]) -> str:
     if not lines:
         return ""
     return "【本场临时约束便签（仅限本场，全程务必遵守）】\n" + "\n".join(lines)
+
+
+def extract_session_injuries_from_constraints(constraints: dict[str, Any]) -> list[str]:
+    """从本场临时状态便签提取不适部位（仅本场生效，绝不写入长期档案）。"""
+    found: list[str] = []
+    for note in constraints.get("notes") or []:
+        text = str(note or "").strip()
+        if not text or not any(cue in text for cue in _DISCOMFORT_CUES):
+            continue
+        for key in _ORDERED_INJURY_KEYS:
+            if key in text:
+                if key not in found:
+                    found.append(key)
+                break
+    return found
+
+
+def extract_session_injuries(
+    today_turns: list[dict[str, Any]],
+    user_text: str,
+) -> list[str]:
+    return extract_session_injuries_from_constraints(
+        extract_session_constraints(today_turns, user_text)
+    )
 
 
 def extract_session_minutes(

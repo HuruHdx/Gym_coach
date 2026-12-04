@@ -1241,7 +1241,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "medium",
@@ -1373,7 +1373,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "medium",
@@ -1435,7 +1435,7 @@
       "俯身杠铃划船"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "low",
       "shoulder": "medium",
       "wrist": "medium",
@@ -1576,7 +1576,7 @@
       "Front Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "medium",
       "wrist": "high",
@@ -2172,7 +2172,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -2346,7 +2346,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -2412,7 +2412,7 @@
       "Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "medium",
       "wrist": "low",
@@ -2614,7 +2614,7 @@
       "Barbell Hack Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -2924,7 +2924,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -3037,7 +3037,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -3619,7 +3619,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -3915,7 +3915,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -3977,7 +3977,7 @@
       "Overhead Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "high",
       "wrist": "medium",
@@ -5659,7 +5659,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -5721,7 +5721,7 @@
       "Side Split Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -5786,7 +5786,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -5902,7 +5902,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -5964,7 +5964,7 @@
       "跪蹲"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -7250,7 +7250,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -7424,7 +7424,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -11657,7 +11657,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "medium",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -40654,7 +40654,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "low",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -42956,7 +42956,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "low",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -47489,7 +47489,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -54534,7 +54534,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -54820,7 +54820,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -59832,7 +59832,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "high",
       "wrist": "low",
@@ -62943,7 +62943,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -90819,7 +90819,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "medium",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -97240,7 +97240,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -97300,7 +97300,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -97855,7 +97855,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -98700,7 +98700,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -98764,7 +98764,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -100663,7 +100663,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "medium",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -101174,7 +101174,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "medium",
@@ -101455,7 +101455,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -102146,7 +102146,7 @@
       "Jerk Dip Squat"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "medium",
       "wrist": "medium",
@@ -102285,7 +102285,7 @@
       "杠铃深蹲"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "medium",
       "wrist": "low",
@@ -103084,7 +103084,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "medium",
       "wrist": "low",
@@ -103136,7 +103136,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "high",
       "wrist": "low",
@@ -103358,7 +103358,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -112823,7 +112823,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "low",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "medium"
     },
@@ -120572,7 +120572,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -136364,7 +136364,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -136466,7 +136466,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -140222,7 +140222,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "medium",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -146496,7 +146496,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -146559,7 +146559,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -147174,7 +147174,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -147231,7 +147231,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -155862,7 +155862,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -159332,7 +159332,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -164703,7 +164703,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "low",
+      "waist": "high",
       "knee": "low",
       "shoulder": "low",
       "wrist": "low",
@@ -164916,7 +164916,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -165021,7 +165021,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -175294,7 +175294,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -178614,7 +178614,7 @@
       "深蹲"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "medium",
       "wrist": "low",
@@ -183657,7 +183657,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "low",
+      "waist": "high",
       "knee": "low",
       "shoulder": "low",
       "wrist": "low",
@@ -183968,7 +183968,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -189923,7 +189923,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -190186,7 +190186,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -194981,7 +194981,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "low",
+      "waist": "high",
       "knee": "low",
       "shoulder": "low",
       "wrist": "low",
@@ -195034,7 +195034,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "low",
+      "waist": "high",
       "knee": "low",
       "shoulder": "low",
       "wrist": "low",
@@ -198349,7 +198349,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -198514,7 +198514,7 @@
       "变阻深蹲"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "high",
       "shoulder": "low",
       "wrist": "low",
@@ -204433,7 +204433,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -211290,7 +211290,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -211947,7 +211947,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -213838,7 +213838,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -233549,7 +233549,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -234028,7 +234028,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "low",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "low"
     },
@@ -238436,7 +238436,7 @@
       "杠铃箱蹲"
     ],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "medium",
       "wrist": "low",
@@ -256385,7 +256385,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -256847,7 +256847,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -257992,7 +257992,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -272016,7 +272016,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -285852,7 +285852,7 @@
     "coach_core": false,
     "aliases": [],
     "joint_stress": {
-      "waist": "medium",
+      "waist": "high",
       "knee": "medium",
       "shoulder": "low",
       "wrist": "low",
@@ -288694,7 +288694,7 @@
     "joint_stress": {
       "waist": "low",
       "knee": "low",
-      "shoulder": "medium",
+      "shoulder": "high",
       "wrist": "low",
       "elbow": "medium"
     },

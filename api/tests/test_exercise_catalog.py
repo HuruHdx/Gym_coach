@@ -90,3 +90,23 @@ def test_retrieve_shuffles_within_score_band():
         )
         sets.append(names)
     assert len(set(sets)) >= 2
+
+
+def test_cleaned_high_risk_joint_stress_for_waist_and_shoulder():
+    """Step 1: 背杠深蹲/俯身杠铃划船对腰高危；颈后推举/下拉对肩高危（不误伤颈后侧拉伸）。"""
+    from app.exercises_catalog import EXERCISE_BY_NAME
+
+    assert is_banned_for_injuries("杠铃深蹲", ["腰"])
+    assert is_banned_for_injuries("杠铃前蹲", ["腰"])
+    assert is_banned_for_injuries("杠铃全蹲", ["腰"])
+    assert is_banned_for_injuries("俯身杠铃划船", ["腰"])
+    assert is_banned_for_injuries("史密斯机颈后推举", ["肩"])
+    assert is_banned_for_injuries("站姿颈后推举", ["肩"])
+    assert EXERCISE_BY_NAME["颈后侧等长收缩"]["joint_stress"]["shoulder"] == "low"
+    assert not is_banned_for_injuries("颈后侧等长收缩", ["肩"])
+
+    leg_cands = retrieve_candidates(muscles=["腿"], modalities=["抗阻"], injuries=["腰"], limit=40)
+    leg_names = {c["name"] for c in leg_cands}
+    assert "杠铃深蹲" not in leg_names
+    assert "杠铃前蹲" not in leg_names
+    assert "杠铃全蹲" not in leg_names

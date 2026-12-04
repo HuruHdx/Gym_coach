@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 
 from app.brain.llm import TEMPERATURE_COPY, _extract_json, get_llm, supports_tool_loop
 from app.brain.memory import MEMORY_GROUNDING_GUIDE, format_profile_for_llm
-from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
+from app.brain.tools import build_tool_context, execute_tool, schemas_for_scene, tool_names_for_scene
 from app.models import Profile, TrainingSession, TrainingSetLog
 from app.services.analytics_service import build_dashboard
 from app.services.insight_service import build_session_insight_facts
@@ -30,8 +30,8 @@ ANALYSIS_SYSTEM = f"""【训练分析专家】
 2. **绝不下医学诊断**：面对组间掉力、肩紧、腰酸、关节不适备注时，只做**训练学归因**（如热身不足、前序复合动作消耗大、组间休息过短、动作幅度或负荷偏高导致代偿），提出降载/调整/热身建议；严禁确诊「肌腱炎」「半月板损伤」「腰椎间盘突出」等医学名词；若疼痛持续或加重，提醒及时停训并线下就医评估。
 3. **工具按需钻取**：
    - 上下文已经注入了「本场逐组明细」和「近30天场次索引 + 周期概览」。
-   - 问本场表现、为什么掉力、或问近 30 天宏观趋势/哪几场练得不错时，**直接基于上下文分析**，不要盲目调用 `get_session_detail`。
-   - 仅当学员追问「上一场深蹲」「某天那场」的**具体逐组细节/备注**而当前上下文没展开时，才按 `session_id` 调用 `get_session_detail` 钻取。
+   - 问本场表现、为什么掉力、或问近 30 天宏观趋势/哪几场练得不错时，**直接基于上下文分析**，不要盲目调用 `history_get_session_detail`。
+   - 仅当学员追问「上一场深蹲」「某天那场」的**具体逐组细节/备注**而当前上下文没展开时，才按 `session_id` 调用 `history_get_session_detail` 钻取。
 4. **手机端易读**：短段落或 `1. / 2. / 3.` 分点，突出具体数字与可执行调整，总字数一般控制在 100~220 字，不写空洞套话。
 
 【输出格式】
@@ -192,7 +192,7 @@ def format_compact_session_detail(
 
 
 def build_recent_period_overview(session: Session, *, uid: int | None = None) -> str:
-    """构造近 30 天已完成场次索引 + 周期概览，避免宏观问乱调 get_session_detail。"""
+    """构造近 30 天已完成场次索引 + 周期概览，避免宏观问乱调 history_get_session_detail。"""
     owner = uid if uid is not None else current_user_id()
     today = date.today()
     cutoff = today - timedelta(days=30)
@@ -210,7 +210,7 @@ def build_recent_period_overview(session: Session, *, uid: int | None = None) ->
     if not rows:
         return "【近30天训练索引】\n暂无已完成训练场次。"
 
-    lines = [f"【近30天训练索引（共 {len(rows)} 场，需要单场逐组细节时再按 id 调 get_session_detail）】"]
+    lines = [f"【近30天训练索引（共 {len(rows)} 场，需要单场逐组细节时再按 id 调 history_get_session_detail）】"]
     for s in rows[:12]:
         outcome = s.session_outcome or "完成"
         dur = f"{s.duration_minutes}m" if s.duration_minutes else "-"
@@ -284,10 +284,12 @@ async def run_analysis_reply(
                     {"role": "system", "content": ANALYSIS_SYSTEM},
                     {"role": "user", "content": user_prompt},
                 ]
+                analysis_tools = schemas_for_scene("analysis")
+                allowed_names = tool_names_for_scene("analysis")
                 for _step in range(3):
                     resp = await llm.chat_turn(
                         messages,
-                        tools=ANALYSIS_TOOL_SCHEMAS,
+                        tools=analysis_tools,
                         temperature=TEMPERATURE_COPY,
                     )
                     model_called = True
@@ -320,11 +322,7 @@ async def run_analysis_reply(
                         name = str(tc.get("name") or "")
                         raw_args = tc.get("arguments")
                         args = raw_args if isinstance(raw_args, dict) else {}
-                        # 二次保险：即使模型强吐排课工具名也拦截
-                        if name not in ("get_related_stats", "get_recent_sets", "get_session_detail"):
-                            res: dict[str, Any] = {"error": "当前为分析模式，禁止调用排课工具"}
-                        else:
-                            res = execute_tool(name, args, ctx)
+                        res = execute_tool(name, args, ctx, allowed_names=allowed_names)
                         messages.append(
                             {
                                 "role": "tool",

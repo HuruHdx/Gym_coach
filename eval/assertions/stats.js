@@ -10,7 +10,7 @@
  *   hits_min: 1                  至少几条命中
  *   hit_name_includes: "卧推"    命中里要有这个名字
  *   muscles_include: ["胸"]      过滤部位
- *   tool_called: "get_related_stats"
+ *   tool_called: "history_get_exercise_stats"
  *   value_from_first_hit: true   答案必须出现 hits[0].last_weight
  *   max_chars / min_chars
  */

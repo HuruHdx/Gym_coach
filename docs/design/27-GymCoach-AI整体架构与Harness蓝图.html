@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GymCoach · AI 整体架构与 Agent Harness 蓝图</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-soft: #f9fafc;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --ink-3: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+
+    --blue: #2563eb;
+    --blue-bg: #eff6ff;
+    --blue-bd: #bfdbfe;
+
+    --indigo: #4f46e5;
+    --indigo-bg: #eef2ff;
+    --indigo-bd: #c7d2fe;
+
+    --emerald: #059669;
+    --emerald-bg: #ecfdf5;
+    --emerald-bd: #a7f3d0;
+
+    --amber: #d97706;
+    --amber-bg: #fffbeb;
+    --amber-bd: #fde68a;
+
+    --rose: #e11d48;
+    --rose-bg: #fff1f2;
+    --rose-bd: #fecdd3;
+
+    --violet: #7c3aed;
+    --violet-bg: #f5f3ff;
+    --violet-bd: #ddd6fe;
+
+    --teal: #0d9488;
+    --teal-bg: #f0fdfa;
+    --teal-bd: #99f6e4;
+
+    --radius: 14px;
+    --shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 24px 48px;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+
+  .canvas {
+    max-width: 1360px;
+    margin: 0 auto;
+  }
+
+  /* Header */
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .title-group h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .title-group p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--ink-3);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .b-done { background: var(--emerald-bg); color: var(--emerald); border-color: var(--emerald-bd); }
+  .b-done .dot { background: var(--emerald); }
+  .b-now { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-bd); }
+  .b-now .dot { background: var(--amber); }
+  .b-next { background: var(--violet-bg); color: var(--violet); border-color: var(--violet-bd); }
+  .b-next .dot { background: var(--violet); }
+  .b-safe { background: var(--rose-bg); color: var(--rose); border-color: var(--rose-bd); }
+  .b-safe .dot { background: var(--rose); }
+
+  /* Layer Wrapper */
+  .layer {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    position: relative;
+  }
+  .layer + .flow-arrow { margin: 8px 0; }
+  .layer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .layer-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .layer-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    background: var(--ink);
+    color: #fff;
+  }
+  .layer-title {
+    font-size: 15.5px;
+    font-weight: 750;
+    color: var(--ink);
+  }
+  .layer-sub {
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+
+  /* Flow connector between layers */
+  .flow-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 0;
+  }
+  .flow-arrow .pill {
+    background: #ffffff;
+    border: 1px solid var(--border-strong);
+    color: var(--ink-2);
+    padding: 3px 12px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Grids & Cards */
+  .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .grid-router { display: grid; grid-template-columns: 1.15fr 1.85fr; gap: 14px; }
+  .grid-tools { display: grid; grid-template-columns: 1.85fr 1.15fr; gap: 14px; }
+
+  @media (max-width: 1060px) {
+    .grid-5, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3, .grid-2, .grid-router, .grid-tools { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .card p, .card ul {
+    margin: 0;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .card ul {
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .t-done { background: var(--emerald-bg); color: var(--emerald); }
+  .t-now { background: var(--amber-bg); color: var(--amber); }
+  .t-next { background: var(--violet-bg); color: var(--violet); }
+  .t-safe { background: var(--rose-bg); color: var(--rose); }
+  .t-blue { background: var(--blue-bg); color: var(--blue); }
+
+  /* Highlighted Harness Core Layer */
+  .layer-harness {
+    background: linear-gradient(180deg, #fafbff 0%, #ffffff 100%);
+    border: 2px solid var(--indigo-bd);
+    box-shadow: 0 10px 30px rgba(79, 70, 229, 0.08);
+  }
+  .layer-harness .layer-num {
+    background: var(--indigo);
+  }
+
+  /* Harness Pipeline Steps */
+  .pipeline {
+    display: grid;
+    grid-template-columns: 1fr auto 1.35fr auto 1.2fr auto 1fr;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 1120px) {
+    .pipeline { grid-template-columns: 1fr; }
+    .step-arrow { transform: rotate(90deg); justify-self: center; }
+  }
+  .step-box {
+    background: #ffffff;
+    border: 1px solid var(--indigo-bd);
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .step-box.repair {
+    border-color: var(--rose-bd);
+    background: linear-gradient(180deg, #fff8f9 0%, #ffffff 100%);
+  }
+  .step-box.fallback {
+    border-color: var(--amber-bd);
+    background: linear-gradient(180deg, #fffdf5 0%, #ffffff 100%);
+  }
+  .step-kicker {
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--indigo);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .step-box.repair .step-kicker { color: var(--rose); }
+  .step-box.fallback .step-kicker { color: var(--amber); }
+  .step-title {
+    font-size: 13.5px;
+    font-weight: 750;
+    color: var(--ink);
+  }
+  .step-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12px;
+    color: var(--ink-2);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .step-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--indigo);
+    font-weight: 800;
+    font-size: 18px;
+  }
+
+  .repair-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--rose-bg);
+    border: 1px dashed var(--rose-bd);
+    border-radius: 10px;
+    padding: 9px 14px;
+    font-size: 12.5px;
+    color: #9f1239;
+    margin-bottom: 12px;
+  }
+  .repair-banner strong { color: #881337; }
+
+  /* 4-Level Fallback Strip */
+  .funnel {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 1060px) {
+    .funnel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .funnel-item {
+    border-radius: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    font-size: 12px;
+  }
+  .funnel-item .lv {
+    font-size: 11px;
+    font-weight: 800;
+    margin-bottom: 3px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .lv1 { border-left: 4px solid var(--emerald); }
+  .lv1 .lv { color: var(--emerald); }
+  .lv2 { border-left: 4px solid var(--blue); }
+  .lv2 .lv { color: var(--blue); }
+  .lv3 { border-left: 4px solid var(--amber); }
+  .lv3 .lv { color: var(--amber); }
+  .lv4 { border-left: 4px solid var(--rose); }
+  .lv4 .lv { color: var(--rose); }
+
+  /* Route chips */
+  .route-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .route-chip {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .route-chip strong {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    margin-bottom: 2px;
+  }
+  .route-chip span {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    display: block;
+  }
+
+  /* Tool Registry Table */
+  .tool-group {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .tool-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .tool-group-head h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 750;
+  }
+  .tool-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 780px) {
+    .tool-list { grid-template-columns: 1fr; }
+  }
+  .tool-item {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: var(--surface-soft);
+  }
+  .tool-item.read { border-left: 3px solid var(--teal); }
+  .tool-item.draft { border-left: 3px solid var(--indigo); }
+  .tool-item.direct { border-left: 3px solid var(--ink-3); }
+  .tool-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+  .tool-desc {
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .tool-scope {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  /* Two-gate safety box */
+  .gate-box {
+    margin-top: 12px;
+    background: var(--teal-bg);
+    border: 1px solid var(--teal-bd);
+    border-radius: 11px;
+    padding: 10px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: #115e59;
+  }
+
+  /* Evolution footer */
+  .evo-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  @media (max-width: 1060px) {
+    .evo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .evo-card {
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .evo-card.active {
+    background: var(--amber-bg);
+    border-color: var(--amber-bd);
+  }
+  .evo-card h4 {
+    margin: 0 0 4px;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .footer-note {
+    margin-top: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--ink-3);
+    padding: 0 4px;
+  }
+  .btn-print {
+    background: var(--ink);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-print:hover { opacity: 0.9; }
+
+  @media print {
+    body { background: #fff; padding: 10px; }
+    .btn-print { display: none; }
+    .layer { box-shadow: none; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="canvas">
+
+  <!-- Header -->
+  <div class="header">
+    <div class="title-group">
+      <h1>GymCoach · AI 整体架构与 Agent Harness 蓝图</h1>
+      <p>单页全景视角：用户交互 → 记忆分层与意图路由 → 共用 Harness 护栏引擎 → 规范工具与两道避伤筛 → 双机数据与评测观测闭环（v1.2 → v1.3 演进稿 · 2026-12-04）</p>
+    </div>
+    <div class="legend">
+      <span class="badge b-done"><span class="dot"></span>已落地运行</span>
+      <span class="badge b-now"><span class="dot"></span>本期改造（Step 1→4）</span>
+      <span class="badge b-next"><span class="dot"></span>二期演进（Lv3/Lv4）</span>
+      <span class="badge b-safe"><span class="dot"></span>安全红线 / 物理拦截</span>
+      <button class="btn-print" onclick="window.print()">打印 / 存为 PDF</button>
+    </div>
+  </div>
+
+  <!-- Layer 1: User Surface -->
+  <section class="layer">
+    <div class="layer-head">
+      <div class="layer-label">
+        <span class="layer-num">LAYER 1</span>
+        <span class="layer-title">H5 手机端交互入口（1 个私教人设贯穿全 App）</span>
+      </div>
+      <span class="layer-sub">核心闭环：对话出草稿 → 点击采纳入库 → 按组打卡 → 复盘分析回流下次排课</span>
+    </div>
+    <div class="grid-5">
+      <div class="card">
+        <div class="card-top"><h3>AI 私教对话</h3><span class="tag t-done">已落地</span></div>
+        <p>今日/明日排课草稿卡、局部改稿、荐计划卡、动作视频参考卡、点赞踩反馈。</p>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>今日打卡与跟练</h3><span class="tag t-done">已落地</span></div>
+        <p>采纳落库、扁平表格式打卡、动作底栏一键体感、多练追加、明日待练。</p>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>Recap 结算洞察</h3><span class="tag t-done">已落地</span></div>
+        <p>完成训练秒进结算 + 后台异步生成 80~120 字结构化点评，一键「深聊这场」。</p>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>Keep 风格周期报告</h3><span class="tag t-done">已落地</span></div>
+        <p>周报/月报翻页、肌群热力图、长图保存、封板周期永久缓存。</p>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>Admin 后台与工坊</h3><span class="tag t-done">已落地</span></div>
+        <p>动作库精修、内容工坊拆课、AI Ops 未命中/差评回流（阅卷台规划中）。</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="flow-arrow">
+    <span class="pill">↓ 用户发消息 / 点「深聊这场」（携带用户隔离身份 + 会话模式）</span>
+  </div>
+
+  <!-- Layer 2: Memory & Intent Router -->
+  <section class="layer">
+    <div class="layer-head">
+      <div class="layer-label">
+        <span class="layer-num">LAYER 2</span>
+        <span class="layer-title">三层记忆上下文 &amp; 顶层轻路由</span>
+      </div>
+      <span class="layer-sub">对话口头事实优先级 &gt; 历史档案/空打卡；先分类再进对应专家链路</span>
+    </div>
+    <div class="grid-router">
+      <div class="card">
+        <div class="card-top"><h3>三层记忆体系（严格隔离写入）</h3><span class="tag t-done">已落地</span></div>
+        <ul>
+          <li><strong>① 长期基础画像</strong>：目标/经验/身高体重/每周天数/跟练进度（改档案先问后改）。</li>
+          <li><strong>② 长期 / 周期性伤病</strong>：确诊旧伤进长期档案（红灯禁做，模糊试探先二次确认）。</li>
+          <li><strong>③ 本场临时约束便签</strong>：「只有30分钟」「右肩前侧有点紧」只管本场，<strong>绝不写长期档案</strong>，隔天失效。<span class="tag t-now">本期接入避伤筛</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>意图改写 &amp; 场景分流</h3><span class="tag t-done">已落地</span></div>
+        <div class="route-grid">
+          <div class="route-chip">
+            <strong>排课 / 改稿 <span class="tag t-now">进 Harness</span></strong>
+            <span>全新排课 / 局部微调 / 换部位重排</span>
+          </div>
+          <div class="route-chip">
+            <strong>单场深聊分析 <span class="tag t-now">进 Harness</span></strong>
+            <span>注入逐组明细 + 只读钻取 + 显式转排课</span>
+          </div>
+          <div class="route-chip">
+            <strong>荐计划模板 <span class="tag t-blue">直调</span></strong>
+            <span>按场景/性别筛模板，空库兜底排草稿</span>
+          </div>
+          <div class="route-chip">
+            <strong>知识问答 / 查数 <span class="tag t-done">直出</span></strong>
+            <span>动作要点(禁文字墙) + 历史重量建议</span>
+          </div>
+          <div class="route-chip">
+            <strong>闲聊 / 越界护栏 <span class="tag t-safe">护栏</span></strong>
+            <span>日常倾诉共情不排课；防注入/防白嫖</span>
+          </div>
+          <div class="route-chip">
+            <strong>营养 / 视频专家 <span class="tag t-next">二期扩展</span></strong>
+            <span>复用同一路由与共用 Harness 底座</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="flow-arrow">
+    <span class="pill">↓ 进入「需要调工具推理」的场景（全新排课 / 局部微调 / 换部位重排 / 单场分析）</span>
+  </div>
+
+  <!-- Layer 3: Agent Harness Core (Centerpiece) -->
+  <section class="layer layer-harness">
+    <div class="layer-head">
+      <div class="layer-label">
+        <span class="layer-num">LAYER 3 · CORE</span>
+        <span class="layer-title">共用 Agent Harness 执行护栏引擎（排课 &amp; 分析统一底座）</span>
+      </div>
+      <span class="badge b-now"><span class="dot"></span>本期核心重构 · 禁止业务文件再复制循环</span>
+    </div>
+
+    <div class="pipeline">
+      <!-- Step A -->
+      <div class="step-box">
+        <div class="step-kicker"><span>STEP A · 前置装配</span><span class="tag t-now">本期</span></div>
+        <div class="step-title">按场景动态发工具包</div>
+        <ul class="step-list">
+          <li><strong>全新排课</strong>：搜库 + 查数 + 创建草稿（不给局部修改）</li>
+          <li><strong>局部微调</strong>：只给局部修改（换/加才给搜库，<strong>收走整表重写</strong>）</li>
+          <li><strong>换部位重排</strong>：放行创建草稿（不写死）</li>
+          <li><strong>单场分析</strong>：仅 3 个只读工具（物理屏蔽写入）</li>
+          <li><em>二期：高水位上下文自动压缩中间件</em></li>
+        </ul>
+      </div>
+
+      <div class="step-arrow">→</div>
+
+      <!-- Step B -->
+      <div class="step-box">
+        <div class="step-kicker"><span>STEP B · 循环守门</span><span class="tag t-now">本期</span></div>
+        <div class="step-title">三维预算 + 物理鉴权 + 熔断</div>
+        <ul class="step-list">
+          <li><strong>分场景三维预算</strong>：步数上限（微调/分析 3 步，新排课 6 步）+ 单次总超时 + Token 上限。</li>
+          <li><strong>白名单物理鉴权</strong>：执行前二次校验工具是否在当下白名单内，防模型幻觉越权。</li>
+          <li><strong>重复调用熔断</strong>：同工具 + 同参数重复查库直接拦回，掐断复读机空转。</li>
+          <li><strong>风险分级位</strong>：<code>read</code> / <code>draft</code> / <code>write_confirm</code>（为 Lv3 人工审批断点留接口）。</li>
+        </ul>
+      </div>
+
+      <div class="step-arrow">→</div>
+
+      <!-- Step C -->
+      <div class="step-box repair">
+        <div class="step-kicker"><span>STEP C · 交卷质检</span><span class="tag t-safe">核心亮点</span></div>
+        <div class="step-title">Verify-and-Repair 自愈闭环</div>
+        <ul class="step-list">
+          <li>模型交出草稿瞬间，执行确定性硬校验：</li>
+          <li>① 长期伤病 + <strong>本场临时不适</strong>高危红线</li>
+          <li>② 30 分钟内动作数上限（≤4 项）</li>
+          <li>③ 动作名全部合法在库 / 改稿约束自洽</li>
+          <li><strong>违规不粗暴删项！</strong>把违规清单作为工具报错打回模型原地替换重排（限 1~2 次），交给用户完整高质量课表。</li>
+        </ul>
+      </div>
+
+      <div class="step-arrow">→</div>
+
+      <!-- Step D -->
+      <div class="step-box fallback">
+        <div class="step-kicker"><span>STEP D · 收口与观测</span><span class="tag t-now">本期</span></div>
+        <div class="step-title">平滑降级 + Trace 插槽</div>
+        <ul class="step-list">
+          <li><strong>倒数一步强制收口</strong>：剥离查询工具，逼出最终草稿或人话结论。</li>
+          <li><strong>统一 Trace 钩子</strong>：结构化记录每步耗时、工具调用、熔断/自愈次数、终止原因。</li>
+          <li><strong>Langfuse 即插即用</strong>：回家只需在钩子接一根线，全站链路瀑布流瞬间亮灯。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="repair-banner">
+      <span><strong>为什么做 Verify-and-Repair？</strong> 以前交卷后发现违规动作只能直接删掉（6 项变 4 项残缺卡）；现在把「评测断言」前移成「线上实时质检 + 打回重排」，用户始终拿到完整、合规的高质量方案。</span>
+      <span class="tag t-safe">事后抽检 → 线上实时自愈</span>
+    </div>
+
+    <!-- 4-Level Fallback Funnel -->
+    <div class="funnel">
+      <div class="funnel-item lv1">
+        <div class="lv"><span>降级 Level 1 · 工具内自愈</span><span>用户无感</span></div>
+        参数写错/触发伤病或时长红线 → 返回纠偏指令，模型下一轮自动修好。
+      </div>
+      <div class="funnel-item lv2">
+        <div class="lv"><span>降级 Level 2 · 强制收口</span><span>保住成果</span></div>
+        触达步数/耗时上限或重复熔断 → 撤掉查询工具，强制基于已查素材收尾。
+      </div>
+      <div class="funnel-item lv3">
+        <div class="lv"><span>降级 Level 3 · 确定性降级</span><span>绝不瞎编</span></div>
+        工具链路彻底异常 → 分析退回后端确定性指标摘要；排课退回预查直出/规则兜底。
+      </div>
+      <div class="funnel-item lv4">
+        <div class="lv"><span>降级 Level 4 · 分类人话文案</span><span>给出口</span></div>
+        上游断网/额度耗尽/全拦截 → 按故障类型出友好中文提示 + 重试/计划库出口，绝不吐堆栈。
+      </div>
+    </div>
+  </section>
+
+  <div class="flow-arrow">
+    <span class="pill">↓ 工具统一调度 &amp; 双道安全过滤（Model Tools vs Backend Direct）</span>
+  </div>
+
+  <!-- Layer 4: Standardized Tools & Two-Gate Safety -->
+  <section class="layer">
+    <div class="layer-head">
+      <div class="layer-label">
+        <span class="layer-num">LAYER 4</span>
+        <span class="layer-title">规范化工具注册表（域 + 动作命名）&amp; 两道避伤筛</span>
+      </div>
+      <span class="layer-sub">严格区分「模型自主调用工具」与「后端业务直调能力」；说明书均写透“何时用 + 何时禁用”</span>
+    </div>
+
+    <div class="grid-tools">
+      <!-- Model Tools -->
+      <div class="tool-group">
+        <div class="tool-group-head">
+          <h3>A. 模型自主调用工具（6 个，统一在 tools.py 注册维护）</h3>
+          <span class="tag t-now">本期规范命名 + 重写边界</span>
+        </div>
+        <div class="tool-list">
+          <div class="tool-item read">
+            <div class="tool-name"><span>catalog_search_exercises</span><span class="tag t-blue">只读</span></div>
+            <div class="tool-desc">按部位/器械/伤病检索候选动作（原 retrieve_exercises）</div>
+            <div class="tool-scope">适用：新排课、换部位重排、局部换加动作（纯删/改组不发）</div>
+          </div>
+          <div class="tool-item read">
+            <div class="tool-name"><span>history_get_exercise_stats</span><span class="tag t-blue">只读</span></div>
+            <div class="tool-desc">查某部位聚合统计：上次重量、最佳、估 1RM、体感（原 get_related_stats）</div>
+            <div class="tool-scope">适用：新排课定负荷、训练分析看宏观趋势</div>
+          </div>
+          <div class="tool-item read">
+            <div class="tool-name"><span>history_get_recent_sets</span><span class="tag t-blue">只读</span></div>
+            <div class="tool-desc">查最近几次原始逐组明细（原 get_recent_sets，补齐参数说明与分工）</div>
+            <div class="tool-scope">适用：需看近期具体组次与掉力表现时（与聚合统计分工明确）</div>
+          </div>
+          <div class="tool-item read">
+            <div class="tool-name"><span>history_get_session_detail</span><span class="tag t-blue">只读</span></div>
+            <div class="tool-desc">按场次 ID 钻取其他历史场次完整明细（原 get_session_detail）</div>
+            <div class="tool-scope">适用：仅单场分析对比历史他场（当前场已在上下文，禁重复查）</div>
+          </div>
+          <div class="tool-item draft">
+            <div class="tool-name"><span>draft_create</span><span class="tag t-now">草稿写</span></div>
+            <div class="tool-desc">提交完整新训练草稿（原 submit_training_draft）</div>
+            <div class="tool-scope"><strong>禁区</strong>：仅限无草稿或换部位整套重排；微调场景物理隐藏</div>
+          </div>
+          <div class="tool-item draft">
+            <div class="tool-name"><span>draft_patch</span><span class="tag t-now">草稿写</span></div>
+            <div class="tool-desc">在原草稿上原地删/换/加/改组数，保留标题与重量（原 patch_training_draft）</div>
+            <div class="tool-scope"><strong>适用</strong>：已有草稿的局部微调必走本工具，防重写丢动作</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Backend Direct -->
+      <div class="tool-group">
+        <div class="tool-group-head">
+          <h3>B. 后端业务直调能力（不进模型循环）</h3>
+          <span class="tag t-done">确定性执行</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div class="tool-item direct">
+            <div class="tool-name"><span>retrieve_plans</span><span class="tag t-done">后端直调</span></div>
+            <div class="tool-desc">荐计划模板检索：按场景标签/分化/性别直接筛已发布计划模板出卡，快且稳。</div>
+          </div>
+          <div class="tool-item direct">
+            <div class="tool-name"><span>POST /api/training/adopt</span><span class="tag t-safe">用户按钮触发</span></div>
+            <div class="tool-desc">采纳草稿真正写库（含跟练冲突二次确认、今日多练追加、明日待练）。绝不交给模型直接写库。</div>
+          </div>
+          <div class="tool-item direct">
+            <div class="tool-name"><span>PendingMemory 确认流</span><span class="tag t-next">二期并入 HITL</span></div>
+            <div class="tool-desc">修改长期画像/伤病档案前弹出确认卡，用户同意后落库；二期收编进 Harness 风险审批机制。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="gate-box">
+      <span><strong>两道避伤筛（长期伤病 + 本场临时不适合并生效，且临时不适绝不落长期档案）：</strong> ① <strong>选前先滤</strong>（检索候选池直接剔除高风险动作，AI 根本看不到） → ② <strong>交卷复检</strong>（触发 Harness Verify-and-Repair 打回替换）。关节压力坚持 <strong>高=红灯禁排 / 中=黄灯提醒 / 低=绿灯</strong>。</span>
+      <span class="tag t-now">Step 1 落地</span>
+    </div>
+  </section>
+
+  <div class="flow-arrow">
+    <span class="pill">↕ 数据持久化、双机同步 &amp; 评测观测飞轮</span>
+  </div>
+
+  <!-- Layer 5: Data, Observability, Eval Flywheel -->
+  <section class="layer">
+    <div class="layer-head">
+      <div class="layer-label">
+        <span class="layer-num">LAYER 5</span>
+        <span class="layer-title">数据底座、双机同步 &amp; 质量飞轮（项目地图 × 黄金评测集 × 链路观测）</span>
+      </div>
+      <span class="layer-sub">改前看地图 → 改后跑评测 → 线上看瀑布流 → 差评晋级回归集</span>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-top"><h3>双机数据与底库自动同步</h3><span class="tag t-now">Step 1 补齐</span></div>
+        <ul>
+          <li><strong>公司 SQLite / 家里 Postgres</strong> 共享一套代码与动作库 JSON（5,631 条）。</li>
+          <li><strong>底库清洗 + 启动幂等自动补丁</strong>：修正背杠深蹲/前蹲/全蹲/俯身杠铃划船（腰→高）与颈后推举/下拉（肩→高），拉代码重启即自动同步双机，不盖后台手修字段。</li>
+          <li>另备 <code>Redis</code> 轻量缓存层（无配置优雅降级）。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>Promptfoo 黄金评测集</h3><span class="tag t-done">已跑通 29/29</span></div>
+        <ul>
+          <li><strong>单轮核心 18 题</strong>（安全/路由/问答/查数/分析）+ <strong>多轮长对话 11 题</strong>（跟练/伤病三档/局部微调/防失忆/落库/分析转排课）。</li>
+          <li><strong>目标</strong>：消除 <code>CL02 / CL05 / CL09</code> 随机波动，实现连跑多次稳定 100%，并新增 Harness 护栏单测。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-top"><h3>Langfuse 观测 + AI Ops 闭环</h3><span class="tag t-next">二期接入</span></div>
+        <ul>
+          <li><strong>Langfuse 瀑布流</strong>：直接挂载在 Layer 3 Harness 统一 Trace 钩子，一眼看清每步耗时、Token 占比与自愈次数。</li>
+          <li><strong>Admin 阅卷台</strong>：线上点踩 / Badcase 一键导出晋级黄金评测集，驱动架构持续进化。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Evolution Roadmap Strip -->
+    <div class="evo-grid">
+      <div class="evo-card">
+        <h4><span>Lv1 · 玩具循环</span><span class="tag t-done">已走过</span></h4>
+        裸循环 + 固定步数，验证 0→1 排课闭环。
+      </div>
+      <div class="evo-card active">
+        <h4><span>Lv2 + 半步 Lv3 · 本期目标</span><span class="tag t-now">马上开工</span></h4>
+        共用 Harness + 动态工具包 + 熔断/鉴权 + <strong>Verify-and-Repair 交卷自愈</strong> + 四级降级 + 双机数据清洗。
+      </div>
+      <div class="evo-card">
+        <h4><span>Lv3 完整版 · 二期深化</span><span class="tag t-next">规划中</span></h4>
+        挂 Langfuse 探针 + 上下文压缩中间件（压降 24k Token）+ 高危写库 HITL 审批断点恢复。
+      </div>
+      <div class="evo-card">
+        <h4><span>Lv4 · 多 Agent 协同</span><span class="tag t-next">远期</span></h4>
+        训练专家 + 营养专家 + 视频分析并行编排、冲突仲裁与单边局部降级。
+      </div>
+    </div>
+  </section>
+
+  <div class="footer-note">
+    <span>配套文档：<strong>docs/项目地图.md</strong>（现状施工图与铁律）｜<strong>docs/20-AI架构演进与评测台账.md</strong>（按日期记录的复盘编年史与 Step 1→4 施工清单）</span>
+    <span>文件位置：<code>docs/design/27-GymCoach-AI整体架构与Harness蓝图.html</code>（双击浏览器直接打开，后续随时可按块修改优化）</span>
+  </div>
+
+</div>
+</body>
+</html>

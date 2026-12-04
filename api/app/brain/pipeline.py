@@ -57,7 +57,7 @@ SYSTEM_PROMPT = """【PLAN】
 根据「结构化意图」「学员属性」与工具取回的候选/历史，生成今日单次训练草稿。
 
 【说明】
-正式路径请走工具循环（retrieve_exercises / get_related_stats / submit_training_draft）。
+正式路径请走工具循环（catalog_search_exercises / history_get_exercise_stats / draft_create）。
 本提示词留给 Mock 兜底与无工具网关回退：若用户消息里已附带「候选动作库」「相关训练」，直接据此出卡。
 
 【约束】

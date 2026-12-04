@@ -133,16 +133,43 @@ EQUIPMENT_TO_GEAR: dict[str, Gear] = {
 
 # Keyword soft-ban for injury-aware retrieval (name_zh + name_en)
 INJURY_NAME_KEYWORDS: dict[str, list[str]] = {
-    "腰": ["硬拉", "deadlift", "早安", "good morning", "山羊", "hyperextension", "负重体前屈"],
-    "腰椎": ["硬拉", "deadlift", "早安", "good morning", "山羊", "hyperextension"],
-    "下背": ["硬拉", "deadlift", "早安", "good morning"],
-    "脊椎": ["硬拉", "deadlift", "早安", "good morning"],
+    "腰": [
+        "硬拉",
+        "deadlift",
+        "早安",
+        "good morning",
+        "山羊",
+        "hyperextension",
+        "负重体前屈",
+        "杠铃深蹲",
+        "杠铃前蹲",
+        "杠铃全蹲",
+        "barbell squat",
+        "barbell front squat",
+        "barbell full squat",
+        "俯身杠铃划船",
+        "barbell bent over row",
+    ],
+    "腰椎": [
+        "硬拉",
+        "deadlift",
+        "早安",
+        "good morning",
+        "山羊",
+        "hyperextension",
+        "杠铃深蹲",
+        "杠铃前蹲",
+        "杠铃全蹲",
+        "barbell squat",
+    ],
+    "下背": ["硬拉", "deadlift", "早安", "good morning", "杠铃深蹲", "杠铃前蹲", "杠铃全蹲"],
+    "脊椎": ["硬拉", "deadlift", "早安", "good morning", "杠铃深蹲", "杠铃前蹲", "杠铃全蹲"],
     "膝盖": ["深蹲", "squat", "箭步", "弓步", "lunge", "跳", "jump", "腿屈伸", "leg extension", "分腿蹲", "split squat"],
     "膝": ["深蹲", "squat", "箭步", "弓步", "lunge", "跳", "jump", "腿屈伸", "leg extension", "分腿蹲", "split squat"],
     "髌骨": ["深蹲", "squat", "lunge", "jump", "腿屈伸"],
     "半月板": ["深蹲", "squat", "lunge", "jump"],
-    "肩": ["过头", "overhead", "颈后", "behind the neck", "直立划船", "upright row", "双杠", "dip"],
-    "肩袖": ["过头", "overhead", "颈后", "upright row"],
+    "肩": ["过头", "overhead", "颈后推", "颈后拉", "颈后肩", "颈后臂", "behind the neck", "behind neck", "直立划船", "upright row", "双杠", "dip"],
+    "肩袖": ["过头", "overhead", "颈后推", "颈后拉", "颈后肩", "颈后臂", "behind the neck", "behind neck", "upright row"],
     "手腕": ["杠铃卧推", "barbell bench", "杠铃弯举", "barbell curl"],
     "肘": ["窄距卧推", "close-grip bench", "臂屈伸", "dip", "法式推举", "skull crusher"],
 }
@@ -278,6 +305,40 @@ def matches_injury_keywords(name_zh: str, name_en: str, keywords: list[str]) -> 
         return False
     blob = f"{name_zh} {name_en}".lower()
     return any(k.lower() in blob for k in keywords)
+
+
+def patch_high_risk_joint_stress(
+    name_zh: str | None,
+    name_en: str | None,
+    joint_stress: dict[str, Any] | None,
+) -> tuple[dict[str, str], bool]:
+    """Upgrade known high-risk spine/shoulder exercises whose catalog stress was under-labeled."""
+    zh = (name_zh or "").strip()
+    en = (name_en or "").strip().lower()
+    out: dict[str, str] = {
+        str(k): str(v) for k, v in (joint_stress or {}).items() if v is not None
+    }
+    changed = False
+
+    is_waist_high = (
+        ("杠铃" in zh and any(k in zh for k in ("深蹲", "前蹲", "全蹲")))
+        or ("barbell" in en and "squat" in en)
+        or ("杠铃" in zh and "俯身" in zh and "划船" in zh)
+        or ("barbell" in en and "bent over" in en and "row" in en)
+    )
+    if is_waist_high and out.get("waist") != "high":
+        out["waist"] = "high"
+        changed = True
+
+    is_shoulder_high = (
+        any(k in en for k in ("behind neck", "behind the neck", "behind the back push press"))
+        or ("颈后" in zh and "颈后侧" not in zh)
+    )
+    if is_shoulder_high and out.get("shoulder") != "high":
+        out["shoulder"] = "high"
+        changed = True
+
+    return out, changed
 
 
 def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
