@@ -12,33 +12,34 @@ import httpx
 
 from app.config import settings
 
-_USAGE_TRACKER: ContextVar[dict[str, int] | None] = ContextVar("llm_usage_tracker", default=None)
+_USAGE_STACK: ContextVar[tuple[dict[str, int], ...]] = ContextVar("llm_usage_stack", default=())
 
 
 @contextmanager
 def track_llm_usage() -> Iterator[dict[str, int]]:
-    """评测/观测用：在当前协程内累计所有 LLM 调用的真实 Token 与次数。"""
+    """评测/观测用：在当前协程内累计所有 LLM 调用的真实 Token 与次数（支持嵌套）。"""
     bucket = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
-    token = _USAGE_TRACKER.set(bucket)
+    token = _USAGE_STACK.set((*_USAGE_STACK.get(), bucket))
     try:
         yield bucket
     finally:
-        _USAGE_TRACKER.reset(token)
+        _USAGE_STACK.reset(token)
 
 
 def _record_usage(data: dict[str, Any]) -> None:
-    bucket = _USAGE_TRACKER.get()
-    if bucket is None:
+    stack = _USAGE_STACK.get()
+    if not stack:
         return
-    bucket["calls"] += 1
     usage = data.get("usage")
-    if isinstance(usage, dict):
-        p = int(usage.get("prompt_tokens") or 0)
-        c = int(usage.get("completion_tokens") or 0)
-        t = int(usage.get("total_tokens") or (p + c))
-        bucket["prompt"] += p
-        bucket["completion"] += c
-        bucket["total"] += t
+    p = int(usage.get("prompt_tokens") or 0) if isinstance(usage, dict) else 0
+    c = int(usage.get("completion_tokens") or 0) if isinstance(usage, dict) else 0
+    t = int(usage.get("total_tokens") or (p + c)) if isinstance(usage, dict) else 0
+    for bucket in stack:
+        bucket["calls"] += 1
+        if isinstance(usage, dict):
+            bucket["prompt"] += p
+            bucket["completion"] += c
+            bucket["total"] += t
 
 # 按用途分档。同一个数字喂给所有调用点是不对的：
 # - 意图提取是槽位/分类任务，要可复现，温度高会让同一句话两次给出不同 topic；
@@ -537,6 +538,8 @@ class OpenAICompatibleLLM(LLMClient):
         temperature: float = TEMPERATURE_COPY,
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
+        from app.brain.observability import observe_generation
+
         # DeepSeek Flash: disable thinking for faster structured JSON
         body: dict[str, Any] = {
             "model": settings.llm_model,
@@ -550,15 +553,35 @@ class OpenAICompatibleLLM(LLMClient):
         }
         if max_tokens is not None and max_tokens > 0:
             body["max_tokens"] = int(max_tokens)
-        data = await self._post_with_retry(body)
-        content = data["choices"][0]["message"]["content"] or ""
-        try:
-            return _extract_json(content)
-        except (ValueError, json.JSONDecodeError):
-            retry_body = {**body, "temperature": 0.0}
-            data = await self._post_with_retry(retry_body, max_retries=1)
+        with observe_generation(
+            name="llm.complete_json",
+            model=settings.llm_model,
+            input={"system": system[:2000], "user": user[:4000]},
+            model_parameters={"temperature": temperature, "max_tokens": max_tokens},
+        ) as gen:
+            data = await self._post_with_retry(body)
             content = data["choices"][0]["message"]["content"] or ""
-            return _extract_json(content)
+            usage = dict(data.get("usage") or {}) if isinstance(data.get("usage"), dict) else None
+            try:
+                parsed = _extract_json(content)
+            except (ValueError, json.JSONDecodeError):
+                retry_body = {**body, "temperature": 0.0}
+                data = await self._post_with_retry(retry_body, max_retries=1)
+                content = data["choices"][0]["message"]["content"] or ""
+                if isinstance(data.get("usage"), dict):
+                    u2 = data["usage"]
+                    if usage is None:
+                        usage = dict(u2)
+                    else:
+                        usage = {
+                            "prompt_tokens": int(usage.get("prompt_tokens") or 0) + int(u2.get("prompt_tokens") or 0),
+                            "completion_tokens": int(usage.get("completion_tokens") or 0) + int(u2.get("completion_tokens") or 0),
+                            "total_tokens": int(usage.get("total_tokens") or 0) + int(u2.get("total_tokens") or 0),
+                        }
+                parsed = _extract_json(content)
+            gen.set_usage(usage)
+            gen.set_output(parsed)
+            return parsed
 
     async def chat_turn(
         self,
@@ -567,6 +590,8 @@ class OpenAICompatibleLLM(LLMClient):
         *,
         temperature: float = TEMPERATURE_PLAN,
     ) -> dict[str, Any]:
+        from app.brain.observability import observe_generation
+
         body: dict[str, Any] = {
             "model": settings.llm_model,
             "temperature": temperature,
@@ -576,25 +601,39 @@ class OpenAICompatibleLLM(LLMClient):
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
-        data = await self._post_with_retry(body)
-        msg = data["choices"][0]["message"] or {}
-        content = msg.get("content") or ""
-        tool_calls_out: list[dict[str, Any]] = []
-        for tc in msg.get("tool_calls") or []:
-            fn = tc.get("function") or {}
-            raw_args = fn.get("arguments") or "{}"
-            try:
-                arguments = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
-            except json.JSONDecodeError:
-                arguments = {}
-            tool_calls_out.append(
-                {
-                    "id": tc.get("id") or "",
-                    "name": fn.get("name") or "",
-                    "arguments": arguments,
-                }
-            )
-        return {"content": content, "tool_calls": tool_calls_out}
+        tool_names = [
+            (t.get("function") or {}).get("name")
+            for t in (tools or [])
+            if isinstance(t, dict)
+        ]
+        with observe_generation(
+            name="llm.chat_turn",
+            model=settings.llm_model,
+            input={"messages": messages[-8:], "tools": tool_names},
+            model_parameters={"temperature": temperature},
+        ) as gen:
+            data = await self._post_with_retry(body)
+            msg = data["choices"][0]["message"] or {}
+            content = msg.get("content") or ""
+            tool_calls_out: list[dict[str, Any]] = []
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                raw_args = fn.get("arguments") or "{}"
+                try:
+                    arguments = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except json.JSONDecodeError:
+                    arguments = {}
+                tool_calls_out.append(
+                    {
+                        "id": tc.get("id") or "",
+                        "name": fn.get("name") or "",
+                        "arguments": arguments,
+                    }
+                )
+            out = {"content": content, "tool_calls": tool_calls_out}
+            gen.set_usage(data.get("usage") if isinstance(data.get("usage"), dict) else None)
+            gen.set_output(out)
+            return out
 
 
 def supports_tool_loop(llm: LLMClient | None) -> bool:

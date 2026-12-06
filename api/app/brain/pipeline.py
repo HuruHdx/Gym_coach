@@ -330,6 +330,7 @@ async def run_chat_pipeline(
         history=history or [],
         chat_mode=chat_meta["mode"],
         context_session_id=chat_meta["context_session_id"],
+        conversation_id=chat_meta.get("conversation_id"),
     )
     blocks = _blocks_from_state(state.get("blocks") or [])
     if effect.note:
@@ -348,6 +349,8 @@ async def run_chat_pipeline(
         "blocks": [block.model_dump(mode="json") for block in blocks],
         "memory_write": {"note": effect.note, "applied": effect.applied},
     }
+    if state.get("langfuse"):
+        payload["langfuse"] = state["langfuse"]
     if route == "clarify":
         payload["clarification"] = True
         payload["suggestions"] = [item.model_dump() for item in suggestions]

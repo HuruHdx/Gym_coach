@@ -94,6 +94,7 @@ class ChatState(TypedDict, total=False):
     search_fixture: list[dict[str, Any]]
     stats_fixture: list[dict[str, Any]]
     stats: dict[str, Any]
+    langfuse: dict[str, Any]
     steps: Annotated[list[dict[str, Any]], operator.add]
 
 
@@ -576,6 +577,7 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
     parse_ok = True
     error: str | None = None
     tool_trace: list[dict[str, Any]] = []
+    harness_meta: dict[str, Any] = {}
     try:
         from app.brain.plan_loop import draft_plan_with_tools
         from app.brain.tools import build_tool_context
@@ -583,6 +585,11 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
         session = _session()
         profile = get_current_profile(session)
         intent = _intent(state["intent"])
+        injuries = list(state.get("injuries") or [])
+        raw_text = intent.raw or state.get("user_text") or ""
+        focus = list(intent.params.get("focus_exercises") or [])
+        named = named_banned_exercises(raw_text, focus, injuries)
+        allow_exercises = named if (named and user_insists(raw_text, state.get("history"), named)) else []
         ctx = build_tool_context(
             session,
             intent,
@@ -590,12 +597,17 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
             draft_title=state.get("draft_title"),
             draft_items=state.get("draft_items"),
             session_injuries=list(state.get("session_injuries") or []),
+            allow_exercises=allow_exercises,
         )
         raw, tool_trace = await draft_plan_with_tools(
             get_llm(),
             state.get("prompt_user") or "",
             ctx,
         )
+        harness_meta = dict(ctx.harness_meta or {})
+        if harness_meta.get("degrade_level") == 4 and not isinstance(raw.get("card"), dict):
+            parse_ok = False
+            error = str(harness_meta.get("error_kind") or harness_meta.get("stop_reason") or "harness_degraded")
     except Exception as exc:  # noqa: BLE001
         parse_ok = False
         error = str(exc)
@@ -614,6 +626,7 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
             error=error,
             text=preview,
             tools=[t.get("tool") for t in tool_trace],
+            harness=harness_meta or None,
         ),
     }
 
@@ -1031,7 +1044,7 @@ async def analysis_reply_node(state: ChatState) -> dict[str, Any]:
         },
         "prompt_user": str(res.get("prompt") or ""),
         "parse_ok": True,
-        **_step("analysis_reply", started, tools=len(tool_trace)),
+        **_step("analysis_reply", started, tools=len(tool_trace), harness=res.get("harness") or None),
     }
 
 
@@ -1146,12 +1159,17 @@ async def invoke_chat_graph(
     history: list[Any] | None = None,
     chat_mode: str = "coach",
     context_session_id: int | None = None,
+    conversation_id: str | None = None,
     eval_mode: bool = False,
     intent_only: bool = False,
     search_mode: str = "off",
     search_fixture: list[dict[str, Any]] | None = None,
     stats_fixture: list[dict[str, Any]] | None = None,
+    trace_tags: list[str] | None = None,
 ) -> ChatState:
+    from app.brain.observability import trace_chat_turn
+    from app.tenancy import current_user_id
+
     enable_langsmith()
     token = _db.set(session)
     try:
@@ -1163,30 +1181,54 @@ async def invoke_chat_graph(
             turn.model_dump(mode="json") if hasattr(turn, "model_dump") else dict(turn)
             for turn in (history or [])
         ]
-        result = await get_chat_graph().ainvoke(
-            {
-                "user_text": user_text,
-                "history": turns,
-                "draft_title": draft_title,
-                "draft_items": items,
-                "chat_mode": chat_mode or "coach",
-                "context_session_id": context_session_id,
-                "steps": [],
-                "eval_mode": eval_mode,
-                "intent_only": intent_only,
-                "search_mode": search_mode,
-                "search_fixture": list(search_fixture or []),
-                "stats_fixture": list(stats_fixture or []),
-            },
-            config={
-                "run_name": "gym_coach_chat",
-                "tags": ["gym-coach"],
-                "metadata": {
-                    "user_text": user_text[:180],
-                    "history_turns": len(turns),
+        tags = list(trace_tags) if trace_tags else ["gym-coach", "eval" if eval_mode else "prod", chat_mode or "coach"]
+        with trace_chat_turn(
+            user_text=user_text,
+            chat_mode=chat_mode or "coach",
+            eval_mode=eval_mode,
+            user_id=current_user_id(),
+            session_id=conversation_id,
+            tags=tags,
+        ) as lf_trace:
+            result = await get_chat_graph().ainvoke(
+                {
+                    "user_text": user_text,
+                    "history": turns,
+                    "draft_title": draft_title,
+                    "draft_items": items,
+                    "chat_mode": chat_mode or "coach",
+                    "context_session_id": context_session_id,
+                    "steps": [],
+                    "eval_mode": eval_mode,
+                    "intent_only": intent_only,
+                    "search_mode": search_mode,
+                    "search_fixture": list(search_fixture or []),
+                    "stats_fixture": list(stats_fixture or []),
                 },
-            },
-        )
-        return result
+                config={
+                    "run_name": "gym_coach_chat",
+                    "tags": ["gym-coach"],
+                    "metadata": {
+                        "user_text": user_text[:180],
+                        "history_turns": len(turns),
+                    },
+                },
+            )
+            lf_trace.set_output(
+                {
+                    "route": result.get("route"),
+                    "branch": (result.get("grounding") or {}).get("branch"),
+                    "steps": [s.get("node") for s in (result.get("steps") or [])],
+                }
+            )
+            if lf_trace.trace_id:
+                result = {
+                    **result,
+                    "langfuse": {
+                        "trace_id": lf_trace.trace_id,
+                        "trace_url": lf_trace.trace_url,
+                    },
+                }
+            return result
     finally:
         _db.reset(token)

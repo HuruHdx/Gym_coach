@@ -219,6 +219,7 @@ def _eval_body(state: dict) -> dict:
             "context_session_id": grounding.get("context_session_id"),
         },
         "citations": list(grounding.get("citations") or []),
+        "langfuse": state.get("langfuse"),
     }
 
 
@@ -355,6 +356,7 @@ async def eval_qa(body: EvalQaRequest, raw_request: Request, _: AuthContext = De
                 search_mode=body.search_mode,
                 search_fixture=[item.model_dump() for item in body.search_fixture],
                 stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                trace_tags=["gym-coach", "eval", "eval-qa", chat_mode or "coach"],
             )
             from app.brain.graph import _intent
             from app.brain.knowledge_reply import collect_training_stats
@@ -438,6 +440,7 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
         text_block=text_block,
         suggestions=list(state.get("suggestions") or []),
         draft_title=title,
+        langfuse=state.get("langfuse"),
     )
 
 
@@ -490,6 +493,13 @@ async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthCont
             draft_items: list[ChatDraftItem] = []
             draft_title: str | None = None
 
+            import re
+            from uuid import uuid4
+
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (body.name or "").strip()).strip("-")[:32]
+            eval_session_id = f"eval-{slug}-{uuid4().hex[:8]}" if slug else f"eval-thread-{uuid4().hex[:10]}"
+            eval_tags = ["gym-coach", "eval", "eval-thread", chat_mode or "coach"]
+
             for index, turn in enumerate(body.turns):
                 t_turn = time.perf_counter()
                 try:
@@ -501,10 +511,12 @@ async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthCont
                         history=history,
                         chat_mode=chat_mode,
                         context_session_id=int(ctx_sid) if ctx_sid is not None else None,
+                        conversation_id=eval_session_id,
                         eval_mode=body.short_circuit,
                         search_mode=body.search_mode,
                         search_fixture=[item.model_dump() for item in body.search_fixture],
                         stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                        trace_tags=eval_tags,
                     )
                 except Exception as exc:  # noqa: BLE001
                     out.error = f"第 {index + 1} 轮失败：{exc}"

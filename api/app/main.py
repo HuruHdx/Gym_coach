@@ -20,6 +20,9 @@ async def lifespan(_: FastAPI):
     init_db()
     ensure_loaded()
     yield
+    from app.brain.observability import shutdown_langfuse
+
+    shutdown_langfuse()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""
     langsmith_project: str = "gym-coach"
+    # Langfuse Cloud（配了 public/secret key 即自动上报；缺 key 或网络失败静默降级）
+    langfuse_tracing: bool = True
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
     # 公共资源存储：local（默认写 static/）| s3（Cloudflare R2 / OSS 等）
     storage_backend: str = "local"
     s3_endpoint_url: str = ""

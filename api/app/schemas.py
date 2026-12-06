@@ -321,6 +321,7 @@ class EvalTurnOut(BaseModel):
     # 本轮卡片标题（= 下一轮会带上的草稿标题）。没出卡时为空，下一轮沿用旧草稿
     draft_title: Optional[str] = None
     latency_ms: int = 0
+    langfuse: Optional[dict[str, Any]] = None
 
 
 class EvalThreadOut(BaseModel):

@@ -32,9 +32,11 @@ class ToolContext:
     intent: Intent
     injuries: list[str] = field(default_factory=list)
     avoid: list[str] = field(default_factory=list)
+    allow_exercises: list[str] = field(default_factory=list)
     draft_title: str | None = None
     draft_items: list[dict[str, Any]] = field(default_factory=list)
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
+    harness_meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -268,26 +270,46 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(ops, list) or not ops:
         return {"ok": False, "error": "ops 不能为空"}
 
-    for op in ops:
+    applied_ops = 0
+    errors: list[str] = []
+    for op_pos, op in enumerate(ops, start=1):
         if not isinstance(op, dict):
             continue
         action = str(op.get("action") or "").strip()
         if action == "remove":
             idx = _resolve_patch_idx(items, op)
-            if idx is not None:
-                items.pop(idx)
+            if idx is None:
+                errors.append(f"第{op_pos}条 remove 未匹配到动作")
+                continue
+            items.pop(idx)
+            applied_ops += 1
         elif action == "update_sets":
             new_sets = op.get("sets")
             if new_sets is None:
+                errors.append(f"第{op_pos}条 update_sets 缺少 sets")
                 continue
+            has_selector = op.get("target_index") is not None or bool(str(op.get("target_name") or "").strip())
             idx = _resolve_patch_idx(items, op)
+            if has_selector and idx is None:
+                errors.append(f"第{op_pos}条 update_sets 未匹配到目标动作")
+                continue
+            try:
+                sets_val = max(1, int(new_sets))
+            except (TypeError, ValueError):
+                errors.append(f"第{op_pos}条 update_sets 的 sets 无效")
+                continue
             targets = [items[idx]] if idx is not None else items
             for row in targets:
-                row["meta"]["sets"] = int(new_sets)
+                row["meta"]["sets"] = sets_val
+            applied_ops += 1
         elif action == "replace":
             idx = _resolve_patch_idx(items, op)
             new_title = str(op.get("new_title") or "").strip()
-            if idx is None or not new_title:
+            if idx is None:
+                errors.append(f"第{op_pos}条 replace 未匹配到动作")
+                continue
+            if not new_title:
+                errors.append(f"第{op_pos}条 replace 缺少 new_title")
                 continue
             old_meta = dict(items[idx].get("meta") or {})
             if op.get("sets") is not None:
@@ -305,9 +327,11 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 "selected": True,
                 "meta": old_meta,
             }
+            applied_ops += 1
         elif action == "add":
             new_title = str(op.get("new_title") or "").strip()
             if not new_title:
+                errors.append(f"第{op_pos}条 add 缺少 new_title")
                 continue
             meta = {
                 "sets": int(op.get("sets") or 3),
@@ -325,11 +349,26 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                     "meta": meta,
                 }
             )
+            applied_ops += 1
+        else:
+            errors.append(f"第{op_pos}条包含未知 action={action}")
 
     if not items:
         return {"ok": False, "error": "修改后动作列表为空，请检查 ops 参数或改用 draft_create。"}
 
-    title = str(args.get("title") or ctx.draft_title or "训练").strip() or "训练"
+    if errors or applied_ops == 0:
+        listing = "；".join(f"{i+1}.{it['title']}" for i, it in enumerate(items))
+        return {
+            "ok": False,
+            "error": f"{'；'.join(errors) or '未执行有效修改'}。当前草稿顺序：{listing}。请核对 target_index（1-based）或 target_name 后重试。",
+        }
+
+    raw_text = (ctx.intent.raw or "").strip()
+    wants_rename = any(k in raw_text for k in ("改名", "改标题", "换标题", "换个标题", "重命名"))
+    if ctx.draft_title and not wants_rename:
+        title = ctx.draft_title
+    else:
+        title = str(args.get("title") or ctx.draft_title or "训练").strip() or "训练"
     return {
         "ok": True,
         "plan": {
@@ -710,6 +749,7 @@ def build_tool_context(
     draft_title: str | None = None,
     draft_items: list[Any] | None = None,
     session_injuries: list[str] | None = None,
+    allow_exercises: list[str] | None = None,
 ) -> ToolContext:
     long_injuries = list(profile.injuries) if profile and profile.injuries else []
     if session_injuries is None:
@@ -730,6 +770,7 @@ def build_tool_context(
         intent=intent,
         injuries=injuries,
         avoid=avoid,
+        allow_exercises=[str(x) for x in (allow_exercises or []) if x],
         draft_title=draft_title,
         draft_items=norm_draft,
     )

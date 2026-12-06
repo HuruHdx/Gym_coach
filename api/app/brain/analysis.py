@@ -9,9 +9,10 @@ from typing import Any, Optional
 
 from sqlmodel import Session, col, select
 
+from app.brain.harness import HarnessConfig, classify_llm_error, friendly_error_message, run_agent_harness
 from app.brain.llm import TEMPERATURE_COPY, _extract_json, get_llm, supports_tool_loop
-from app.brain.memory import MEMORY_GROUNDING_GUIDE, format_profile_for_llm
-from app.brain.tools import build_tool_context, execute_tool, schemas_for_scene, tool_names_for_scene
+from app.brain.memory import MEMORY_GROUNDING_GUIDE, Intent, format_profile_for_llm
+from app.brain.tools import build_tool_context
 from app.models import Profile, TrainingSession, TrainingSetLog
 from app.services.analytics_service import build_dashboard
 from app.services.insight_service import build_session_insight_facts
@@ -231,6 +232,26 @@ def build_recent_period_overview(session: Session, *, uid: int | None = None) ->
     return "\n".join(lines)
 
 
+def _deterministic_analysis_fallback(
+    brief: dict[str, Any] | None,
+    error_kind: str | None,
+) -> str:
+    """Level 3/4 确定性降级：模型异常时优先返回本场实际记录摘要，否则输出分类人话提示。"""
+    if brief:
+        summary = (
+            f"这场（{brief.get('session_date') or '近期'} · {brief.get('split_label') or '训练'}）"
+            f"已完成 {brief.get('done_sets', 0)}/{brief.get('total_sets', 0)} 组"
+        )
+        if brief.get("headline"):
+            summary += f"（{brief['headline']}）"
+        if error_kind:
+            return f"{summary}。当前模型复盘响应较慢，以上为本场实际记录摘要；请稍后重试或直接告诉我具体动作名。"
+        return f"{summary}。整体完成度不错；如果有具体哪一组感觉吃力或发紧，告诉我动作名，我帮你细拆原因。"
+    if error_kind:
+        return friendly_error_message(error_kind, scene="analysis")
+    return "我看了你这场的记录，整体完成度不错；如果有具体哪一组感觉吃力或发紧，告诉我动作名，我帮你细拆原因。"
+
+
 async def run_analysis_reply(
     session: Session,
     *,
@@ -241,13 +262,15 @@ async def run_analysis_reply(
     intent: Any | None = None,
     eval_mode: bool = False,
 ) -> dict[str, Any]:
-    """训练分析子线主循环：只读工具 + 紧凑明细注入，绝不输出排课卡。"""
+    """训练分析子线主循环：接入共用 Agent Harness（只读工具 + 紧凑明细注入，绝不输出排课卡）。"""
+    del eval_mode
     uid = current_user_id()
     parts: list[str] = []
+    brief: dict[str, Any] | None = None
     if profile is not None:
         parts.append("【学员档案】\n" + format_profile_for_llm(profile, session=session))
     if context_session_id is not None:
-        _brief, detail_block, _prompts = format_compact_session_detail(
+        brief, detail_block, _prompts = format_compact_session_detail(
             session, context_session_id, uid=uid
         )
         if detail_block:
@@ -270,76 +293,49 @@ async def run_analysis_reply(
 
     llm = get_llm()
     tool_trace: list[dict[str, Any]] = []
+    harness_meta: dict[str, Any] = {}
     answer = ""
     model_called = False
+    error_kind: str | None = None
+
     if llm is not None:
-        ctx = build_tool_context(
-            session,
-            intent,
-            profile,
-        )
-        try:
-            if supports_tool_loop(llm):
-                messages: list[dict[str, Any]] = [
-                    {"role": "system", "content": ANALYSIS_SYSTEM},
-                    {"role": "user", "content": user_prompt},
-                ]
-                analysis_tools = schemas_for_scene("analysis")
-                allowed_names = tool_names_for_scene("analysis")
-                for _step in range(3):
-                    resp = await llm.chat_turn(
-                        messages,
-                        tools=analysis_tools,
-                        temperature=TEMPERATURE_COPY,
-                    )
-                    model_called = True
-                    tool_calls = resp.get("tool_calls") or []
-                    content = str(resp.get("content") or "")
-                    if not tool_calls:
-                        answer = _extract_analysis_text(content)
-                        break
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": content or None,
-                            "tool_calls": [
-                                {
-                                    "id": tc.get("id") or f"call_{i}",
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc["name"],
-                                        "arguments": json.dumps(
-                                            tc.get("arguments") or {},
-                                            ensure_ascii=False,
-                                        ),
-                                    },
-                                }
-                                for i, tc in enumerate(tool_calls)
-                            ],
-                        }
-                    )
-                    for i, tc in enumerate(tool_calls):
-                        name = str(tc.get("name") or "")
-                        raw_args = tc.get("arguments")
-                        args = raw_args if isinstance(raw_args, dict) else {}
-                        res = execute_tool(name, args, ctx, allowed_names=allowed_names)
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.get("id") or f"call_{i}",
-                                "content": json.dumps(res, ensure_ascii=False),
-                            }
-                        )
-                tool_trace = list(ctx.tool_trace)
-                if not answer:
-                    # 若工具循环满 3 轮仍未吐正文，收尾总结一次
+        safe_intent = intent if intent is not None else Intent(expert="chat", muscles=[], raw=user_text)
+        ctx = build_tool_context(session, safe_intent, profile)
+        if supports_tool_loop(llm):
+            res = await run_agent_harness(
+                llm,
+                user_prompt,
+                ctx,
+                HarnessConfig(
+                    scene="analysis",
+                    system_prompt=ANALYSIS_SYSTEM,
+                    temperature=TEMPERATURE_COPY,
+                    max_steps=3,
+                    timeout_sec=30.0,
+                    max_tokens=16_000,
+                    finish_tools=frozenset(),
+                ),
+            )
+            tool_trace = list(ctx.tool_trace)
+            harness_meta = dict(ctx.harness_meta)
+            model_called = res.llm_calls > 0 or bool(res.steps)
+            error_kind = res.error_kind
+            if res.ok and res.text:
+                answer = _extract_analysis_text(res.text)
+            elif res.stop_reason not in ("model_error", "budget_timeout"):
+                try:
                     raw = await llm.complete_json(
                         ANALYSIS_SYSTEM,
                         user_prompt + "\n\n请直接基于以上数据给出中文分析总结。",
                         temperature=TEMPERATURE_COPY,
                     )
+                    model_called = True
                     answer = str(raw.get("text") or "").strip()
-            else:
+                except Exception as exc:  # noqa: BLE001
+                    error_kind = classify_llm_error(exc)
+                    log.warning("analysis_reply fallback complete_json failed: %s", exc)
+        else:
+            try:
                 raw = await llm.complete_json(
                     ANALYSIS_SYSTEM,
                     user_prompt,
@@ -347,17 +343,19 @@ async def run_analysis_reply(
                 )
                 model_called = True
                 answer = str(raw.get("text") or "").strip()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("analysis_reply failed: %s", exc)
+            except Exception as exc:  # noqa: BLE001
+                error_kind = classify_llm_error(exc)
+                log.warning("analysis_reply failed: %s", exc)
 
     if not answer:
-        answer = "我看了你这场的记录，整体完成度不错；如果有具体哪一组感觉吃力或发紧，告诉我动作名，我帮你细拆原因。"
+        answer = _deterministic_analysis_fallback(brief, error_kind)
 
     return {
         "text": answer,
         "tool_trace": tool_trace,
         "model_called": model_called,
         "prompt": user_prompt,
+        "harness": harness_meta,
     }
 
 
