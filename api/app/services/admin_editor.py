@@ -1116,7 +1116,7 @@ def batch_set_coach_core(
     only_missing_demo: bool = False,
 ) -> dict[str, Any]:
     """批量设/取消主力，或一键重置全库主力标记。"""
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     changed = 0
     if reset_all:
         rows = list(session.exec(select(Exercise).where(Exercise.coach_core.is_(True))).all())
@@ -1141,7 +1141,7 @@ def batch_set_coach_core(
             session.add(row)
             changed += 1
         session.commit()
-        exercises_catalog.reload_all()
+        reload_all()
         return {"ok": True, "changed": changed, "reset_all": True}
 
     clean_ids = [str(x).strip() for x in (ids or []) if str(x).strip()]
@@ -1156,5 +1156,5 @@ def batch_set_coach_core(
             changed += 1
     session.commit()
     if changed:
-        exercises_catalog.reload_all()
+        reload_all()
     return {"ok": True, "changed": changed}

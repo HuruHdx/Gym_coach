@@ -115,18 +115,33 @@ def list_public_exercises(
         expanded = expand_gear_filter([gear])
         filters.append(col(Exercise.gear).in_(expanded))
     if modality:
-        filters.append(Exercise.modality == modality)
+        mods = [m.strip() for m in modality.split(",") if m.strip()]
+        if len(mods) > 1:
+            filters.append(col(Exercise.modality).in_(mods))
+        elif mods:
+            filters.append(Exercise.modality == mods[0])
     if coach_core is True:
         filters.append(Exercise.coach_core.is_(True))
 
     q_norm = (q or "").strip()
+    exact_alias_ids = None
+    prefix = ""
+    like = ""
     if q_norm:
         like = f"%{q_norm}%"
+        prefix = f"{q_norm}%"
         alias_ids = select(ExerciseAlias.exercise_id).where(
             ExerciseAlias.status == "published",
             or_(
                 col(ExerciseAlias.alias).ilike(like),
                 col(ExerciseAlias.alias).contains(q_norm),
+            ),
+        )
+        exact_alias_ids = select(ExerciseAlias.exercise_id).where(
+            ExerciseAlias.status == "published",
+            or_(
+                col(ExerciseAlias.alias) == q_norm,
+                col(ExerciseAlias.alias).ilike(prefix),
             ),
         )
         filters.append(
@@ -152,14 +167,33 @@ def list_public_exercises(
         ),
         else_=0,
     )
-    rows = session.exec(
-        select(Exercise)
-        .where(where)
-        .order_by(
+    if q_norm and exact_alias_ids is not None:
+        relevance = case(
+            (Exercise.name_zh == q_norm, 0),
+            (col(Exercise.name_zh).ilike(prefix), 1),
+            (col(Exercise.name_zh).ilike(like), 2),
+            (col(Exercise.id).in_(exact_alias_ids), 3),
+            (col(Exercise.name_en).ilike(prefix), 4),
+            else_=5,
+        )
+        order_clauses = [
+            relevance.asc(),
+            has_thumb.desc(),
+            col(Exercise.coach_core).desc(),
+            func.length(Exercise.name_zh).asc(),
+            col(Exercise.name_zh).asc(),
+        ]
+    else:
+        order_clauses = [
             col(Exercise.coach_core).desc(),
             has_thumb.desc(),
             col(Exercise.name_zh),
-        )
+        ]
+
+    rows = session.exec(
+        select(Exercise)
+        .where(where)
+        .order_by(*order_clauses)
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

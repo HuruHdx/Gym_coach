@@ -1,8 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Dumbbell,
+  Search,
+  SearchX,
+  X,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { MUSCLE_OPTIONS } from "../types";
 
@@ -26,18 +33,24 @@ type CatalogPage = {
 };
 
 const PAGE_SIZE = 60;
-const GEAR_OPTIONS = [
-  "杠铃",
-  "哑铃",
-  "壶铃",
-  "史密斯",
-  "固定器械",
-  "绳索",
-  "自重",
-  "弹力带与小器械",
-  "有氧器械",
-] as const;
-const MODALITY_OPTIONS = ["抗阻", "有氧", "HIIT", "灵活性"] as const;
+
+const GEAR_PILLS: { value: string | null; label: string }[] = [
+  { value: null, label: "全部器械" },
+  { value: "杠铃", label: "杠铃" },
+  { value: "哑铃", label: "哑铃" },
+  { value: "绳索", label: "绳索" },
+  { value: "固定器械", label: "固定器械" },
+  { value: "自重", label: "自重" },
+  { value: "史密斯", label: "史密斯" },
+  { value: "壶铃", label: "壶铃" },
+  { value: "弹力带与小器械", label: "弹力带" },
+  { value: "有氧器械", label: "有氧器械" },
+];
+
+const GEAR_ORDER = new Map<string, number>(
+  GEAR_PILLS.filter((g) => g.value).map((g, i) => [g.value!, i]),
+);
+
 const SUB_REGIONS: Record<string, string[]> = {
   胸: ["上胸", "中胸", "下胸", "胸中缝/内侧"],
   背: ["背阔肌/背宽", "中上背/背厚", "下背/竖脊肌", "斜方肌"],
@@ -48,6 +61,35 @@ const SUB_REGIONS: Record<string, string[]> = {
   核心: ["腹直肌(上/下腹)", "腹斜肌(侧腹)", "核心抗旋/稳定"],
 };
 
+const EXTRA_MODALITIES = [
+  { key: "灵活性", label: "拉伸/灵活" },
+  { key: "有氧,HIIT", label: "有氧/HIIT" },
+] as const;
+
+type CatalogSessionState = {
+  draftQ: string;
+  q: string;
+  muscle: string;
+  subRegion: string | null;
+  gear: string | null;
+  modality: string | null;
+  mainScrollTop: number;
+  asideScrollTop: number;
+  lastUrlMuscle: string | null;
+};
+
+const savedState: CatalogSessionState = {
+  draftQ: "",
+  q: "",
+  muscle: "全部",
+  subRegion: null,
+  gear: null,
+  modality: null,
+  mainScrollTop: 0,
+  asideScrollTop: 0,
+  lastUrlMuscle: null,
+};
+
 function groupByGear(items: CatalogItem[]): { gear: string; items: CatalogItem[] }[] {
   const buckets = new Map<string, CatalogItem[]>();
   for (const item of items) {
@@ -56,36 +98,139 @@ function groupByGear(items: CatalogItem[]): { gear: string; items: CatalogItem[]
     if (list) list.push(item);
     else buckets.set(key, [item]);
   }
-  const order = new Map<string, number>(GEAR_OPTIONS.map((g, i) => [g, i]));
   return Array.from(buckets.entries())
-    .sort(([a], [b]) => (order.get(a) ?? 99) - (order.get(b) ?? 99))
+    .sort(([a], [b]) => (GEAR_ORDER.get(a) ?? 99) - (GEAR_ORDER.get(b) ?? 99))
     .map(([g, list]) => ({ gear: g, items: list }));
+}
+
+function ExerciseCard({ item }: { item: CatalogItem }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const showImg = Boolean(item.thumb_url && !imgFailed);
+
+  return (
+    <Link
+      to={`/exercises/${encodeURIComponent(item.id)}`}
+      state={{ fromCatalog: true }}
+      className="pressable overflow-hidden rounded-xl border border-line bg-elevated"
+    >
+      <div className="relative aspect-[4/3] bg-bg">
+        {showImg ? (
+          <img
+            src={item.thumb_url!}
+            alt=""
+            className="h-full w-full object-cover"
+            loading="lazy"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-tint/65 via-bg to-bg px-2">
+            <Dumbbell size={20} strokeWidth={1.6} className="text-soft" />
+            <span className="text-[10px] font-medium text-soft">暂无示范</span>
+          </div>
+        )}
+        {item.coach_core && (
+          <span className="absolute left-1.5 top-1.5 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
+            主力
+          </span>
+        )}
+      </div>
+      <div className="px-2.5 py-2">
+        <p className="truncate text-[12.5px] font-bold text-ink">{item.name_zh}</p>
+        <p className="mt-0.5 truncate text-[10.5px] text-muted">
+          {[item.muscle, item.sub_region || item.gear].filter(Boolean).join(" · ") || "—"}
+        </p>
+      </div>
+    </Link>
+  );
 }
 
 export function ExercisesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const muscleFromUrl = searchParams.get("muscle");
-  const initialMuscle =
+  const validUrlMuscle =
     muscleFromUrl && (MUSCLE_OPTIONS as readonly string[]).includes(muscleFromUrl)
       ? muscleFromUrl
-      : "全部";
-  const [draftQ, setDraftQ] = useState("");
-  const [q, setQ] = useState("");
-  const [muscle, setMuscle] = useState(initialMuscle);
-  const [subRegion, setSubRegion] = useState<string | null>(null);
-  const [gear, setGear] = useState<string | null>(null);
-  const [modality, setModality] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
+      : null;
+
+  const isFreshUrlMuscle = Boolean(
+    validUrlMuscle && validUrlMuscle !== savedState.lastUrlMuscle,
+  );
+
+  const [draftQ, setDraftQ] = useState(() => (isFreshUrlMuscle ? "" : savedState.draftQ));
+  const [q, setQ] = useState(() => (isFreshUrlMuscle ? "" : savedState.q));
+  const [muscle, setMuscle] = useState(() =>
+    isFreshUrlMuscle && validUrlMuscle ? validUrlMuscle : savedState.muscle,
+  );
+  const [subRegion, setSubRegion] = useState<string | null>(() =>
+    isFreshUrlMuscle ? null : savedState.subRegion,
+  );
+  const [gear, setGear] = useState<string | null>(() =>
+    isFreshUrlMuscle ? null : savedState.gear,
+  );
+  const [modality, setModality] = useState<string | null>(() =>
+    isFreshUrlMuscle ? null : savedState.modality,
+  );
+
+  const mainRef = useRef<HTMLElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const restoredScrollRef = useRef(false);
+  const prevDraftEmptyRef = useRef(!draftQ.trim());
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setQ(draftQ.trim()), 280);
+    if (isFreshUrlMuscle) {
+      savedState.mainScrollTop = 0;
+      savedState.asideScrollTop = 0;
+    }
+    savedState.lastUrlMuscle = validUrlMuscle;
+  }, [isFreshUrlMuscle, validUrlMuscle]);
+
+  useEffect(() => {
+    savedState.draftQ = draftQ;
+    savedState.q = q;
+    savedState.muscle = muscle;
+    savedState.subRegion = subRegion;
+    savedState.gear = gear;
+    savedState.modality = modality;
+  }, [draftQ, q, muscle, subRegion, gear, modality]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQ(draftQ.trim()), 260);
     return () => window.clearTimeout(timer);
   }, [draftQ]);
+
+  function handleSearchChange(val: string) {
+    const wasEmpty = prevDraftEmptyRef.current;
+    const isNowNonEmpty = val.trim().length > 0;
+    prevDraftEmptyRef.current = !isNowNonEmpty;
+    setDraftQ(val);
+    // 从无词开始输入搜索时切回全库，避免之前停在某个部位而漏搜动作
+    if (wasEmpty && isNowNonEmpty) {
+      setMuscle("全部");
+      setSubRegion(null);
+      setModality(null);
+      resetMainScroll();
+    }
+  }
+
+  function clearSearch() {
+    prevDraftEmptyRef.current = true;
+    setDraftQ("");
+    setQ("");
+    resetMainScroll();
+  }
+
+  function resetMainScroll() {
+    savedState.mainScrollTop = 0;
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }
 
   const query = useInfiniteQuery({
     queryKey: ["catalog-exercises", q, muscle, subRegion, gear, modality],
     initialPageParam: 1,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 15 * 60 * 1000,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
       params.set("page", String(pageParam));
@@ -107,133 +252,154 @@ export function ExercisesPage() {
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
   );
-  const featuredItems = useMemo(
-    () => items.filter((item) => item.coach_core),
-    [items],
-  );
   const gearGroups = useMemo(() => groupByGear(items), [items]);
-  const total = query.data?.pages[0]?.total ?? 0;
-  const filterCount = (gear ? 1 : 0) + (modality ? 1 : 0);
   const treeMuscles = useMemo(
     () => ["全部", ...MUSCLE_OPTIONS.filter((m) => m !== "全身")],
     [],
   );
 
-  return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-bg rise-in">
-      <header className="shrink-0 border-b border-line bg-bg px-4 pb-3 pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-              className="pressable -ml-1 inline-flex h-8 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
-              aria-label="返回"
-            >
-              <ArrowLeft size={18} strokeWidth={2.25} />
-              返回
-            </button>
-            <h1 className="font-display text-[20px] font-extrabold tracking-tight">动作库</h1>
-          </div>
-          <span className="font-num text-[11.5px] font-bold text-muted">
-            {query.isLoading ? "加载中…" : `${total} 个动作`}
-          </span>
-        </div>
+  // 返回列表时无闪烁恢复滚动位置
+  useLayoutEffect(() => {
+    if (restoredScrollRef.current) return;
+    if (query.isLoading) return;
+    restoredScrollRef.current = true;
+    if (asideRef.current && savedState.asideScrollTop > 0) {
+      asideRef.current.scrollTop = savedState.asideScrollTop;
+    }
+    if (mainRef.current && savedState.mainScrollTop > 0) {
+      mainRef.current.scrollTop = savedState.mainScrollTop;
+    }
+  }, [query.isLoading, items.length]);
 
-        <div className="mt-2.5 flex items-center gap-2">
-          <label className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-elevated px-3 py-2">
+  // 触底自动加载下一页
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = mainRef.current;
+    if (!sentinel || !root) return;
+    if (!query.hasNextPage || query.isFetchingNextPage || query.isFetchNextPageError) return;
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void query.fetchNextPage();
+        }
+      },
+      { root, rootMargin: "240px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [
+    query.hasNextPage,
+    query.isFetchingNextPage,
+    query.isFetchNextPageError,
+    query.fetchNextPage,
+    items.length,
+  ]);
+
+  const isSearching = q.length > 0;
+  const hasFilters = Boolean(q || muscle !== "全部" || subRegion || gear || modality);
+
+  function resetAllFilters() {
+    prevDraftEmptyRef.current = true;
+    setDraftQ("");
+    setQ("");
+    setMuscle("全部");
+    setSubRegion(null);
+    setGear(null);
+    setModality(null);
+    resetMainScroll();
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-bg rise-in">
+      {/* 紧凑单行顶栏：纯图标返回 + 搜索框 */}
+      <header className="shrink-0 border-b border-line bg-bg px-3 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+            className="pressable -ml-1 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink"
+            aria-label="返回"
+          >
+            <ArrowLeft size={20} strokeWidth={2.2} />
+          </button>
+
+          <label className="flex flex-1 items-center gap-2 rounded-full border border-line bg-elevated px-3.5 py-2">
             <Search size={16} className="shrink-0 text-muted" />
             <input
               value={draftQ}
-              onChange={(e) => setDraftQ(e.target.value)}
-              placeholder="搜中文名 / 英文 / 别名"
-              className="w-full bg-transparent text-base outline-none placeholder:text-muted"
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="搜动作名 / 英文 / 别名"
+              className="w-full bg-transparent text-base leading-snug outline-none placeholder:text-muted"
             />
             {draftQ && (
-              <button type="button" onClick={() => setDraftQ("")} aria-label="清空" className="text-muted">
-                <X size={15} />
+              <button
+                type="button"
+                onClick={clearSearch}
+                aria-label="清空搜索"
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-line text-muted"
+              >
+                <X size={12} strokeWidth={2.4} />
               </button>
             )}
           </label>
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            className={`pressable relative inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-bold ${
-              filterCount > 0
-                ? "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-tint text-accent-text"
-                : "border-line bg-elevated text-ink"
-            }`}
-          >
-            <SlidersHorizontal size={15} />
-            筛选
-            {filterCount > 0 && (
-              <span className="font-num grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-extrabold text-accent-ink">
-                {filterCount}
-              </span>
-            )}
-          </button>
         </div>
-
-        {(gear || modality) && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {gear && (
-              <button
-                type="button"
-                onClick={() => setGear(null)}
-                className="inline-flex items-center gap-1 rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text"
-              >
-                {gear}
-                <X size={11} />
-              </button>
-            )}
-            {modality && (
-              <button
-                type="button"
-                onClick={() => setModality(null)}
-                className="inline-flex items-center gap-1 rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text"
-              >
-                {modality}
-                <X size={11} />
-              </button>
-            )}
-          </div>
-        )}
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* 左栏：部位树（选中后展开细分） */}
-        <aside className="no-scrollbar w-[88px] shrink-0 overflow-y-auto border-r border-line bg-bg py-2">
+        {/* 左栏：部位分类 + 拉伸/有氧入口 */}
+        <aside
+          ref={asideRef}
+          onScroll={(e) => {
+            savedState.asideScrollTop = e.currentTarget.scrollTop;
+          }}
+          className="no-scrollbar w-[86px] shrink-0 overflow-y-auto border-r border-line bg-bg py-1.5"
+        >
           {treeMuscles.map((item) => {
-            const active = muscle === item;
+            const active = !modality && muscle === item;
             const subs = SUB_REGIONS[item] ?? [];
             return (
               <div key={item}>
                 <button
                   type="button"
                   onClick={() => {
+                    setModality(null);
                     setMuscle(item);
                     setSubRegion(null);
+                    resetMainScroll();
                   }}
                   className={`relative flex w-full items-center justify-between px-2.5 py-2.5 text-left text-[12.5px] transition-colors ${
-                    active ? "bg-elevated font-extrabold text-accent-text" : "font-semibold text-muted"
+                    active ? "bg-elevated font-extrabold text-accent-text" : "font-medium text-muted"
                   }`}
                 >
-                  {active && <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-accent" />}
-                  <span className="truncate">{item}</span>
-                  {subs.length > 0 && (
-                    active ? <ChevronDown size={12} className="shrink-0 opacity-70" /> : <ChevronRight size={12} className="shrink-0 opacity-45" />
+                  {active && (
+                    <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-accent" />
                   )}
+                  <span className="truncate">{item}</span>
+                  {subs.length > 0 &&
+                    (active ? (
+                      <ChevronDown size={12} className="shrink-0 opacity-70" />
+                    ) : (
+                      <ChevronRight size={12} className="shrink-0 opacity-45" />
+                    ))}
                 </button>
                 {active && subs.length > 0 && (
                   <div className="border-b border-line/60 bg-elevated/55 py-1">
                     <button
                       type="button"
-                      onClick={() => setSubRegion(null)}
+                      onClick={() => {
+                        setSubRegion(null);
+                        resetMainScroll();
+                      }}
                       className={`flex w-full items-center gap-1.5 py-1.5 pl-3 pr-1.5 text-left text-[11px] ${
                         !subRegion ? "font-extrabold text-accent-text" : "text-muted"
                       }`}
                     >
-                      <span className={`h-1 w-1 shrink-0 rounded-full ${!subRegion ? "bg-accent" : "bg-transparent"}`} />
+                      <span
+                        className={`h-1 w-1 shrink-0 rounded-full ${
+                          !subRegion ? "bg-accent" : "bg-transparent"
+                        }`}
+                      />
                       <span className="truncate">全部{item}</span>
                     </button>
                     {subs.map((sub) => {
@@ -242,12 +408,19 @@ export function ExercisesPage() {
                         <button
                           key={sub}
                           type="button"
-                          onClick={() => setSubRegion(subActive ? null : sub)}
+                          onClick={() => {
+                            setSubRegion(subActive ? null : sub);
+                            resetMainScroll();
+                          }}
                           className={`flex w-full items-center gap-1.5 py-1.5 pl-3 pr-1.5 text-left text-[11px] ${
                             subActive ? "font-extrabold text-accent-text" : "text-muted"
                           }`}
                         >
-                          <span className={`h-1 w-1 shrink-0 rounded-full ${subActive ? "bg-accent" : "bg-transparent"}`} />
+                          <span
+                            className={`h-1 w-1 shrink-0 rounded-full ${
+                              subActive ? "bg-accent" : "bg-transparent"
+                            }`}
+                          />
                           <span className="truncate">{sub}</span>
                         </button>
                       );
@@ -257,190 +430,179 @@ export function ExercisesPage() {
               </div>
             );
           })}
+
+          <div className="mx-2.5 my-1.5 border-t border-line" />
+
+          {EXTRA_MODALITIES.map((mod) => {
+            const active = modality === mod.key;
+            return (
+              <button
+                key={mod.key}
+                type="button"
+                onClick={() => {
+                  setModality(active ? null : mod.key);
+                  setMuscle("全部");
+                  setSubRegion(null);
+                  resetMainScroll();
+                }}
+                className={`relative flex w-full items-center px-2.5 py-2.5 text-left text-[12px] transition-colors ${
+                  active ? "bg-elevated font-extrabold text-accent-text" : "font-medium text-muted"
+                }`}
+              >
+                {active && (
+                  <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-accent" />
+                )}
+                <span className="truncate">{mod.label}</span>
+              </button>
+            );
+          })}
         </aside>
 
-        {/* 右栏：精选动作横滑 + 按器械分组网格 */}
-        <main className="min-w-0 flex-1 overflow-y-auto px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
-          {query.isError && <p className="text-sm text-danger">加载失败，请稍后重试。</p>}
-          {!query.isLoading && !query.isError && items.length === 0 && (
-            <p className="mt-10 text-center text-sm text-muted">没有符合条件的动作</p>
-          )}
-
-          {!q && featuredItems.length > 0 && (
-            <section className="mb-4">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="inline-flex items-center gap-1 text-[12.5px] font-extrabold text-ink">
-                  <Sparkles size={13} className="text-accent-text" />
-                  精选动作
-                </h2>
-                <span className="font-num text-[11px] text-muted">{featuredItems.length}</span>
-              </div>
-              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-                {featuredItems.map((item) => (
-                  <Link
-                    key={`featured-${item.id}`}
-                    to={`/exercises/${encodeURIComponent(item.id)}`}
-                    state={{ fromCatalog: true }}
-                    className="pressable w-[126px] shrink-0 overflow-hidden rounded-xl border border-line bg-elevated"
+        {/* 右栏：吸顶器械胶囊 + 动作网格 */}
+        <main
+          ref={mainRef}
+          onScroll={(e) => {
+            savedState.mainScrollTop = e.currentTarget.scrollTop;
+          }}
+          className="min-w-0 flex-1 overflow-y-auto px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        >
+          {/* 吸顶器械快速筛选 */}
+          <div className="sticky top-0 z-10 -mx-3 mb-2.5 border-b border-line/60 bg-bg/95 px-3 py-2 backdrop-blur-sm">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+              {GEAR_PILLS.map((pill) => {
+                const active = gear === pill.value;
+                return (
+                  <button
+                    key={pill.label}
+                    type="button"
+                    onClick={() => {
+                      setGear(active && pill.value !== null ? null : pill.value);
+                      resetMainScroll();
+                    }}
+                    className={`pressable shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-bold transition-colors ${
+                      active
+                        ? "bg-accent text-accent-ink"
+                        : "border border-line bg-elevated text-muted"
+                    }`}
                   >
-                    <div className="relative aspect-[4/3] bg-tint">
-                      {item.thumb_url ? (
-                        <img src={item.thumb_url} alt="" className="h-full w-full object-cover" loading="lazy" />
-                      ) : (
-                        <div className="grid h-full place-items-center text-muted">🏋️</div>
-                      )}
-                      <span className="absolute left-1.5 top-1.5 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
-                        主力
-                      </span>
-                    </div>
-                    <div className="px-2 py-1.5">
-                      <p className="truncate text-[12px] font-bold text-ink">{item.name_zh}</p>
-                      <p className="mt-0.5 truncate text-[10px] text-muted">
-                        {[item.gear, item.sub_region || item.muscle].filter(Boolean).join(" · ") || "—"}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <div className="space-y-4">
-            {gearGroups.map((group) => (
-              <section key={group.gear}>
-                <div className="mb-2 flex items-center justify-between">
-                  <h2 className="text-[12.5px] font-extrabold text-ink">{group.gear}</h2>
-                  <span className="font-num text-[11px] text-muted">{group.items.length}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {group.items.map((item) => (
-                    <Link
-                      key={item.id}
-                      to={`/exercises/${encodeURIComponent(item.id)}`}
-                      state={{ fromCatalog: true }}
-                      className="pressable overflow-hidden rounded-xl border border-line bg-elevated"
-                    >
-                      <div className="relative aspect-[4/3] bg-tint">
-                        {item.thumb_url ? (
-                          <img src={item.thumb_url} alt="" className="h-full w-full object-cover" loading="lazy" />
-                        ) : (
-                          <div className="grid h-full place-items-center text-muted">🏋️</div>
-                        )}
-                        {item.coach_core && (
-                          <span className="absolute left-1.5 top-1.5 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
-                            主力
-                          </span>
-                        )}
-                      </div>
-                      <div className="px-2 py-1.5">
-                        <p className="truncate text-[12.5px] font-bold text-ink">{item.name_zh}</p>
-                        <p className="mt-0.5 truncate text-[10px] text-muted">
-                          {[item.muscle, item.sub_region].filter(Boolean).join(" · ") || "—"}
-                        </p>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            ))}
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {query.hasNextPage && (
-            <button
-              type="button"
-              disabled={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
-              className="pressable mt-4 w-full rounded-xl border border-line py-2.5 text-sm font-bold disabled:opacity-60"
-            >
-              {query.isFetchingNextPage ? "加载中…" : "加载更多"}
-            </button>
+          {query.isLoading && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="overflow-hidden rounded-xl border border-line bg-elevated"
+                >
+                  <div className="aspect-[4/3] animate-pulse bg-tint/50" />
+                  <div className="space-y-1.5 px-2.5 py-2">
+                    <div className="h-3.5 w-3/4 animate-pulse rounded bg-line" />
+                    <div className="h-2.5 w-1/2 animate-pulse rounded bg-line/70" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {query.isError && (
+            <div className="mt-10 flex flex-col items-center gap-3 text-center">
+              <p className="text-sm text-danger">动作库加载失败，请重试</p>
+              <button
+                type="button"
+                onClick={() => void query.refetch()}
+                className="pressable rounded-full border border-line bg-elevated px-4 py-1.5 text-xs font-bold text-ink"
+              >
+                重新加载
+              </button>
+            </div>
+          )}
+
+          {!query.isLoading && !query.isError && items.length === 0 && (
+            <div className="mt-12 flex flex-col items-center px-4 text-center">
+              <div className="grid h-14 w-14 place-items-center rounded-full bg-tint text-accent-text">
+                <SearchX size={24} strokeWidth={1.8} />
+              </div>
+              <p className="mt-3 text-[14px] font-bold text-ink">
+                {q ? `未找到“${q}”相关动作` : "当前分类暂无动作"}
+              </p>
+              <p className="mt-1 text-[12px] text-muted">
+                {q ? "试试搜更短的关键词，或切换器械/部位看看" : "可以换个部位或器械筛选条件"}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="pressable rounded-full border border-line bg-elevated px-3.5 py-1.5 text-[12px] font-bold text-ink"
+                  >
+                    {q ? "清空搜索" : "重置条件"}
+                  </button>
+                )}
+                <Link
+                  to="/coach"
+                  state={q ? { preset: `${q}怎么练` } : undefined}
+                  className="pressable rounded-full bg-tint px-3.5 py-1.5 text-[12px] font-bold text-accent-text"
+                >
+                  去问燃教练
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* 搜索态按相关度平铺 2 列网格；浏览态按器械分组 */}
+          {items.length > 0 && isSearching ? (
+            <div className="grid grid-cols-2 gap-2">
+              {items.map((item) => (
+                <ExerciseCard key={item.id} item={item} />
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {gearGroups.map((group) => (
+                <section key={group.gear}>
+                  {!gear && (
+                    <div className="mb-2 flex items-center justify-between">
+                      <h2 className="text-[12.5px] font-extrabold text-ink">{group.gear}</h2>
+                      <span className="num text-[11px] text-muted">{group.items.length}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    {group.items.map((item) => (
+                      <ExerciseCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+
+          {/* 触底自动加载哨兵 */}
+          <div ref={sentinelRef} className="h-2" />
+
+          {query.isFetchingNextPage && (
+            <p className="py-3 text-center text-[12px] font-medium text-muted">加载更多动作…</p>
+          )}
+          {query.isFetchNextPageError && (
+            <div className="py-3 text-center">
+              <button
+                type="button"
+                onClick={() => void query.fetchNextPage()}
+                className="pressable rounded-full border border-line bg-elevated px-4 py-1.5 text-[12px] font-bold text-ink"
+              >
+                加载失败，点击重试
+              </button>
+            </div>
+          )}
+          {!query.isLoading && !query.hasNextPage && items.length > 0 && (
+            <p className="py-4 text-center text-[11px] text-soft">已显示全部动作</p>
           )}
         </main>
       </div>
-
-      {sheetOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-[80] flex flex-col justify-end">
-            <button
-              type="button"
-              aria-label="关闭筛选"
-              className="absolute inset-0 bg-scrim"
-              onClick={() => setSheetOpen(false)}
-            />
-            <div className="relative z-[1] max-h-[82dvh] overflow-y-auto rounded-t-2xl border border-line bg-bg px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-lg">
-              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
-              <div className="mb-3 flex items-center justify-between">
-                <span className="font-display text-base font-extrabold">筛选条件</span>
-                <button type="button" onClick={() => setSheetOpen(false)} className="text-muted">
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <p className="mb-2 text-[12px] font-bold text-muted">器械</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {GEAR_OPTIONS.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => setGear(gear === item ? null : item)}
-                        className={`rounded-xl border px-2 py-2 text-[12px] font-bold ${
-                          gear === item
-                            ? "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-tint text-accent-text"
-                            : "border-line bg-elevated text-ink"
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <p className="mb-2 text-[12px] font-bold text-muted">训练类型</p>
-                  <div className="grid grid-cols-4 gap-2">
-                    {MODALITY_OPTIONS.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => setModality(modality === item ? null : item)}
-                        className={`rounded-xl border px-2 py-2 text-[12px] font-bold ${
-                          modality === item
-                            ? "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-tint text-accent-text"
-                            : "border-line bg-elevated text-ink"
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-5 flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGear(null);
-                    setModality(null);
-                  }}
-                  className="pressable flex-1 rounded-xl border border-line py-2.5 text-sm font-bold text-ink"
-                >
-                  重置
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSheetOpen(false)}
-                  className="pressable flex-1 rounded-xl bg-accent py-2.5 text-sm font-extrabold text-accent-ink"
-                >
-                  查看 {total} 个动作
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
     </div>
   );
 }

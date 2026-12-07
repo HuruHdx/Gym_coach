@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Dumbbell,
+  Film,
+  ListChecks,
+  Play,
+  Sparkles,
+  Video,
+} from "lucide-react";
 import { LoopClip } from "../components/LoopClip";
 import { MuscleFocusDiagram } from "../components/MuscleFocusDiagram";
 import { WeightTrendChart } from "../components/dashboard/WeightTrendChart";
@@ -54,20 +63,27 @@ function isVideo(url: string) {
   return /\.(mp4|webm|mov)(\?|$)/i.test(url);
 }
 
+function normSentence(text: string): string {
+  return text.replace(/[\s，。、；：！？,.;:!?·\-—()（）]/g, "").toLowerCase();
+}
+
 export function ExerciseDetailPage() {
   const { id: raw = "" } = useParams();
   const id = decodeURIComponent(raw);
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+
   const [frame, setFrame] = useState<"start" | "end">("start");
+  const [autoFlip, setAutoFlip] = useState(true);
   const [tab, setTab] = useState<"guide" | "history" | "chart">("guide");
   const [adding, setAdding] = useState(false);
   const [addMsg, setAddMsg] = useState("");
   const [addErr, setAddErr] = useState("");
-  const [highlightOpen, setHighlightOpen] = useState(false);
-  const [topAspect, setTopAspect] = useState<number | null>(null);
+  const [playingHighlight, setPlayingHighlight] = useState(false);
+  const [demoAspect, setDemoAspect] = useState<number | null>(null);
   const [highlightAspect, setHighlightAspect] = useState<number | null>(null);
+
   const planExercise = (
     location.state as {
       planExercise?: {
@@ -81,6 +97,7 @@ export function ExerciseDetailPage() {
       };
     } | null
   )?.planExercise;
+
   const showAddCta =
     Boolean((location.state as { fromCatalog?: boolean } | null)?.fromCatalog) ||
     new URLSearchParams(location.search).get("from") === "catalog";
@@ -89,6 +106,7 @@ export function ExerciseDetailPage() {
     queryKey: ["catalog-exercise", id],
     queryFn: () => api<CatalogDetail>(`/api/exercises/${encodeURIComponent(id)}`),
     enabled: Boolean(id),
+    staleTime: 5 * 60 * 1000,
   });
 
   const exerciseName = data?.name_zh || "";
@@ -133,65 +151,67 @@ export function ExerciseDetailPage() {
   const startUrl = planExercise?.demo_cover_url || slotMap.start;
   const endUrl = slotMap.end;
   const highlightUrl = planExercise?.highlight_url || slotMap.highlight_video;
+  const highlightCover = planExercise?.highlight_cover_url || startUrl || endUrl;
+
+  const hasHighlight = Boolean(highlightUrl && isVideo(highlightUrl));
+  const hasDemoVideo = Boolean(demoUrl && isVideo(demoUrl));
+  const canFlip = Boolean(startUrl && endUrl && !demoUrl);
+  const demoMediaUrl =
+    demoUrl || (frame === "end" ? endUrl : startUrl) || startUrl || endUrl || null;
+
   const displayCues = planExercise?.cues_zh?.length ? planExercise.cues_zh : data?.cues_zh ?? [];
   const displayMistakes = planExercise?.common_mistakes_zh?.length
     ? planExercise.common_mistakes_zh
     : data?.common_mistakes_zh ?? [];
-  // 顶框：demo 优先 > 起止帧 > 无图时再用教学视频兜底（不与 demo 叠放）
-  const topIsDemo = Boolean(demoUrl && isVideo(demoUrl));
-  const topIsHighlightFallback = Boolean(
-    !demoUrl && !startUrl && !endUrl && highlightUrl && isVideo(highlightUrl),
-  );
-  const canFlip = Boolean(startUrl && endUrl && !demoUrl && !topIsHighlightFallback);
+
+  // 动作要领 + 发力口诀去重合并
+  const { instructionSteps, uniqueCues } = useMemo(() => {
+    const rawIns = data?.instructions_zh ?? [];
+    const insNorms = rawIns.map(normSentence).filter(Boolean);
+    const filteredCues = displayCues.filter((cue) => {
+      const cn = normSentence(cue);
+      if (!cn) return false;
+      return !insNorms.some((inorm) => inorm === cn || inorm.includes(cn));
+    });
+    if (rawIns.length > 0) {
+      return { instructionSteps: rawIns, uniqueCues: filteredCues };
+    }
+    // 仅有发力提示无步骤时，直接作为要点步骤展示
+    return { instructionSteps: displayCues, uniqueCues: [] as string[] };
+  }, [data?.instructions_zh, displayCues]);
 
   useEffect(() => {
-    setTopAspect(null);
+    setDemoAspect(null);
     setHighlightAspect(null);
-  }, [id, demoUrl, highlightUrl]);
-
-  const topIsPortrait = topAspect !== null && topAspect < 0.92;
-  const topIsLandscape = topAspect !== null && topAspect >= 1.25;
-  const topBoxClass = topIsPortrait
-    ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
-    : topIsLandscape
-      ? "relative aspect-video w-full overflow-hidden bg-bg"
-      : "relative aspect-square w-full overflow-hidden bg-bg";
-
-  const highlightIsPortrait = highlightAspect !== null && highlightAspect < 0.92;
-
-  useEffect(() => {
-    if (!canFlip) return;
-    const timer = window.setInterval(() => {
-      setFrame((prev) => (prev === "start" ? "end" : "start"));
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [canFlip, id]);
-
-  useEffect(() => {
     setFrame("start");
+    setAutoFlip(true);
     setTab("guide");
     setAddMsg("");
     setAddErr("");
-    setHighlightOpen(false);
-  }, [id]);
+    setPlayingHighlight(false);
+  }, [id, demoUrl, highlightUrl]);
 
-  const mediaUrl =
-    demoUrl ||
-    (frame === "end" ? endUrl : startUrl) ||
-    startUrl ||
-    endUrl ||
-    (topIsHighlightFallback ? highlightUrl : null);
-  const tags = [
-    data?.muscle,
-    data?.sub_region,
-    data?.movement_pattern,
-    data?.gear,
-    data?.modality,
-  ].filter(Boolean) as string[];
+  useEffect(() => {
+    if (!canFlip || !autoFlip) return;
+    const timer = window.setInterval(() => {
+      setFrame((prev) => (prev === "start" ? "end" : "start"));
+    }, 1300);
+    return () => window.clearInterval(timer);
+  }, [canFlip, autoFlip, id]);
+
+  const demoIsPortrait = demoAspect !== null && demoAspect < 0.92;
+  const demoIsLandscape = demoAspect !== null && demoAspect >= 1.25;
+  const demoBoxClass = demoIsPortrait
+    ? "relative mx-auto aspect-[3/4] max-h-[52vh] w-full max-w-[280px] overflow-hidden rounded-xl bg-bg"
+    : demoIsLandscape
+      ? "relative aspect-video w-full overflow-hidden rounded-xl bg-bg"
+      : "relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-bg";
+
+  const highlightIsPortrait = highlightAspect !== null && highlightAspect < 0.92;
 
   const risks = Object.entries(data?.joint_stress || {})
     .filter(([, level]) => level && level !== "low")
-    .map(([joint, level]) => `${JOINT_LABELS[joint] || joint} ${LEVEL_LABELS[level] || level}`);
+    .map(([joint, level]) => `${JOINT_LABELS[joint] || joint}部压力${LEVEL_LABELS[level] || level}`);
 
   function goBack() {
     if (window.history.length > 1) navigate(-1);
@@ -221,125 +241,79 @@ export function ExerciseDetailPage() {
 
   return (
     <div
-      className={`flex min-h-full flex-col pt-3 ${
-        showAddCta ? "pb-[calc(88px+env(safe-area-inset-bottom))]" : "pb-6"
+      className={`flex min-h-full flex-col bg-bg ${
+        showAddCta ? "pb-[calc(88px+env(safe-area-inset-bottom))]" : "pb-8"
       }`}
     >
-      <div className="px-4">
+      {/* 极简顶栏：纯图标返回 */}
+      <header className="sticky top-0 z-20 flex items-center justify-between bg-bg/95 px-3 py-2 backdrop-blur-sm">
         <button
           type="button"
           onClick={goBack}
-          className="pressable -ml-1 mb-2 inline-flex h-9 w-fit items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
+          className="pressable -ml-1 grid h-10 w-10 place-items-center rounded-xl text-ink"
           aria-label="返回"
         >
-          <ArrowLeft size={18} strokeWidth={2.25} />
-          返回
+          <ArrowLeft size={20} strokeWidth={2.2} />
         </button>
-      </div>
+        {data?.coach_core ? (
+          <span className="rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text">
+            主力动作
+          </span>
+        ) : (
+          <span />
+        )}
+      </header>
 
-      {isLoading && <p className="px-4 text-sm text-muted">加载中…</p>}
-      {isError && <p className="px-4 text-sm text-danger">动作加载失败或不存在。</p>}
+      {isLoading && (
+        <div className="space-y-3 px-4 pt-1">
+          <div className="h-32 animate-pulse rounded-2xl border border-line bg-elevated" />
+          <div className="h-52 animate-pulse rounded-2xl border border-line bg-elevated" />
+          <div className="h-44 animate-pulse rounded-2xl border border-line bg-elevated" />
+        </div>
+      )}
+
+      {isError && (
+        <p className="px-4 py-8 text-center text-sm text-danger">动作加载失败或不存在。</p>
+      )}
 
       {data && (
-        <>
-          <div className="mx-4 overflow-hidden rounded-2xl border border-line bg-elevated">
-            <div className={topBoxClass}>
-              {(startUrl || endUrl || (mediaUrl && !isVideo(mediaUrl))) ? (
-                <img
-                  src={(startUrl || endUrl || mediaUrl)!}
-                  alt=""
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl"
-                />
-              ) : null}
-              {mediaUrl ? (
-                topIsDemo ? (
-                  <LoopClip
-                    src={mediaUrl}
-                    poster={startUrl || endUrl || undefined}
-                    onAspectRatio={setTopAspect}
-                    className="relative z-10 h-full w-full object-contain"
-                  />
-                ) : isVideo(mediaUrl) ? (
-                  <video
-                    src={mediaUrl}
-                    poster={startUrl || endUrl || undefined}
-                    className="relative z-10 h-full w-full object-contain"
-                    controls
-                    playsInline
-                    preload="metadata"
-                    onLoadedMetadata={(e) => {
-                      const el = e.currentTarget;
-                      if (el.videoWidth > 0 && el.videoHeight > 0) {
-                        setTopAspect(el.videoWidth / el.videoHeight);
-                      }
-                    }}
-                  />
-                ) : (
-                  <img
-                    key={mediaUrl}
-                    src={mediaUrl}
-                    alt=""
-                    className="relative z-10 h-full w-full object-contain transition-opacity duration-300"
-                  />
-                )
-              ) : (
-                <div className="grid h-full place-items-center px-6 text-center text-sm text-muted">
-                  暂无动作图
-                  <span className="mt-1 text-[11px]">后台补起始/结束图后这里会显示</span>
-                </div>
-              )}
-              {canFlip ? (
-                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
-                  {frame === "start" ? "起始" : "结束"}
-                </span>
-              ) : null}
-              {topIsDemo ? (
-                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
-                  动图
-                </span>
-              ) : null}
-              {topIsHighlightFallback ? (
-                <span className="absolute bottom-2 right-2 z-20 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-bold text-accent">
-                  教学
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="mt-4 px-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h1 className="font-display text-[26px] font-bold tracking-tight">{data.name_zh}</h1>
-                {data.name_en ? <p className="mt-1 text-sm text-muted">{data.name_en}</p> : null}
-              </div>
-              {data.coach_core ? (
-                <span className="shrink-0 rounded bg-ink px-1.5 py-0.5 text-[10px] font-extrabold text-accent">
-                  主力
-                </span>
-              ) : null}
-            </div>
-
-            {tags.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-md border border-line bg-elevated px-2 py-1 text-[11px] font-bold text-muted"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
+        <div className="space-y-3 px-4 pt-0.5">
+          {/* 顶部总览白卡：标题 + 精简标签 + 胶囊 Tab */}
+          <section className="rounded-2xl border border-line bg-elevated p-4">
+            <h1 className="font-display text-[22px] font-extrabold leading-snug tracking-tight text-ink">
+              {data.name_zh}
+            </h1>
+            {data.name_en ? (
+              <p className="mt-0.5 truncate text-[12px] text-soft">{data.name_en}</p>
             ) : null}
 
-            {risks.length > 0 ? (
-              <p className="mt-2 text-[12px] text-muted">关节注意：{risks.join(" · ")}</p>
-            ) : null}
-          </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {data.gear ? (
+                <span className="rounded-md bg-tint px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
+                  {data.gear}
+                </span>
+              ) : null}
+              {data.muscle ? (
+                <span className="rounded-md border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+                  {data.muscle}
+                </span>
+              ) : null}
+              {data.sub_region ? (
+                <span className="rounded-md border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+                  {data.sub_region}
+                </span>
+              ) : null}
+              {risks.map((r) => (
+                <span
+                  key={r}
+                  className="rounded-md border border-[color-mix(in_srgb,var(--warn,#b45309)_30%,transparent)] bg-[color-mix(in_srgb,var(--warn,#b45309)_10%,transparent)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn,#b45309)]"
+                >
+                  {r}
+                </span>
+              ))}
+            </div>
 
-          <div className="mt-4 px-4">
-            <div className="grid grid-cols-3 rounded-xl border border-line bg-elevated p-1">
+            <div className="mt-3.5 grid grid-cols-3 rounded-xl bg-bg p-1">
               {(
                 [
                   ["guide", "要点"],
@@ -353,8 +327,10 @@ export function ExerciseDetailPage() {
                     key={key}
                     type="button"
                     onClick={() => setTab(key)}
-                    className={`rounded-lg py-1.5 text-[12.5px] font-extrabold transition-colors ${
-                      active ? "bg-accent text-accent-ink" : "text-muted"
+                    className={`pressable rounded-lg py-1.5 text-[12.5px] font-bold transition-colors ${
+                      active
+                        ? "bg-elevated text-accent-text shadow-card"
+                        : "text-muted"
                     }`}
                   >
                     {label}
@@ -362,47 +338,68 @@ export function ExerciseDetailPage() {
                 );
               })}
             </div>
-          </div>
+          </section>
 
           {tab === "guide" && (
             <>
-              <div className="mt-4 px-4">
-                <MuscleFocusDiagram
-                  primary={data.muscle}
-                  secondary={data.secondary_muscles_zh || []}
-                  subRegion={data.sub_region}
-                />
-              </div>
+              {/* 1. 视频讲解（有声 teaching video，仅当存在时展示） */}
+              {hasHighlight && (
+                <section className="rounded-2xl border border-line bg-elevated p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="grid h-6 w-6 place-items-center rounded-md bg-tint text-accent-text">
+                        <Video size={14} strokeWidth={2.2} />
+                      </span>
+                      <h2 className="text-[14px] font-extrabold text-ink">视频讲解</h2>
+                    </div>
+                    <span className="rounded-md bg-tint px-2 py-0.5 text-[10.5px] font-bold text-accent-text">
+                      有声讲解
+                    </span>
+                  </div>
 
-              {highlightUrl && isVideo(highlightUrl) && !topIsHighlightFallback ? (
-                <section className="mt-5 px-4">
-                  <button
-                    type="button"
-                    className="pressable flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left"
-                    onClick={() => setHighlightOpen((v) => !v)}
-                    aria-expanded={highlightOpen}
-                  >
-                    <span className="text-[13px] font-extrabold text-ink">
-                      ▶ 完整教学讲解视频（有声）
-                    </span>
-                    <span className="shrink-0 text-[11px] font-bold text-muted">
-                      {highlightOpen ? "收起" : "展开"}
-                    </span>
-                  </button>
-                  {highlightOpen ? (
-                    <div className="mt-2 overflow-hidden rounded-xl border border-line bg-bg">
+                  <div className="mt-3 overflow-hidden rounded-xl bg-bg">
+                    {!playingHighlight ? (
+                      <button
+                        type="button"
+                        onClick={() => setPlayingHighlight(true)}
+                        className="pressable relative block aspect-video w-full overflow-hidden text-left"
+                      >
+                        {highlightCover ? (
+                          <img
+                            src={highlightCover}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-tint via-bg to-bg">
+                            <Video size={32} strokeWidth={1.5} className="text-soft" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+                        <span className="absolute left-1/2 top-1/2 grid h-12 w-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/40 bg-black/45 text-white backdrop-blur-md">
+                          <Play size={20} fill="currentColor" className="ml-0.5" />
+                        </span>
+                        <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between text-[12px] font-bold text-white">
+                          <span>点击播放动作讲解</span>
+                          <span className="rounded-full bg-black/40 px-2.5 py-0.5 text-[10.5px] backdrop-blur-sm">
+                            有声 ›
+                          </span>
+                        </div>
+                      </button>
+                    ) : (
                       <div
                         className={
                           highlightIsPortrait
-                            ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
-                            : "relative aspect-video w-full overflow-hidden bg-bg"
+                            ? "relative mx-auto aspect-[3/4] max-h-[55vh] w-full max-w-[300px] overflow-hidden bg-black"
+                            : "relative aspect-video w-full overflow-hidden bg-black"
                         }
                       >
                         <video
-                          src={highlightUrl}
-                          poster={planExercise?.highlight_cover_url || startUrl || endUrl || undefined}
+                          src={highlightUrl!}
+                          poster={highlightCover || undefined}
                           className="h-full w-full object-contain"
                           controls
+                          autoPlay
                           playsInline
                           preload="metadata"
                           onLoadedMetadata={(e) => {
@@ -413,86 +410,212 @@ export function ExerciseDetailPage() {
                           }}
                         />
                       </div>
-                    </div>
-                  ) : null}
+                    )}
+                  </div>
                 </section>
-              ) : null}
+              )}
 
-              <section className="mt-5 px-4">
-                <h2 className="text-[13px] font-extrabold">动作要领</h2>
-                {data.instructions_zh.length === 0 ? (
-                  <p className="mt-2 text-sm text-muted">暂无教案。</p>
-                ) : (
-                  <ol className="mt-2 space-y-2">
-                    {data.instructions_zh.map((step, idx) => (
+              {/* 2. 动作示范（静音 LoopClip 或 起止帧切换；仅当有示范图/视频，或完全无媒体时兜底） */}
+              {(demoMediaUrl || !hasHighlight) && (
+                <section className="rounded-2xl border border-line bg-elevated p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="grid h-6 w-6 place-items-center rounded-md bg-tint text-accent-text">
+                        <Film size={14} strokeWidth={2.2} />
+                      </span>
+                      <h2 className="text-[14px] font-extrabold text-ink">动作示范</h2>
+                    </div>
+                    {demoMediaUrl && (
+                      <span className="rounded-md border border-line bg-bg px-2 py-0.5 text-[10.5px] font-bold text-muted">
+                        {hasDemoVideo ? "循环示范" : canFlip ? "起止对比" : "标准动作图"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-3">
+                    {demoMediaUrl ? (
+                      <div
+                        className={demoBoxClass}
+                        onClick={
+                          canFlip
+                            ? () => {
+                                setAutoFlip(false);
+                                setFrame((f) => (f === "start" ? "end" : "start"));
+                              }
+                            : undefined
+                        }
+                      >
+                        {hasDemoVideo ? (
+                          <LoopClip
+                            src={demoMediaUrl}
+                            poster={startUrl || endUrl || undefined}
+                            onAspectRatio={setDemoAspect}
+                            className="h-full w-full object-contain"
+                          />
+                        ) : isVideo(demoMediaUrl) ? (
+                          <video
+                            src={demoMediaUrl}
+                            poster={startUrl || endUrl || undefined}
+                            className="h-full w-full object-contain"
+                            controls
+                            playsInline
+                            preload="metadata"
+                            onLoadedMetadata={(e) => {
+                              const el = e.currentTarget;
+                              if (el.videoWidth > 0 && el.videoHeight > 0) {
+                                setDemoAspect(el.videoWidth / el.videoHeight);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <img
+                            key={demoMediaUrl}
+                            src={demoMediaUrl}
+                            alt={data.name_zh}
+                            className="h-full w-full object-contain"
+                          />
+                        )}
+
+                        {canFlip && (
+                          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-full bg-black/55 p-0.5 backdrop-blur-sm">
+                            {(["start", "end"] as const).map((pos) => (
+                              <button
+                                key={pos}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAutoFlip(false);
+                                  setFrame(pos);
+                                }}
+                                className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold transition-colors ${
+                                  frame === pos
+                                    ? "bg-accent text-accent-ink"
+                                    : "text-white/80"
+                                }`}
+                              >
+                                {pos === "start" ? "起始" : "顶峰"}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex aspect-[16/9] flex-col items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-tint/60 via-bg to-bg text-center">
+                        <Dumbbell size={26} strokeWidth={1.5} className="text-soft" />
+                        <p className="text-[12px] font-medium text-muted">暂无动作示范</p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* 3. 动作要点（合并发力口诀 + 动作步骤并去重） */}
+              <section className="rounded-2xl border border-line bg-elevated p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="grid h-6 w-6 place-items-center rounded-md bg-tint text-accent-text">
+                      <ListChecks size={14} strokeWidth={2.2} />
+                    </span>
+                    <h2 className="text-[14px] font-extrabold text-ink">动作要点</h2>
+                  </div>
+                  {instructionSteps.length > 0 && (
+                    <span className="num rounded-md border border-line bg-bg px-2 py-0.5 text-[10.5px] font-bold text-muted">
+                      {instructionSteps.length} 条要点
+                    </span>
+                  )}
+                </div>
+
+                {uniqueCues.length > 0 && (
+                  <div className="mt-3 rounded-xl bg-tint px-3.5 py-2.5">
+                    <p className="inline-flex items-center gap-1 text-[11px] font-extrabold text-accent-text">
+                      <Sparkles size={12} />
+                      发力口诀
+                    </p>
+                    <div className="mt-1 space-y-1">
+                      {uniqueCues.map((cue, i) => (
+                        <p key={i} className="text-[13px] font-semibold leading-relaxed text-ink">
+                          {cue}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {instructionSteps.length === 0 && uniqueCues.length === 0 ? (
+                  <p className="mt-3 text-[13px] text-muted">暂无文字教案。</p>
+                ) : instructionSteps.length > 0 ? (
+                  <ol className="mt-3 space-y-2">
+                    {instructionSteps.map((step, idx) => (
                       <li
                         key={idx}
-                        className="flex gap-2.5 rounded-xl border border-line bg-elevated px-3 py-2.5"
+                        className="flex items-start gap-2.5 rounded-xl bg-bg px-3.5 py-2.5"
                       >
-                        <span className="font-num shrink-0 text-[12px] font-extrabold text-accent-text">
+                        <span className="num mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-extrabold text-accent-ink">
                           {idx + 1}
                         </span>
-                        <p className="text-sm leading-relaxed">{step}</p>
+                        <p className="text-[13.5px] leading-relaxed text-ink">{step}</p>
                       </li>
                     ))}
                   </ol>
-                )}
+                ) : null}
               </section>
 
-              {displayCues.length > 0 ? (
-                <section className="mt-5 px-4">
-                  <h2 className="text-[13px] font-extrabold">发力提示</h2>
-                  <ul className="mt-2 space-y-1.5">
-                    {displayCues.map((cue) => (
-                      <li key={cue} className="text-sm text-ink">
-                        · {cue}
+              {/* 4. 常见避坑 */}
+              {displayMistakes.length > 0 && (
+                <section className="rounded-2xl border border-line bg-elevated p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="grid h-6 w-6 place-items-center rounded-md bg-[color-mix(in_srgb,var(--warn,#b45309)_14%,transparent)] text-[var(--warn,#b45309)]">
+                        <AlertTriangle size={14} strokeWidth={2.2} />
+                      </span>
+                      <h2 className="text-[14px] font-extrabold text-ink">常见避坑</h2>
+                    </div>
+                    <span className="num rounded-md border border-line bg-bg px-2 py-0.5 text-[10.5px] font-bold text-muted">
+                      {displayMistakes.length} 项
+                    </span>
+                  </div>
+                  <ul className="mt-3 space-y-2">
+                    {displayMistakes.map((item, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2.5 rounded-xl bg-bg px-3.5 py-2.5"
+                      >
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warn,#b45309)]" />
+                        <p className="text-[13.5px] leading-relaxed text-ink">{item}</p>
                       </li>
                     ))}
                   </ul>
                 </section>
-              ) : null}
+              )}
 
-              {displayMistakes.length > 0 ? (
-                <section className="mt-5 px-4">
-                  <h2 className="text-[13px] font-extrabold">常见错误</h2>
-                  <ul className="mt-2 space-y-1.5">
-                    {displayMistakes.map((item) => (
-                      <li key={item} className="text-sm text-ink">
-                        · {item}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {data.aliases.length > 0 ? (
-                <section className="mt-5 px-4">
-                  <h2 className="text-[13px] font-extrabold">别名</h2>
-                  <p className="mt-2 text-sm text-muted">{data.aliases.join("、")}</p>
-                </section>
-              ) : null}
+              {/* 5. 训练肌群图（高精度正反解剖图） */}
+              <MuscleFocusDiagram
+                primary={data.muscle}
+                secondary={data.secondary_muscles_zh || []}
+                subRegion={data.sub_region}
+              />
             </>
           )}
 
           {tab === "history" && (
-            <section className="mt-4 px-4">
+            <section className="space-y-3">
               {(stat || history.length > 0) && (
-                <div className="mb-3 grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
-                    <p className="text-[10.5px] font-bold text-muted">累计练过</p>
-                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-ink">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-2xl border border-line bg-elevated px-3 py-3">
+                    <p className="text-[11px] font-bold text-muted">累计练过</p>
+                    <p className="num mt-0.5 text-[16px] font-extrabold text-ink">
                       {history.length} 场
                     </p>
                   </div>
-                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
-                    <p className="text-[10.5px] font-bold text-muted">历史最佳</p>
-                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-ink">
+                  <div className="rounded-2xl border border-line bg-elevated px-3 py-3">
+                    <p className="text-[11px] font-bold text-muted">历史最佳</p>
+                    <p className="num mt-0.5 text-[16px] font-extrabold text-ink">
                       {stat?.best_weight != null ? `${stat.best_weight} kg` : "—"}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
-                    <p className="text-[10.5px] font-bold text-muted">估算 1RM</p>
-                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-accent-text">
+                  <div className="rounded-2xl border border-line bg-elevated px-3 py-3">
+                    <p className="text-[11px] font-bold text-muted">估算 1RM</p>
+                    <p className="num mt-0.5 text-[16px] font-extrabold text-accent-text">
                       {stat?.estimate_1rm != null ? `${stat.estimate_1rm} kg` : "—"}
                     </p>
                   </div>
@@ -509,17 +632,17 @@ export function ExerciseDetailPage() {
                   </p>
                 </div>
               ) : (
-                <ul className="divide-y divide-line rounded-2xl border border-line bg-elevated px-3.5">
+                <ul className="divide-y divide-line rounded-2xl border border-line bg-elevated px-4">
                   {history.map((p) => (
-                    <li key={`${p.date}-${p.sessionId}`} className="py-3">
+                    <li key={`${p.date}-${p.sessionId}`} className="py-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <span className="font-num text-[13px] font-extrabold text-ink">{p.date}</span>
+                          <span className="num text-[13px] font-extrabold text-ink">{p.date}</span>
                           <span className="ml-2 text-[11px] text-muted">
                             {p.split || "训练"} · {p.setsDone} 组
                           </span>
                         </div>
-                        <span className="font-num text-[13px] font-extrabold text-accent-text">
+                        <span className="num text-[13px] font-extrabold text-accent-text">
                           {fmtWeight(p.weight)}
                           {p.reps != null ? ` × ${p.reps}` : ""}
                         </span>
@@ -528,7 +651,7 @@ export function ExerciseDetailPage() {
                         {p.sets.map((s, idx) => (
                           <span
                             key={idx}
-                            className="font-num rounded-md border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold text-ink"
+                            className="num rounded-md border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold text-ink"
                           >
                             {fmtWeight(s.weight)}
                             {s.reps != null ? ` × ${s.reps}` : ""}
@@ -544,18 +667,18 @@ export function ExerciseDetailPage() {
           )}
 
           {tab === "chart" && (
-            <section className="mt-4 space-y-3 px-4">
+            <section className="space-y-3">
               {verdict && (
                 <div className="rounded-2xl bg-tint px-4 py-3">
                   <p className="text-[13.5px] font-extrabold leading-snug text-ink">{verdict.title}</p>
                   {verdict.sub && (
-                    <p className="font-num mt-1 text-[11.5px] font-bold text-accent-text">{verdict.sub}</p>
+                    <p className="num mt-1 text-[11.5px] font-bold text-accent-text">{verdict.sub}</p>
                   )}
                 </div>
               )}
 
-              <div className="rounded-2xl border border-line bg-elevated px-2 pb-2 pt-3">
-                <p className="px-2 text-[12.5px] font-extrabold text-ink">重量走势</p>
+              <div className="rounded-2xl border border-line bg-elevated px-3 pb-2 pt-3.5">
+                <p className="px-1 text-[13px] font-extrabold text-ink">重量走势</p>
                 {histLoading ? (
                   <p className="px-2 py-8 text-center text-sm text-muted">加载中…</p>
                 ) : chartPoints.length > 0 ? (
@@ -568,14 +691,14 @@ export function ExerciseDetailPage() {
               </div>
 
               {advice && (
-                <div className="rounded-2xl border border-line bg-elevated px-4 py-3">
+                <div className="rounded-2xl border border-line bg-elevated px-4 py-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[12.5px] font-extrabold text-ink">下次训练建议</p>
-                    <span className="rounded border border-dashed border-line px-1.5 py-0.5 text-[9.5px] font-bold text-muted">
+                    <p className="text-[13px] font-extrabold text-ink">下次训练建议</p>
+                    <span className="rounded border border-dashed border-line px-1.5 py-0.5 text-[10px] font-bold text-muted">
                       规则建议
                     </span>
                   </div>
-                  <p className="font-num mt-1.5 text-[14px] font-extrabold text-accent-text">{advice.target}</p>
+                  <p className="num mt-1.5 text-[14.5px] font-extrabold text-accent-text">{advice.target}</p>
                   <p className="mt-1 text-[12px] leading-relaxed text-muted">{advice.reason}</p>
                 </div>
               )}
@@ -604,12 +727,8 @@ export function ExerciseDetailPage() {
                 {adding ? "加入中…" : "加入今日训练"}
               </button>
             </div>
-          ) : (
-            <p className="mt-6 px-4 pb-2 text-center text-[11px] text-muted">
-              从计划 / 今日进入时仅浏览要领，不提供「加入今日」
-            </p>
-          )}
-        </>
+          ) : null}
+        </div>
       )}
     </div>
   );

@@ -11,6 +11,7 @@ const tabs = [
 export function AppShell() {
   const { pathname } = useLocation();
   const onCoach = pathname.startsWith("/coach");
+  const onExercisesList = pathname === "/exercises";
   const onRecap = pathname.startsWith("/recap");
   const onProfileEdit = pathname.startsWith("/me/edit") || pathname.startsWith("/me/settings");
   const onExercise =
@@ -21,8 +22,8 @@ export function AppShell() {
       <main
         className={[
           "relative z-10 min-h-0 flex-1 overscroll-contain",
-          // 教练页自己管滚动，避免套两层滑不动
-          onCoach ? "overflow-hidden" : "overflow-y-auto",
+          // 教练页和动作库列表页自己管内部滚动，避免套两层滚动条
+          onCoach || onExercisesList ? "overflow-hidden" : "overflow-y-auto",
         ].join(" ")}
       >
         <Outlet />
