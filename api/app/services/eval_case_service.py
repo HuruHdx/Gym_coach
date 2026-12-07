@@ -700,10 +700,53 @@ async def generate_from_feedback(session: Session, feedback_id: int, *, note: st
     session.add(row)
     session.commit()
     session.refresh(existing)
-    return candidate_out(existing)
+    return candidate_out(existing, session)
 
 
-def candidate_out(row: EvalCaseCandidate) -> dict[str, Any]:
+def review_meta(payload: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """从 trace 里取出 Langfuse 外链和后台回放需要的现场摘要。"""
+    body = payload if isinstance(payload, dict) else {}
+    replay = body.get("replay_fixture") if isinstance(body.get("replay_fixture"), dict) else {}
+    langfuse = body.get("langfuse") if isinstance(body.get("langfuse"), dict) else {}
+    if not langfuse and isinstance(replay.get("langfuse"), dict):
+        langfuse = replay["langfuse"]
+    link = None
+    if langfuse.get("trace_url") or langfuse.get("trace_id"):
+        link = {"trace_id": langfuse.get("trace_id"), "trace_url": langfuse.get("trace_url")}
+    graph = body.get("graph") if isinstance(body.get("graph"), dict) else {}
+    grounding = body.get("grounding") if isinstance(body.get("grounding"), dict) else {}
+    extra: dict[str, Any] = {}
+    route = graph.get("route") or replay.get("route")
+    branch = grounding.get("branch") or replay.get("branch")
+    if route:
+        extra["route"] = route
+    if branch:
+        extra["branch"] = branch
+    for key in ("active_plan", "chat_mode", "input_draft", "output_card", "profile", "history"):
+        if replay.get(key) not in (None, "", [], {}):
+            extra[key] = replay.get(key)
+    profile = extra.get("profile") if isinstance(extra.get("profile"), dict) else {}
+    if profile.get("avoid_exercises"):
+        extra["avoid_exercises"] = list(profile.get("avoid_exercises") or [])
+    return link, extra
+
+
+def candidate_out(
+    row: EvalCaseCandidate,
+    session: Session | None = None,
+    *,
+    trace: DebugTrace | None = None,
+    feedback: FeedbackEvent | None = None,
+) -> dict[str, Any]:
+    langfuse = None
+    snapshot_extra: dict[str, Any] | None = None
+    if trace is None and session is not None and row.trace_id:
+        trace = session.get(DebugTrace, row.trace_id)
+    if trace is not None:
+        langfuse, extra = review_meta(trace.payload if isinstance(trace.payload, dict) else None)
+        snapshot_extra = extra or None
+    if feedback is None and session is not None:
+        feedback = session.get(FeedbackEvent, row.feedback_id)
     return {
         "id": row.id,
         "feedback_id": row.feedback_id,
@@ -717,6 +760,11 @@ def candidate_out(row: EvalCaseCandidate) -> dict[str, Any]:
         "gate_report": row.gate_report or {},
         "trial_result": row.trial_result,
         "promoted_file": row.promoted_file,
+        "answer": (feedback.answer if feedback is not None else "") or "",
+        "tags": list(feedback.tags or []) if feedback is not None else [],
+        "note": (feedback.note if feedback is not None else "") or "",
+        "langfuse": langfuse,
+        "snapshot_extra": snapshot_extra,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -727,7 +775,27 @@ def list_candidates(session: Session, *, status: str | None = None, limit: int =
     if status and status not in {"", "all"}:
         q = q.where(EvalCaseCandidate.status == status)
     rows = list(session.exec(q.order_by(col(EvalCaseCandidate.id).desc()).limit(max(1, min(limit, 200)))).all())
-    return [candidate_out(row) for row in rows]
+    trace_ids = [row.trace_id for row in rows if row.trace_id]
+    feedback_ids = [row.feedback_id for row in rows]
+    traces = {
+        int(item.id): item
+        for item in session.exec(select(DebugTrace).where(col(DebugTrace.id).in_(trace_ids))).all()
+        if item.id is not None
+    } if trace_ids else {}
+    feedbacks = {
+        int(item.id): item
+        for item in session.exec(select(FeedbackEvent).where(col(FeedbackEvent.id).in_(feedback_ids))).all()
+        if item.id is not None
+    } if feedback_ids else {}
+    return [
+        candidate_out(
+            row,
+            session,
+            trace=traces.get(int(row.trace_id)) if row.trace_id else None,
+            feedback=feedbacks.get(int(row.feedback_id)),
+        )
+        for row in rows
+    ]
 
 
 def get_candidate(session: Session, candidate_id: int) -> EvalCaseCandidate:
@@ -765,7 +833,7 @@ def patch_candidate(session: Session, candidate_id: int, *, case_payload: dict[s
     session.add(row)
     session.commit()
     session.refresh(row)
-    return candidate_out(row)
+    return candidate_out(row, session)
 
 
 def _sync_feedback(session: Session, row: EvalCaseCandidate, export_status: str | None) -> None:
@@ -853,7 +921,7 @@ async def run_candidate_trial(session: Session, candidate_id: int, *, runs: int 
     session.add(row)
     session.commit()
     session.refresh(row)
-    return candidate_out(row)
+    return candidate_out(row, session)
 
 
 def force_fixed(session: Session, candidate_id: int, *, reason: str) -> dict[str, Any]:
@@ -876,7 +944,7 @@ def force_fixed(session: Session, candidate_id: int, *, reason: str) -> dict[str
     session.add(row)
     session.commit()
     session.refresh(row)
-    return candidate_out(row)
+    return candidate_out(row, session)
 
 
 def _locked_replace(replace_file: str) -> Path:
@@ -933,7 +1001,7 @@ def promote_candidate(session: Session, candidate_id: int, *, replace_file: str 
     session.add(row)
     session.commit()
     session.refresh(row)
-    out = candidate_out(row)
+    out = candidate_out(row, session)
     out["write_mode"] = write_mode
     out["yaml"] = text
     return out
@@ -949,4 +1017,4 @@ def reject_candidate(session: Session, candidate_id: int) -> dict[str, Any]:
     session.add(row)
     session.commit()
     session.refresh(row)
-    return candidate_out(row)
+    return candidate_out(row, session)

@@ -18,6 +18,7 @@ from app.models import (
     FeedbackEvent,
     utcnow,
 )
+from app.services.eval_case_service import review_meta
 
 MissStatus = Literal["pending", "bound", "created_sku", "ignored"]
 ResolveStatus = Literal["created_sku", "ignored"]
@@ -543,8 +544,15 @@ def list_feedbacks(
             q.order_by(col(FeedbackEvent.id).desc()).limit(max(1, min(limit, 200)))
         ).all()
     )
+    trace_ids = [row.trace_id for row in rows if row.trace_id]
+    traces: dict[int, DebugTrace] = {}
+    if trace_ids:
+        found = session.exec(select(DebugTrace).where(col(DebugTrace.id).in_(trace_ids))).all()
+        traces = {int(item.id): item for item in found if item.id is not None}
     out: list[dict[str, Any]] = []
     for row in rows:
+        trace = traces.get(int(row.trace_id)) if row.trace_id else None
+        langfuse, snapshot_extra = review_meta(trace.payload if trace is not None else None)
         out.append(
             {
                 "id": row.id,
@@ -560,6 +568,8 @@ def list_feedbacks(
                 "export_status": row.export_status or "pending",
                 "snapshot": row.snapshot or {},
                 "ai_diagnosis": row.ai_diagnosis,
+                "langfuse": langfuse,
+                "snapshot_extra": snapshot_extra or None,
             }
         )
     return out

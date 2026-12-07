@@ -624,6 +624,38 @@ def test_judge_only_trial_reaches_fixed(monkeypatch):
     session.close()
 
 
+def test_list_candidates_includes_answer_and_langfuse():
+    session = _session()
+    feedback = _feedback(session, answer="膝盖朝脚尖。", note="太短", tags=["bad_answer"])
+    trace = session.get(DebugTrace, feedback.trace_id)
+    trace.payload = {
+        **(trace.payload or {}),
+        "graph": {"route": "chat"},
+        "grounding": {"branch": "llm"},
+        "langfuse": {"trace_id": "lf-1", "trace_url": "https://cloud.langfuse.com/trace/lf-1"},
+    }
+    session.add(trace)
+    row = EvalCaseCandidate(
+        feedback_id=feedback.id,
+        trace_id=trace.id,
+        status="reproduced",
+        gate_status="gate_passed",
+        replay_fidelity="full",
+        case_payload={"vars": {"question": feedback.question}, "assert": []},
+        case_hash="abc",
+    )
+    session.add(row)
+    session.commit()
+    listed = svc.list_candidates(session, status="reproduced")
+    assert listed[0]["answer"] == "膝盖朝脚尖。"
+    assert listed[0]["note"] == "太短"
+    assert listed[0]["tags"] == ["bad_answer"]
+    assert listed[0]["langfuse"]["trace_url"].endswith("/lf-1")
+    assert listed[0]["snapshot_extra"]["route"] == "chat"
+    assert listed[0]["snapshot_extra"]["branch"] == "llm"
+    session.close()
+
+
 def test_trial_disabled(monkeypatch):
     session = _session()
     row = EvalCaseCandidate(
