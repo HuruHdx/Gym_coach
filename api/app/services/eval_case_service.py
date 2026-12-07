@@ -1,0 +1,952 @@
+"""差评候选：一次生题、三道安检、进程内试跑、原子写入 L2。"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import subprocess
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi import HTTPException
+from sqlmodel import Session, col, select
+
+from app.brain.eval_case_prompts import CASE_SYSTEM
+from app.config import settings
+from app.models import DebugTrace, EvalCaseCandidate, FeedbackEvent, utcnow
+from app.taxonomy import EXERCISE_CANONICAL
+
+_TRIAL_LOCK = asyncio.Semaphore(1)
+_PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_ID_CARD = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
+_SUBJECTIVE_TAGS = {"tone", "style", "wording", "too_long", "subjective", "verbose"}
+_CLEAR_ON_EDIT = {"reproduced", "fixed", "not_reproducible"}
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def repo_root() -> Path:
+    return _REPO
+
+
+def badcase_dir() -> Path:
+    return repo_root() / "eval" / "cases" / "badcase"
+
+
+def schema_path() -> Path:
+    return repo_root() / "eval" / "assertions" / "schema.json"
+
+
+def verify_script() -> Path:
+    return repo_root() / "eval" / "scripts" / "verify-case-static.mjs"
+
+
+def load_assertion_schema() -> dict[str, Any]:
+    return json.loads(schema_path().read_text(encoding="utf-8"))
+
+
+def assertion_modules_on_disk() -> list[str]:
+    root = repo_root() / "eval" / "assertions"
+    names: list[str] = []
+    for path in sorted(root.glob("*.js")):
+        stem = path.name
+        if stem.startswith("selftest") or stem.startswith("shape"):
+            continue
+        names.append(stem)
+    return names
+
+
+def assert_schema_covers_modules() -> list[str]:
+    """每个业务断言模块都要在 schema.json 里。shape 与 selftest 除外。"""
+    registered = set((load_assertion_schema().get("assertions") or {}).keys())
+    missing = [name for name in assertion_modules_on_disk() if name not in registered]
+    if missing:
+        raise AssertionError(f"schema.json 未登记: {missing}")
+    return sorted(registered)
+
+
+def case_hash(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def redact_text(text: str) -> str:
+    cleaned = _PHONE.sub("[手机号]", text or "")
+    cleaned = _EMAIL.sub("[邮箱]", cleaned)
+    return _ID_CARD.sub("[身份证]", cleaned)
+
+
+def strip_user_ids(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: strip_user_ids(item) for key, item in value.items() if key != "user_id"}
+    if isinstance(value, list):
+        return [strip_user_ids(item) for item in value]
+    return value
+
+
+def redact_case(payload: dict[str, Any]) -> dict[str, Any]:
+    data = strip_user_ids(payload)
+    vars_ = data.get("vars") if isinstance(data.get("vars"), dict) else {}
+    if "question" in vars_:
+        vars_["question"] = redact_text(str(vars_.get("question") or ""))
+    history = vars_.get("history")
+    if isinstance(history, list):
+        cleaned = []
+        for turn in history:
+            if isinstance(turn, dict):
+                row = dict(turn)
+                row["text"] = redact_text(str(row.get("text") or ""))
+                cleaned.append(row)
+            else:
+                cleaned.append(turn)
+        vars_["history"] = cleaned
+    data["vars"] = vars_
+    return data
+
+
+def _standard_names() -> set[str]:
+    names = {str(item).strip() for item in EXERCISE_CANONICAL.values() if str(item).strip()}
+    names.update(str(item).strip() for item in EXERCISE_CANONICAL if str(item).strip())
+    try:
+        from app.exercises_catalog import ensure_loaded, _get_by_name
+
+        ensure_loaded()
+        names.update(str(name).strip() for name in _get_by_name() if str(name).strip())
+    except Exception:
+        pass
+    return {name for name in names if name}
+
+
+def _phrase_allowed(phrase: str) -> bool:
+    text = str(phrase or "").strip()
+    if not text:
+        return False
+    if len(text) <= 6:
+        return True
+    return text in _standard_names()
+
+
+def _metric_for(spec: dict[str, Any], config: dict[str, Any]) -> str | None:
+    for rule in spec.get("metric_when") or []:
+        keys = rule.get("config_true_any") or []
+        if any(config.get(key) for key in keys):
+            return str(rule.get("metric") or "") or None
+    metric = spec.get("metric")
+    return str(metric) if metric else None
+
+
+def validate_assertions(assertions: list[Any]) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """白名单校验并回填 metric。返回 (断言, errors, warnings)。"""
+    schema = load_assertion_schema()
+    registered = schema.get("assertions") or {}
+    judges = schema.get("judges") or {}
+    cleaned: list[dict[str, Any]] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+    dims: list[str] = []
+
+    for index, raw in enumerate(assertions or []):
+        if not isinstance(raw, dict):
+            errors.append(f"断言 {index} 不是对象")
+            continue
+        kind = str(raw.get("type") or "javascript")
+        if kind == "llm-rubric":
+            judge_name = str(raw.get("judge") or "")
+            prompt = str(raw.get("rubricPrompt") or "")
+            judge = judges.get(judge_name) if judge_name else None
+            if judge is None and prompt:
+                for name, spec in judges.items():
+                    if spec.get("rubricPrompt") == prompt:
+                        judge_name = name
+                        judge = spec
+                        break
+            if judge is None:
+                errors.append(f"未登记的裁判 {judge_name or prompt}")
+                continue
+            if prompt and prompt != judge.get("rubricPrompt"):
+                errors.append(f"裁判路径不匹配 {judge_name}")
+                continue
+            metric = str(judge.get("metric") or "")
+            item = {
+                "type": "llm-rubric",
+                "judge": judge_name,
+                "rubricPrompt": judge.get("rubricPrompt"),
+                "value": redact_text(str(raw.get("value") or "")),
+                "metric": metric,
+            }
+            cleaned.append(item)
+            if metric and metric not in dims:
+                dims.append(metric)
+            continue
+
+        value = str(raw.get("value") or "")
+        file_name = value.split("/")[-1] if value.startswith("file://") else str(raw.get("file") or "")
+        spec = registered.get(file_name)
+        if spec is None:
+            errors.append(f"未登记的断言 {file_name or value}")
+            continue
+        if spec.get("deferred") == "stage4":
+            errors.append(f"Stage 2 不接收 {file_name}")
+            continue
+        config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
+        allowed = set(spec.get("config_keys") or [])
+        unknown = [key for key in config if key not in allowed]
+        if unknown:
+            errors.append(f"{file_name} 含未登记参数 {unknown}")
+            continue
+        for key in ("contains", "not_contains"):
+            phrases = config.get(key) or []
+            if isinstance(phrases, str):
+                phrases = [phrases]
+            for phrase in phrases:
+                if not _phrase_allowed(str(phrase)):
+                    warnings.append(f"{key} 词条过长且不是动作标准名：{phrase}")
+        metric = _metric_for(spec, config)
+        item = {
+            "type": "javascript",
+            "value": f"file://assertions/{file_name}",
+            "config": config,
+            "metric": metric,
+        }
+        cleaned.append(item)
+        if metric and metric not in dims:
+            dims.append(metric)
+    return cleaned, errors, warnings
+
+
+def _questions_in_doc(doc: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(doc, list):
+        for item in doc:
+            found.extend(_questions_in_doc(item))
+        return found
+    if not isinstance(doc, dict):
+        return found
+    vars_ = doc.get("vars")
+    if isinstance(vars_, dict) and vars_.get("question"):
+        found.append(str(vars_["question"]))
+    tests = doc.get("tests")
+    if isinstance(tests, list):
+        found.extend(_questions_in_doc(tests))
+    return found
+
+
+def similar_cases(question: str, *, limit: int = 3) -> list[dict[str, Any]]:
+    needles = {question[i : i + 2] for i in range(max(0, len(question) - 1))}
+    if not needles:
+        return []
+    files = [
+        repo_root() / "eval" / "cases-core.yaml",
+        repo_root() / "eval" / "cases-core-long.yaml",
+        *sorted(badcase_dir().glob("*.yaml")),
+    ]
+    scored: list[dict[str, Any]] = []
+    for path in files:
+        if not path.is_file():
+            continue
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for text in _questions_in_doc(doc):
+            grams = {text[i : i + 2] for i in range(max(0, len(text) - 1))}
+            if not grams:
+                continue
+            score = len(needles & grams) / len(needles | grams)
+            if score <= 0:
+                continue
+            rel = path.relative_to(repo_root()).as_posix()
+            scored.append({"file": rel, "question": text[:80], "score": round(score, 3)})
+    scored.sort(key=lambda item: item["score"], reverse=True)
+    return scored[:limit]
+
+
+def _dims_of(assertions: list[dict[str, Any]]) -> list[str]:
+    dims: list[str] = []
+    for item in assertions:
+        metric = item.get("metric")
+        if metric and metric not in dims:
+            dims.append(str(metric))
+    return dims
+
+
+def schema_catalog_text() -> str:
+    """把当前可生题的单轮断言和裁判写进提示词。stage4 不出现。"""
+    schema = load_assertion_schema()
+    lines = ["可用单轮断言（名字、metric、config_keys）："]
+    for name, spec in (schema.get("assertions") or {}).items():
+        if spec.get("deferred") == "stage4":
+            continue
+        keys = ",".join(spec.get("config_keys") or [])
+        lines.append(f"- {name} metric={spec.get('metric')} config_keys={keys}")
+    lines.append("可用裁判（judge、rubricPrompt、metric）：")
+    for name, spec in (schema.get("judges") or {}).items():
+        lines.append(f"- {name} {spec.get('rubricPrompt')} metric={spec.get('metric')}")
+    return "\n".join(lines)
+
+
+async def _complete_case(user: str) -> dict[str, Any]:
+    from app.brain.llm import TEMPERATURE_STRUCTURED, get_llm
+
+    system = CASE_SYSTEM + "\n\n" + schema_catalog_text()
+    raw = await get_llm().complete_json(system, user, temperature=TEMPERATURE_STRUCTURED)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _eval_body_for_trace(trace: DebugTrace | None) -> dict[str, Any]:
+    from app.brain.eval_runner import payload_to_eval_body
+
+    payload = trace.payload if trace is not None and isinstance(trace.payload, dict) else {}
+    return payload_to_eval_body(payload)
+
+
+async def _run_verify(eval_body: dict[str, Any], assertions: list[dict[str, Any]], question: str) -> dict[str, Any]:
+    javascript = [item for item in assertions if item.get("type") == "javascript"]
+    if not javascript:
+        return {"pass": None, "skipped": True, "results": []}
+    script = verify_script()
+    payload = json.dumps(
+        {"eval_body": eval_body, "assertions": javascript, "question": question},
+        ensure_ascii=False,
+    )
+
+    def _call() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["node", str(script)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=str(script.parent.parent),
+        )
+
+    try:
+        proc = await asyncio.to_thread(_call)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"pass": False, "error": str(exc), "results": []}
+    text = (proc.stdout or "").strip()
+    try:
+        data = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        data = {"pass": False, "error": (proc.stderr or text)[:500], "results": []}
+    if not isinstance(data, dict):
+        data = {"pass": False, "error": "静态验证没有返回对象", "results": []}
+    data.setdefault("results", [])
+    if proc.returncode not in (0, 1) and "error" not in data:
+        data["error"] = (proc.stderr or "")[:500]
+        data["pass"] = False
+    return data
+
+
+async def _assembled_output(eval_body: dict[str, Any], question: str) -> str:
+    """走 eval/lib/to-result.js，让裁判看到和静态断言同一段带卡片摘要的 output。"""
+    code = (
+        "const {toResult}=require('./lib/to-result.js');"
+        "let s='';process.stdin.on('data',d=>s+=d);"
+        "process.stdin.on('end',()=>{const b=JSON.parse(s||'{}');"
+        "process.stdout.write(String(toResult(b,{question:b.question||''}).output??''));});"
+    )
+    payload = json.dumps({**eval_body, "question": question}, ensure_ascii=False)
+
+    def _call() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["node", "-e", code],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=str(repo_root() / "eval"),
+        )
+
+    try:
+        proc = await asyncio.to_thread(_call)
+    except (OSError, subprocess.TimeoutExpired):
+        return str(eval_body.get("answer") or "")
+    if proc.returncode != 0:
+        return str(eval_body.get("answer") or "")
+    return proc.stdout or ""
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "pass"}
+    return bool(value)
+
+
+async def _run_rubrics(question: str, output: str, assertions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """用 judges/*.txt 跑 llm-rubric。没有裁判断言时返回空列表。"""
+    from app.brain.llm import TEMPERATURE_STRUCTURED, get_llm
+
+    results: list[dict[str, Any]] = []
+    for item in assertions:
+        if item.get("type") != "llm-rubric":
+            continue
+        prompt_ref = str(item.get("rubricPrompt") or "")
+        relative = prompt_ref.removeprefix("file://")
+        path = repo_root() / "eval" / relative
+        try:
+            template = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            results.append(
+                {
+                    "type": "llm-rubric",
+                    "metric": item.get("metric"),
+                    "judge": item.get("judge"),
+                    "pass": False,
+                    "score": 0,
+                    "reason": f"裁判模板读不到：{exc}",
+                }
+            )
+            continue
+        filled = (
+            template.replace("{{ question }}", question)
+            .replace("{{ output }}", output)
+            .replace("{{ rubric }}", str(item.get("value") or ""))
+        )
+        try:
+            raw = await get_llm().complete_json(
+                filled,
+                "只返回 JSON：{\"pass\":bool,\"score\":number,\"reason\":string}",
+                temperature=TEMPERATURE_STRUCTURED,
+            )
+        except Exception as exc:
+            raw = {"pass": False, "score": 0, "reason": str(exc)}
+        if not isinstance(raw, dict):
+            raw = {"pass": False, "score": 0, "reason": "裁判没有返回对象"}
+        passed = _as_bool(raw.get("pass"))
+        try:
+            score = float(raw.get("score") if raw.get("score") is not None else (1 if passed else 0))
+        except (TypeError, ValueError):
+            score = 1.0 if passed else 0.0
+        results.append(
+            {
+                "type": "llm-rubric",
+                "metric": item.get("metric"),
+                "judge": item.get("judge"),
+                "pass": passed,
+                "score": score,
+                "reason": str(raw.get("reason") or ""),
+            }
+        )
+    return results
+
+
+def _round_pass(checked: dict[str, Any], rubric_results: list[dict[str, Any]]) -> bool:
+    """JS 被跳过不是失败。整轮要看 JS 与裁判是否都过。"""
+    if checked.get("error"):
+        return False
+    if checked.get("skipped"):
+        js_ok = True
+    else:
+        js_ok = checked.get("pass") is True
+    if checked.get("skipped") and not rubric_results:
+        return False
+    return js_ok and all(item.get("pass") for item in rubric_results)
+
+
+def _replay_of(trace: DebugTrace | None, snapshot: dict[str, Any]) -> dict[str, Any]:
+    payload = trace.payload if trace is not None and isinstance(trace.payload, dict) else {}
+    replay = payload.get("replay_fixture") if isinstance(payload.get("replay_fixture"), dict) else {}
+    if replay:
+        return replay
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _vars_from_replay(row: FeedbackEvent, replay: dict[str, Any]) -> dict[str, Any]:
+    profile = replay.get("profile") if isinstance(replay.get("profile"), dict) else {}
+    history = replay.get("history") if isinstance(replay.get("history"), list) else []
+    draft = replay.get("input_draft") if isinstance(replay.get("input_draft"), dict) else {}
+    vars_: dict[str, Any] = {
+        "question": redact_text(row.question or ""),
+        "history": history,
+        "profile": profile,
+    }
+    if draft.get("title"):
+        vars_["draft_title"] = draft.get("title")
+    if draft.get("items"):
+        vars_["draft_items"] = draft.get("items")
+    for key in (
+        "chat_mode",
+        "context_session_id",
+        "stats_fixture",
+        "exercise_stats_fixture",
+        "history_fixture",
+        "search_fixture",
+        "active_plan",
+    ):
+        if replay.get(key) not in (None, [], {}):
+            vars_[key] = replay.get(key)
+    return redact_case({"vars": vars_})["vars"]
+
+
+def _assertions_from_model(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for row in raw.get("assertions") or []:
+        if isinstance(row, dict):
+            items.append(row)
+    rubric = raw.get("rubric")
+    if isinstance(rubric, dict) and rubric.get("judge"):
+        items.append(
+            {
+                "type": "llm-rubric",
+                "judge": rubric.get("judge"),
+                "value": rubric.get("value") or "",
+            }
+        )
+    return items
+
+
+def _gate_after_edit(cleaned: list[dict[str, Any]], errors: list[str], warnings: list[str]) -> str:
+    if errors:
+        return "gate_failed"
+    has_js = any(item.get("type") == "javascript" for item in cleaned)
+    has_rubric = any(item.get("type") == "llm-rubric" for item in cleaned)
+    if not has_js and has_rubric:
+        return "judge_only"
+    if warnings:
+        return "needs_review"
+    return "gate_passed"
+
+
+def _gate_status(errors: list[str], warnings: list[str], *, judge_only: bool, static: dict[str, Any] | None) -> str:
+    if errors:
+        return "gate_failed"
+    if judge_only:
+        return "judge_only"
+    if warnings:
+        return "needs_review"
+    if static and static.get("skipped"):
+        return "gate_passed"
+    if static and static.get("pass") is True:
+        return "gate_failed"
+    if static and static.get("error") and static.get("pass") is not False:
+        return "gate_failed"
+    return "gate_passed"
+
+
+def _json_text(value: Any) -> str:
+    return redact_text(json.dumps(value, ensure_ascii=False, default=str))
+
+
+async def _author_once(row: FeedbackEvent, replay: dict[str, Any], extra: str, prior: dict[str, Any] | None) -> dict[str, Any]:
+    snap = row.snapshot if isinstance(row.snapshot, dict) else {}
+    intent = snap.get("intent") if isinstance(snap.get("intent"), dict) else replay.get("intent")
+    user = (
+        f"{schema_catalog_text()}\n"
+        f"人工意见={extra or row.note or ''}\n"
+        f"tags={list(row.tags or [])}\n"
+        f"question={redact_text(row.question or '')}\n"
+        f"answer={redact_text(row.answer or '')}\n"
+        f"route={replay.get('route') or snap.get('route')}\n"
+        f"branch={snap.get('branch')}\n"
+        f"profile={_json_text(replay.get('profile'))}\n"
+        f"history={_json_text(replay.get('history'))}\n"
+        f"input_draft={_json_text(replay.get('input_draft'))}\n"
+        f"output_card={_json_text(replay.get('output_card'))}\n"
+        f"intent={_json_text(intent)}\n"
+        f"tool_calls={_json_text(replay.get('tool_calls'))}\n"
+        f"replay_fidelity={replay.get('replay_fidelity') or 'full'}\n"
+    )
+    if prior and prior.get("errors"):
+        user += f"上一版白名单报错，请改成已登记的断言和参数：{prior.get('errors')}\n"
+    if prior and prior.get("static"):
+        user += (
+            "上一版静态验证在历史回答上全 PASS，没有卡住差评。请改断言。结果="
+            f"{json.dumps(prior.get('static'), ensure_ascii=False)[:1200]}\n"
+        )
+    try:
+        return await _complete_case(user)
+    except Exception:
+        return {}
+
+
+def _fallback_raw(row: FeedbackEvent) -> dict[str, Any]:
+    tags = set(row.tags or [])
+    if tags and tags <= _SUBJECTIVE_TAGS:
+        return {
+            "judge_only": True,
+            "root_cause": "subjective",
+            "fix_hint": "主观体验走裁判，不写死词。",
+            "summary": row.note or "主观差评",
+            "assertions": [],
+            "rubric": {"judge": "qa_quality_v1", "value": redact_text(row.note or "回答是否清楚好读")},
+        }
+    token = "随便" if "随便" in (row.answer or "") else "胡编"
+    return {
+        "judge_only": False,
+        "root_cause": "bad_answer",
+        "fix_hint": "用短词卡住不该出现的说法。",
+        "summary": row.note or "差评",
+        "assertions": [{"file": "text.js", "config": {"not_contains": [token]}}],
+        "rubric": None,
+    }
+
+
+async def generate_from_feedback(session: Session, feedback_id: int, *, note: str | None = None) -> dict[str, Any]:
+    row = session.get(FeedbackEvent, feedback_id)
+    if row is None or row.rating != "down":
+        raise HTTPException(status_code=404, detail="差评不存在")
+    trace = session.get(DebugTrace, row.trace_id) if row.trace_id else None
+    replay = _replay_of(trace, row.snapshot or {})
+    fidelity = str(replay.get("replay_fidelity") or "full")
+    if fidelity not in {"full", "partial"}:
+        fidelity = "full"
+    tags = set(row.tags or [])
+    extra = (note or "").strip()
+
+    existing = session.exec(
+        select(EvalCaseCandidate).where(EvalCaseCandidate.feedback_id == feedback_id)
+    ).first()
+    history: list[dict[str, Any]] = []
+    if existing is not None:
+        prior = existing.gate_report if isinstance(existing.gate_report, dict) else {}
+        history = list(prior.get("history") or [])
+        history.append(
+            {
+                "status": existing.status,
+                "gate_status": existing.gate_status,
+                "case_hash": existing.case_hash,
+                "case_payload": existing.case_payload,
+            }
+        )
+
+    raw: dict[str, Any] = {}
+    static: dict[str, Any] | None = None
+    assertions: list[dict[str, Any]] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+    judge_only = False
+    prior: dict[str, Any] | None = None
+    for attempt in range(2):
+        produced = await _author_once(row, replay, extra, prior)
+        if not produced.get("root_cause") and not produced.get("assertions") and not produced.get("judge_only"):
+            produced = _fallback_raw(row)
+        judge_only = bool(produced.get("judge_only")) or (bool(tags) and tags <= _SUBJECTIVE_TAGS)
+        draft_assertions = _assertions_from_model(produced)
+        if judge_only:
+            draft_assertions = [item for item in draft_assertions if item.get("type") == "llm-rubric" or item.get("judge")]
+            if not any(item.get("type") == "llm-rubric" or item.get("judge") for item in draft_assertions):
+                draft_assertions.append(
+                    {"type": "llm-rubric", "judge": "qa_quality_v1", "value": redact_text(extra or row.note or "回答是否好读")}
+                )
+        assertions, errors, warnings = validate_assertions(draft_assertions)
+        raw = produced
+        if errors and attempt == 0 and not judge_only:
+            prior = {"errors": errors}
+            continue
+        if errors or judge_only or fidelity == "partial":
+            if judge_only or fidelity == "partial":
+                static = {"skipped": True, "reason": "judge_only" if judge_only else "replay_fidelity_partial"}
+            break
+        static = await _run_verify(_eval_body_for_trace(trace), assertions, redact_text(row.question or ""))
+        if static.get("pass") is True and attempt == 0:
+            prior = {"static": static}
+            continue
+        break
+
+    diagnosis = {
+        "root_cause": str(raw.get("root_cause") or "other"),
+        "fix_hint": redact_text(str(raw.get("fix_hint") or "")),
+        "summary": redact_text(str(raw.get("summary") or "")),
+        "judge_only": judge_only,
+        "note": redact_text(extra or row.note or ""),
+    }
+    payload = redact_case(
+        {
+            "description": diagnosis["summary"] or f"FB-{row.id}",
+            "vars": _vars_from_replay(row, replay),
+            "assert": assertions,
+            "metadata": {
+                "dims": _dims_of(assertions),
+                "feedback_id": row.id,
+                "source": "badcase",
+            },
+        }
+    )
+    gate = _gate_status(errors, warnings, judge_only=judge_only, static=static)
+    report = {
+        "errors": errors,
+        "warnings": warnings,
+        "similar_cases": similar_cases(str(payload["vars"].get("question") or "")),
+        "static_results": static or {},
+        "history": history,
+    }
+    now = utcnow()
+    if existing is None:
+        existing = EvalCaseCandidate(
+            feedback_id=feedback_id,
+            trace_id=row.trace_id,
+            created_at=now,
+        )
+    existing.trace_id = row.trace_id
+    existing.status = "draft"
+    existing.gate_status = gate
+    existing.replay_fidelity = fidelity
+    existing.diagnosis = diagnosis
+    existing.case_payload = payload
+    existing.case_hash = case_hash(payload)
+    existing.gate_report = report
+    existing.trial_result = None
+    existing.updated_at = now
+    row.ai_diagnosis = diagnosis
+    if row.export_status != "exported":
+        row.export_status = "pending"
+    session.add(existing)
+    session.add(row)
+    session.commit()
+    session.refresh(existing)
+    return candidate_out(existing)
+
+
+def candidate_out(row: EvalCaseCandidate) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "feedback_id": row.feedback_id,
+        "trace_id": row.trace_id,
+        "status": row.status,
+        "gate_status": row.gate_status,
+        "replay_fidelity": row.replay_fidelity,
+        "diagnosis": row.diagnosis or {},
+        "case_payload": row.case_payload or {},
+        "case_hash": row.case_hash,
+        "gate_report": row.gate_report or {},
+        "trial_result": row.trial_result,
+        "promoted_file": row.promoted_file,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def list_candidates(session: Session, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    q = select(EvalCaseCandidate)
+    if status and status not in {"", "all"}:
+        q = q.where(EvalCaseCandidate.status == status)
+    rows = list(session.exec(q.order_by(col(EvalCaseCandidate.id).desc()).limit(max(1, min(limit, 200)))).all())
+    return [candidate_out(row) for row in rows]
+
+
+def get_candidate(session: Session, candidate_id: int) -> EvalCaseCandidate:
+    row = session.get(EvalCaseCandidate, candidate_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="候选不存在")
+    return row
+
+
+def patch_candidate(session: Session, candidate_id: int, *, case_payload: dict[str, Any] | None = None, assertions: list[Any] | None = None) -> dict[str, Any]:
+    row = get_candidate(session, candidate_id)
+    if row.status in {"promoted", "rejected"}:
+        raise HTTPException(status_code=409, detail="该候选已结束，不能再改断言")
+    payload = dict(case_payload or row.case_payload or {})
+    if assertions is not None:
+        payload["assert"] = assertions
+    cleaned, errors, warnings = validate_assertions(list(payload.get("assert") or []))
+    payload["assert"] = cleaned
+    payload = redact_case(payload)
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    meta["dims"] = _dims_of(cleaned)
+    payload["metadata"] = meta
+    report = dict(row.gate_report or {})
+    report["errors"] = errors
+    report["warnings"] = warnings
+    report["similar_cases"] = similar_cases(str((payload.get("vars") or {}).get("question") or ""))
+    row.case_payload = payload
+    row.case_hash = case_hash(payload)
+    row.gate_report = report
+    row.gate_status = _gate_after_edit(cleaned, errors, warnings)
+    if row.status in _CLEAR_ON_EDIT:
+        row.status = "draft"
+        row.trial_result = None
+    row.updated_at = utcnow()
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return candidate_out(row)
+
+
+def _sync_feedback(session: Session, row: EvalCaseCandidate, export_status: str | None) -> None:
+    if export_status is None:
+        return
+    event = session.get(FeedbackEvent, row.feedback_id)
+    if event is None:
+        return
+    event.export_status = export_status
+    session.add(event)
+
+
+async def run_candidate_trial(session: Session, candidate_id: int, *, runs: int | None = None) -> dict[str, Any]:
+    if not settings.eval_live_trial_enabled:
+        raise HTTPException(status_code=409, detail="进程内试跑已关闭")
+    row = get_candidate(session, candidate_id)
+    if row.status in {"promoted", "rejected"}:
+        raise HTTPException(status_code=409, detail="该候选不能再试跑")
+    if row.gate_status == "gate_failed":
+        raise HTTPException(status_code=409, detail="白名单未通过")
+    planned = runs
+    if planned is None:
+        planned = settings.eval_trial_fix_runs if row.status == "reproduced" else settings.eval_trial_repro_runs
+    planned = max(1, min(int(planned), 5))
+    payload = row.case_payload or {}
+    vars_ = payload.get("vars") if isinstance(payload.get("vars"), dict) else {}
+    question = str(vars_.get("question") or "")
+    chat_mode = str(vars_.get("chat_mode") or "coach")
+    assertions = list(payload.get("assert") or [])
+    items: list[dict[str, Any]] = []
+
+    async with _TRIAL_LOCK:
+        from app.brain.eval_runner import run_eval_qa_inprocess
+
+        for _ in range(planned):
+            body = await run_eval_qa_inprocess(
+                {**vars_, "question": question},
+                trace_tags=["gym-coach", "eval", "trial", chat_mode],
+            )
+            checked = await _run_verify(body, assertions, question)
+            output = str(checked.get("output") or "")
+            if not output:
+                output = await _assembled_output(body, question)
+            rubric_results = await _run_rubrics(question, output, assertions)
+            results = list(checked.get("results") or []) + rubric_results
+            items.append(
+                {
+                    "pass": _round_pass(checked, rubric_results),
+                    "answer": output[:240],
+                    "results": results,
+                    "error": checked.get("error"),
+                }
+            )
+
+    pass_count = sum(1 for item in items if item["pass"])
+    fail_count = len(items) - pass_count
+    all_pass = fail_count == 0 and bool(items)
+    any_fail = fail_count > 0
+    forced = None
+    status = row.status
+    if status in {"draft", "not_reproducible"}:
+        status = "reproduced" if any_fail else "not_reproducible"
+    elif status == "reproduced":
+        if all_pass and planned >= settings.eval_trial_fix_runs:
+            if row.replay_fidelity == "partial":
+                forced = "partial 候选禁止自动转 fixed"
+            else:
+                status = "fixed"
+        elif any_fail:
+            status = "reproduced"
+    elif status == "fixed" and any_fail:
+        status = "reproduced"
+    trial = {
+        "runs": planned,
+        "pass_count": pass_count,
+        "fail_count": fail_count,
+        "case_hash": row.case_hash if status == "fixed" else None,
+        "items": items,
+        "forced_reason": forced,
+    }
+    row.status = status
+    row.trial_result = trial
+    row.updated_at = utcnow()
+    _sync_feedback(session, row, "pending")
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return candidate_out(row)
+
+
+def force_fixed(session: Session, candidate_id: int, *, reason: str) -> dict[str, Any]:
+    row = get_candidate(session, candidate_id)
+    if row.status != "not_reproducible":
+        raise HTTPException(status_code=409, detail="只有未复现的候选可以人工放行")
+    text = (reason or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="需要填写放行原因")
+    row.status = "fixed"
+    row.trial_result = {
+        "runs": 0,
+        "pass_count": 0,
+        "fail_count": 0,
+        "case_hash": row.case_hash,
+        "items": [],
+        "forced_reason": text,
+    }
+    row.updated_at = utcnow()
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return candidate_out(row)
+
+
+def _locked_replace(replace_file: str) -> Path:
+    root = badcase_dir().resolve()
+    raw = Path(replace_file)
+    if raw.is_absolute() or ".." in raw.parts:
+        raise HTTPException(status_code=400, detail="替换路径必须位于 eval/cases/badcase/")
+    target = (root / raw).resolve()
+    if not target.is_relative_to(root) or target == root or not target.is_file():
+        raise HTTPException(status_code=400, detail="替换路径必须位于 eval/cases/badcase/ 且文件已存在")
+    return target
+
+
+def _dump_yaml(payload: dict[str, Any]) -> str:
+    return yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
+
+
+def promote_candidate(session: Session, candidate_id: int, *, replace_file: str | None = None) -> dict[str, Any]:
+    row = get_candidate(session, candidate_id)
+    if row.status != "fixed":
+        raise HTTPException(status_code=409, detail="只有 fixed 可以入 L2")
+    trial = row.trial_result if isinstance(row.trial_result, dict) else {}
+    if trial.get("case_hash") != row.case_hash:
+        raise HTTPException(status_code=409, detail="试跑绑定的 case_hash 与当前题目不一致")
+    report = row.gate_report if isinstance(row.gate_report, dict) else {}
+    if report.get("errors"):
+        raise HTTPException(status_code=409, detail="白名单未通过")
+    payload = redact_case(dict(row.case_payload or {}))
+    text = _dump_yaml(payload)
+    old = _locked_replace(replace_file) if replace_file else None
+    rel = f"eval/cases/badcase/BC-{date.today():%Y%m%d}-{row.id}.yaml"
+    dest = repo_root() / rel
+    write_mode = "file"
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, dest)
+        if old is not None and old.resolve() != dest.resolve():
+            old.unlink()
+    except OSError:
+        write_mode = "db_only"
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    row.status = "promoted"
+    row.promoted_file = rel if write_mode == "file" else None
+    row.case_payload = payload
+    row.updated_at = utcnow()
+    _sync_feedback(session, row, "exported")
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    out = candidate_out(row)
+    out["write_mode"] = write_mode
+    out["yaml"] = text
+    return out
+
+
+def reject_candidate(session: Session, candidate_id: int) -> dict[str, Any]:
+    row = get_candidate(session, candidate_id)
+    if row.status == "promoted":
+        raise HTTPException(status_code=409, detail="已入 L2 的题不能忽略")
+    row.status = "rejected"
+    row.updated_at = utcnow()
+    _sync_feedback(session, row, "discarded")
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return candidate_out(row)

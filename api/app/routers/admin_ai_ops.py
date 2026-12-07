@@ -10,7 +10,7 @@ from sqlmodel import Session
 
 from app.auth import require_admin
 from app.db import get_session
-from app.services import ai_ops_service
+from app.services import ai_ops_service, eval_case_service
 
 router = APIRouter(prefix="/api/admin/ai-ops", tags=["admin-ai-ops"])
 
@@ -37,6 +37,27 @@ class MissResolveIn(BaseModel):
 class FeedbackExportIn(BaseModel):
     write_file: bool = True
     format: Literal["auto", "single", "thread"] = "auto"
+
+
+class CandidateFromFeedbackIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class CandidatePatchIn(BaseModel):
+    case_payload: dict[str, Any] | None = None
+    assertions: list[Any] | None = None
+
+
+class CandidateTrialIn(BaseModel):
+    runs: int | None = Field(default=None, ge=1, le=5)
+
+
+class CandidateForceIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class CandidatePromoteIn(BaseModel):
+    replace_file: str | None = Field(default=None, max_length=240)
 
 
 class AliasIn(BaseModel):
@@ -166,3 +187,81 @@ def post_feedback_discard(
     _: object = Depends(require_admin),
 ) -> dict[str, Any]:
     return ai_ops_service.discard_feedback(session, feedback_id)
+
+
+@router.get("/candidates")
+def get_candidates(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    items = eval_case_service.list_candidates(session, status=status, limit=limit)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/candidates/from-feedback/{feedback_id}")
+async def post_candidate_from_feedback(
+    feedback_id: int,
+    body: CandidateFromFeedbackIn | None = None,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    note = body.note if body else None
+    return await eval_case_service.generate_from_feedback(session, feedback_id, note=note)
+
+
+@router.patch("/candidates/{candidate_id}")
+def patch_candidate(
+    candidate_id: int,
+    body: CandidatePatchIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_case_service.patch_candidate(
+        session,
+        candidate_id,
+        case_payload=body.case_payload,
+        assertions=body.assertions,
+    )
+
+
+@router.post("/candidates/{candidate_id}/trial")
+async def post_candidate_trial(
+    candidate_id: int,
+    body: CandidateTrialIn | None = None,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    runs = body.runs if body else None
+    return await eval_case_service.run_candidate_trial(session, candidate_id, runs=runs)
+
+
+@router.post("/candidates/{candidate_id}/force-fixed")
+def post_candidate_force_fixed(
+    candidate_id: int,
+    body: CandidateForceIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_case_service.force_fixed(session, candidate_id, reason=body.reason)
+
+
+@router.post("/candidates/{candidate_id}/promote")
+def post_candidate_promote(
+    candidate_id: int,
+    body: CandidatePromoteIn | None = None,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    replace_file = body.replace_file if body else None
+    return eval_case_service.promote_candidate(session, candidate_id, replace_file=replace_file)
+
+
+@router.post("/candidates/{candidate_id}/reject")
+def post_candidate_reject(
+    candidate_id: int,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_case_service.reject_candidate(session, candidate_id)

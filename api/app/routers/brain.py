@@ -178,7 +178,7 @@ def post_feedback(
     session: Session = Depends(get_session),
     _: AuthContext = Depends(bind_auth),
 ):
-    """聊天气泡点赞/点踩。差评写入快照，供导出 eval/inbox。"""
+    """聊天气泡点赞/点踩。差评写入快照，供候选生题。"""
     row = submit_feedback(session, body)
     return FeedbackOut(
         id=row.id or 0,

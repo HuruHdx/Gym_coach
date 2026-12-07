@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -619,16 +617,6 @@ async def diagnose_feedback(session: Session, feedback_id: int) -> dict[str, Any
     return diagnosis
 
 
-def _load_export_mod():
-    script = Path(__file__).resolve().parents[2] / "scripts" / "export_feedback_inbox.py"
-    spec = importlib.util.spec_from_file_location("export_feedback_inbox", script)
-    if spec is None or spec.loader is None:
-        raise HTTPException(status_code=500, detail="导出脚本不可用")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def export_feedback_case(
     session: Session,
     feedback_id: int,
@@ -636,29 +624,22 @@ def export_feedback_case(
     write_file: bool = True,
     format: Literal["auto", "single", "thread"] = "auto",
 ) -> dict[str, Any]:
+    """旧导出入口只回预览，不再写 eval/inbox。正式入集走候选 promote。"""
+    del write_file, format
     row = session.get(FeedbackEvent, feedback_id)
     if row is None or row.rating != "down":
         raise HTTPException(status_code=404, detail="差评不存在")
-    mod = _load_export_mod()
-    doc = mod._case_doc(row, format=format, session=session)
-    yaml_text = (
-        "# inbox 草稿：未审不进正式绿集。\n"
-        + mod._dump_yaml(doc)
-        + "\n"
+    import yaml
+
+    yaml_text = yaml.safe_dump(
+        {"description": f"FB-{row.id}", "vars": {"question": row.question or ""}},
+        allow_unicode=True,
+        sort_keys=False,
     )
-    path_name = None
-    if write_file:
-        out_dir = Path(__file__).resolve().parents[3] / "eval" / "inbox"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        fmt = (doc.get("meta") or {}).get("format") or "single"
-        slug = mod._slug(row.question or "feedback")
-        path = out_dir / f"FB-{row.id}-{fmt}-{slug}.yaml"
-        path.write_text(yaml_text, encoding="utf-8")
-        path_name = str(path)
     row.export_status = "exported"
     session.add(row)
     session.commit()
-    return {"ok": True, "id": row.id, "export_status": "exported", "yaml": yaml_text, "path": path_name}
+    return {"ok": True, "id": row.id, "export_status": "exported", "yaml": yaml_text, "path": None}
 
 
 def discard_feedback(session: Session, feedback_id: int) -> dict[str, Any]:

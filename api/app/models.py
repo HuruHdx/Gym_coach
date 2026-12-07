@@ -310,7 +310,7 @@ class DebugTrace(SQLModel, table=True):
 
 
 class FeedbackEvent(SQLModel, table=True):
-    """聊天气泡点赞/点踩。差评带反规范化快照，供导出评测 inbox。"""
+    """聊天气泡点赞/点踩。差评带反规范化快照，供生成评测候选。"""
 
     id: Optional[int] = Field(default=None, primary_key=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
@@ -325,6 +325,27 @@ class FeedbackEvent(SQLModel, table=True):
     snapshot: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     export_status: str = Field(default="pending", index=True)  # pending | exported | discarded
     ai_diagnosis: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+
+
+class EvalCaseCandidate(SQLModel, table=True):
+    """差评生成的单轮黄金题候选。同一 feedback_id 重复生题走 upsert。"""
+
+    __tablename__ = "eval_case_candidates"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    feedback_id: int = Field(index=True, unique=True)
+    trace_id: Optional[int] = Field(default=None, index=True)
+    status: str = Field(default="draft", index=True, max_length=32)
+    gate_status: str = Field(default="pending", index=True, max_length=32)
+    replay_fidelity: str = Field(default="full", max_length=16)
+    diagnosis: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    case_payload: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    case_hash: str = Field(default="", max_length=64)
+    gate_report: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    trial_result: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    promoted_file: Optional[str] = Field(default=None, max_length=240)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class AiOpsMissState(SQLModel, table=True):

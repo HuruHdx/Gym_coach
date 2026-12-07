@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     s3_bucket_name: str = ""
     s3_public_base_url: str = ""
     s3_region: str = "auto"
+    # 进程内试跑。生产可在 .env 关成 False。连绿次数可单独调。
+    eval_live_trial_enabled: bool = True
+    eval_trial_repro_runs: int = 1
+    eval_trial_fix_runs: int = 2
 
 
 settings = Settings()

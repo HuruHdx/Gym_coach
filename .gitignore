@@ -24,5 +24,3 @@ eval/node_modules/
 eval/out/
 eval/.pf/
 eval/cases.yaml.bak*
-# 差评回流草稿：未审不进仓；保留 inbox/README.md
-eval/inbox/FB-*.yaml
