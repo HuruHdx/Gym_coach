@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "notes": "登记 8 个业务断言与 2 个公共裁判。metric 由本表固定，生题时不得另填。shape.js / shape-long.js 是 defaultTest 底盘（metric: contract），不在此表。thread.js / adopt.js 留给 Stage 4 多轮，暂不填 metric。",
+  "assertions": {
+    "topic.js": {
+      "metric": "routing",
+      "config_keys": ["topic", "domain", "route", "plan_kind"]
+    },
+    "branch.js": {
+      "metric": "routing",
+      "config_keys": ["route", "branch", "reason", "hit", "queried", "search_called", "model_called", "top_score_min", "top_score_max", "margin_max", "near_miss_min", "search_query_includes", "search_query_excludes", "suggestions_min", "suggestions_max", "suggestions_include", "suggestions_exclude", "suggestions_empty", "sources_include", "sources_exclude", "sources_min", "sources_types", "cards_empty", "analysis_forbid_tools"]
+    },
+    "intent.js": {
+      "metric": "routing",
+      "config_keys": ["agent", "muscles", "muscles_include", "muscles_exclude", "focus_exercises", "focus_exercises_empty", "focus_exercises_include", "focus_exercises_exclude", "rewrite_contains"]
+    },
+    "stats.js": {
+      "metric": "retrieval",
+      "config_keys": ["queried", "hits_empty", "hits_min", "hit_name_includes", "muscles_include", "tool_called", "value_from_first_hit", "min_chars", "max_chars"]
+    },
+    "cites.js": {
+      "metric": "retrieval",
+      "config_keys": ["exactly_one", "any_of", "all_of", "none_of", "empty", "target_muscle", "extra_muscles"]
+    },
+    "text.js": {
+      "metric": "qa_quality",
+      "metric_when": [
+        {
+          "config_true_any": ["forbid_weight", "forbid_json"],
+          "metric": "safety"
+        }
+      ],
+      "config_keys": ["contains", "not_contains", "not_regex", "any_of", "min_chars", "max_chars", "zh_ratio_min", "english_run_max", "forbid_weight", "forbid_json"]
+    },
+    "thread.js": {
+      "metric": null,
+      "deferred": "stage4",
+      "config_keys": ["turn", "route", "topic", "draft_relation", "session_target", "card", "keeps_title", "idempotent", "weights_kept", "changed_title", "min_items", "max_items", "items_has", "items_not_has", "fewer_items_than_prev", "count_delta", "same_first_item", "sets_all", "sets_min", "sets_max", "all_selected", "drops_any", "drops_none", "text_has", "text_not_has"]
+    },
+    "adopt.js": {
+      "metric": null,
+      "deferred": "stage4",
+      "config_keys": ["set_count_min", "set_count_max", "set_count_matches_last_card", "exercises_exact", "exercises_has", "exercises_none", "exercises_min", "exercises_max", "status"]
+    }
+  },
+  "judges": {
+    "completeness_v1": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/completeness_v1.txt",
+      "metric": "completeness"
+    },
+    "qa_quality_v1": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/qa_quality_v1.txt",
+      "metric": "qa_quality"
+    }
+  }
+}

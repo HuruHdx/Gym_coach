@@ -1,10 +1,10 @@
-# GymCoach 精简核心评测 · 单轮入口（15 题）
+# GymCoach 精简核心评测 · 单轮入口（18 题）
 #
 #   cd api && .\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
 #   cd eval && $env:PROMPTFOO_CONFIG_DIR="$PWD\.pf" && npx promptfoo eval -c promptfooconfig-core.yaml --no-cache -o out/core-qa.json
 #   node scripts/summarize-eval.mjs out/core-qa.json
 
-description: "gym-coach · 精简核心评测（单轮 15 题）"
+description: "gym-coach · 精简核心评测（单轮 18 题）"
 
 prompts:
   - "{{question}}"

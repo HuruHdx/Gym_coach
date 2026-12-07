@@ -1,0 +1,31 @@
+# GymCoach L2 badcase 黄金回归（一题一文件）
+#
+# promptfoo@0.125.1 在 `cases/badcase/*.yaml` 0 命中时不报错，
+# 会合成 1 条空用例并记 PASS。空目录请走：
+#   node scripts/run-badcase.mjs
+#
+#   cd eval
+#   $env:PROMPTFOO_CONFIG_DIR = "$PWD\.pf"
+#   node scripts/run-badcase.mjs --no-cache -o out/badcase.json
+#   node scripts/summarize-eval.mjs out/badcase.json
+#
+# 裁判模型：默认 deepseek:deepseek-chat，可用 EVAL_JUDGE_PROVIDER 覆写。
+# Node 需 >= 22.22.0，否则 promptfoo CLI 直接拒绝启动。
+
+description: "gym-coach · L2 badcase 黄金回归"
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - file://provider.js
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assertions/shape.js
+      metric: contract
+  options:
+    provider: "{{env.EVAL_JUDGE_PROVIDER | default('deepseek:deepseek-chat')}}"
+
+tests: file://cases/badcase/*.yaml

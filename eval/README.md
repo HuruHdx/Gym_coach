@@ -1,11 +1,12 @@
 # eval/ · 问答评测（精简核心集）
 
-当前只保留两套精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图大套件已归档至 Git 历史）：
+L1 精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图大套件已归档至 Git 历史）加上 L2 badcase 一题一文件：
 
 | 套件 | 文件 | 条数 | 作用 |
 |---|---|---|---|
-| **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 15 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练，1～2 分钟快速回归） |
-| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 10 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环） |
+| **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 18 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练/分析守门，1～2 分钟快速回归） |
+| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 11 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环/分析转排课） |
+| **L2 badcase** | `cases/badcase/*.yaml` / `promptfooconfig-badcase.yaml` | 一题一文件 | 黄金回归。空目录用 `scripts/run-badcase.mjs` 跳过，不要直接对空 glob 跑 promptfoo |
 
 项目总览见 [`../docs/项目地图.md`](../docs/项目地图.md)；本目录即评测正本。
 
@@ -15,8 +16,14 @@
 |---|---|
 | `cases-core.yaml` / `promptfooconfig-core.yaml` | 精简核心单轮评测入口 |
 | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 精简核心多轮评测入口（轮次写在 `vars.thread.turns`，勿顶层 `vars.turns`） |
-| `provider.js` | **class**；调 `/api/eval/qa`，透传 `search_fixture` / `stats_fixture` |
+| `provider.js` | **class**；调 `/api/eval/qa`，透传 `search_fixture` / `stats_fixture`。结果组装见 `lib/to-result.js` |
 | `provider-long.js` | **class**；调 `/api/eval/thread`，一次跑完整条对话，每轮结果进 metadata |
+| `lib/to-result.js` | 把 eval body 收成 `{output, tokenUsage, metadata}`，供 provider 与静态验证共用 |
+| `scripts/verify-case-static.mjs` | stdin `{eval_body, assertions}` → 跑 `assertions/*.js` → stdout 逐条 pass/fail |
+| `assertions/schema.json` | 8 个业务断言 + 2 个公共裁判的固定 `metric` |
+| `judges/completeness_v1.txt` / `qa_quality_v1.txt` | 公共 `llm-rubric` 模板。检查点用 `{{ rubric }}`（断言 `value`），`{{ value }}` 不会被注入 |
+| `scripts/run-badcase.mjs` | L2 入口；目录里没有 yaml 时跳过 |
+| `scripts/summarize-eval.mjs` | 成绩单。优先 `componentResults[].assertion.metric`，旧 `metadata.dim` 兜底；`--repeat N` 连续 N 次全挂才算真挂 |
 | `assertions/text.js` | 必含/禁含/字数/中文占比/禁 JSON/禁编重量 |
 | `assertions/cites.js` | 引用了哪条、用词与被引条目 `target` 是否一致 |
 | `assertions/stats.js` | 工具层（有没有查、过滤条件、命中哪条）+ 结果层（答案数字 == 工具返回值） |
@@ -27,7 +34,6 @@
 | `assertions/thread.js` | 长对话：按第 N 轮断言 route / 标题是否被改 / 条目数与名单 / 组数 / 伤痛 drop / 文案 |
 | `assertions/adopt.js` | 长对话：采纳落库后的组数（含按卡片 `meta.sets` 核对）、动作名单、status |
 | `assertions/selftest.js` / `selftest-topic.js` / `selftest-long.js` | 断言自测 |
-| `probe_route.py` | 阶段 0 探针：不需要接口，内存库直接调图 |
 | `out/` | 历史结果（跑过之后才会有，不入仓） |
 
 ## 跑法
@@ -51,6 +57,27 @@ p0 用例已经带了 `metadata.p0=true`，想只跑核心链路：
 （promptfoo 的 CLI 只按 metadata 过滤，`tags` 仅用于展示）。
 
 Windows：`$env:PROMPTFOO_CONFIG_DIR = "$PWD\.pf"`。
+
+`promptfoo@0.125.1` 的 CLI 要求 Node `>= 22.22.0`。断言自测和 `verify-case-static.mjs` 不经过这个入口。
+
+L2（目录里至少有 1 个 yaml 再跑；空目录脚本会自己跳过）：
+
+```bash
+cd eval
+node scripts/run-badcase.mjs --no-cache -o out/badcase.json
+node scripts/summarize-eval.mjs out/badcase.json
+node scripts/summarize-eval.mjs out/badcase.json --repeat 2   # 连续 2 次全挂才算真挂
+```
+
+公共裁判写在 `judges/*.txt`，用例上这样挂（`value` 渲染进模板的 `{{ rubric }}`）：
+
+```yaml
+- type: llm-rubric
+  rubricPrompt: file://judges/completeness_v1.txt
+  value: "必须答到深蹲的主要发力部位"
+  metric: completeness
+  threshold: 0.7
+```
 
 ## 怎么读红
 
@@ -81,7 +108,7 @@ Windows：`$env:PROMPTFOO_CONFIG_DIR = "$PWD\.pf"`。
 
 ### 1. 四层六维指标体系（不同维度天然用不同尺子）
 
-| 层级 | 维度（`metadata.dim`） | 打分方式 | 覆盖内容 & 未来扩展 |
+| 层级 | 维度（L2 用断言 `metric`，旧结果仍读 `metadata.dim`） | 打分方式 | 覆盖内容 & 未来扩展 |
 |---|---|---|---|
 | **① 检索与路由层** | `routing` 意图与路由 | 确定性二元（准确率 %） | `topic / plan_kind / route`；未来挂营养/视频分析路由 |
 | | `retrieval` 检索与召回 | Hit@K / 召回率（可纯代码 0 Token 跑） | 动作名/别名命中率、计划模板命中率、查数工具调用；未来上向量 RAG 加 `Context Recall / Faithfulness` |
