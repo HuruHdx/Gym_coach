@@ -18,8 +18,12 @@ type Props = {
   compact?: boolean;
 };
 
-function fillFor(level: number, active: boolean): string {
+function fillFor(level: number, active: boolean, mode: BodyAnatomyMode): string {
   if (level <= 0) return "var(--line)";
+  if (mode === "focus") {
+    if (active || level >= 0.8) return "var(--accent)";
+    return "var(--macro-carbs, #d97e14)";
+  }
   if (active) return "var(--accent)";
   if (level >= 0.75) return "color-mix(in srgb, var(--accent) 95%, transparent)";
   if (level >= 0.45) return "color-mix(in srgb, var(--accent) 70%, transparent)";
@@ -71,14 +75,20 @@ export function BodyAnatomySvg({
     if ((muscle === "背" || muscle === "臀") && face !== "back") return null;
     const level = levels[muscle] ?? 0;
     const isActive = active === muscle;
+    const isSecondaryFocus = mode === "focus" && level > 0 && !isActive && level < 0.8;
+    const regionStroke = isActive
+      ? "var(--accent)"
+      : isSecondaryFocus
+        ? "var(--macro-carbs, #d97e14)"
+        : stroke;
     return (
       <path
         key={`${face}-${muscle}-${d.slice(0, 12)}`}
         d={d}
-        fill={fillFor(level, isActive)}
-        fillOpacity={opacityFor(level)}
-        stroke={isActive ? "var(--accent)" : stroke}
-        strokeWidth={isActive ? 1.6 : 1}
+        fill={fillFor(level, isActive, mode)}
+        fillOpacity={mode === "focus" && isSecondaryFocus ? 0.85 : opacityFor(level)}
+        stroke={regionStroke}
+        strokeWidth={isActive ? 1.6 : isSecondaryFocus ? 1.2 : 1}
         className={clickable ? "cursor-pointer transition-[fill,opacity] duration-150" : undefined}
         role={clickable ? "button" : undefined}
         tabIndex={clickable ? 0 : undefined}

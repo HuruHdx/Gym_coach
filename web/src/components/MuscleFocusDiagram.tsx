@@ -59,10 +59,26 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
 
   return (
     <div className="rounded-xl border border-line bg-elevated px-3.5 py-3">
-      <h2 className="text-[13px] font-extrabold">发力部位</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[13px] font-extrabold">发力部位</h2>
+        <div className="flex items-center gap-3 text-[10.5px] font-bold text-muted">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+            主练
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[var(--macro-carbs,#d97e14)]" />
+            协同
+          </span>
+        </div>
+      </div>
       <div className="mt-2.5 flex gap-3">
-        <div className="flex shrink-0 gap-1.5 rounded-xl bg-bg px-1.5 py-1.5">
-          <div className={preferBack ? "opacity-55" : ""}>
+        <div className="flex shrink-0 gap-2 rounded-xl bg-bg px-2 py-2">
+          <div
+            className={`rounded-lg px-1 py-0.5 ${
+              !preferBack ? "ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)]" : ""
+            }`}
+          >
             <BodyAnatomySvg
               mode="focus"
               face="front"
@@ -70,9 +86,13 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
               active={main}
               compact
             />
-            <p className="mt-0.5 text-center text-[9px] font-bold text-muted">正</p>
+            <p className="mt-0.5 text-center text-[9.5px] font-bold text-muted">正面</p>
           </div>
-          <div className={preferBack ? "" : "opacity-55"}>
+          <div
+            className={`rounded-lg px-1 py-0.5 ${
+              preferBack ? "ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)]" : ""
+            }`}
+          >
             <BodyAnatomySvg
               mode="focus"
               face="back"
@@ -80,7 +100,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
               active={main}
               compact
             />
-            <p className="mt-0.5 text-center text-[9px] font-bold text-muted">背</p>
+            <p className="mt-0.5 text-center text-[9.5px] font-bold text-muted">背面</p>
           </div>
         </div>
         <div className="min-w-0 flex-1">
@@ -104,7 +124,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
             {extrasRaw.slice(0, 4).map((m) => (
               <span
                 key={m}
-                className="rounded-md border border-line bg-bg px-2 py-0.5 text-[10.5px] font-bold text-muted"
+                className="rounded-md border border-[color-mix(in_srgb,var(--macro-carbs,#d97e14)_35%,transparent)] bg-[color-mix(in_srgb,var(--macro-carbs,#d97e14)_10%,transparent)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--macro-carbs,#d97e14)]"
               >
                 协 {m}
               </span>

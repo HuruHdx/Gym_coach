@@ -4,8 +4,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { LoopClip } from "../components/LoopClip";
 import { MuscleFocusDiagram } from "../components/MuscleFocusDiagram";
+import { WeightTrendChart } from "../components/dashboard/WeightTrendChart";
+import {
+  buildAdvice,
+  buildVerdict,
+  exerciseHistory,
+  fmtWeight,
+  type HistPoint,
+} from "../components/training/exerciseHistory";
 import { api } from "../lib/api";
-import type { TrainingSession } from "../types";
+import type { ExerciseStat, TrainingSession } from "../types";
 
 type Slot = { role: string; url: string | null };
 
@@ -53,6 +61,7 @@ export function ExerciseDetailPage() {
   const location = useLocation();
   const qc = useQueryClient();
   const [frame, setFrame] = useState<"start" | "end">("start");
+  const [tab, setTab] = useState<"guide" | "history" | "chart">("guide");
   const [adding, setAdding] = useState(false);
   const [addMsg, setAddMsg] = useState("");
   const [addErr, setAddErr] = useState("");
@@ -81,6 +90,38 @@ export function ExerciseDetailPage() {
     queryFn: () => api<CatalogDetail>(`/api/exercises/${encodeURIComponent(id)}`),
     enabled: Boolean(id),
   });
+
+  const exerciseName = data?.name_zh || "";
+  const needStats = Boolean(exerciseName) && tab !== "guide";
+  const { data: sessions = [], isLoading: histLoading } = useQuery({
+    queryKey: ["training-sessions"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=50"),
+    enabled: needStats,
+  });
+  const { data: exerciseStats = [] } = useQuery({
+    queryKey: ["exercises"],
+    queryFn: () => api<ExerciseStat[]>("/api/training/exercises"),
+    enabled: needStats,
+  });
+
+  const stat = useMemo(
+    () => exerciseStats.find((e) => e.name === exerciseName) ?? null,
+    [exerciseStats, exerciseName],
+  );
+  const history = useMemo(
+    () => exerciseHistory(sessions, exerciseName),
+    [sessions, exerciseName],
+  );
+  const chartPoints = useMemo(
+    () =>
+      [...history]
+        .reverse()
+        .filter((p): p is HistPoint & { weight: number } => p.weight != null)
+        .map((p) => ({ date: p.date, weight: p.weight, reps: p.reps })),
+    [history],
+  );
+  const verdict = useMemo(() => buildVerdict(history, stat), [history, stat]);
+  const advice = useMemo(() => buildAdvice(history), [history]);
 
   const slotMap = useMemo(() => {
     const map: Record<string, string | null> = {};
@@ -128,6 +169,7 @@ export function ExerciseDetailPage() {
 
   useEffect(() => {
     setFrame("start");
+    setTab("guide");
     setAddMsg("");
     setAddErr("");
     setHighlightOpen(false);
@@ -297,110 +339,248 @@ export function ExerciseDetailPage() {
           </div>
 
           <div className="mt-4 px-4">
-            <MuscleFocusDiagram
-              primary={data.muscle}
-              secondary={data.secondary_muscles_zh || []}
-              subRegion={data.sub_region}
-            />
+            <div className="grid grid-cols-3 rounded-xl border border-line bg-elevated p-1">
+              {(
+                [
+                  ["guide", "要点"],
+                  ["history", "历史"],
+                  ["chart", "图表"],
+                ] as const
+              ).map(([key, label]) => {
+                const active = tab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTab(key)}
+                    className={`rounded-lg py-1.5 text-[12.5px] font-extrabold transition-colors ${
+                      active ? "bg-accent text-accent-ink" : "text-muted"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {highlightUrl && isVideo(highlightUrl) && !topIsHighlightFallback ? (
-            <section className="mt-5 px-4">
-              <button
-                type="button"
-                className="pressable flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left"
-                onClick={() => setHighlightOpen((v) => !v)}
-                aria-expanded={highlightOpen}
-              >
-                <span className="text-[13px] font-extrabold text-ink">
-                  ▶ 完整教学讲解视频（有声）
-                </span>
-                <span className="shrink-0 text-[11px] font-bold text-muted">
-                  {highlightOpen ? "收起" : "展开"}
-                </span>
-              </button>
-              {highlightOpen ? (
-                <div className="mt-2 overflow-hidden rounded-xl border border-line bg-bg">
-                  <div
-                    className={
-                      highlightIsPortrait
-                        ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
-                        : "relative aspect-video w-full overflow-hidden bg-bg"
-                    }
+          {tab === "guide" && (
+            <>
+              <div className="mt-4 px-4">
+                <MuscleFocusDiagram
+                  primary={data.muscle}
+                  secondary={data.secondary_muscles_zh || []}
+                  subRegion={data.sub_region}
+                />
+              </div>
+
+              {highlightUrl && isVideo(highlightUrl) && !topIsHighlightFallback ? (
+                <section className="mt-5 px-4">
+                  <button
+                    type="button"
+                    className="pressable flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left"
+                    onClick={() => setHighlightOpen((v) => !v)}
+                    aria-expanded={highlightOpen}
                   >
-                    <video
-                      src={highlightUrl}
-                      poster={planExercise?.highlight_cover_url || startUrl || endUrl || undefined}
-                      className="h-full w-full object-contain"
-                      controls
-                      playsInline
-                      preload="metadata"
-                      onLoadedMetadata={(e) => {
-                        const el = e.currentTarget;
-                        if (el.videoWidth > 0 && el.videoHeight > 0) {
-                          setHighlightAspect(el.videoWidth / el.videoHeight);
+                    <span className="text-[13px] font-extrabold text-ink">
+                      ▶ 完整教学讲解视频（有声）
+                    </span>
+                    <span className="shrink-0 text-[11px] font-bold text-muted">
+                      {highlightOpen ? "收起" : "展开"}
+                    </span>
+                  </button>
+                  {highlightOpen ? (
+                    <div className="mt-2 overflow-hidden rounded-xl border border-line bg-bg">
+                      <div
+                        className={
+                          highlightIsPortrait
+                            ? "relative mx-auto aspect-[3/4] max-h-[60vh] w-full max-w-[320px] overflow-hidden bg-bg"
+                            : "relative aspect-video w-full overflow-hidden bg-bg"
                         }
-                      }}
-                    />
+                      >
+                        <video
+                          src={highlightUrl}
+                          poster={planExercise?.highlight_cover_url || startUrl || endUrl || undefined}
+                          className="h-full w-full object-contain"
+                          controls
+                          playsInline
+                          preload="metadata"
+                          onLoadedMetadata={(e) => {
+                            const el = e.currentTarget;
+                            if (el.videoWidth > 0 && el.videoHeight > 0) {
+                              setHighlightAspect(el.videoWidth / el.videoHeight);
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+
+              <section className="mt-5 px-4">
+                <h2 className="text-[13px] font-extrabold">动作要领</h2>
+                {data.instructions_zh.length === 0 ? (
+                  <p className="mt-2 text-sm text-muted">暂无教案。</p>
+                ) : (
+                  <ol className="mt-2 space-y-2">
+                    {data.instructions_zh.map((step, idx) => (
+                      <li
+                        key={idx}
+                        className="flex gap-2.5 rounded-xl border border-line bg-elevated px-3 py-2.5"
+                      >
+                        <span className="font-num shrink-0 text-[12px] font-extrabold text-accent-text">
+                          {idx + 1}
+                        </span>
+                        <p className="text-sm leading-relaxed">{step}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+
+              {displayCues.length > 0 ? (
+                <section className="mt-5 px-4">
+                  <h2 className="text-[13px] font-extrabold">发力提示</h2>
+                  <ul className="mt-2 space-y-1.5">
+                    {displayCues.map((cue) => (
+                      <li key={cue} className="text-sm text-ink">
+                        · {cue}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {displayMistakes.length > 0 ? (
+                <section className="mt-5 px-4">
+                  <h2 className="text-[13px] font-extrabold">常见错误</h2>
+                  <ul className="mt-2 space-y-1.5">
+                    {displayMistakes.map((item) => (
+                      <li key={item} className="text-sm text-ink">
+                        · {item}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {data.aliases.length > 0 ? (
+                <section className="mt-5 px-4">
+                  <h2 className="text-[13px] font-extrabold">别名</h2>
+                  <p className="mt-2 text-sm text-muted">{data.aliases.join("、")}</p>
+                </section>
+              ) : null}
+            </>
+          )}
+
+          {tab === "history" && (
+            <section className="mt-4 px-4">
+              {(stat || history.length > 0) && (
+                <div className="mb-3 grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
+                    <p className="text-[10.5px] font-bold text-muted">累计练过</p>
+                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-ink">
+                      {history.length} 场
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
+                    <p className="text-[10.5px] font-bold text-muted">历史最佳</p>
+                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-ink">
+                      {stat?.best_weight != null ? `${stat.best_weight} kg` : "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
+                    <p className="text-[10.5px] font-bold text-muted">估算 1RM</p>
+                    <p className="font-num mt-0.5 text-[15px] font-extrabold text-accent-text">
+                      {stat?.estimate_1rm != null ? `${stat.estimate_1rm} kg` : "—"}
+                    </p>
                   </div>
                 </div>
-              ) : null}
-            </section>
-          ) : null}
+              )}
 
-          <section className="mt-5 px-4">
-            <h2 className="text-[13px] font-extrabold">动作要领</h2>
-            {data.instructions_zh.length === 0 ? (
-              <p className="mt-2 text-sm text-muted">暂无教案。</p>
-            ) : (
-              <ol className="mt-2 space-y-2">
-                {data.instructions_zh.map((step, idx) => (
-                  <li
-                    key={idx}
-                    className="flex gap-2.5 rounded-xl border border-line bg-elevated px-3 py-2.5"
-                  >
-                    <span className="font-num shrink-0 text-[12px] font-extrabold text-accent-text">
-                      {idx + 1}
+              {histLoading ? (
+                <p className="py-8 text-center text-sm text-muted">加载训练记录中…</p>
+              ) : history.length === 0 ? (
+                <div className="rounded-2xl border border-line bg-elevated px-4 py-8 text-center">
+                  <p className="text-sm font-bold text-ink">暂无打卡记录</p>
+                  <p className="mt-1 text-[12px] text-muted">
+                    在今日训练完成并勾选组次后，历史明细会同步到这里。
+                  </p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-line rounded-2xl border border-line bg-elevated px-3.5">
+                  {history.map((p) => (
+                    <li key={`${p.date}-${p.sessionId}`} className="py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-num text-[13px] font-extrabold text-ink">{p.date}</span>
+                          <span className="ml-2 text-[11px] text-muted">
+                            {p.split || "训练"} · {p.setsDone} 组
+                          </span>
+                        </div>
+                        <span className="font-num text-[13px] font-extrabold text-accent-text">
+                          {fmtWeight(p.weight)}
+                          {p.reps != null ? ` × ${p.reps}` : ""}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {p.sets.map((s, idx) => (
+                          <span
+                            key={idx}
+                            className="font-num rounded-md border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold text-ink"
+                          >
+                            {fmtWeight(s.weight)}
+                            {s.reps != null ? ` × ${s.reps}` : ""}
+                            {s.feeling ? ` · ${s.feeling}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {tab === "chart" && (
+            <section className="mt-4 space-y-3 px-4">
+              {verdict && (
+                <div className="rounded-2xl bg-tint px-4 py-3">
+                  <p className="text-[13.5px] font-extrabold leading-snug text-ink">{verdict.title}</p>
+                  {verdict.sub && (
+                    <p className="font-num mt-1 text-[11.5px] font-bold text-accent-text">{verdict.sub}</p>
+                  )}
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-line bg-elevated px-2 pb-2 pt-3">
+                <p className="px-2 text-[12.5px] font-extrabold text-ink">重量走势</p>
+                {histLoading ? (
+                  <p className="px-2 py-8 text-center text-sm text-muted">加载中…</p>
+                ) : chartPoints.length > 0 ? (
+                  <WeightTrendChart points={chartPoints} />
+                ) : (
+                  <p className="px-2 py-8 text-center text-[12.5px] text-muted">
+                    暂无有效重量记录，完成带重量的打卡后即可生成曲线。
+                  </p>
+                )}
+              </div>
+
+              {advice && (
+                <div className="rounded-2xl border border-line bg-elevated px-4 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[12.5px] font-extrabold text-ink">下次训练建议</p>
+                    <span className="rounded border border-dashed border-line px-1.5 py-0.5 text-[9.5px] font-bold text-muted">
+                      规则建议
                     </span>
-                    <p className="text-sm leading-relaxed">{step}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-
-          {displayCues.length > 0 ? (
-            <section className="mt-5 px-4">
-              <h2 className="text-[13px] font-extrabold">发力提示</h2>
-              <ul className="mt-2 space-y-1.5">
-                {displayCues.map((cue) => (
-                  <li key={cue} className="text-sm text-ink">
-                    · {cue}
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                  <p className="font-num mt-1.5 text-[14px] font-extrabold text-accent-text">{advice.target}</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-muted">{advice.reason}</p>
+                </div>
+              )}
             </section>
-          ) : null}
-
-          {displayMistakes.length > 0 ? (
-            <section className="mt-5 px-4">
-              <h2 className="text-[13px] font-extrabold">常见错误</h2>
-              <ul className="mt-2 space-y-1.5">
-                {displayMistakes.map((item) => (
-                  <li key={item} className="text-sm text-ink">
-                    · {item}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          {data.aliases.length > 0 ? (
-            <section className="mt-5 px-4">
-              <h2 className="text-[13px] font-extrabold">别名</h2>
-              <p className="mt-2 text-sm text-muted">{data.aliases.join("、")}</p>
-            </section>
-          ) : null}
+          )}
 
           {showAddCta ? (
             <div className="fixed bottom-0 left-0 right-0 z-30 mx-auto max-w-md border-t border-line bg-bg/95 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm">

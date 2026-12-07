@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ArrowLeft, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { api } from "../lib/api";
 import { MUSCLE_OPTIONS } from "../types";
 
@@ -25,7 +25,7 @@ type CatalogPage = {
   items: CatalogItem[];
 };
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 60;
 const GEAR_OPTIONS = [
   "杠铃",
   "哑铃",
@@ -48,6 +48,20 @@ const SUB_REGIONS: Record<string, string[]> = {
   核心: ["腹直肌(上/下腹)", "腹斜肌(侧腹)", "核心抗旋/稳定"],
 };
 
+function groupByGear(items: CatalogItem[]): { gear: string; items: CatalogItem[] }[] {
+  const buckets = new Map<string, CatalogItem[]>();
+  for (const item of items) {
+    const key = (item.gear || "").trim() || "其他";
+    const list = buckets.get(key);
+    if (list) list.push(item);
+    else buckets.set(key, [item]);
+  }
+  const order = new Map<string, number>(GEAR_OPTIONS.map((g, i) => [g, i]));
+  return Array.from(buckets.entries())
+    .sort(([a], [b]) => (order.get(a) ?? 99) - (order.get(b) ?? 99))
+    .map(([g, list]) => ({ gear: g, items: list }));
+}
+
 export function ExercisesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -62,7 +76,6 @@ export function ExercisesPage() {
   const [subRegion, setSubRegion] = useState<string | null>(null);
   const [gear, setGear] = useState<string | null>(null);
   const [modality, setModality] = useState<string | null>(null);
-  const [coreOnly, setCoreOnly] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
@@ -71,7 +84,7 @@ export function ExercisesPage() {
   }, [draftQ]);
 
   const query = useInfiniteQuery({
-    queryKey: ["catalog-exercises", q, muscle, subRegion, gear, modality, coreOnly],
+    queryKey: ["catalog-exercises", q, muscle, subRegion, gear, modality],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -82,7 +95,6 @@ export function ExercisesPage() {
       if (subRegion) params.set("sub_region", subRegion);
       if (gear) params.set("gear", gear);
       if (modality) params.set("modality", modality);
-      if (coreOnly) params.set("coach_core", "true");
       return api<CatalogPage>(`/api/exercises?${params}`);
     },
     getNextPageParam: (last) => {
@@ -95,145 +107,256 @@ export function ExercisesPage() {
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
   );
+  const featuredItems = useMemo(
+    () => items.filter((item) => item.coach_core),
+    [items],
+  );
+  const gearGroups = useMemo(() => groupByGear(items), [items]);
   const total = query.data?.pages[0]?.total ?? 0;
-  const filterCount = (gear ? 1 : 0) + (modality ? 1 : 0) + (coreOnly ? 1 : 0);
-  const subOpts = muscle !== "全部" ? SUB_REGIONS[muscle] ?? [] : [];
+  const filterCount = (gear ? 1 : 0) + (modality ? 1 : 0);
+  const treeMuscles = useMemo(
+    () => ["全部", ...MUSCLE_OPTIONS.filter((m) => m !== "全身")],
+    [],
+  );
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-6 pt-3 rise-in">
-      <button
-        type="button"
-        onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-        className="pressable -ml-1 mb-1 inline-flex h-9 w-fit items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
-        aria-label="返回"
-      >
-        <ArrowLeft size={18} strokeWidth={2.25} />
-        返回
-      </button>
-      <h1 className="font-display text-[26px] font-extrabold tracking-tight">动作库</h1>
-      <p className="mt-1 text-[12px] text-muted">{query.isLoading ? "加载中…" : `${total} 个动作`}</p>
-
-      <div className="mt-3 flex items-center gap-2">
-        <label className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-elevated px-3.5 py-2.5">
-          <Search size={16} className="shrink-0 text-muted" />
-          <input
-            value={draftQ}
-            onChange={(e) => setDraftQ(e.target.value)}
-            placeholder="搜中文名 / 英文 / 别名"
-            className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
-          />
-          {draftQ && (
-            <button type="button" onClick={() => setDraftQ("")} aria-label="清空" className="text-muted">
-              <X size={14} />
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-bg rise-in">
+      <header className="shrink-0 border-b border-line bg-bg px-4 pb-3 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+              className="pressable -ml-1 inline-flex h-8 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
+              aria-label="返回"
+            >
+              <ArrowLeft size={18} strokeWidth={2.25} />
+              返回
             </button>
-          )}
-        </label>
-        <button
-          type="button"
-          onClick={() => setSheetOpen(true)}
-          className={`pressable relative inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-bold ${
-            filterCount > 0
-              ? "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-tint text-accent-text"
-              : "border-line bg-elevated text-ink"
-          }`}
-        >
-          <SlidersHorizontal size={15} />
-          筛选
-          {filterCount > 0 && (
-            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-extrabold text-accent-ink">
-              {filterCount}
-            </span>
-          )}
-        </button>
-      </div>
+            <h1 className="font-display text-[20px] font-extrabold tracking-tight">动作库</h1>
+          </div>
+          <span className="font-num text-[11.5px] font-bold text-muted">
+            {query.isLoading ? "加载中…" : `${total} 个动作`}
+          </span>
+        </div>
 
-      <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">
-        {["全部", ...MUSCLE_OPTIONS.filter((m) => m !== "全身")].map((item) => (
+        <div className="mt-2.5 flex items-center gap-2">
+          <label className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-elevated px-3 py-2">
+            <Search size={16} className="shrink-0 text-muted" />
+            <input
+              value={draftQ}
+              onChange={(e) => setDraftQ(e.target.value)}
+              placeholder="搜中文名 / 英文 / 别名"
+              className="w-full bg-transparent text-base outline-none placeholder:text-muted"
+            />
+            {draftQ && (
+              <button type="button" onClick={() => setDraftQ("")} aria-label="清空" className="text-muted">
+                <X size={15} />
+              </button>
+            )}
+          </label>
           <button
-            key={item}
             type="button"
-            onClick={() => {
-              setMuscle(item);
-              setSubRegion(null);
-            }}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-[11.5px] font-bold ${
-              muscle === item
-                ? "bg-ink text-[color:var(--accent-ink,#fff)]"
-                : "border border-line bg-elevated text-muted"
+            onClick={() => setSheetOpen(true)}
+            className={`pressable relative inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-bold ${
+              filterCount > 0
+                ? "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-tint text-accent-text"
+                : "border-line bg-elevated text-ink"
             }`}
           >
-            {item}
+            <SlidersHorizontal size={15} />
+            筛选
+            {filterCount > 0 && (
+              <span className="font-num grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-extrabold text-accent-ink">
+                {filterCount}
+              </span>
+            )}
           </button>
-        ))}
-      </div>
-
-      {subOpts.length > 0 && (
-        <div className="no-scrollbar mt-1.5 flex items-center gap-3 overflow-x-auto border-b border-line pb-2 text-[11.5px]">
-          <button
-            type="button"
-            onClick={() => setSubRegion(null)}
-            className={`shrink-0 font-bold ${!subRegion ? "text-accent-text" : "text-muted"}`}
-          >
-            全部{muscle}
-          </button>
-          {subOpts.map((sub) => (
-            <button
-              key={sub}
-              type="button"
-              onClick={() => setSubRegion(subRegion === sub ? null : sub)}
-              className={`shrink-0 font-bold ${subRegion === sub ? "text-accent-text" : "text-muted"}`}
-            >
-              {sub}
-            </button>
-          ))}
         </div>
-      )}
 
-      {query.isError && <p className="mt-4 text-sm text-danger">加载失败，请稍后重试。</p>}
-      {!query.isLoading && !query.isError && items.length === 0 && (
-        <p className="mt-8 text-center text-sm text-muted">没有符合条件的动作</p>
-      )}
+        {(gear || modality) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {gear && (
+              <button
+                type="button"
+                onClick={() => setGear(null)}
+                className="inline-flex items-center gap-1 rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text"
+              >
+                {gear}
+                <X size={11} />
+              </button>
+            )}
+            {modality && (
+              <button
+                type="button"
+                onClick={() => setModality(null)}
+                className="inline-flex items-center gap-1 rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text"
+              >
+                {modality}
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        )}
+      </header>
 
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
-        {items.map((item) => (
-          <Link
-            key={item.id}
-            to={`/exercises/${encodeURIComponent(item.id)}`}
-            state={{ fromCatalog: true }}
-            className="pressable overflow-hidden rounded-2xl border border-line bg-elevated"
-          >
-            <div className="relative aspect-[4/3] bg-tint">
-              {item.thumb_url ? (
-                <img src={item.thumb_url} alt="" className="h-full w-full object-cover" loading="lazy" />
-              ) : (
-                <div className="grid h-full place-items-center text-muted">🏋️</div>
-              )}
-              {item.coach_core && (
-                <span className="absolute left-2 top-2 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
-                  主力
-                </span>
-              )}
-            </div>
-            <div className="px-2.5 py-2">
-              <p className="truncate text-[13px] font-bold">{item.name_zh}</p>
-              <p className="mt-0.5 truncate text-[10.5px] text-muted">
-                {[item.muscle, item.sub_region, item.gear].filter(Boolean).join(" · ") || "—"}
-              </p>
-            </div>
-          </Link>
-        ))}
+      <div className="flex min-h-0 flex-1">
+        {/* 左栏：部位树（选中后展开细分） */}
+        <aside className="no-scrollbar w-[88px] shrink-0 overflow-y-auto border-r border-line bg-bg py-2">
+          {treeMuscles.map((item) => {
+            const active = muscle === item;
+            const subs = SUB_REGIONS[item] ?? [];
+            return (
+              <div key={item}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMuscle(item);
+                    setSubRegion(null);
+                  }}
+                  className={`relative flex w-full items-center justify-between px-2.5 py-2.5 text-left text-[12.5px] transition-colors ${
+                    active ? "bg-elevated font-extrabold text-accent-text" : "font-semibold text-muted"
+                  }`}
+                >
+                  {active && <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-accent" />}
+                  <span className="truncate">{item}</span>
+                  {subs.length > 0 && (
+                    active ? <ChevronDown size={12} className="shrink-0 opacity-70" /> : <ChevronRight size={12} className="shrink-0 opacity-45" />
+                  )}
+                </button>
+                {active && subs.length > 0 && (
+                  <div className="border-b border-line/60 bg-elevated/55 py-1">
+                    <button
+                      type="button"
+                      onClick={() => setSubRegion(null)}
+                      className={`flex w-full items-center gap-1.5 py-1.5 pl-3 pr-1.5 text-left text-[11px] ${
+                        !subRegion ? "font-extrabold text-accent-text" : "text-muted"
+                      }`}
+                    >
+                      <span className={`h-1 w-1 shrink-0 rounded-full ${!subRegion ? "bg-accent" : "bg-transparent"}`} />
+                      <span className="truncate">全部{item}</span>
+                    </button>
+                    {subs.map((sub) => {
+                      const subActive = subRegion === sub;
+                      return (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => setSubRegion(subActive ? null : sub)}
+                          className={`flex w-full items-center gap-1.5 py-1.5 pl-3 pr-1.5 text-left text-[11px] ${
+                            subActive ? "font-extrabold text-accent-text" : "text-muted"
+                          }`}
+                        >
+                          <span className={`h-1 w-1 shrink-0 rounded-full ${subActive ? "bg-accent" : "bg-transparent"}`} />
+                          <span className="truncate">{sub}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </aside>
+
+        {/* 右栏：精选动作横滑 + 按器械分组网格 */}
+        <main className="min-w-0 flex-1 overflow-y-auto px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
+          {query.isError && <p className="text-sm text-danger">加载失败，请稍后重试。</p>}
+          {!query.isLoading && !query.isError && items.length === 0 && (
+            <p className="mt-10 text-center text-sm text-muted">没有符合条件的动作</p>
+          )}
+
+          {!q && featuredItems.length > 0 && (
+            <section className="mb-4">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="inline-flex items-center gap-1 text-[12.5px] font-extrabold text-ink">
+                  <Sparkles size={13} className="text-accent-text" />
+                  精选动作
+                </h2>
+                <span className="font-num text-[11px] text-muted">{featuredItems.length}</span>
+              </div>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {featuredItems.map((item) => (
+                  <Link
+                    key={`featured-${item.id}`}
+                    to={`/exercises/${encodeURIComponent(item.id)}`}
+                    state={{ fromCatalog: true }}
+                    className="pressable w-[126px] shrink-0 overflow-hidden rounded-xl border border-line bg-elevated"
+                  >
+                    <div className="relative aspect-[4/3] bg-tint">
+                      {item.thumb_url ? (
+                        <img src={item.thumb_url} alt="" className="h-full w-full object-cover" loading="lazy" />
+                      ) : (
+                        <div className="grid h-full place-items-center text-muted">🏋️</div>
+                      )}
+                      <span className="absolute left-1.5 top-1.5 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
+                        主力
+                      </span>
+                    </div>
+                    <div className="px-2 py-1.5">
+                      <p className="truncate text-[12px] font-bold text-ink">{item.name_zh}</p>
+                      <p className="mt-0.5 truncate text-[10px] text-muted">
+                        {[item.gear, item.sub_region || item.muscle].filter(Boolean).join(" · ") || "—"}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="space-y-4">
+            {gearGroups.map((group) => (
+              <section key={group.gear}>
+                <div className="mb-2 flex items-center justify-between">
+                  <h2 className="text-[12.5px] font-extrabold text-ink">{group.gear}</h2>
+                  <span className="font-num text-[11px] text-muted">{group.items.length}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {group.items.map((item) => (
+                    <Link
+                      key={item.id}
+                      to={`/exercises/${encodeURIComponent(item.id)}`}
+                      state={{ fromCatalog: true }}
+                      className="pressable overflow-hidden rounded-xl border border-line bg-elevated"
+                    >
+                      <div className="relative aspect-[4/3] bg-tint">
+                        {item.thumb_url ? (
+                          <img src={item.thumb_url} alt="" className="h-full w-full object-cover" loading="lazy" />
+                        ) : (
+                          <div className="grid h-full place-items-center text-muted">🏋️</div>
+                        )}
+                        {item.coach_core && (
+                          <span className="absolute left-1.5 top-1.5 rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
+                            主力
+                          </span>
+                        )}
+                      </div>
+                      <div className="px-2 py-1.5">
+                        <p className="truncate text-[12.5px] font-bold text-ink">{item.name_zh}</p>
+                        <p className="mt-0.5 truncate text-[10px] text-muted">
+                          {[item.muscle, item.sub_region].filter(Boolean).join(" · ") || "—"}
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+
+          {query.hasNextPage && (
+            <button
+              type="button"
+              disabled={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+              className="pressable mt-4 w-full rounded-xl border border-line py-2.5 text-sm font-bold disabled:opacity-60"
+            >
+              {query.isFetchingNextPage ? "加载中…" : "加载更多"}
+            </button>
+          )}
+        </main>
       </div>
-
-      {query.hasNextPage && (
-        <button
-          type="button"
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-          className="pressable mt-4 w-full rounded-xl border border-line py-2.5 text-sm font-bold disabled:opacity-60"
-        >
-          {query.isFetchingNextPage ? "加载中…" : "加载更多"}
-        </button>
-      )}
 
       {sheetOpen &&
         createPortal(
@@ -293,19 +416,6 @@ export function ExercisesPage() {
                     ))}
                   </div>
                 </div>
-
-                <label className="flex items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-3">
-                  <div>
-                    <p className="text-[13px] font-bold text-ink">只看精选主力动作</p>
-                    <p className="text-[11px] text-muted">优先展示教练团队打磨的常用核心动作</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={coreOnly}
-                    onChange={(e) => setCoreOnly(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--accent)]"
-                  />
-                </label>
               </div>
 
               <div className="mt-5 flex gap-2.5">
@@ -314,7 +424,6 @@ export function ExercisesPage() {
                   onClick={() => {
                     setGear(null);
                     setModality(null);
-                    setCoreOnly(false);
                   }}
                   className="pressable flex-1 rounded-xl border border-line py-2.5 text-sm font-bold text-ink"
                 >
