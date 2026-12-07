@@ -351,15 +351,36 @@ async def run_chat_pipeline(
     }
     if state.get("langfuse"):
         payload["langfuse"] = state["langfuse"]
+    if suggestions:
+        payload["suggestions"] = [item.model_dump() for item in suggestions]
     if route == "clarify":
         payload["clarification"] = True
-        payload["suggestions"] = [item.model_dump() for item in suggestions]
     else:
         payload["memory"] = state.get("memory")
         payload["prompt_user"] = state.get("prompt_user")
         payload["raw"] = state.get("raw")
         payload["parse_ok"] = state.get("parse_ok", True)
         payload["error"] = state.get("error")
+    if isinstance(state.get("stats"), dict):
+        payload["stats"] = state["stats"]
+
+    from app.brain.replay_fixture import build_replay_fixture
+    from app.tenancy import get_current_profile
+
+    capture = state.get("replay_capture") if isinstance(state.get("replay_capture"), dict) else None
+    payload["replay_fixture"] = build_replay_fixture(
+        session=session,
+        profile=get_current_profile(session),
+        user_text=user_text,
+        draft_title=draft_title,
+        draft_items=list(draft_items or []),
+        history=list(history or []),
+        chat_meta=chat_meta,
+        blocks=payload["blocks"],
+        memory_note=effect.note or None,
+        langfuse=state.get("langfuse") if isinstance(state.get("langfuse"), dict) else None,
+        capture=capture,
+    )
 
     trace = DebugTrace(user_text=user_text, payload=payload)
     session.add(trace)

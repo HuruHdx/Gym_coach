@@ -230,11 +230,18 @@ class EvalThresholds(BaseModel):
 
 
 class EvalProfileIn(BaseModel):
+    """评测画像。后四项有默认值，旧用例不传也能过。"""
+
     goal: str = "增肌"
     experience: str = "新手"
     weight_kg: float = 70
     days_per_week: int = 4
     injuries: list[str] = Field(default_factory=list)
+    avoid_exercises: list[str] = Field(default_factory=list)
+    preferences: list[str] = Field(default_factory=list)
+    session_minutes: Optional[int] = None
+    gender: Optional[str] = None
+    birth_date: Optional[str] = None
 
 
 class SearchHitIn(BaseModel):

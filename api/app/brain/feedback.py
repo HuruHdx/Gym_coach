@@ -137,6 +137,17 @@ def build_snapshot(
     if not answer:
         answer = _text_from_blocks(blocks)
 
+    replay = payload.get("replay_fixture") if isinstance(payload.get("replay_fixture"), dict) else None
+    if replay is not None and isinstance(replay.get("history"), list):
+        history = list(replay["history"])
+    output_card = replay.get("output_card") if isinstance(replay, dict) else None
+    if isinstance(output_card, dict) and not draft_title and not draft_items:
+        draft_title = output_card.get("title")
+        raw_items = output_card.get("items") if isinstance(output_card.get("items"), list) else []
+        if raw_items:
+            draft_items = raw_items
+            has_card = True
+
     card_type: str | None = None
     recommended_plan_ids: list[str] = []
     card_for_meta = _card_from_turn(assistant_turn) if assistant_turn is not None else None
@@ -145,6 +156,8 @@ def build_snapshot(
             if isinstance(block, dict) and block.get("kind") == "card":
                 card_for_meta = block
                 break
+    if not card_for_meta and isinstance(output_card, dict):
+        card_for_meta = output_card
     if isinstance(card_for_meta, dict):
         raw_type = card_for_meta.get("card_type")
         if isinstance(raw_type, str) and raw_type.strip():
@@ -158,7 +171,11 @@ def build_snapshot(
                 if isinstance(pid, str) and pid.strip():
                     recommended_plan_ids.append(pid.strip())
 
-    return {
+    if isinstance(replay, dict) and isinstance(replay.get("profile"), dict):
+        profile_out: dict[str, Any] | None = replay["profile"]
+    else:
+        profile_out = _profile_brief(profile)
+    snapshot = {
         "intent": _intent_summary(intent_raw if isinstance(intent_raw, dict) else {}),
         "route": graph.get("route"),
         "branch": grounding.get("branch") or graph.get("route"),
@@ -167,7 +184,7 @@ def build_snapshot(
         "history": history,
         "draft_title": draft_title,
         "draft_items": draft_items,
-        "profile": _profile_brief(profile),
+        "profile": profile_out,
         "suggestions": list(suggestions or []),
         "has_card": has_card or any(isinstance(b, dict) and b.get("kind") == "card" for b in blocks),
         "card_type": card_type,
@@ -175,6 +192,13 @@ def build_snapshot(
         "question": question,
         "answer": answer,
     }
+    if isinstance(replay, dict):
+        snapshot["input_draft"] = replay.get("input_draft")
+        snapshot["output_card"] = replay.get("output_card")
+        snapshot["replay_fidelity"] = replay.get("replay_fidelity")
+        snapshot["chat_mode"] = replay.get("chat_mode")
+        snapshot["context_session_id"] = replay.get("context_session_id")
+    return snapshot
 
 
 def _find_existing(

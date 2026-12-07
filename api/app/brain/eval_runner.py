@@ -1,0 +1,641 @@
+"""进程内评测：/api/eval/qa 与 /api/eval/thread 的核心，不经过 HTTP 自调用。"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from sqlmodel import Session
+
+from app.models import ExerciseStats, Experience, Goal, Profile, TrainingSession, TrainingSetLog
+from app.schemas import (
+    ChatDraftItem,
+    EvalProfileIn,
+    EvalQaRequest,
+    EvalThreadOut,
+    EvalThreadRequest,
+    EvalTurnOut,
+)
+
+_GOALS = {"增肌": Goal.BULK, "减脂": Goal.CUT, "力量": Goal.STRENGTH, "塑形": Goal.SHAPE}
+_LEVELS = {"新手": Experience.NOVICE, "进阶": Experience.INTERMEDIATE, "老炮": Experience.ADVANCED}
+
+
+def _as_profile(raw: EvalProfileIn | dict[str, Any] | None) -> EvalProfileIn | None:
+    if raw is None:
+        return None
+    if isinstance(raw, EvalProfileIn):
+        return raw
+    return EvalProfileIn.model_validate(raw)
+
+
+def _eval_profile(raw: EvalProfileIn | dict[str, Any] | None) -> Profile:
+    """旧用例只传目标/经验/体重/天数/伤痛；新字段缺省即空，不改变旧行为。"""
+    profile = _as_profile(raw)
+    if profile is None:
+        return Profile(goal=Goal.BULK, experience=Experience.NOVICE, weight_kg=70, days_per_week=4, injuries=[])
+    return Profile(
+        goal=_GOALS.get(profile.goal, Goal.BULK),
+        experience=_LEVELS.get(profile.experience, Experience.NOVICE),
+        weight_kg=profile.weight_kg,
+        days_per_week=profile.days_per_week,
+        injuries=list(profile.injuries or []),
+        avoid_exercises=list(profile.avoid_exercises or []),
+        preferences=list(profile.preferences or []),
+        session_minutes=profile.session_minutes,
+        gender=profile.gender,
+        birth_date=profile.birth_date,
+    )
+
+
+def _strip_appended_note(answer: str, note: str | None) -> str:
+    text = answer or ""
+    extra = (note or "").strip()
+    if not extra or not text:
+        return text
+    suffix = f"\n{extra}"
+    if text.endswith(suffix):
+        return text[: -len(suffix)].rstrip()
+    if text == extra:
+        return ""
+    return text
+
+
+def _core_eval_body(
+    *,
+    route: Any,
+    blocks: list[Any],
+    grounding: dict[str, Any],
+    intent: dict[str, Any],
+    stats: dict[str, Any] | None,
+    suggestions: Any,
+    langfuse: Any,
+) -> dict[str, Any]:
+    kb = grounding.get("kb") or {}
+    search = grounding.get("search") or {}
+    answer = ""
+    for block in blocks:
+        if isinstance(block, dict) and block.get("kind") == "text" and block.get("text"):
+            answer = str(block["text"])
+            break
+    if not answer:
+        answer = str(grounding.get("answer") or "")
+    cards: list[dict[str, Any]] = []
+    for block in blocks:
+        if not isinstance(block, dict) or block.get("kind") != "card":
+            continue
+        items = list(block.get("items") or [])
+        cards.append(
+            {
+                "card_type": str(block.get("card_type") or "training_draft"),
+                "title": str(block.get("title") or ""),
+                "item_count": len(items),
+                "items": [
+                    {
+                        "title": str(it.get("title") or ""),
+                        "exercise_id": (it.get("meta") or {}).get("exercise_id"),
+                        "has_video": bool((it.get("meta") or {}).get("has_video")),
+                        "sets": (it.get("meta") or {}).get("sets"),
+                        "reps": (it.get("meta") or {}).get("reps"),
+                    }
+                    for it in items[:8]
+                    if isinstance(it, dict)
+                ],
+            }
+        )
+    params = intent.get("params") or {}
+    focus = params.get("focus_exercises") or []
+    picked_suggestions = grounding.get("suggestions") or suggestions or []
+    return {
+        "answer": answer,
+        "cards": cards,
+        "route": route,
+        "branch": grounding.get("branch") or route,
+        "model_called": bool(grounding.get("model_called")),
+        "suggestions": list(picked_suggestions),
+        "intent": {
+            "agent": params.get("agent"),
+            "topic": params.get("topic"),
+            "domain": params.get("domain"),
+            "muscles": intent.get("muscles") or [],
+            "focus_exercises": focus or [],
+            "qa_kind": params.get("qa_kind"),
+            "plan_kind": params.get("plan_kind"),
+            "rewrite": params.get("rewrite") or "",
+        },
+        "stats": stats
+        or {
+            "queried": False,
+            "filter": {"muscles": intent.get("muscles") or [], "names": []},
+            "tool_calls": [],
+            "hits": [],
+        },
+        "kb": {
+            "queried": bool(kb.get("queried")),
+            "hit": bool(kb.get("hit")),
+            "top_score": float(kb.get("top_score") or 0),
+            "margin": float(kb.get("margin") or 0),
+            "reason": kb.get("reason") or "not_queried",
+            "hits": kb.get("hits") or [],
+            "near_miss": kb.get("near_miss") or [],
+        },
+        "search": {
+            "called": bool(search.get("called")),
+            "query": search.get("query"),
+            "results": search.get("results") or [],
+        },
+        "analysis": {
+            "tool_calls": list(grounding.get("tool_calls") or []),
+            "context_session_id": grounding.get("context_session_id"),
+        },
+        "citations": list(grounding.get("citations") or []),
+        "langfuse": langfuse,
+    }
+
+
+def _eval_body(state: dict) -> dict:
+    grounding = state.get("grounding") or {}
+    if not isinstance(grounding, dict):
+        grounding = {}
+    intent = state.get("intent") if isinstance(state.get("intent"), dict) else {}
+    stats = state.get("stats") if isinstance(state.get("stats"), dict) else None
+    return _core_eval_body(
+        route=state.get("route"),
+        blocks=list(state.get("blocks") or []),
+        grounding=grounding,
+        intent=intent or {},
+        stats=stats,
+        suggestions=state.get("suggestions"),
+        langfuse=state.get("langfuse"),
+    )
+
+
+def payload_to_eval_body(trace_payload: dict | None) -> dict:
+    """从 DebugTrace.payload 还原评测体，并剥掉 pipeline 追加的记忆提示。"""
+    payload = trace_payload or {}
+    grounding = payload.get("grounding") if isinstance(payload.get("grounding"), dict) else {}
+    graph = payload.get("graph") if isinstance(payload.get("graph"), dict) else {}
+    intent = payload.get("intent") if isinstance(payload.get("intent"), dict) else {}
+    replay = payload.get("replay_fixture") if isinstance(payload.get("replay_fixture"), dict) else {}
+    note = replay.get("memory_note_appended")
+    if not isinstance(note, str) or not note.strip():
+        memory_write = payload.get("memory_write") if isinstance(payload.get("memory_write"), dict) else {}
+        raw_note = memory_write.get("note")
+        note = raw_note if isinstance(raw_note, str) else None
+    langfuse = payload.get("langfuse")
+    if langfuse is None:
+        langfuse = replay.get("langfuse")
+    body = _core_eval_body(
+        route=graph.get("route"),
+        blocks=list(payload.get("blocks") or []) if isinstance(payload.get("blocks"), list) else [],
+        grounding=grounding,
+        intent=intent,
+        stats=payload.get("stats") if isinstance(payload.get("stats"), dict) else None,
+        suggestions=payload.get("suggestions"),
+        langfuse=langfuse,
+    )
+    body["answer"] = _strip_appended_note(str(body.get("answer") or ""), note if isinstance(note, str) else None)
+    return body
+
+
+def _seed_eval_history(session: Session, history_fixture: Any) -> tuple[int | None, list[int]]:
+    """写入历史场次。夹具里写了 id 就保留，方便 review_session 绑回同一场。"""
+    if not isinstance(history_fixture, list) or not history_fixture:
+        return None, []
+    from datetime import date, timedelta
+
+    today = date.today()
+    latest_id: int | None = None
+    seeded_ids: list[int] = []
+    for row in history_fixture:
+        if not isinstance(row, dict):
+            continue
+        days_ago = int(row.get("days_ago") or 1)
+        s_date = today - timedelta(days=days_ago)
+        if row.get("session_date"):
+            try:
+                s_date = date.fromisoformat(str(row["session_date"]))
+            except ValueError:
+                pass
+        explicit_id = int(row["id"]) if row.get("id") is not None else None
+        sess = TrainingSession(
+            id=explicit_id,
+            user_id=None,
+            session_date=s_date,
+            split_label=str(row.get("split_label") or "训练"),
+            source="adopted",
+            status=str(row.get("status") or "done"),
+            duration_minutes=int(row["duration_minutes"]) if row.get("duration_minutes") is not None else 45,
+            session_outcome=str(row.get("session_outcome") or "完成"),
+            summary=row.get("summary"),
+            insight_json=row.get("insight_json") if isinstance(row.get("insight_json"), dict) else None,
+        )
+        session.add(sess)
+        session.flush()
+        latest_id = int(sess.id) if sess.id is not None else latest_id
+        if sess.id is not None:
+            seeded_ids.append(int(sess.id))
+        for idx, st in enumerate(row.get("sets") or [], start=1):
+            if not isinstance(st, dict):
+                continue
+            session.add(
+                TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=str(st.get("exercise_name") or "杠铃卧推"),
+                    muscle=st.get("muscle"),
+                    exercise_order=int(st.get("exercise_order") or 1),
+                    set_index=int(st.get("set_index") or idx),
+                    target_reps=str(st.get("target_reps") or "8-10"),
+                    target_weight=st.get("target_weight"),
+                    actual_weight=st.get("actual_weight"),
+                    actual_reps=st.get("actual_reps"),
+                    completed=bool(st.get("completed", True)),
+                    feeling=st.get("feeling"),
+                    note=st.get("note"),
+                    is_warmup=bool(st.get("is_warmup", False)),
+                )
+            )
+    return latest_id, seeded_ids
+
+
+def _seed_eval_exercise_stats(session: Session, exercise_stats_fixture: Any) -> None:
+    """排课查重量读的是 ExerciseStats 表，回放时把夹具写进内存库。"""
+    if not isinstance(exercise_stats_fixture, list) or not exercise_stats_fixture:
+        return
+    for row in exercise_stats_fixture[:15]:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("exercise_name") or row.get("name") or "").strip()
+        if not name:
+            continue
+        last_reps = row.get("last_reps")
+        session.add(
+            ExerciseStats(
+                user_id=None,
+                exercise_name=name,
+                last_weight=row.get("last_weight"),
+                last_reps=int(last_reps) if last_reps is not None and last_reps != "" else None,
+                best_weight=row.get("best_weight"),
+                estimate_1rm=row.get("estimate_1rm"),
+                last_feeling=row.get("last_feeling"),
+                trend=str(row.get("trend") or "→"),
+            )
+        )
+
+
+def _seed_eval_active_plan(session: Session, profile: Profile, active_plan: Any) -> None:
+    """评测夹具：把 active_plan 写入内存库，供跟练上下文测试。"""
+    if not isinstance(active_plan, dict):
+        return
+    title = str(active_plan.get("title") or "").strip()
+    next_title = str(active_plan.get("next_block_title") or "").strip()
+    next_muscles = [str(m).strip() for m in (active_plan.get("next_block_muscles") or []) if str(m).strip()]
+    if not title:
+        return
+    from app.models import PlanBlock, PlanTemplate, utcnow
+
+    tpl_id = "eval-active-plan"
+    session.add(
+        PlanTemplate(
+            id=tpl_id,
+            title=title,
+            days_per_week=int(active_plan.get("days_per_week") or 3),
+            muscle_tags=next_muscles or ["全身"],
+            is_published=True,
+        )
+    )
+    session.add(
+        PlanBlock(
+            template_id=tpl_id,
+            order_index=0,
+            title=next_title or "下一练",
+            muscles=next_muscles,
+        )
+    )
+    profile.active_plan_id = tpl_id
+    profile.active_plan_started_at = utcnow()
+
+
+def resolve_eval_context_session_id(
+    raw: dict[str, Any],
+    seeded_ids: list[int],
+    latest_id: int | None,
+) -> int | None:
+    """review_session 必须绑到夹具里的原 id，不能绑成插入顺序的最后一条。"""
+    explicit = raw.get("review_session_id")
+    if explicit is None:
+        explicit = raw.get("context_session_id")
+    if explicit is not None and explicit != "":
+        try:
+            return int(explicit)
+        except (TypeError, ValueError):
+            pass
+    if str(raw.get("chat_mode") or "coach") != "review_session":
+        return None
+    for row in raw.get("history_fixture") or []:
+        if isinstance(row, dict) and row.get("context") is True and row.get("id") is not None:
+            try:
+                return int(row["id"])
+            except (TypeError, ValueError):
+                continue
+    if latest_id is not None:
+        return int(latest_id)
+    if seeded_ids:
+        return seeded_ids[-1]
+    return None
+
+
+def _normalize_qa_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    data = dict(payload)
+    draft = data.get("input_draft")
+    if isinstance(draft, dict):
+        if data.get("draft_title") is None:
+            data["draft_title"] = draft.get("title")
+        if not data.get("draft_items"):
+            data["draft_items"] = list(draft.get("items") or [])
+    if not data.get("question"):
+        text = data.get("user_text")
+        if isinstance(text, str) and text.strip():
+            data["question"] = text
+    return data
+
+
+def _open_eval_db() -> tuple[Any, Session]:
+    from sqlmodel import SQLModel, create_engine
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    return engine, Session(engine)
+
+
+async def run_eval_qa_inprocess(
+    payload: dict[str, Any],
+    trace_tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """单轮评测。不写对话、不改记忆、不写 DebugTrace。"""
+    from app.brain.graph import invoke_chat_graph
+    from app.brain.llm import track_llm_usage
+    from app.tenancy import current_user_id, set_current_user_id
+
+    previous_uid = current_user_id()
+    set_current_user_id(None)
+    engine = None
+    try:
+        raw = payload if isinstance(payload, dict) else {}
+        body = EvalQaRequest.model_validate(_normalize_qa_payload(raw))
+        t0 = time.perf_counter()
+        engine, session = _open_eval_db()
+        with track_llm_usage() as usage:
+            with session:
+                profile = _eval_profile(body.profile)
+                session.add(profile)
+                _seed_eval_active_plan(session, profile, raw.get("active_plan"))
+                _seed_eval_exercise_stats(session, raw.get("exercise_stats_fixture"))
+                latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
+                session.commit()
+                chat_mode = str(raw.get("chat_mode") or "coach")
+                ctx_sid = resolve_eval_context_session_id(
+                    {**raw, "chat_mode": chat_mode},
+                    seeded_ids,
+                    latest_sid,
+                )
+                tags = (
+                    list(trace_tags)
+                    if trace_tags is not None
+                    else ["gym-coach", "eval", "eval-qa", chat_mode or "coach"]
+                )
+                state = await invoke_chat_graph(
+                    session,
+                    user_text=body.question,
+                    draft_title=body.draft_title,
+                    draft_items=body.draft_items,
+                    history=body.history,
+                    chat_mode=chat_mode,
+                    context_session_id=ctx_sid,
+                    eval_mode=True,
+                    intent_only=body.mode == "intent",
+                    search_mode=body.search_mode,
+                    search_fixture=[item.model_dump() for item in body.search_fixture],
+                    stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                    trace_tags=tags,
+                )
+                from app.brain.graph import _intent
+                from app.brain.knowledge_reply import collect_training_stats
+
+                _text, stats = collect_training_stats(
+                    session,
+                    _intent(state.get("intent") or {}),
+                    body.question,
+                    stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                )
+                state = {**state, "stats": stats}
+        res = _eval_body(state)
+        res["latency_ms"] = int((time.perf_counter() - t0) * 1000)
+        res["token_usage"] = dict(usage)
+        return res
+    finally:
+        try:
+            if engine is not None:
+                engine.dispose()
+        finally:
+            set_current_user_id(previous_uid)
+
+
+def _turn_cards(state: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]]]:
+    """从这一轮的 blocks 里取出训练草稿卡（忽略动作参考卡/荐模板卡，防止覆盖草稿）。"""
+    for block in state.get("blocks") or []:
+        if block.get("kind") != "card":
+            continue
+        ctype = str(block.get("card_type") or "training_draft")
+        if ctype != "training_draft":
+            continue
+        return block.get("title"), list(block.get("items") or [])
+    return None, []
+
+
+def _to_draft_items(items: list[dict[str, Any]]) -> list[ChatDraftItem]:
+    """卡片 → 下一轮的 draft_items。只带选中项，和前端点「采纳」的语义一致。"""
+    out: list[ChatDraftItem] = []
+    for item in items:
+        if not item.get("selected", True):
+            continue
+        out.append(
+            ChatDraftItem(
+                title=str(item.get("title") or ""),
+                selected=True,
+                meta=dict(item.get("meta") or {}),
+            )
+        )
+    return out
+
+
+def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
+    intent = state.get("intent") or {}
+    params = intent.get("params") or {}
+    title, items = _turn_cards(state)
+    dropped = []
+    for block in state.get("blocks") or []:
+        if block.get("kind") == "card":
+            dropped = list((block.get("meta") or {}).get("dropped") or [])
+    text_block = ""
+    for block in state.get("blocks") or []:
+        if block.get("kind") == "text" and block.get("text"):
+            text_block = str(block["text"])
+            break
+    card_items_meta = [
+        {
+            "title": str(item.get("title") or ""),
+            "selected": bool(item.get("selected", True)),
+            "meta": dict(item.get("meta") or {}),
+        }
+        for item in items
+    ]
+    return EvalTurnOut(
+        index=index,
+        text=text,
+        route=str(state.get("route") or ""),
+        topic=params.get("topic"),
+        domain=params.get("domain"),
+        draft_relation=params.get("draft_relation"),
+        session_target=params.get("session_target"),
+        card_title=title,
+        card_items=[str(i.get("title") or "") for i in items],
+        card_items_meta=card_items_meta,
+        card_item_count=len(items),
+        selected_count=sum(1 for i in items if i.get("selected", True)),
+        dropped=dropped,
+        text_block=text_block,
+        suggestions=list(state.get("suggestions") or []),
+        draft_title=title,
+        langfuse=state.get("langfuse"),
+    )
+
+
+async def run_eval_thread_inprocess(payload: dict[str, Any]) -> EvalThreadOut:
+    """多轮评测。上一轮草稿自动变成下一轮 draft_items。"""
+    from app.brain.graph import invoke_chat_graph
+    from app.brain.llm import track_llm_usage
+    from app.tenancy import current_user_id, set_current_user_id
+
+    previous_uid = current_user_id()
+    set_current_user_id(None)
+    engine = None
+    try:
+        raw = payload if isinstance(payload, dict) else {}
+        body = EvalThreadRequest.model_validate(raw)
+        t_all = time.perf_counter()
+        engine, session = _open_eval_db()
+        out = EvalThreadOut(name=body.name)
+
+        with track_llm_usage() as usage:
+            with session:
+                profile = _eval_profile(body.profile)
+                session.add(profile)
+                _seed_eval_active_plan(session, profile, raw.get("active_plan"))
+                _seed_eval_exercise_stats(session, raw.get("exercise_stats_fixture"))
+                latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
+                session.commit()
+
+                chat_mode = str(raw.get("chat_mode") or "coach")
+                ctx_sid = resolve_eval_context_session_id(
+                    {**raw, "chat_mode": chat_mode},
+                    seeded_ids,
+                    latest_sid,
+                )
+
+                history: list[dict[str, Any]] = []
+                draft_items: list[ChatDraftItem] = []
+                draft_title: str | None = None
+
+                import re
+                from uuid import uuid4
+
+                slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (body.name or "").strip()).strip("-")[:32]
+                eval_session_id = f"eval-{slug}-{uuid4().hex[:8]}" if slug else f"eval-thread-{uuid4().hex[:10]}"
+                eval_tags = ["gym-coach", "eval", "eval-thread", chat_mode or "coach"]
+
+                for index, turn in enumerate(body.turns):
+                    t_turn = time.perf_counter()
+                    try:
+                        state = await invoke_chat_graph(
+                            session,
+                            user_text=turn.text,
+                            draft_title=draft_title,
+                            draft_items=draft_items,
+                            history=history,
+                            chat_mode=chat_mode,
+                            context_session_id=ctx_sid,
+                            conversation_id=eval_session_id,
+                            eval_mode=body.short_circuit,
+                            shortcut=body.short_circuit,
+                            search_mode=body.search_mode,
+                            search_fixture=[item.model_dump() for item in body.search_fixture],
+                            stats_fixture=[item.model_dump() for item in body.stats_fixture],
+                            trace_tags=eval_tags,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        out.error = f"第 {index + 1} 轮失败：{exc}"
+                        out.latency_ms = int((time.perf_counter() - t_all) * 1000)
+                        out.token_usage = dict(usage)
+                        return out
+
+                    turn_out = _thread_turn(index, turn.text, state)
+                    turn_out.latency_ms = int((time.perf_counter() - t_turn) * 1000)
+                    out.turns.append(turn_out)
+
+                    title, items = _turn_cards(state)
+                    answer = ""
+                    for block in state.get("blocks") or []:
+                        if block.get("kind") == "text" and block.get("text"):
+                            answer = str(block["text"])
+                            break
+                    history.append({"role": "user", "text": turn.text})
+                    history.append(
+                        {
+                            "role": "assistant",
+                            "text": answer,
+                            "card_title": title,
+                            "card_items": [str(i.get("title") or "") for i in items],
+                        }
+                    )
+
+                    if title and items:
+                        draft_title = title
+                        draft_items = _to_draft_items(items)
+
+                if body.adopt_after is not None and not draft_items:
+                    out.error = "采纳失败：整条对话没有产出可采纳的卡片"
+                if body.adopt_after is not None and draft_items:
+                    from app.schemas import AdoptRequest, DraftItemIn
+                    from app.services import session_service as svc
+
+                    try:
+                        adopted = svc.adopt_draft(
+                            session,
+                            AdoptRequest(
+                                title=draft_title or "今日计划",
+                                items=[
+                                    DraftItemIn(title=i.title, meta=i.meta, selected=True)
+                                    for i in draft_items
+                                ],
+                                replace_today=True,
+                            ),
+                        )
+                        out.adopted = {
+                            "session_id": adopted.id,
+                            "status": adopted.status,
+                            "set_count": len(adopted.sets),
+                            "exercises": sorted({s.exercise_name for s in adopted.sets}),
+                            "progress": adopted.progress,
+                        }
+                    except Exception as exc:  # noqa: BLE001
+                        out.error = f"采纳失败：{exc}"
+        out.latency_ms = int((time.perf_counter() - t_all) * 1000)
+        out.token_usage = dict(usage)
+        return out
+    finally:
+        try:
+            if engine is not None:
+                engine.dispose()
+        finally:
+            set_current_user_id(previous_uid)

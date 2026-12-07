@@ -165,10 +165,12 @@ def test_record_question_without_fixture_does_not_invent(monkeypatch):
 
 
 def test_eval_plan_does_not_run_the_tool_loop(monkeypatch):
+    """单轮评测走真实排课路由，但不查知识库、不联网，也不回旧的短路文案。"""
     body = _run(monkeypatch, {"question": "今天练背"})
     assert body["route"] == "plan"
     assert body["branch"] == "plan"
     assert body["kb"]["queried"] is False
     assert body["search"]["called"] is False
     assert body["model_called"] is False
-    assert "排课" in body["answer"]
+    assert "背" in body["answer"]
+    assert "这句走排课" not in body["answer"]

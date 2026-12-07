@@ -189,6 +189,9 @@ def format_compact_session_detail(
             "prompt": "对比我最近几场的训练记录，这场处于什么水平？",
         })
 
+    from app.brain.replay_fixture import note_history_session
+
+    note_history_session(sess, sets)
     return brief, "\n".join(lines), prompts[:3]
 
 

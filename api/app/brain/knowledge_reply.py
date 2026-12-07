@@ -177,6 +177,9 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
             "tool_calls": [],
             "hits": hits,
         }
+        from app.brain.replay_fixture import note_stats_hits
+
+        note_stats_hits(hits)
         return stats_text, payload
 
     focus = [str(name) for name in (intent.params.get("focus_exercises") or []) if name]
@@ -229,6 +232,9 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
         "tool_calls": tool_calls,
         "hits": hits,
     }
+    from app.brain.replay_fixture import note_stats_hits
+
+    note_stats_hits(hits)
     return stats_text, payload
 
 

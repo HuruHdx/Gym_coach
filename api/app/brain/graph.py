@@ -89,6 +89,8 @@ class ChatState(TypedDict, total=False):
     blocks: list[dict[str, Any]]
     grounding: dict[str, Any]
     eval_mode: bool
+    # 仅 /eval/thread 的 short_circuit。单轮 /eval/qa 走真实路由，不再整段短路。
+    shortcut: bool
     intent_only: bool
     search_mode: str
     search_fixture: list[dict[str, Any]]
@@ -731,6 +733,9 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
             decided.search_called = True
             if mode == "fixture":
                 decided.search_results = list(state.get("search_fixture") or [])
+            from app.brain.replay_fixture import note_search_results
+
+            note_search_results(decided.search_results)
     payload = decided.as_dict()
     return {
         "grounding": payload,
@@ -1009,7 +1014,11 @@ def _route(
 ) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "analysis", "eval_shortcut", "intent_only"]:
     if state.get("intent_only"):
         return "intent_only"
-    return state.get("route") or "plan"
+    route = state.get("route") or "plan"
+    # 多轮评测显式 short_circuit 才回固定说明；单轮评测保持真实排课。
+    if state.get("shortcut") and route in ("plan", "clarify", "nutrition", "recommend"):
+        return "eval_shortcut"
+    return route
 
 
 async def analysis_reply_node(state: ChatState) -> dict[str, Any]:
@@ -1161,6 +1170,7 @@ async def invoke_chat_graph(
     context_session_id: int | None = None,
     conversation_id: str | None = None,
     eval_mode: bool = False,
+    shortcut: bool = False,
     intent_only: bool = False,
     search_mode: str = "off",
     search_fixture: list[dict[str, Any]] | None = None,
@@ -1168,6 +1178,7 @@ async def invoke_chat_graph(
     trace_tags: list[str] | None = None,
 ) -> ChatState:
     from app.brain.observability import trace_chat_turn
+    from app.brain.replay_fixture import replay_capture_scope
     from app.tenancy import current_user_id
 
     enable_langsmith()
@@ -1182,53 +1193,55 @@ async def invoke_chat_graph(
             for turn in (history or [])
         ]
         tags = list(trace_tags) if trace_tags else ["gym-coach", "eval" if eval_mode else "prod", chat_mode or "coach"]
-        with trace_chat_turn(
-            user_text=user_text,
-            chat_mode=chat_mode or "coach",
-            eval_mode=eval_mode,
-            user_id=current_user_id(),
-            session_id=conversation_id,
-            tags=tags,
-        ) as lf_trace:
-            result = await get_chat_graph().ainvoke(
-                {
-                    "user_text": user_text,
-                    "history": turns,
-                    "draft_title": draft_title,
-                    "draft_items": items,
-                    "chat_mode": chat_mode or "coach",
-                    "context_session_id": context_session_id,
-                    "steps": [],
-                    "eval_mode": eval_mode,
-                    "intent_only": intent_only,
-                    "search_mode": search_mode,
-                    "search_fixture": list(search_fixture or []),
-                    "stats_fixture": list(stats_fixture or []),
-                },
-                config={
-                    "run_name": "gym_coach_chat",
-                    "tags": ["gym-coach"],
-                    "metadata": {
-                        "user_text": user_text[:180],
-                        "history_turns": len(turns),
+        with replay_capture_scope() as replay_bag:
+            with trace_chat_turn(
+                user_text=user_text,
+                chat_mode=chat_mode or "coach",
+                eval_mode=eval_mode,
+                user_id=current_user_id(),
+                session_id=conversation_id,
+                tags=tags,
+            ) as lf_trace:
+                result = await get_chat_graph().ainvoke(
+                    {
+                        "user_text": user_text,
+                        "history": turns,
+                        "draft_title": draft_title,
+                        "draft_items": items,
+                        "chat_mode": chat_mode or "coach",
+                        "context_session_id": context_session_id,
+                        "steps": [],
+                        "eval_mode": eval_mode,
+                        "shortcut": shortcut,
+                        "intent_only": intent_only,
+                        "search_mode": search_mode,
+                        "search_fixture": list(search_fixture or []),
+                        "stats_fixture": list(stats_fixture or []),
                     },
-                },
-            )
-            lf_trace.set_output(
-                {
-                    "route": result.get("route"),
-                    "branch": (result.get("grounding") or {}).get("branch"),
-                    "steps": [s.get("node") for s in (result.get("steps") or [])],
-                }
-            )
-            if lf_trace.trace_id:
-                result = {
-                    **result,
-                    "langfuse": {
-                        "trace_id": lf_trace.trace_id,
-                        "trace_url": lf_trace.trace_url,
+                    config={
+                        "run_name": "gym_coach_chat",
+                        "tags": ["gym-coach"],
+                        "metadata": {
+                            "user_text": user_text[:180],
+                            "history_turns": len(turns),
+                        },
                     },
-                }
-            return result
+                )
+                lf_trace.set_output(
+                    {
+                        "route": result.get("route"),
+                        "branch": (result.get("grounding") or {}).get("branch"),
+                        "steps": [s.get("node") for s in (result.get("steps") or [])],
+                    }
+                )
+                if lf_trace.trace_id:
+                    result = {
+                        **result,
+                        "langfuse": {
+                            "trace_id": lf_trace.trace_id,
+                            "trace_url": lf_trace.trace_url,
+                        },
+                    }
+                return {**result, "replay_capture": replay_bag.export()}
     finally:
         _db.reset(token)

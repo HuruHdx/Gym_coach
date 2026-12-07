@@ -85,12 +85,15 @@ def tool_catalog_search_exercises(ctx: ToolContext, args: dict[str, Any]) -> dic
     limit = int(args.get("limit") or 24)
     limit = max(4, min(limit, 40))
 
+    from app.brain.replay_fixture import note_exercise_stats_row
+
     boost = []
     for s in ctx.session.exec(select(ExerciseStats).limit(60)).all():
         if muscles and not _stats_match_muscles(s.exercise_name, muscles):
             continue
         if not _stats_match_modalities(s.exercise_name, modalities):
             continue
+        note_exercise_stats_row(s)
         boost.append(s.exercise_name)
         if len(boost) >= 20:
             break
@@ -126,6 +129,8 @@ def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> d
     muscles = _default_muscles(ctx, args)
     modalities = _default_modalities(ctx, args)
     limit = max(1, min(int(args.get("limit") or 6), 12))
+    from app.brain.replay_fixture import note_exercise_stats_row
+
     lines: list[str] = []
     hits: list[dict[str, Any]] = []
     uid = current_user_id()
@@ -137,6 +142,7 @@ def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> d
             continue
         if not _stats_match_modalities(s.exercise_name, modalities):
             continue
+        note_exercise_stats_row(s)
         lines.append(_format_stat_line(s))
         hits.append(
             {
@@ -164,7 +170,10 @@ def tool_history_get_recent_sets(ctx: ToolContext, args: dict[str, Any]) -> dict
     muscles = _default_muscles(ctx, args)
     modalities = _default_modalities(ctx, args)
     limit = max(1, min(int(args.get("limit") or 5), 12))
+    from app.brain.replay_fixture import note_training_sets
+
     lines: list[str] = []
+    matched: list[TrainingSetLog] = []
     uid = current_user_id()
     q = (
         select(TrainingSetLog)
@@ -196,8 +205,10 @@ def tool_history_get_recent_sets(ctx: ToolContext, args: dict[str, Any]) -> dict
                 f"实际={r.actual_reps or '-'} "
                 f"done={r.completed}{feel}"
             )
+        matched.append(r)
         if len(lines) >= limit:
             break
+    note_training_sets(ctx.session, matched)
     return {"count": len(lines), "lines": lines, "text": "\n".join(lines) if lines else "（本堂相关暂无组记录）"}
 
 
@@ -737,6 +748,9 @@ def execute_tool(
         }
     else:
         result = spec.handler(ctx, payload)
+    from app.brain.replay_fixture import note_tool_call
+
+    note_tool_call(name, payload, result)
     ctx.tool_trace.append({"tool": name, "args": payload, "result_keys": list(result.keys())})
     return result
 
