@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { api, expandPlan, fetchFollowing, fetchPlanDetail, unfollowPlan } from "../lib/api";
+import { toast } from "../feedback";
+import { getExerciseWeightMode } from "../lib/exerciseWeightRule";
 import type {
   CardBlock,
   PlanBlockDetail,
@@ -132,22 +134,75 @@ export function TodayPage() {
     queryKey: ["exercise-resolve", exerciseNames.join("|")],
     queryFn: () =>
       api<{
-        items: Record<string, { id?: string; name_zh?: string; thumb_url?: string | null }>;
+        items: Record<
+          string,
+          {
+            id?: string;
+            name_zh?: string;
+            thumb_url?: string | null;
+            gear?: string | null;
+            modality?: string | null;
+          }
+        >;
       }>(`/api/exercises/resolve?names=${encodeURIComponent(exerciseNames.join(","))}`),
     enabled: exerciseNames.length > 0,
   });
+  const resolvedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of Object.values(resolvedThumbs?.items || {})) {
+      if (item.id && (!item.gear || !item.modality)) ids.add(item.id);
+    }
+    return [...ids];
+  }, [resolvedThumbs]);
+  const detailQueries = useQueries({
+    queries: resolvedIds.map((id) => ({
+      queryKey: ["catalog-exercise", id],
+      queryFn: () =>
+        api<{ id: string; gear?: string | null; modality?: string | null; cues_zh?: string[] }>(
+          `/api/exercises/${encodeURIComponent(id)}`,
+        ),
+      staleTime: 10 * 60 * 1000,
+    })),
+  });
+  const detailById = useMemo(() => {
+    const map = new Map<string, { gear?: string | null; modality?: string | null; cues_zh?: string[] }>();
+    resolvedIds.forEach((id, idx) => {
+      const data = detailQueries[idx]?.data;
+      if (data) map.set(id, data);
+    });
+    return map;
+  }, [resolvedIds, detailQueries]);
   const thumbByName = useMemo(() => {
-    const map = new Map<string, { thumb?: string | null; id?: string | null }>();
+    const map = new Map<
+      string,
+      { thumb?: string | null; id?: string | null; gear?: string | null; modality?: string | null }
+    >();
     for (const [name, item] of Object.entries(resolvedThumbs?.items || {})) {
-      map.set(name, { thumb: item.thumb_url, id: item.id });
+      const detail = item.id ? detailById.get(item.id) : undefined;
+      map.set(name, {
+        thumb: item.thumb_url,
+        id: item.id,
+        gear: item.gear ?? detail?.gear ?? null,
+        modality: item.modality ?? detail?.modality ?? null,
+      });
     }
     return map;
-  }, [resolvedThumbs]);
+  }, [resolvedThumbs, detailById]);
 
   const currentGroup =
     groups.find((g) => g.sets.some((s) => !s.completed)) ?? groups[groups.length - 1] ?? null;
   const currentSet = currentGroup?.sets.find((s) => !s.completed) ?? null;
   const currentMeta = currentGroup ? thumbByName.get(currentGroup.name) : undefined;
+  const currentWeightMode = useMemo(
+    () =>
+      getExerciseWeightMode({
+        gear: currentMeta?.gear,
+        modality: currentMeta?.modality,
+        targetReps: currentSet?.target_reps,
+        isWarmup: currentSet?.is_warmup,
+      }),
+    [currentMeta?.gear, currentMeta?.modality, currentSet?.target_reps, currentSet?.is_warmup],
+  );
 
   const { data: planForCues } = useQuery({
     queryKey: ["plan-detail-cues", local?.plan_template_id],
@@ -388,6 +443,18 @@ export function TodayPage() {
 
   async function completeCurrentSet() {
     if (!currentSet || locked) return;
+    if (
+      currentWeightMode.weightRequired &&
+      (currentSet.actual_weight == null || currentSet.actual_weight <= 0) &&
+      (currentSet.target_weight == null || currentSet.target_weight <= 0)
+    ) {
+      if (currentGroup?.name) {
+        setPickedOpen(true);
+        setOpenName(currentGroup.name);
+      }
+      toast.info(`请先在下方填写「${currentGroup?.name || "当前动作"}」重量再打卡`);
+      return;
+    }
     const defaultReps = parseDefaultReps(currentSet.target_reps);
     const patch: Record<string, unknown> = { completed: true };
     if (currentSet.actual_reps == null) patch.actual_reps = defaultReps;
@@ -535,8 +602,12 @@ export function TodayPage() {
                   </b>{" "}
                   组 · 计划{" "}
                   <b className="text-ink">
-                    {currentSet.target_weight != null ? `${currentSet.target_weight} kg` : "自重"} ×{" "}
-                    {currentSet.target_reps || "—"}
+                    {currentSet.target_weight != null
+                      ? `${currentSet.target_weight} kg`
+                      : currentWeightMode.isBodyweight
+                        ? "自重"
+                        : "待填重量"}{" "}
+                    × {currentSet.target_reps || "—"}
                   </b>
                   {prevReps != null ? (
                     <>
@@ -778,6 +849,8 @@ export function TodayPage() {
                   tone={idx % THUMB_TONES.length}
                   thumb={thumbByName.get(g.name)?.thumb}
                   exerciseId={thumbByName.get(g.name)?.id}
+                  gear={thumbByName.get(g.name)?.gear}
+                  modality={thumbByName.get(g.name)?.modality}
                   open={openName === g.name}
                   locked={locked}
                   historySessions={historySessions}
@@ -802,6 +875,8 @@ export function TodayPage() {
                 tone={idx % THUMB_TONES.length}
                 thumb={thumbByName.get(g.name)?.thumb}
                 exerciseId={thumbByName.get(g.name)?.id}
+                gear={thumbByName.get(g.name)?.gear}
+                modality={thumbByName.get(g.name)?.modality}
                 open={openName === g.name}
                 locked={locked}
                 historySessions={historySessions}

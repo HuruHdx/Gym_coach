@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { estimateDraftSummary } from "../lib/draftDuration";
 import type { AgentReply, CardBlock, CardItem, TrainingSession } from "../types";
 import { MUSCLE_OPTIONS, rebuildSubtitle } from "../types";
 import { ReorderItem, ReorderList } from "./ReorderList";
@@ -44,6 +45,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
     () => card.items.map((it) => it.title.trim()).filter(Boolean).join("|"),
     [card.items],
   );
+  const draftSummary = useMemo(() => estimateDraftSummary(card.items), [card.items]);
 
   useEffect(() => {
     const titles = card.items.map((it) => it.title.trim()).filter(Boolean);
@@ -249,8 +251,11 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
             {label}
           </span>
         </div>
+        {draftSummary && (
+          <p className="num mt-1 text-[11px] font-semibold text-muted">{draftSummary.label}</p>
+        )}
         <ul className="mt-2 space-y-1 text-xs text-muted">
-          {(selected.length ? selected : card.items).slice(0, 6).map((it) => (
+          {(selected.length ? selected : card.items).slice(0, 12).map((it) => (
             <li key={it.id}>
               · {it.title}
               {` · ${rebuildSubtitle(it.meta)}`}
@@ -280,6 +285,11 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
             可定制草稿
           </span>
         </div>
+        {draftSummary && (
+          <p className="num mt-1.5 inline-flex items-center rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text">
+            {draftSummary.label}
+          </p>
+        )}
         <p className="mt-1 text-xs text-muted">按住左侧把手拖动排序，难的放前面 · 点 ⟳ 换动作</p>
 
         <ReorderList
@@ -403,6 +413,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
                             wide
                             value={weight}
                             step={2.5}
+                            emptyLabel={it.meta.bodyweight ? "自重" : "未设"}
                             label={`${it.title} 目标重量`}
                             onChange={(val) => {
                               const meta = { ...it.meta } as Record<string, unknown>;

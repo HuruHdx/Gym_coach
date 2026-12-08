@@ -148,7 +148,7 @@ export function TrainingReportPage() {
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
             {report.stats.sessions === 0
               ? "这个周期还没有已完成的训练记录。"
-              : `近 30 天已完成 ${report.completed_count}/${report.min_required} 场，练满 ${report.min_required} 场即可解锁完整 AI 周期诊断，避免数据太少瞎分析。`}
+              : `近 30 天已完成 ${report.completed_count}/${report.min_required} 场，练满 ${report.min_required} 场即可解锁完整教练周期诊断，避免数据太少瞎分析。`}
           </p>
           <div className="mx-auto mt-4 h-2 w-48 overflow-hidden rounded-full bg-line">
             <div

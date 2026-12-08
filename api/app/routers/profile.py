@@ -43,7 +43,20 @@ NULLABLE_SCALARS = (
     "activity_level",
 )
 
-ALLOWED_EQUIPMENT = {"器械", "自由重量", "绳索", "自重"}
+ALLOWED_EQUIPMENT = {
+    "杠铃",
+    "哑铃",
+    "壶铃",
+    "史密斯",
+    "固定器械",
+    "绳索",
+    "自重",
+    "弹力带与小器械",
+    "有氧器械",
+    # 兼容旧 4 类标签
+    "器械",
+    "自由重量",
+}
 
 
 def _as_str_list(value: Any) -> list[str]:

@@ -27,6 +27,7 @@ _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "opengym"
 _ENRICHED_JSON = _ASSETS_DIR / "opengym_exercises_enriched.json"
 _LEGACY_JSON = _ASSETS_DIR / "opengym_exercises_with_media.json"
 _ASSETS_JSON = _ENRICHED_JSON if _ENRICHED_JSON.exists() else _LEGACY_JSON
+_CURATED_JSON = _ASSETS_DIR / "curated_exercises.json"
 
 # 已停用口语热词表：点名/排除交给意图模型；排课从库检索候选再由 PLAN 模型选，保留定制感与随机性。
 SPOKEN_EXERCISE_ALIASES: list[tuple[str, str]] = []
@@ -134,6 +135,43 @@ _loaded = False
 _rows: list[ExerciseDetail] = []
 _by_name: dict[str, ExerciseDetail] = {}
 _match_needles: list[tuple[str, str]] = []
+_curated_zh: set[str] = set()
+_curated_en: set[str] = set()
+
+
+def _load_curated_sets() -> tuple[set[str], set[str]]:
+    if not _CURATED_JSON.exists():
+        return set(), set()
+    try:
+        raw = json.loads(_CURATED_JSON.read_text(encoding="utf-8"))
+    except Exception:
+        return set(), set()
+    zh_set: set[str] = set()
+    en_set: set[str] = set()
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        zh = str(row.get("name_zh") or "").strip()
+        if zh:
+            zh_set.add(canonicalize_exercise(zh))
+        en = str(row.get("name_en") or "").strip().lower()
+        if en:
+            en_set.add(en)
+        for alias in row.get("en_aliases") or []:
+            al = str(alias or "").strip().lower()
+            if al:
+                en_set.add(al)
+    return zh_set, en_set
+
+
+def _is_curated_item(item: ExerciseDetail) -> bool:
+    if item.get("coach_core"):
+        return True
+    name = canonicalize_exercise(item["name"])
+    if name in _curated_zh:
+        return True
+    en = str(item.get("name_en") or "").strip().lower()
+    return bool(en and en in _curated_en)
 
 
 def _tips_from(row: dict[str, Any]) -> str:
@@ -292,12 +330,13 @@ EXERCISE_BY_NAME: dict[str, ExerciseDetail] = {}
 
 
 def ensure_loaded() -> None:
-    global _loaded, _rows, _by_name, _match_needles
+    global _loaded, _rows, _by_name, _match_needles, _curated_zh, _curated_en
     if _loaded:
         return
     with _lock:
         if _loaded:
             return
+        _curated_zh, _curated_en = _load_curated_sets()
         _rows = _load_from_json()
         by_name: dict[str, ExerciseDetail] = {}
         for it in _rows:
@@ -498,20 +537,24 @@ def retrieve_candidates(
         primary_hit = bool(want_muscles) and any(m == item.get("muscle") for m in want_muscles)
         synergy_only = False
 
+        curated = _is_curated_item(item)
+        in_history = name in boost_set
+
         score = 0
-        # 用户点名（模型给出）用子串加权，便于「深蹲」抬起「杠铃深蹲」
+        # 1. 用户本句点名（模型给出）最高优先级
         if any(f and (f in item["name"] or item["name"] in f) for f in focus_set):
-            score += 100
+            score += 200
+        # 2. 主练肌群严格优先于协同肌
         if primary_muscle_first and want_muscles:
             if primary_hit:
-                score += 60
-            # 第二梯队（仅协同）基础分 +0，不再与主练等权
-        if item.get("coach_core"):
-            score += 25
-        if name in boost_set:
-            score += 35
-        if len(item["name"]) <= 2:
-            score -= 20
+                score += 120
+        # 3. 分层推荐：个人练过 > 精选标准常用 > 冷门长尾
+        if in_history:
+            score += 60
+        if curated:
+            score += 30
+        if len(item["name"]) <= 2 and not curated and not in_history:
+            score -= 15
         scored.append((score, item, synergy_only))
 
     # 换动作：主练梯队够用时丢掉仅协同

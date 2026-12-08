@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "../../feedback";
+import { getExerciseWeightMode, isTimedTarget } from "../../lib/exerciseWeightRule";
 import type { SetLog, TrainingSession } from "../../types";
 
 const THUMB_TONES = [
@@ -20,15 +22,12 @@ export function parseDefaultReps(targetReps?: string | null): number {
   return 10;
 }
 
-function isTimedTarget(targetReps?: string | null): boolean {
-  return Boolean(targetReps && /(秒|分钟|分|sec|\bs\b)/i.test(targetReps));
-}
-
 function prevSetHint(
   sessions: TrainingSession[],
   exerciseName: string,
   setIndex: number,
   excludeSessionId?: number | null,
+  isBodyweight?: boolean,
 ): string | null {
   for (const s of sessions) {
     if (s.status !== "done" || s.id === excludeSessionId) continue;
@@ -41,7 +40,8 @@ function prevSetHint(
     );
     if (hit && hit.actual_reps != null) {
       const w = hit.actual_weight ?? hit.target_weight;
-      return w != null && w > 0 ? `${w}×${hit.actual_reps}` : `自重×${hit.actual_reps}`;
+      if (w != null && w > 0) return `${w}×${hit.actual_reps}`;
+      return isBodyweight ? `自重×${hit.actual_reps}` : `—×${hit.actual_reps}`;
     }
   }
   return null;
@@ -53,6 +53,8 @@ export function ExerciseCheckCard({
   tone,
   thumb,
   exerciseId,
+  gear,
+  modality,
   open,
   locked,
   historySessions,
@@ -66,6 +68,8 @@ export function ExerciseCheckCard({
   tone: number;
   thumb?: string | null;
   exerciseId?: string | null;
+  gear?: string | null;
+  modality?: string | null;
   open: boolean;
   locked: boolean;
   historySessions: TrainingSession[];
@@ -166,7 +170,19 @@ export function ExerciseCheckCard({
           <ul className="space-y-1.5">
             {group.sets.map((set) => {
               const label = set.is_warmup ? "W" : String(++workingSeq);
-              const prev = prevSetHint(historySessions, group.name, set.set_index, excludeSessionId);
+              const { isBodyweight } = getExerciseWeightMode({
+                gear,
+                modality,
+                targetReps: set.target_reps,
+                isWarmup: set.is_warmup,
+              });
+              const prev = prevSetHint(
+                historySessions,
+                group.name,
+                set.set_index,
+                excludeSessionId,
+                isBodyweight,
+              );
               return (
                 <FlatSetRow
                   key={set.id}
@@ -175,6 +191,8 @@ export function ExerciseCheckCard({
                   prevHint={prev}
                   disabled={locked}
                   hideWeight={hideWeight}
+                  gear={gear}
+                  modality={modality}
                   gridColsCls={gridColsCls}
                   onPatch={onPatch}
                 />
@@ -259,6 +277,8 @@ function FlatSetRow({
   prevHint,
   disabled,
   hideWeight,
+  gear,
+  modality,
   gridColsCls,
   onPatch,
 }: {
@@ -267,15 +287,29 @@ function FlatSetRow({
   prevHint: string | null;
   disabled: boolean;
   hideWeight: boolean;
+  gear?: string | null;
+  modality?: string | null;
   gridColsCls: string;
   onPatch: (id: number, body: Record<string, unknown>, options?: { propagateWeight?: boolean }) => Promise<void>;
 }) {
   const defaultReps = useMemo(() => parseDefaultReps(set.target_reps), [set.target_reps]);
   const weightVal = set.actual_weight ?? set.target_weight ?? null;
   const repsVal = set.actual_reps ?? defaultReps;
+  const { isBodyweight, weightRequired } = useMemo(
+    () =>
+      getExerciseWeightMode({
+        gear,
+        modality,
+        targetReps: set.target_reps,
+        isWarmup: set.is_warmup,
+      }),
+    [gear, modality, set.target_reps, set.is_warmup],
+  );
 
   const [weightInput, setWeightInput] = useState(weightVal != null ? String(weightVal) : "");
   const [repsInput, setRepsInput] = useState(String(repsVal));
+  const [weightWarn, setWeightWarn] = useState(false);
+  const weightInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setWeightInput(weightVal != null ? String(weightVal) : "");
@@ -322,11 +356,34 @@ function FlatSetRow({
     if (disabled) return;
     const nextCompleted = !set.completed;
     const body: Record<string, unknown> = { completed: nextCompleted };
+    let shouldPropagate = false;
     if (nextCompleted) {
+      const rawWeight = weightInput.trim();
+      let typedWeight: number | null = null;
+      if (rawWeight !== "") {
+        const parsed = Number(rawWeight);
+        if (Number.isFinite(parsed) && parsed > 0 && parsed <= 500) {
+          typedWeight = Math.round(parsed * 10) / 10;
+        }
+      }
+      const effectiveWeight =
+        typedWeight ?? (weightVal != null && weightVal > 0 ? weightVal : null);
+      if (weightRequired && effectiveWeight == null) {
+        setWeightWarn(true);
+        window.setTimeout(() => setWeightWarn(false), 1600);
+        weightInputRef.current?.focus();
+        toast.info("请先填上重量再打卡");
+        return;
+      }
       if (set.actual_reps == null) body.actual_reps = repsVal;
-      if (set.actual_weight == null && weightVal != null) body.actual_weight = weightVal;
+      if (typedWeight != null && typedWeight !== weightVal) {
+        body.actual_weight = typedWeight;
+        shouldPropagate = !set.is_warmup;
+      } else if (set.actual_weight == null && weightVal != null) {
+        body.actual_weight = weightVal;
+      }
     }
-    await onPatch(set.id, body);
+    await onPatch(set.id, body, shouldPropagate ? { propagateWeight: true } : undefined);
   }
 
   return (
@@ -353,6 +410,7 @@ function FlatSetRow({
 
       {!hideWeight && (
         <input
+          ref={weightInputRef}
           type="number"
           step="0.5"
           min={0}
@@ -360,14 +418,19 @@ function FlatSetRow({
           inputMode="decimal"
           disabled={disabled}
           value={weightInput}
-          placeholder="自重"
+          placeholder={isBodyweight ? "自重" : "kg"}
           aria-label={`${set.exercise_name} 第${rowLabel}组重量`}
-          onChange={(e) => setWeightInput(e.target.value)}
+          onChange={(e) => {
+            setWeightInput(e.target.value);
+            if (weightWarn) setWeightWarn(false);
+          }}
           onBlur={() => void commitWeight()}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
           }}
-          className="num h-9 w-full rounded-lg border border-line bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60"
+          className={`num h-9 w-full rounded-lg border bg-elevated px-1.5 text-center text-[16px] font-bold text-ink outline-none focus:border-accent disabled:opacity-60 ${
+            weightWarn ? "border-danger ring-2 ring-danger/25" : "border-line"
+          }`}
         />
       )}
 

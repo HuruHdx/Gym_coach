@@ -16,13 +16,10 @@ import { api } from "../lib/api";
 import {
   ACTIVITY_LEVELS,
   DAY_OPTIONS,
-  DEFAULT_PROFILE_CREATE,
   EXPERIENCES,
   GOALS,
   INJURY_PRESETS,
   SCENES,
-  SESSION_MINUTE_OPTIONS,
-  exercisesForMinutes,
   inferActivityLevel,
   preferencesForScene,
   type SceneId,
@@ -48,9 +45,6 @@ export function Onboarding({ onDone }: Props) {
   const [days, setDays] = useState(4);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>("moderate");
   const [activityTouched, setActivityTouched] = useState(false);
-  const [minutes, setMinutes] = useState<number | null>(null);
-  const [customMinutes, setCustomMinutes] = useState(false);
-  const [customText, setCustomText] = useState("");
   const [scene, setScene] = useState<SceneId>("gym");
   const [parts, setParts] = useState<string[]>([]);
   const [injuryNote, setInjuryNote] = useState("");
@@ -97,11 +91,6 @@ export function Onboarding({ onDone }: Props) {
     }, ADVANCE_MS);
   }, []);
 
-  const sceneTitle = useMemo(
-    () => SCENES.find((item) => item.id === scene)?.title ?? "健身房",
-    [scene],
-  );
-
   function togglePart(tag: string) {
     setParts((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
   }
@@ -138,6 +127,30 @@ export function Onboarding({ onDone }: Props) {
     }
   }
 
+  function basePayload(includeBodyRequired: boolean) {
+    const validWeight =
+      weight != null && Number.isFinite(weight) && weight > 30 && weight < 300
+        ? Math.round(weight * 10) / 10
+        : null;
+    const validHeight =
+      height != null && Number.isFinite(height) && height > 100 && height < 250
+        ? Math.round(height)
+        : null;
+    return {
+      goal,
+      experience,
+      weight_kg: includeBodyRequired ? validWeight : validWeight,
+      height_cm: includeBodyRequired ? validHeight : validHeight,
+      gender,
+      birth_date: birthDate,
+      activity_level: activityLevel,
+      days_per_week: days,
+      session_minutes: null,
+      preferences: preferencesForScene(scene),
+      injuries: injuryNote.trim() ? [...parts, injuryNote.trim()] : parts,
+    };
+  }
+
   function finish() {
     if (busy) return;
     if (weight == null || !Number.isFinite(weight) || weight <= 30 || weight >= 300) {
@@ -148,24 +161,13 @@ export function Onboarding({ onDone }: Props) {
       setError("请先选择身高");
       return;
     }
-    void submit({
-      goal,
-      experience,
-      weight_kg: Math.round(weight * 10) / 10,
-      height_cm: Math.round(height),
-      gender,
-      birth_date: birthDate,
-      activity_level: activityLevel,
-      days_per_week: days,
-      session_minutes: minutes,
-      preferences: preferencesForScene(scene),
-      injuries: injuryNote.trim() ? [...parts, injuryNote.trim()] : parts,
-    });
+    void submit(basePayload(true));
   }
 
   function skip() {
     if (busy) return;
-    void submit({ ...DEFAULT_PROFILE_CREATE });
+    // 保留前面步骤已选的目标/经验/节奏/场地/避伤，不重置为默认模板
+    void submit(basePayload(false));
   }
 
   const anim = dir === "next" ? "ob-next" : "ob-prev";
@@ -232,7 +234,7 @@ export function Onboarding({ onDone }: Props) {
           )}
 
           {step === 2 && (
-            <Question title="你的训练节奏" sub="只用来算单次容量，不会催你打卡" compact>
+            <Question title="你的训练节奏" sub="决定每周练几天和日常活动量，单次练多久排课时随时说" compact>
               <p className="text-[11px] font-semibold tracking-wide text-soft">每周几天</p>
               <div className="mt-2 grid grid-cols-3 gap-2">
                 {DAY_OPTIONS.map((item) => (
@@ -275,80 +277,6 @@ export function Onboarding({ onDone }: Props) {
                   );
                 })}
               </div>
-
-              <p className="mt-5 text-[11px] font-semibold tracking-wide text-soft">单次多久（可不选）</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Pill
-                  selected={!customMinutes && minutes == null}
-                  onClick={() => {
-                    setCustomMinutes(false);
-                    setMinutes(null);
-                    setCustomText("");
-                  }}
-                >
-                  未填
-                </Pill>
-                {SESSION_MINUTE_OPTIONS.map((item) => (
-                  <Pill
-                    key={item}
-                    selected={!customMinutes && minutes === item}
-                    onClick={() => {
-                      setCustomMinutes(false);
-                      setMinutes(item);
-                    }}
-                  >
-                    {item} 分
-                  </Pill>
-                ))}
-                <Pill
-                  selected={customMinutes}
-                  onClick={() => {
-                    setCustomMinutes(true);
-                    if (minutes != null && (SESSION_MINUTE_OPTIONS as readonly number[]).includes(minutes)) {
-                      setCustomText(String(minutes));
-                    }
-                  }}
-                >
-                  {customMinutes && minutes != null && !(SESSION_MINUTE_OPTIONS as readonly number[]).includes(minutes)
-                    ? `${minutes} 分`
-                    : "自定义"}
-                </Pill>
-              </div>
-
-              {customMinutes && (
-                <div className="ob-stagger mt-2.5 flex items-center gap-2">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={15}
-                    max={180}
-                    value={customText}
-                    placeholder="输入分钟"
-                    onChange={(event) => {
-                      setCustomText(event.target.value);
-                      const n = Number(event.target.value);
-                      if (Number.isFinite(n) && n >= 15 && n <= 180) setMinutes(Math.round(n));
-                    }}
-                    onBlur={() => {
-                      const n = Number(customText);
-                      if (!Number.isFinite(n) || n < 15 || n > 180) {
-                        setCustomText("");
-                        setMinutes(null);
-                      } else {
-                        setMinutes(Math.round(n));
-                        setCustomText(String(Math.round(n)));
-                      }
-                    }}
-                    className="num w-[92px] rounded-sm border border-line-strong bg-elevated px-3 py-2 text-center text-base font-semibold outline-none"
-                  />
-                  <span className="text-[12px] text-muted">分钟</span>
-                  <span className="text-[11px] text-soft">15~180</span>
-                </div>
-              )}
-
-              <p className="mt-2.5 text-[11px] leading-relaxed text-muted">
-                {minutes == null ? "排课时再按你说的时长来" : `${exercisesForMinutes(minutes)} · ${sceneTitle}`}
-              </p>
             </Question>
           )}
 
@@ -393,7 +321,7 @@ export function Onboarding({ onDone }: Props) {
           )}
 
           {step === 5 && (
-            <Question title="最后，身体数据" sub="体重现在就要用，其余留给以后算热量" compact>
+            <Question title="最后，身体数据" sub="用于估算训练消耗与每日热量参考，之后也可在「我的」里修改" compact>
               <label className="mb-3 block rounded-md border border-line bg-elevated px-3.5 py-3">
                   <span className="text-[12.5px] text-muted">
                   怎么称呼你
@@ -412,20 +340,20 @@ export function Onboarding({ onDone }: Props) {
               <div className="rounded-md border border-line bg-elevated px-3.5">
                 <PickerRow
                   label="体重"
-                  hint="点开滚动选择，必填"
+                  hint="点开滚动选择，用于算训练消耗与热量"
                   value={weight == null ? "未填" : `${weight.toFixed(1)} kg`}
                   onClick={() => setBodyPicker("weight")}
                 />
                 <PickerRow
                   label="身高"
-                  hint="点开滚动选择，必填"
+                  hint="点开滚动选择，用于算基础代谢"
                   value={height == null ? "未填" : `${Math.round(height)} cm`}
                   onClick={() => setBodyPicker("height")}
                 />
                 <div className="flex items-center justify-between gap-3 border-b border-line py-3">
                   <span className="text-[12.5px] text-muted">
                     性别
-                    <i className="mt-0.5 block text-[10px] not-italic text-soft">以后算热量用</i>
+                    <i className="mt-0.5 block text-[10px] not-italic text-soft">用于计算基础代谢与热量参考</i>
                   </span>
                   <div className="flex gap-1">
                     {(["男", "女"] as const).map((item) => (
@@ -440,7 +368,7 @@ export function Onboarding({ onDone }: Props) {
                 </div>
                 <PickerRow
                   label="出生日期"
-                  hint="算年龄，后面热量会用到"
+                  hint="算年龄，用于每日热量参考"
                   value={formatBirthDateLabel(birthDate)}
                   last
                   onClick={() => setBodyPicker("birth")}
@@ -513,7 +441,7 @@ export function Onboarding({ onDone }: Props) {
                 onClick={skip}
                 className="pressable mt-1 w-full py-2.5 text-[12px] font-semibold text-muted disabled:opacity-40"
               >
-                先这样，以后再说
+                暂不填身体数据，直接开始
               </button>
             </>
           ) : (
