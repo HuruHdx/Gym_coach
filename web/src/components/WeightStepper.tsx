@@ -7,6 +7,7 @@ type Props = {
   disabled?: boolean;
   step?: number;
   label?: string;
+  emptyLabel?: string;
   className?: string;
   /** 铺满父级宽度，数值区拉伸 */
   wide?: boolean;
@@ -24,6 +25,7 @@ export function WeightStepper({
   disabled = false,
   step = 2.5,
   label = "选择重量",
+  emptyLabel = "自重",
   className = "",
   wide = false,
 }: Props) {
@@ -50,7 +52,7 @@ export function WeightStepper({
     onChange(next);
   }
 
-  const displayText = local == null ? "自重" : `${local}`;
+  const displayText = local == null ? emptyLabel : `${local}`;
 
   return (
     <>

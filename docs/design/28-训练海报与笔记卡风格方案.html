@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GymCoach 训练笔记卡 · 3 种风格模板对比</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    .card-3x4 {
+      width: 390px;
+      height: 520px;
+      position: relative;
+      overflow: hidden;
+      flex-shrink: 0;
+      user-select: none;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .card-3x4:hover {
+      transform: translateY(-3px);
+    }
+    /* Paper grain subtle texture for warm style */
+    .paper-bg {
+      background-color: #FAF6EE;
+      background-image:
+        radial-gradient(rgba(168, 59, 40, 0.035) 1px, transparent 0),
+        radial-gradient(rgba(31, 29, 27, 0.025) 1px, transparent 0);
+      background-size: 18px 18px;
+      background-position: 0 0, 9px 9px;
+    }
+    .dark-grid-bg {
+      background-color: #111317;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .phone-frame {
+      width: 375px;
+      background: #090A0D;
+      border-radius: 40px;
+      padding: 14px 10px 18px;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.45), inset 0 0 0 2px rgba(255,255,255,0.12);
+    }
+    .tree-line {
+      position: relative;
+      padding-left: 14px;
+    }
+    .tree-line::before {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 8px;
+      bottom: 8px;
+      width: 1.5px;
+      background: currentColor;
+      opacity: 0.45;
+    }
+    .tree-item {
+      position: relative;
+    }
+    .tree-item::before {
+      content: "";
+      position: absolute;
+      left: -11px;
+      top: 9px;
+      width: 7px;
+      height: 1.5px;
+      background: currentColor;
+      opacity: 0.45;
+    }
+    .seg-btn {
+      transition: all 0.15s ease;
+    }
+    .seg-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1320px] mx-auto px-5 py-5 space-y-5">
+    <!-- Top Control Bar -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2 h-2 rounded-full bg-[var(--primary)]"></span>
+          <h1 class="text-base font-bold tracking-tight">GymCoach 训练笔记卡 · 3 种视觉风格定版</h1>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          同一套数据套用 3 种版式模板（固定 3:4 比例）。你可以切换「单动作页 / 封面总览页」、「练前 / 练后实练数据」，或点下方任意卡片模拟手机全屏画廊效果。
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 text-xs">
+        <!-- Page Type -->
+        <div class="inline-flex rounded-xl p-1 bg-[var(--background)] border border-[var(--border)]">
+          <button id="btn-page-action" class="seg-btn active px-3 py-1.5 rounded-lg" onclick="setPage('action')">单动作详情页 (02/06)</button>
+          <button id="btn-page-cover" class="seg-btn px-3 py-1.5 rounded-lg text-[var(--muted-foreground)]" onclick="setPage('cover')">封面总览页 (01/06)</button>
+        </div>
+
+        <!-- Timing Mode -->
+        <div class="inline-flex rounded-xl p-1 bg-[var(--background)] border border-[var(--border)]">
+          <button id="btn-mode-pre" class="seg-btn active px-3 py-1.5 rounded-lg" onclick="setMode('pre')">练前计划态</button>
+          <button id="btn-mode-post" class="seg-btn px-3 py-1.5 rounded-lg text-[var(--muted-foreground)]" onclick="setMode('post')">练后战绩态</button>
+        </div>
+
+        <!-- View Mode -->
+        <div class="inline-flex rounded-xl p-1 bg-[var(--background)] border border-[var(--border)]">
+          <button id="btn-view-grid" class="seg-btn active px-3 py-1.5 rounded-lg" onclick="setView('grid')">三风格并排</button>
+          <button id="btn-view-phone" class="seg-btn px-3 py-1.5 rounded-lg text-[var(--muted-foreground)]" onclick="setView('phone')">手机全屏画廊</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Showcase Area -->
+    <div id="stage"></div>
+
+    <!-- Footer Decision Checklist -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+      <div class="space-y-1">
+        <div class="font-semibold flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#A83B28"></span>
+          风格 A · 暖纸砖红手账风
+        </div>
+        <p class="text-[var(--muted-foreground)] leading-relaxed">
+          对标「凯圣王三分化笔记」：暖米宣纸底 + 砖红点缀 + 报刊细横线。视觉最温和、有“自整理干货笔记”的收藏感，发小红书辨识度最高。
+        </p>
+      </div>
+      <div class="space-y-1">
+        <div class="font-semibold flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#0F9D8A"></span>
+          风格 B · 清爽冷白杂志风
+        </div>
+        <p class="text-[var(--muted-foreground)] leading-relaxed">
+          对标「FITNOTES 知识卡」：纯白干净基底 + 松石青/橙红功能分区。信息扫读效率最高，和 GymCoach 现有 H5 亮色设计语言最无缝衔接。
+        </p>
+      </div>
+      <div class="space-y-1">
+        <div class="font-semibold flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#C5F82A"></span>
+          风格 C · 深炭酸橙硬核风
+        </div>
+        <p class="text-[var(--muted-foreground)] leading-relaxed">
+          对标 Nike / Apple Fitness+ 硬核数据卡：深炭暗面 + 荧光酸橙高光。练后晒大重量、PR 突破冲击力最强，在手机暗底画廊里最有沉浸感。
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      page: 'action', // 'action' | 'cover'
+      mode: 'pre',    // 'pre' | 'post'
+      view: 'grid',   // 'grid' | 'phone'
+      activeTheme: 'warm' // 'warm' | 'clean' | 'dark'
+    };
+
+    const THEMES = {
+      warm: {
+        id: 'warm',
+        name: '风格 A · 暖纸砖红手账风',
+        tag: '凯圣王笔记质感 · 报刊复古',
+        cardClass: 'paper-bg text-[#1F1D1B] border border-[#E5DAC8] shadow-xl rounded-xl',
+        accent: '#A83B28',
+        accentSoft: '#F3E5DC',
+        accentText: '#8E2D1D',
+        secondary: '#3D6B52',
+        secondarySoft: '#E5EFE8',
+        muted: '#6E655B',
+        line: '#D8CBB8',
+        surface: '#F4EDE1',
+        surface2: '#FFFDF8',
+        errBg: '#F9EAE6',
+        errBorder: '#E9C5BC',
+        errText: '#9B2F20',
+        okBg: '#E8F2EC',
+        okBorder: '#C1DACB',
+        okText: '#2A6345',
+        videoBg: '#231F1D',
+        anatomySkin: '#E8D8C8',
+        anatomyOutline: '#8C7A68',
+        anatomyPrimary: '#B83D28',
+        anatomySecondary: '#DF946E',
+        bottomBg: '#F2E7D8',
+        bottomText: '#7D2E1E',
+        isDark: false
+      },
+      clean: {
+        id: 'clean',
+        name: '风格 B · 清爽冷白杂志风',
+        tag: 'FITNOTES 质感 · 清晰易扫读',
+        cardClass: 'bg-white text-[#18212F] border border-[#E2E8F0] shadow-xl rounded-xl',
+        accent: '#0F9D8A',
+        accentSoft: '#E6F7F4',
+        accentText: '#0B7A6B',
+        secondary: '#EA580C',
+        secondarySoft: '#FFF3EB',
+        muted: '#64748B',
+        line: '#E2E8F0',
+        surface: '#F6F8FB',
+        surface2: '#FFFFFF',
+        errBg: '#FEF2F2',
+        errBorder: '#FECACA',
+        errText: '#B91C1C',
+        okBg: '#ECFDF5',
+        okBorder: '#A7F3D0',
+        okText: '#047857',
+        videoBg: '#1E2430',
+        anatomySkin: '#E8EEF5',
+        anatomyOutline: '#94A3B8',
+        anatomyPrimary: '#EA580C',
+        anatomySecondary: '#FDBA74',
+        bottomBg: '#FFF7ED',
+        bottomText: '#C2410C',
+        isDark: false
+      },
+      dark: {
+        id: 'dark',
+        name: '风格 C · 深炭酸橙硬核风',
+        tag: '运动数据黑卡 · 晒 PR 超帅',
+        cardClass: 'dark-grid-bg text-[#F3F4F6] border border-[#2A303C] shadow-2xl rounded-xl',
+        accent: '#C5F82A',
+        accentSoft: 'rgba(197, 248, 42, 0.14)',
+        accentText: '#C5F82A',
+        secondary: '#FF6B35',
+        secondarySoft: 'rgba(255, 107, 53, 0.16)',
+        muted: '#94A0B4',
+        line: 'rgba(255,255,255,0.1)',
+        surface: '#191D24',
+        surface2: '#202631',
+        errBg: 'rgba(239, 68, 68, 0.11)',
+        errBorder: 'rgba(239, 68, 68, 0.28)',
+        errText: '#FCA5A5',
+        okBg: 'rgba(197, 248, 42, 0.1)',
+        okBorder: 'rgba(197, 248, 42, 0.28)',
+        okText: '#D9FB73',
+        videoBg: '#0B0D11',
+        anatomySkin: '#2B3240',
+        anatomyOutline: '#556075',
+        anatomyPrimary: '#FF6B35',
+        anatomySecondary: '#C5F82A',
+        bottomBg: '#1B2129',
+        bottomText: '#C5F82A',
+        isDark: true
+      }
+    };
+
+    // High-craft inline SVG for Back-arm Triceps Dual-Color Anatomy
+    function renderAnatomySvg(t) {
+      return `
+        <svg viewBox="0 0 88 94" class="w-[54px] h-[58px] shrink-0">
+          <!-- Torso & Shoulder silhouette -->
+          <path d="M18 88 L20 42 C20 26 30 18 44 18 C54 18 62 22 68 30 L78 58 L70 64 L60 44 L58 88 Z"
+                fill="${t.anatomySkin}" stroke="${t.anatomyOutline}" stroke-width="1.3" stroke-linejoin="round"/>
+          <!-- Head hint -->
+          <circle cx="38" cy="10" r="6.5" fill="${t.anatomySkin}" stroke="${t.anatomyOutline}" stroke-width="1.2"/>
+          <!-- Deltoid / Secondary highlight -->
+          <path d="M51 23 C59 23 66 28 69 36 C64 38 56 36 52 31 Z"
+                fill="${t.anatomySecondary}" opacity="0.9"/>
+          <!-- Triceps Primary highlight (3 heads glow) -->
+          <path d="M57 35 C63 34 69 37 73 48 C70 53 66 55 62 52 C59 46 56 41 57 35 Z"
+                fill="${t.anatomyPrimary}"/>
+          <path d="M61 38 L67 49" stroke="${t.isDark ? '#111317' : '#FFFFFF'}" stroke-width="1" stroke-linecap="round" opacity="0.65"/>
+          <path d="M65 37 L70 47" stroke="${t.isDark ? '#111317' : '#FFFFFF'}" stroke-width="1" stroke-linecap="round" opacity="0.5"/>
+          <!-- Forearm secondary -->
+          <path d="M66 55 L74 63 L69 65 L62 56 Z" fill="${t.anatomySecondary}" opacity="0.75"/>
+          <!-- Callout dot -->
+          <circle cx="65" cy="43" r="2.2" fill="#FFFFFF" stroke="${t.anatomyPrimary}" stroke-width="1.2"/>
+        </svg>
+      `;
+    }
+
+    // Stylized realistic video-frame illustration (so zero external broken links)
+    function renderVideoBox(t) {
+      return `
+        <div class="relative w-[156px] h-full rounded-lg overflow-hidden flex flex-col justify-between" style="background:${t.videoBg}">
+          <!-- Subtle studio lighting gradient -->
+          <div class="absolute inset-0" style="background: radial-gradient(circle at 65% 28%, rgba(255,214,170,0.22), transparent 55%), linear-gradient(180deg, rgba(20,24,32,0.25) 0%, rgba(12,14,18,0.82) 100%)"></div>
+
+          <!-- Cable machine + athlete silhouette SVG -->
+          <svg viewBox="0 0 156 260" class="absolute inset-0 w-full h-full">
+            <!-- Gym cable frame -->
+            <rect x="18" y="8" width="8" height="244" rx="2" fill="rgba(255,255,255,0.12)"/>
+            <rect x="26" y="34" width="16" height="6" rx="2" fill="rgba(255,255,255,0.2)"/>
+            <!-- Cable line -->
+            <line x1="40" y1="37" x2="72" y2="152" stroke="${t.accent}" stroke-width="2" stroke-dasharray="3 2" opacity="0.9"/>
+            <!-- Athlete figure -->
+            <circle cx="102" cy="64" r="15" fill="#D9B99B" opacity="0.88"/>
+            <path d="M84 84 C92 78 114 78 122 86 L128 156 L84 156 Z" fill="#3B4252" opacity="0.92"/>
+            <!-- Upper arm locked + forearm pushing down -->
+            <path d="M90 88 L82 128 L72 156" fill="none" stroke="#D9B99B" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+            <!-- Active triceps glow on arm -->
+            <ellipse cx="89" cy="111" rx="4.5" ry="11" fill="${t.anatomyPrimary}" opacity="0.88"/>
+            <!-- Direction arrow -->
+            <path d="M58 120 L58 155 M52 148 L58 156 L64 148" fill="none" stroke="${t.accent}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <!-- Wrist handle -->
+            <circle cx="72" cy="155" r="5" fill="#F8FAFC" stroke="${t.accent}" stroke-width="2"/>
+          </svg>
+
+          <!-- Top badges inside video -->
+          <div class="relative z-10 p-2 flex items-center justify-between">
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-wide flex items-center gap-1" style="background:rgba(0,0,0,0.55);color:#fff;backdrop-filter:blur(4px)">
+              <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background:${t.accent}"></span>
+              循环示范
+            </span>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-mono" style="background:rgba(0,0,0,0.55);color:rgba(255,255,255,0.85)">00:08</span>
+          </div>
+
+          <!-- Center subtle play icon -->
+          <div class="relative z-10 flex items-center justify-center">
+            <div class="w-9 h-9 rounded-full flex items-center justify-center border border-white/25" style="background:rgba(0,0,0,0.38);backdrop-filter:blur(4px)">
+              <svg viewBox="0 0 24 24" class="w-4 h-4 fill-white translate-x-[1px]"><polygon points="6,4 20,12 6,20"/></svg>
+            </div>
+          </div>
+
+          <!-- Bottom subtitle caption (just like reference video) -->
+          <div class="relative z-10 p-2 text-center">
+            <div class="inline-block px-2 py-0.5 rounded text-[10px] font-bold tracking-wide" style="background:rgba(0,0,0,0.62);color:#FDE047">
+              顶峰停顿1秒 · 手腕尺偏
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Mini exercise thumbnail for Cover page
+    function renderMiniThumb(t, label, iconType) {
+      const icons = {
+        band: `<path d="M16 28 L34 22 L52 28" stroke="${t.accent}" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="34" cy="15" r="5" fill="${t.anatomyOutline}"/><path d="M26 22 L42 22 L40 40 L28 40 Z" fill="${t.anatomySkin}"/>`,
+        press: `<line x1="16" y1="36" x2="52" y2="36" stroke="${t.anatomyOutline}" stroke-width="3" stroke-linecap="round"/><path d="M24 34 L24 18 M44 34 L44 18" stroke="${t.accent}" stroke-width="3" stroke-linecap="round"/><rect x="19" y="14" width="10" height="4" rx="1.5" fill="${t.anatomyPrimary}"/><rect x="39" y="14" width="10" height="4" rx="1.5" fill="${t.anatomyPrimary}"/>`,
+        yraise: `<circle cx="34" cy="24" r="4.5" fill="${t.anatomyOutline}"/><path d="M34 29 L20 14 M34 29 L48 14" stroke="${t.accent}" stroke-width="2.5" stroke-linecap="round"/><path d="M34 29 L34 42" stroke="${t.anatomyOutline}" stroke-width="4" stroke-linecap="round"/>`
+      };
+      return `
+        <div class="flex-1 rounded-lg p-1.5 text-center border" style="background:${t.surface};border-color:${t.line}">
+          <svg viewBox="0 0 68 48" class="w-full h-[46px]">${icons[iconType]}</svg>
+          <div class="text-[9.5px] font-semibold truncate mt-0.5">${label}</div>
+        </div>
+      `;
+    }
+
+    // Render Single Action Note Page (02 / 06)
+    function renderActionCard(t) {
+      const steps = [
+        { k: '起始', v: '单手抓绳索，大臂夹紧躯干，微前倾' },
+        { k: '过程', v: '大臂锁死不动，仅靠前臂向下伸展' },
+        { k: '发力', v: '呼气伸直下压，底端手腕微微尺偏' },
+        { k: '顶峰', v: '顶峰停顿 1 秒，感受三头彻底收紧' },
+        { k: '还原', v: '吸气慢控回放，肘部不上飘不借力' }
+      ];
+
+      const bottomHtml = state.mode === 'pre'
+        ? `<div class="flex items-center justify-between text-[10px] font-medium">
+             <span><strong style="color:${t.bottomText}">练多少 · 歇多久</strong>：建议 3 组 × 12-15 次 · 组间歇 60 秒</span>
+             <span class="px-1.5 py-0.5 rounded font-semibold" style="background:${t.accentSoft};color:${t.accentText}">孤立收尾</span>
+           </div>`
+        : `<div class="flex items-center justify-between text-[10px] font-medium">
+             <span><strong style="color:${t.bottomText}">今日实练</strong>：4 组 · 最佳 <strong>20kg × 12</strong> · 体感稳</span>
+             <span class="px-1.5 py-0.5 rounded font-bold" style="background:${t.accent};color:${t.isDark ? '#111317' : '#FFFFFF'}">PR +2.5kg</span>
+           </div>`;
+
+      const headerBorder = t.id === 'warm'
+        ? `border-b-2 border-double pb-1.5`
+        : `border-b pb-1.5`;
+
+      return `
+        <div class="card-3x4 ${t.cardClass} flex flex-col justify-between p-3.5">
+          <!-- Top Bar -->
+          <div>
+            <div class="flex items-center justify-between ${headerBorder}" style="border-color:${t.line}">
+              <div class="flex items-center gap-1.5">
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider" style="background:${t.accent};color:${t.isDark ? '#111317' : '#FFFFFF'}">GYMCOACH</span>
+                <span class="text-[10px] font-semibold tracking-tight">健身知识笔记 · FITNOTES</span>
+              </div>
+              <span class="text-[11px] font-mono font-bold" style="color:${t.muted}">02 / 06</span>
+            </div>
+
+            <!-- Action Title Area -->
+            <div class="mt-2 flex items-start justify-between gap-2">
+              <div>
+                <div class="text-[9.5px] font-bold tracking-wider uppercase" style="color:${t.accentText}">MOVE 02 · 孤立 · 绳索</div>
+                <div class="flex items-baseline gap-1.5 mt-0.5">
+                  <h2 class="text-[17px] font-extrabold leading-tight tracking-tight">单臂绳索臂屈伸</h2>
+                  <span class="text-[9.5px] font-medium truncate max-w-[115px]" style="color:${t.muted}">Single-Arm Pushdown</span>
+                </div>
+              </div>
+              <span class="shrink-0 mt-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold" style="background:${t.accentSoft};color:${t.accentText}">
+                三头孤立 · 尺偏口诀
+              </span>
+            </div>
+
+            <!-- Muscle Strip -->
+            <div class="mt-1.5 px-2 py-1 rounded-md flex items-center gap-2 text-[9px] border" style="background:${t.surface};border-color:${t.line}">
+              <span><strong style="color:${t.accentText}">目标</strong> 肱三头肌(长头/外侧头)</span>
+              <span style="color:${t.line}">|</span>
+              <span><strong style="color:${t.muted}">协同</strong> 肘肌、前臂</span>
+              <span style="color:${t.line}">|</span>
+              <span><strong style="color:${t.muted}">稳定</strong> 核心</span>
+            </div>
+          </div>
+
+          <!-- Middle Split: Left Video + Right Knowledge -->
+          <div class="flex gap-2.5 my-2 flex-1 min-h-0">
+            <!-- Left Visual -->
+            ${renderVideoBox(t)}
+
+            <!-- Right Column -->
+            <div class="flex-1 flex flex-col justify-between gap-1.5 min-w-0">
+              <!-- Anatomy Box -->
+              <div class="rounded-lg p-1.5 flex items-center gap-2 border" style="background:${t.surface2};border-color:${t.line}">
+                ${renderAnatomySvg(t)}
+                <div class="min-w-0">
+                  <div class="text-[9.5px] font-bold" style="color:${t.anatomyPrimary}">重点发力 · 上臂锁死</div>
+                  <p class="text-[9px] leading-[1.35] mt-0.5" style="color:${t.muted}">
+                    大臂贴近身侧不前后摆动，轻重量先激活，防肘痛可先热身二头。
+                  </p>
+                </div>
+              </div>
+
+              <!-- Steps Box -->
+              <div class="rounded-lg p-2 border flex-1 flex flex-col justify-center" style="background:${t.surface2};border-color:${t.line}">
+                <div class="flex items-center gap-1 mb-1">
+                  <span class="w-1 h-2.5 rounded-full" style="background:${t.accent}"></span>
+                  <span class="text-[10px] font-bold">动作怎么做</span>
+                </div>
+                <div class="space-y-1">
+                  ${steps.map(s => `
+                    <div class="flex items-start gap-1.5 text-[9px] leading-[1.3]">
+                      <span class="shrink-0 px-1 py-[1px] rounded text-[8.5px] font-bold" style="background:${t.accentSoft};color:${t.accentText}">${s.k}</span>
+                      <span class="flex-1">${s.v}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Mistakes vs Fixes -->
+              <div class="grid grid-cols-2 gap-1.5">
+                <div class="rounded-lg p-1.5 border" style="background:${t.errBg};border-color:${t.errBorder}">
+                  <div class="text-[9px] font-bold mb-0.5" style="color:${t.errText}">常见错误</div>
+                  <div class="text-[8.5px] leading-[1.3] space-y-0.5">
+                    <div>✕ 肘冷硬推易痛</div>
+                    <div>✕ 大臂跟着晃借力</div>
+                  </div>
+                </div>
+                <div class="rounded-lg p-1.5 border" style="background:${t.okBg};border-color:${t.okBorder}">
+                  <div class="text-[9px] font-bold mb-0.5" style="color:${t.okText}">正确调整</div>
+                  <div class="text-[8.5px] leading-[1.3] space-y-0.5">
+                    <div>✓ 轻重量先充血</div>
+                    <div>✓ 顶峰稳停 1 秒</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Bar -->
+          <div>
+            <div class="px-2.5 py-1.5 rounded-lg border" style="background:${t.bottomBg};border-color:${t.line}">
+              ${bottomHtml}
+            </div>
+            <div class="mt-1 flex items-center justify-between text-[8.5px]" style="color:${t.muted}">
+              <span>胸·肩·三头三分化 · GymCoach 自动整理</span>
+              <span>← 左右滑翻看下个动作 →</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Render Cover Overview Page (01 / 06)
+    function renderCoverCard(t) {
+      const exercises = [
+        { n: '1. 杠铃卧推', pre: '热身15次 + 正式 12/10/8次', post: '80kg × 8 · 4组 (PR)', note: '' },
+        { n: '2. 哑铃上斜卧推', pre: '4组 × 12次', post: '26kg × 12 · 4组', note: '' },
+        { n: '3. 双杠臂屈伸', pre: '4组 × 12次', post: '自重 × 12 · 4组', note: '替代：跪姿凳上撑推（二选一）' },
+        { n: '4. 单臂绳索臂屈伸', pre: '3组 × 12-15次', post: '20kg × 12 · 4组 (PR)', note: '' },
+        { n: '5. 单手绳索Y字侧平举', pre: '3组 | 每侧 10+10次', post: '7.5kg × 12 · 3组', note: '同侧两轮之间休息 5 秒' }
+      ];
+
+      const warmups = [
+        { i: 1, title: '肌肉放松', sub: '胸小肌 / 胸大肌 / 二头肌' },
+        { i: 2, title: '肩关节激活', sub: '弹力带扩胸 / 绕肩' },
+        { i: 3, title: '下斜方激活', sub: '俯卧 Y 字 / 动态推举' },
+        { i: 4, title: '前锯肌稳定', sub: '拉锯式平板 / 支撑' }
+      ];
+
+      return `
+        <div class="card-3x4 ${t.cardClass} flex flex-col justify-between p-4">
+          <!-- Cover Header -->
+          <div>
+            <div class="flex items-center justify-between text-[9.5px] font-semibold" style="color:${t.muted}">
+              <span>GYMCOACH · 训练笔记册</span>
+              <span class="font-mono font-bold">01 / 06</span>
+            </div>
+            <div class="mt-1.5">
+              <div class="text-[13px] font-bold tracking-tight" style="color:${t.accentText}">凯圣王-谭成义三分化</div>
+              <div class="flex items-baseline justify-between mt-0.5">
+                <h2 class="text-[24px] font-black tracking-tight leading-none">胸 · 肩 · 三头笔记</h2>
+                <span class="text-[10.5px] font-semibold" style="color:${t.muted}">${state.mode === 'pre' ? '（今日计划）' : '（今日战绩）'}</span>
+              </div>
+            </div>
+
+            <div class="mt-2 py-1 border-y flex items-center justify-between text-[10px] font-medium" style="border-color:${t.accent};color:${t.muted}">
+              <span>By GymCoach AI 教练整理</span>
+              ${state.mode === 'post'
+                ? `<span class="font-bold" style="color:${t.accentText}">总容量 8,420kg · 58 分钟 · 2 项 PR</span>`
+                : `<span>共 5 个正式动作 · 预计 55 分钟</span>`}
+            </div>
+          </div>
+
+          <!-- Main Exercises Tree List -->
+          <div class="my-2">
+            <div class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold mb-2" style="background:${t.accent};color:${t.isDark ? '#111317' : '#FFFFFF'}">
+              ${state.mode === 'pre' ? '正式动作清单' : '今日实练明细'}
+            </div>
+            <div class="tree-line space-y-1.5" style="color:${t.accentText}">
+              ${exercises.map(ex => `
+                <div class="tree-item">
+                  <div class="flex items-baseline justify-between gap-2 text-[11px]" style="color:${t.isDark ? '#F3F4F6' : '#1F1D1B'}">
+                    <span class="font-bold">${ex.n}</span>
+                    <span class="font-semibold text-[10px] tabular-nums" style="color:${state.mode === 'post' && ex.post.includes('PR') ? t.accentText : (t.isDark ? '#D1D5DB' : '#334155')}">
+                      ${state.mode === 'pre' ? ex.pre : ex.post}
+                    </span>
+                  </div>
+                  ${ex.note ? `<div class="text-[8.5px] pl-3 mt-0.5" style="color:${t.muted}">${ex.note}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Warmup Section (Pre) OR Coach Recap Quote (Post) -->
+          ${state.mode === 'pre' ? `
+            <div class="pt-2 border-t" style="border-color:${t.line}">
+              <div class="inline-block px-2.5 py-0.5 rounded-full text-[9.5px] font-bold mb-1.5" style="background:${t.accentSoft};color:${t.accentText}">
+                热身参考 | 按需选用
+              </div>
+              <div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                ${warmups.map(w => `
+                  <div class="flex items-start gap-1.5">
+                    <span class="w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center shrink-0 mt-0.5" style="background:${t.accent};color:${t.isDark ? '#111317' : '#FFFFFF'}">${w.i}</span>
+                    <div class="min-w-0">
+                      <div class="text-[10px] font-bold leading-tight">${w.title}</div>
+                      <div class="text-[8.5px] truncate" style="color:${t.muted}">${w.sub}</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : `
+            <div class="p-2.5 rounded-lg border" style="background:${t.surface};border-color:${t.line}">
+              <div class="text-[9.5px] font-bold mb-0.5" style="color:${t.accentText}">AI 教练复盘金句</div>
+              <p class="text-[10px] leading-relaxed" style="color:${t.isDark ? '#E2E8F0' : '#334155'}">
+                卧推与单臂臂屈伸双破 PR！上胸与三头推力衔接流畅，下场推日建议维持 80kg 稳固 4×8，肩前束注意充分放松。
+              </p>
+            </div>
+          `}
+
+          <!-- Bottom Visual Thumbs + Swipe Pill -->
+          <div class="mt-2">
+            <div class="flex gap-2 mb-2">
+              ${renderMiniThumb(t, '弹力带扩胸', 'band')}
+              ${renderMiniThumb(t, '哑铃上斜卧推', 'press')}
+              ${renderMiniThumb(t, '俯卧Y字上举', 'yraise')}
+            </div>
+            <div class="text-center">
+              <span class="inline-block px-4 py-1 rounded-full text-[10px] font-bold tracking-wide" style="background:${t.accent};color:${t.isDark ? '#111317' : '#FFFFFF'}">
+                右滑看 5 个具体动作示范与要点 →
+              </span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCard(themeKey) {
+      const t = THEMES[themeKey];
+      return state.page === 'action' ? renderActionCard(t) : renderCoverCard(t);
+    }
+
+    function render() {
+      // Sync buttons
+      document.getElementById('btn-page-action').className = `seg-btn px-3 py-1.5 rounded-lg ${state.page === 'action' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+      document.getElementById('btn-page-cover').className = `seg-btn px-3 py-1.5 rounded-lg ${state.page === 'cover' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+      document.getElementById('btn-mode-pre').className = `seg-btn px-3 py-1.5 rounded-lg ${state.mode === 'pre' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+      document.getElementById('btn-mode-post').className = `seg-btn px-3 py-1.5 rounded-lg ${state.mode === 'post' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+      document.getElementById('btn-view-grid').className = `seg-btn px-3 py-1.5 rounded-lg ${state.view === 'grid' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+      document.getElementById('btn-view-phone').className = `seg-btn px-3 py-1.5 rounded-lg ${state.view === 'phone' ? 'active' : 'text-[var(--muted-foreground)]'}`;
+
+      const stage = document.getElementById('stage');
+
+      if (state.view === 'grid') {
+        stage.innerHTML = `
+          <div class="flex flex-wrap justify-center gap-6 py-2">
+            ${['warm', 'clean', 'dark'].map(key => {
+              const t = THEMES[key];
+              return `
+                <div class="flex flex-col items-center gap-2.5">
+                  <div class="w-[390px] flex items-center justify-between px-1">
+                    <div>
+                      <div class="text-sm font-bold">${t.name}</div>
+                      <div class="text-[11px] text-[var(--muted-foreground)]">${t.tag}</div>
+                    </div>
+                    <button onclick="openInPhone('${key}')"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">
+                      手机全屏看 ↗
+                    </button>
+                  </div>
+                  ${renderCard(key)}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else {
+        const t = THEMES[state.activeTheme];
+        stage.innerHTML = `
+          <div class="flex flex-col lg:flex-row items-center justify-center gap-8 py-2">
+            <!-- Phone Mockup Gallery -->
+            <div class="phone-frame text-white">
+              <!-- iOS status bar -->
+              <div class="flex items-center justify-between px-4 pb-2 text-[11px] font-semibold text-white/90">
+                <span>13:45</span>
+                <div class="w-16 h-4 bg-black rounded-full"></div>
+                <span>5G 82%</span>
+              </div>
+              <!-- Gallery progress bar -->
+              <div class="flex gap-1 px-2 mb-3">
+                ${[0,1,2,3,4,5].map(idx => {
+                  const isCurrent = (state.page === 'cover' && idx === 0) || (state.page === 'action' && idx === 1);
+                  return `<div class="h-[2.5px] flex-1 rounded-full ${isCurrent ? 'bg-white' : 'bg-white/25'}"></div>`;
+                }).join('')}
+              </div>
+
+              <!-- Scaled 3:4 Card inside 355px viewport -->
+              <div class="w-[355px] h-[474px] mx-auto overflow-hidden flex items-start justify-center">
+                <div style="transform: scale(0.91); transform-origin: top center;">
+                  ${renderCard(state.activeTheme)}
+                </div>
+              </div>
+
+              <!-- Gallery bottom bar (just like user's screenshot!) -->
+              <div class="mt-3 px-3 flex items-center justify-between">
+                <button onclick="setView('grid')" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-xs hover:bg-white/20">✕</button>
+                <div class="flex items-center gap-2">
+                  <button onclick="setPage(state.page === 'cover' ? 'action' : 'cover')"
+                    class="px-3 py-1.5 rounded-full bg-white/15 text-[11px] font-medium hover:bg-white/25">
+                    ${state.page === 'cover' ? '右滑看动作页 →' : '← 左滑回封面页'}
+                  </button>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white/70">预览态</span>
+              </div>
+            </div>
+
+            <!-- Side Theme Switcher -->
+            <div class="w-full max-w-[340px] bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+              <div class="text-sm font-bold">模拟手机全屏画廊效果</div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                还原你截图里的暗底全屏轮播感（顶部进度条 + 中间 3:4 卡片 + 左右滑翻页）。点下面切换风格，看看在 375px 手机屏幕里的真实可读性：
+              </p>
+              <div class="space-y-2">
+                ${['warm', 'clean', 'dark'].map(key => {
+                  const item = THEMES[key];
+                  const sel = state.activeTheme === key;
+                  return `
+                    <button onclick="selectTheme('${key}')"
+                      class="w-full text-left p-3 rounded-xl border transition ${sel ? 'border-[var(--primary)] bg-[var(--primary)]/10' : 'border-[var(--border)] hover:border-[var(--muted-foreground)]'}">
+                      <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold">${item.name}</span>
+                        ${sel ? '<span class="text-[10px] font-semibold text-[var(--primary)]">当前预览</span>' : ''}
+                      </div>
+                      <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${item.tag}</div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function setPage(p) { state.page = p; render(); }
+    function setMode(m) { state.mode = m; render(); }
+    function setView(v) { state.view = v; render(); }
+    function selectTheme(k) { state.activeTheme = k; render(); }
+    function openInPhone(k) { state.activeTheme = k; state.view = 'phone'; render(); }
+
+    render();
+  </script>
+</body>
+</html>

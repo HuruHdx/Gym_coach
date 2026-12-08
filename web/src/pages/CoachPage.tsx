@@ -155,14 +155,12 @@ const THINKING_STEPS = [
   "正在生成专属组次、次数与负荷草稿...",
 ];
 
-function buildActions(injuries: string[], sessionMinutes: number | null): CoachAction[] {
+function buildActions(injuries: string[]): CoachAction[] {
   const knee = injuries.some((item) => item.includes("膝"));
   const lowerBack = injuries.some((item) => item.includes("腰"));
   const guards = [knee ? "膝盖" : "", lowerBack ? "腰" : ""].filter(Boolean);
   const legPrompt = guards.length ? `今天练腿，注意保护${guards.join("和")}` : "今天练腿";
-  // 没填时长就不要在快捷句里写死分钟，否则会盖掉画像
-  const chestPrompt =
-    sessionMinutes != null ? `今天练胸，安排${sessionMinutes}分钟` : "今天练胸";
+  const chestPrompt = "今天练胸";
 
   return [
     {
@@ -257,7 +255,7 @@ export function CoachPage({ profile }: Props) {
         ? "active"
         : "none";
 
-  const actions = buildActions(profile.injuries || [], profile.session_minutes);
+  const actions = buildActions(profile.injuries || []);
   const primaryActions = actions.filter((item) => item.kind === "prompt");
   const secondaryActions = actions.filter((item) => item.kind !== "prompt");
   const promptChips = primaryActions;

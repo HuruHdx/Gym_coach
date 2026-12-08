@@ -9,7 +9,6 @@ import {
   EQUIPMENT_OPTIONS,
   EXPERIENCES,
   GOALS,
-  SESSION_MINUTE_OPTIONS,
   activityLabelOf,
   inferActivityLevel,
   type EquipmentTag,
@@ -36,7 +35,6 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
   const [heightDraft, setHeightDraft] = useState(String(profile.height_cm ?? ""));
   const [weightDraft, setWeightDraft] = useState(profile.weight_kg ?? 70);
   const [daysDraft, setDaysDraft] = useState(profile.days_per_week);
-  const [minutesDraft, setMinutesDraft] = useState(profile.session_minutes ?? 60);
   const [activityDraft, setActivityDraft] = useState<ActivityLevel>(
     (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
   );
@@ -46,7 +44,6 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
     setHeightDraft(String(profile.height_cm ?? ""));
     setWeightDraft(profile.weight_kg ?? 70);
     setDaysDraft(profile.days_per_week);
-    setMinutesDraft(profile.session_minutes ?? 60);
     setActivityDraft(
       (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
     );
@@ -54,7 +51,6 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
     profile.height_cm,
     profile.weight_kg,
     profile.days_per_week,
-    profile.session_minutes,
     profile.activity_level,
   ]);
 
@@ -223,7 +219,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
           <div>
             <p className="text-[11px] font-bold text-muted">节奏与活动量</p>
             <p className="mt-1 text-sm font-bold">
-              每周 {profile.days_per_week} 天 · 每次 {profile.session_minutes ?? 60} 分钟 ·{" "}
+              每周 {profile.days_per_week} 天 ·{" "}
               {activityLabelOf(profile.activity_level, profile.days_per_week)}
             </p>
           </div>
@@ -381,21 +377,6 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 </button>
               ))}
             </div>
-            <p className="mt-4 text-[11px] font-bold text-muted">单次时长</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {SESSION_MINUTE_OPTIONS.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMinutesDraft(m)}
-                  className={`rounded-md px-3 py-2 text-xs font-bold ${
-                    minutesDraft === m ? "bg-accent text-accent-ink" : "border border-line bg-elevated"
-                  }`}
-                >
-                  {m} 分
-                </button>
-              ))}
-            </div>
             <p className="mt-4 text-[11px] font-bold text-muted">平时日常活动量（算热量用）</p>
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               {ACTIVITY_LEVELS.map((item) => (
@@ -422,7 +403,6 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 void patch(
                   {
                     days_per_week: daysDraft,
-                    session_minutes: minutesDraft,
                     activity_level: activityDraft,
                   },
                   "节奏已更新",

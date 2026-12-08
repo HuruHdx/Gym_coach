@@ -97,13 +97,13 @@ export function SessionInsightCard({
 
   return (
     <section
-      aria-label="私教复盘"
+      aria-label="教练复盘"
       className="rounded-[20px] border border-line bg-elevated p-4 rise-in"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
-            私教复盘
+            教练复盘
           </span>
           {volDelta != null && volDelta !== 0 && (
             <span
