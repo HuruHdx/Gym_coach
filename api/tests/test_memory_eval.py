@@ -281,3 +281,81 @@ def test_goal_word_in_a_workout_request_does_not_overwrite_profile():
     session.close()
     assert profile.goal == Goal.BULK
     assert pending is None
+
+
+def test_new_or_adopted_draft_expires_prior_cards_and_compacts_prompt():
+    """出新草稿或采纳时，前面未采纳草稿置为 expired，且已采纳/已失效卡片进模型上下文只留一句话。"""
+    from app.brain.memory_context import mark_card_adopted
+
+    session = _db()
+    first_id = save_exchange(
+        session,
+        "今天练胸",
+        [
+            {"kind": "text", "text": "先给你排一版练胸"},
+            {
+                "kind": "card",
+                "card_type": "training_draft",
+                "title": "练胸初版",
+                "status": "draft",
+                "items": [
+                    {"title": "杠铃卧推", "selected": True, "meta": {"reps": "4x8"}},
+                    {"title": "蝴蝶机夹胸", "selected": True, "meta": {"reps": "3x12"}},
+                ],
+            },
+        ],
+    )
+    second_id = save_exchange(
+        session,
+        "换成哑铃为主",
+        [
+            {"kind": "text", "text": "已换成哑铃方案"},
+            {
+                "kind": "card",
+                "card_type": "training_draft",
+                "title": "练胸哑铃版",
+                "status": "draft",
+                "items": [
+                    {"title": "哑铃卧推", "selected": True, "meta": {"reps": "4x10"}},
+                    {"title": "上斜哑铃飞鸟", "selected": True, "meta": {"reps": "3x12"}},
+                ],
+            },
+        ],
+    )
+    assert first_id is not None and second_id is not None
+
+    first_turn = session.get(ChatTurn, first_id)
+    assert first_turn is not None and first_turn.card["status"] == "expired"
+
+    # 未采纳前：第二版保留完整计划，第一版只留一句话
+    prompt_before_adopt = build_worker_context(
+        session,
+        "把第二个动作减少一组",
+        history=None,
+        draft_title="练胸哑铃版",
+        draft_items=[
+            {"title": "哑铃卧推", "selected": True, "meta": {"reps": "4x10"}},
+            {"title": "上斜哑铃飞鸟", "selected": True, "meta": {"reps": "3x12"}},
+        ],
+        long_term_block="【长期记忆】\n档案：增肌",
+        intent_line="",
+    )
+    assert "曾给出《练胸初版》草稿，共 2 个动作" in prompt_before_adopt
+    assert "蝴蝶机夹胸" not in prompt_before_adopt
+    assert "上斜哑铃飞鸟" in prompt_before_adopt
+
+    # 采纳第二版后：第二版只留一句话，不再带动作明细进上下文
+    assert mark_card_adopted(session, second_id, adopted_session_id=101)
+    prompt_after_adopt = build_worker_context(
+        session,
+        "练完喝蛋白粉吗",
+        history=None,
+        draft_title=None,
+        draft_items=None,
+        long_term_block="【长期记忆】\n档案：增肌",
+        intent_line="",
+    )
+    session.close()
+    assert "已采纳《练胸哑铃版》，共 2 个动作" in prompt_after_adopt
+    assert "4x10" not in prompt_after_adopt
+    assert "上斜哑铃飞鸟" not in prompt_after_adopt

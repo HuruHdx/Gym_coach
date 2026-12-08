@@ -134,6 +134,20 @@ def test_session_review_context_isolation_and_read_only_tools():
             meta2 = get_active_chat_meta(db)
             assert meta2["mode"] == "coach"
             assert meta2["context_session_id"] is None
+
+            # 跨天残留的 review_session 应自动退回 coach，避免次日进教练页仍卡在深聊
+            from app.models import ActiveChat
+
+            start_new_conversation(db, mode="review_session", context_session_id=s1)
+            ac = db.exec(select(ActiveChat).where(ActiveChat.user_id == 1)).first()
+            assert ac is not None
+            ac.updated_at = ac.updated_at - timedelta(days=2)
+            db.add(ac)
+            db.commit()
+            loaded_stale = load_conversation_messages(db)
+            assert loaded_stale["mode"] == "coach"
+            assert loaded_stale["context_session_id"] is None
+            assert loaded_stale["context_session"] is None
         finally:
             set_current_user_id(None)
 

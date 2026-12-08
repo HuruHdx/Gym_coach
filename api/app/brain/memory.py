@@ -210,29 +210,34 @@ def format_profile_for_llm(
     injuries = _as_name_list(profile.injuries)
     prefs = _as_name_list(profile.preferences)
     avoid = _as_name_list(getattr(profile, "avoid_exercises", None))
-    # 选「健身房」会存下四类标签，意思是都能用，不是四项偏好
-    if not prefs or _ALL_GEAR <= set(prefs):
-        gear = "不限（选了健身房：四类都能用，不是偏好排序）"
+    # 选「健身房」会存下旧 4 类或新 9 类标签，意思是都能用，不是偏好排序
+    pref_set = set(prefs)
+    if not prefs or _LEGACY_ALL_GEAR <= pref_set or _CANONICAL_ALL_GEAR <= pref_set:
+        gear = "不限（健身房全器械可用）"
     else:
         gear = "、".join(prefs)
-    injury = "、".join(injuries) if injuries else "未填"
-    height = f"{profile.height_cm:g}cm" if profile.height_cm else "未填"
-    weight = f"{profile.weight_kg:g}kg" if profile.weight_kg is not None else "未填"
-    raw_minutes = getattr(profile, "session_minutes", None)
-    minutes = f"{int(raw_minutes)}分钟" if raw_minutes is not None else "未填"
     level = _level_phrase(profile.experience)
-    line = (
-        f"训练经验：{level}；长期目标：{profile.goal.value}；"
-        f"身高：{height}；体重：{weight}；"
-        f"每周：{profile.days_per_week}天；单次约：{minutes}；"
-        f"可用器械：{gear}；伤痛：{injury}"
-    )
+    parts = [
+        f"训练经验：{level}",
+        f"长期目标：{profile.goal.value}",
+        f"每周：{profile.days_per_week}天",
+        f"可用器械：{gear}",
+    ]
+    if profile.height_cm:
+        parts.append(f"身高：{profile.height_cm:g}cm")
+    if profile.weight_kg is not None:
+        parts.append(f"体重：{profile.weight_kg:g}kg")
+    raw_minutes = getattr(profile, "session_minutes", None)
+    if raw_minutes is not None:
+        parts.append(f"单次约：{int(raw_minutes)}分钟")
+    if injuries:
+        parts.append(f"伤痛：{'、'.join(injuries)}")
     if avoid:
-        line += f"；以后避开：{'、'.join(avoid)}"
+        parts.append(f"以后避开：{'、'.join(avoid)}")
     follow = _following_soft_line(session, profile)
     if follow:
-        line += f"；{follow}"
-    return f"档案：{line}"
+        parts.append(follow)
+    return f"档案：{'；'.join(parts)}"
 
 
 def build_profile_summary(
@@ -759,6 +764,8 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
 
     if intent.params.get("split"):
         parts.append(f"分化={intent.params['split']}")
+    if int(intent.params.get("target_date_offset") or 0) == 1:
+        parts.append("安排日期=明天（回复口吻说「明天」或「明天的训练」，不要说「今天」）")
     if intent.params.get("equipment"):
         parts.append(f"器械限制={','.join(intent.params['equipment'])}（勿推荐场馆固定器械/绳索）")
     if intent.params.get("session_minutes"):

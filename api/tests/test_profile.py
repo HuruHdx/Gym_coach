@@ -43,7 +43,7 @@ def test_gym_scene_is_not_listed_as_four_preferences():
     s = build_profile_summary(p)
     assert "可用器械：不限" in s
     assert "器械偏好" not in s
-    assert "伤痛：未填" in s
+    assert "伤痛" not in s
     assert "以后避开" not in s
     assert "[]" not in s
 

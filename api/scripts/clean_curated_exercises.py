@@ -1,11 +1,11 @@
-r"""Curated exercise cleansing workflow: export review CSV & apply canonical renames safely.
+"""Curated exercise cleansing workflow: export review CSV & apply canonical renames safely.
 
 Usage (from repo root or api/):
-  1) Export review CSV:
-     .\.venv\Scripts\python.exe scripts/clean_curated_exercises.py export
+  1) Export review CSV (uses DATABASE_URL from api/.env by default, or pass --db for a SQLite file):
+     .\\.venv\\Scripts\\python.exe scripts/clean_curated_exercises.py export
   2) Review `assets/opengym/curated_review.csv` (check non-exact rows, set approve=1),
-     then apply (creates automatic DB backup first):
-     .\.venv\Scripts\python.exe scripts/clean_curated_exercises.py apply --demote-others
+     then apply (creates automatic DB/JSON backup first):
+     .\\.venv\\Scripts\\python.exe scripts/clean_curated_exercises.py apply --demote-others
 """
 
 from __future__ import annotations
@@ -15,12 +15,17 @@ import csv
 import datetime as dt
 import json
 import shutil
-import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import JSON, bindparam, create_engine, text
+from sqlalchemy.engine import Connection, Engine
+
 API_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_DB = API_DIR / "data" / "gym.db"
+if str(API_DIR) not in sys.path:
+    sys.path.insert(0, str(API_DIR))
+
 DEFAULT_SEED = API_DIR / "assets" / "opengym" / "curated_exercises.json"
 DEFAULT_CSV = API_DIR / "assets" / "opengym" / "curated_review.csv"
 
@@ -45,14 +50,24 @@ CSV_FIELDS = [
 _STOP_TOKENS = {"barbell", "dumbbell", "cable", "lever", "smith", "band", "kettlebell", "with", "on", "v.", "2", "3"}
 
 
-def _load_db_context(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], set[str], set[str]]:
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT id, name_zh, name_en, muscle, gear, modality, slot_roles, coach_core, is_valid_exercise
-        FROM exercises
-        WHERE is_valid_exercise = 1
-        """
+def _resolve_engine(db_path: Path | None) -> Engine:
+    if db_path is not None:
+        return create_engine(f"sqlite:///{db_path.resolve()}", connect_args={"check_same_thread": False})
+    from app.db import engine
+
+    return engine
+
+
+def _load_db_context(conn: Connection) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    res = conn.execute(
+        text(
+            """
+            SELECT id, name_zh, name_en, muscle, gear, modality, slot_roles, coach_core, is_valid_exercise
+            FROM exercises
+            WHERE is_valid_exercise = :valid
+            """
+        ),
+        {"valid": True},
     )
     rows = [
         {
@@ -62,24 +77,24 @@ def _load_db_context(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], se
             "muscle": r[3] or "",
             "gear": r[4] or "",
             "modality": r[5] or "",
-            "slot_roles": r[6] or "[]",
+            "slot_roles": r[6] if isinstance(r[6], str) else json.dumps(r[6] or [], ensure_ascii=False),
             "coach_core": bool(r[7]),
         }
-        for r in cur.fetchall()
+        for r in res.fetchall()
     ]
 
     media_ids: set[str] = set()
     try:
-        cur.execute("SELECT DISTINCT exercise_id FROM exercise_media WHERE status = 'published'")
-        media_ids = {str(r[0]) for r in cur.fetchall() if r[0]}
-    except sqlite3.OperationalError:
+        mres = conn.execute(text("SELECT DISTINCT exercise_id FROM exercise_media WHERE status = 'published'"))
+        media_ids = {str(r[0]) for r in mres.fetchall() if r[0]}
+    except Exception:
         pass
 
     plan_ids: set[str] = set()
     try:
-        cur.execute("SELECT DISTINCT exercise_id FROM plan_exercises WHERE exercise_id IS NOT NULL")
-        plan_ids = {str(r[0]) for r in cur.fetchall() if r[0]}
-    except sqlite3.OperationalError:
+        pres = conn.execute(text("SELECT DISTINCT exercise_id FROM plan_exercises WHERE exercise_id IS NOT NULL"))
+        plan_ids = {str(r[0]) for r in pres.fetchall() if r[0]}
+    except Exception:
         pass
 
     return rows, media_ids, plan_ids
@@ -162,9 +177,10 @@ def _find_match(
     return "token_candidate", picked
 
 
-def cmd_export(db_path: Path, seed_path: Path, out_csv: Path) -> None:
+def cmd_export(db_path: Path | None, seed_path: Path, out_csv: Path) -> None:
     seed_rows = json.loads(seed_path.read_text(encoding="utf-8"))
-    with sqlite3.connect(db_path) as conn:
+    engine = _resolve_engine(db_path)
+    with engine.connect() as conn:
         db_rows, media_ids, plan_ids = _load_db_context(conn)
 
     by_en: dict[str, list[dict[str, Any]]] = {}
@@ -201,35 +217,69 @@ def cmd_export(db_path: Path, seed_path: Path, out_csv: Path) -> None:
                     "approve": "1" if status == "exact_en" else "",
                 }
             )
-    print(f"Exported {len(seed_rows)} rows to {out_csv}")
+    print(f"Exported {len(seed_rows)} rows to {out_csv} (db={engine.url.drivername})")
     print(f"Match summary: {counts}")
 
 
-def _backup_db(db_path: Path) -> Path:
+def _backup_before_apply(engine: Engine, db_path: Path | None) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup = db_path.with_name(f"{db_path.name}.bak-{stamp}")
-    shutil.copy2(db_path, backup)
+    if db_path is not None and db_path.exists():
+        backup = db_path.with_name(f"{db_path.name}.bak-{stamp}")
+        shutil.copy2(db_path, backup)
+        return backup
+    if engine.url.drivername.startswith("sqlite") and engine.url.database:
+        sqlite_file = Path(engine.url.database)
+        if not sqlite_file.is_absolute():
+            sqlite_file = (API_DIR / sqlite_file).resolve()
+        if sqlite_file.exists():
+            backup = sqlite_file.with_name(f"{sqlite_file.name}.bak-{stamp}")
+            shutil.copy2(sqlite_file, backup)
+            return backup
+
+    backup_dir = API_DIR / "data" / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / f"curated_exercises_bak_{stamp}.json"
+    with engine.connect() as conn:
+        ex_rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT id, name_zh, muscle, gear, modality, slot_roles, coach_core, is_valid_exercise "
+                    "FROM exercises"
+                )
+            ).fetchall()
+        ]
+        al_rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text("SELECT id, exercise_id, alias, status FROM exercise_aliases")
+            ).fetchall()
+        ]
+    backup.write_text(
+        json.dumps({"exercises": ex_rows, "exercise_aliases": al_rows}, ensure_ascii=False, default=str),
+        encoding="utf-8",
+    )
     return backup
 
 
-def cmd_apply(db_path: Path, csv_path: Path, *, demote_others: bool, overwrite_roles: bool) -> None:
+def cmd_apply(db_path: Path | None, csv_path: Path, *, demote_others: bool, overwrite_roles: bool) -> None:
     if not csv_path.exists():
         raise SystemExit(f"Review CSV not found: {csv_path}. Run `export` first.")
 
-    backup = _backup_db(db_path)
+    engine = _resolve_engine(db_path)
+    backup = _backup_before_apply(engine, db_path)
     print(f"Backup created: {backup}")
 
     with csv_path.open("r", encoding="utf-8-sig", newline="") as fp:
         rows = list(csv.DictReader(fp))
 
-    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S.%f")
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     approved_ids: set[str] = set()
     renamed = 0
     aliases_added = 0
     updated_meta = 0
 
-    with sqlite3.connect(db_path) as conn:
-        cur = conn.cursor()
+    with engine.begin() as conn:
         _, media_ids, plan_ids = _load_db_context(conn)
 
         for r in rows:
@@ -240,72 +290,93 @@ def cmd_apply(db_path: Path, csv_path: Path, *, demote_others: bool, overwrite_r
             if not eid or not new_zh:
                 continue
 
-            cur.execute("SELECT name_zh, slot_roles FROM exercises WHERE id = ?", (eid,))
-            db_row = cur.fetchone()
+            db_row = conn.execute(
+                text("SELECT name_zh, slot_roles FROM exercises WHERE id = :eid"),
+                {"eid": eid},
+            ).fetchone()
             if not db_row:
                 print(f"[WARN] matched_id={eid} ({new_zh}) not found in exercises, skipped.")
                 continue
 
-            old_zh, old_roles = str(db_row[0] or "").strip(), str(db_row[1] or "[]")
+            raw_roles = db_row[1]
+            old_zh = str(db_row[0] or "").strip()
+            old_roles = raw_roles if isinstance(raw_roles, str) else json.dumps(raw_roles or [], ensure_ascii=False)
             approved_ids.add(eid)
 
             if old_zh and old_zh != new_zh:
-                cur.execute(
-                    "SELECT 1 FROM exercise_aliases WHERE exercise_id = ? AND alias = ?",
-                    (eid, old_zh),
-                )
-                if not cur.fetchone():
-                    cur.execute(
-                        "INSERT INTO exercise_aliases (exercise_id, alias, status, created_at) VALUES (?, ?, 'published', ?)",
-                        (eid, old_zh, now),
+                exists = conn.execute(
+                    text("SELECT 1 FROM exercise_aliases WHERE exercise_id = :eid AND alias = :alias"),
+                    {"eid": eid, "alias": old_zh},
+                ).fetchone()
+                if not exists:
+                    conn.execute(
+                        text(
+                            "INSERT INTO exercise_aliases (exercise_id, alias, status, created_at) "
+                            "VALUES (:eid, :alias, 'published', :now)"
+                        ),
+                        {"eid": eid, "alias": old_zh, "now": now},
                     )
                     aliases_added += 1
                 renamed += 1
 
-            next_roles = old_roles
+            next_roles_raw = old_roles
             if overwrite_roles or old_roles in ("", "[]", "null", "None"):
-                next_roles = r.get("slot_roles") or "[]"
+                next_roles_raw = r.get("slot_roles") or "[]"
+            try:
+                next_roles = json.loads(next_roles_raw) if isinstance(next_roles_raw, str) else list(next_roles_raw or [])
+            except Exception:
+                next_roles = []
 
-            cur.execute(
-                """
-                UPDATE exercises
-                SET name_zh = ?,
-                    muscle = ?,
-                    gear = ?,
-                    modality = ?,
-                    slot_roles = ?,
-                    coach_core = 1,
-                    is_valid_exercise = 1,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    new_zh,
-                    r["seed_muscle"],
-                    r["seed_gear"],
-                    r["seed_modality"] or "抗阻",
-                    next_roles,
-                    now,
-                    eid,
-                ),
+            conn.execute(
+                text(
+                    """
+                    UPDATE exercises
+                    SET name_zh = :name_zh,
+                        muscle = :muscle,
+                        gear = :gear,
+                        modality = :modality,
+                        slot_roles = :slot_roles,
+                        coach_core = :coach_core,
+                        is_valid_exercise = :is_valid,
+                        updated_at = :now
+                    WHERE id = :eid
+                    """
+                ).bindparams(bindparam("slot_roles", type_=JSON())),
+                {
+                    "name_zh": new_zh,
+                    "muscle": r["seed_muscle"],
+                    "gear": r["seed_gear"],
+                    "modality": r["seed_modality"] or "抗阻",
+                    "slot_roles": next_roles,
+                    "coach_core": True,
+                    "is_valid": True,
+                    "now": now,
+                    "eid": eid,
+                },
             )
             updated_meta += 1
 
         demoted = 0
         preserved = 0
         if demote_others:
-            cur.execute("SELECT id FROM exercises WHERE coach_core = 1")
-            core_ids = [str(x[0]) for x in cur.fetchall()]
+            core_ids = [
+                str(x[0])
+                for x in conn.execute(
+                    text("SELECT id FROM exercises WHERE coach_core = :core"),
+                    {"core": True},
+                ).fetchall()
+            ]
             keep_ids = approved_ids | media_ids | plan_ids
             for cid in core_ids:
                 if cid in keep_ids:
                     if cid not in approved_ids:
                         preserved += 1
                     continue
-                cur.execute("UPDATE exercises SET coach_core = 0 WHERE id = ?", (cid,))
+                conn.execute(
+                    text("UPDATE exercises SET coach_core = :core WHERE id = :cid"),
+                    {"core": False, "cid": cid},
+                )
                 demoted += 1
-
-        conn.commit()
 
     print(
         f"Applied {updated_meta} curated exercises: renamed={renamed}, "
@@ -318,12 +389,12 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_exp = sub.add_parser("export", help="Export review CSV from curated seed + DB")
-    p_exp.add_argument("--db", type=Path, default=DEFAULT_DB)
+    p_exp.add_argument("--db", type=Path, default=None, help="Optional SQLite DB path (defaults to app.db engine)")
     p_exp.add_argument("--seed", type=Path, default=DEFAULT_SEED)
     p_exp.add_argument("--out", type=Path, default=DEFAULT_CSV)
 
     p_app = sub.add_parser("apply", help="Apply approved renames & curated flags to DB")
-    p_app.add_argument("--db", type=Path, default=DEFAULT_DB)
+    p_app.add_argument("--db", type=Path, default=None, help="Optional SQLite DB path (defaults to app.db engine)")
     p_app.add_argument("--csv", type=Path, default=DEFAULT_CSV)
     p_app.add_argument("--demote-others", action="store_true")
     p_app.add_argument("--overwrite-roles", action="store_true")

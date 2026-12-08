@@ -265,3 +265,41 @@ def post_candidate_reject(
     _: object = Depends(require_admin),
 ) -> dict[str, Any]:
     return eval_case_service.reject_candidate(session, candidate_id)
+
+
+class SuiteRunIn(BaseModel):
+    suite: Literal["l1_single", "l1_thread", "l2_badcase"]
+    code: str = Field(min_length=1, max_length=120)
+    file: str | None = Field(default=None, max_length=240)
+
+
+@router.get("/eval-overview")
+def get_eval_overview(
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    counts = eval_case_service.get_eval_counts(session)
+    counts["pending_misses"] = len(ai_ops_service.list_missed_queries(session, status="pending"))
+    counts["plan_gaps"] = len(ai_ops_service.list_plan_recommend_gaps(session))
+    suites = eval_case_service.list_eval_suites()
+    counts["l1_single"] = len(suites["l1_single"])
+    counts["l1_thread"] = len(suites["l1_thread"])
+    counts["l2_badcase"] = len(suites["l2_badcase"])
+    return {
+        "counts": counts,
+        "suites": {
+            "l1_single": suites["l1_single"],
+            "l1_thread": suites["l1_thread"],
+            "l2_badcase": suites["l2_badcase"],
+        },
+        "dimensions": suites["dimensions"],
+        "latest_runs": suites.get("latest_runs") or {},
+    }
+
+
+@router.post("/eval-suites/run-case")
+async def post_run_suite_case(
+    body: SuiteRunIn,
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return await eval_case_service.run_suite_case(body.suite, body.code, file_name=body.file)

@@ -280,9 +280,14 @@ export function CoachPage({ profile }: Props) {
     setHydrated(true);
   }, [conversation, hydrated]);
 
+  const prevMsgCountRef = useRef(0);
   useEffect(() => {
-    scrollRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, busy]);
+    const count = messages.length;
+    if (count !== prevMsgCountRef.current || busy) {
+      prevMsgCountRef.current = count;
+      scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, busy]);
 
   // 今日页胶囊带话术进来：普通前缀自动发送；__INPUT__: 只填入输入框不自动发送
   useEffect(() => {
@@ -339,15 +344,23 @@ export function CoachPage({ profile }: Props) {
     }, 1200);
 
     try {
-      const latestDraft = [...messages]
+      const lastDraftMsg = [...messages]
         .reverse()
         .find(
           (m): m is Extract<ChatMessage, { role: "assistant" }> =>
             m.role === "assistant" &&
             m.card?.card_type === "training_draft" &&
-            Boolean(m.card?.items?.length) &&
-            !isDraftLocked(m.card?.status),
+            Boolean(m.card?.items?.length),
         );
+      const latestDraft =
+        lastDraftMsg &&
+        !isDraftLocked(lastDraftMsg.card?.status) &&
+        !(
+          Number(lastDraftMsg.card?.meta?.target_date_offset || 0) !== 1 &&
+          cardMatchesToday(lastDraftMsg.card!, todaySession)
+        )
+          ? lastDraftMsg
+          : undefined;
       const reply = await api<AgentReply>("/api/chat", {
         method: "POST",
         body: JSON.stringify({
@@ -383,29 +396,47 @@ export function CoachPage({ profile }: Props) {
 
       clearInterval(timer);
 
+      const hasNewDraft = cardBlock?.card_type === "training_draft";
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === thinkingId
-            ? {
-                id: `ai-${Date.now()}`,
-                role: "assistant",
-                text: textBlock?.text || "训练计划已为你定制生成。",
-                card: cardBlock
-                  ? { ...cardBlock, status: cardBlock.status || "draft" }
-                  : undefined,
-                companionCards: companionCards.length
-                  ? companionCards.map((c) => ({ ...c, status: c.status || "draft" }))
-                  : undefined,
-                suggestions: reply.suggestions,
-                awaitingConfirm:
-                  Boolean(reply.suggestions?.length) && !draftCard,
-                elapsedSec: totalElapsed,
-                traceId: reply.trace_id,
-                turnId: reply.turn_id,
-                createdAt: Date.now(),
-              }
-            : m,
-        ),
+        prev.map((m) => {
+          if (m.id === thinkingId) {
+            return {
+              id: `ai-${Date.now()}`,
+              role: "assistant",
+              text: textBlock?.text || "训练计划已为你定制生成。",
+              card: cardBlock
+                ? { ...cardBlock, status: cardBlock.status || "draft" }
+                : undefined,
+              companionCards: companionCards.length
+                ? companionCards.map((c) => ({ ...c, status: c.status || "draft" }))
+                : undefined,
+              suggestions: reply.suggestions,
+              awaitingConfirm:
+                Boolean(reply.suggestions?.length) && !draftCard,
+              elapsedSec: totalElapsed,
+              traceId: reply.trace_id,
+              turnId: reply.turn_id,
+              createdAt: Date.now(),
+            };
+          }
+          if (
+            hasNewDraft &&
+            m.role === "assistant" &&
+            m.card?.card_type === "training_draft" &&
+            !isDraftLocked(m.card.status)
+          ) {
+            return {
+              ...m,
+              card: {
+                ...m.card,
+                status: "expired",
+                actions: [],
+                meta: { ...(m.card.meta || {}), expired_reason: "superseded" },
+              },
+            };
+          }
+          return m;
+        }),
       );
       void qc.invalidateQueries({ queryKey: ["chat-conversation", me?.id] });
     } catch (e) {
@@ -440,21 +471,51 @@ export function CoachPage({ profile }: Props) {
     msgId: string,
     turnId?: number | null,
   ) {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId && m.role === "assistant" ? { ...m, card: confirmedCard } : m,
-      ),
-    );
+    const expireDraft = (card: CardBlock): CardBlock => ({
+      ...card,
+      status: "expired",
+      actions: [],
+      meta: { ...(card.meta || {}), expired_reason: "superseded" },
+    });
+
+    setMessages((prev) => {
+      const targetIdx = prev.findIndex((m) => m.id === msgId);
+      return prev.map((m, idx) => {
+        if (m.id === msgId && m.role === "assistant") {
+          return { ...m, card: confirmedCard };
+        }
+        if (
+          (targetIdx === -1 || idx < targetIdx) &&
+          m.role === "assistant" &&
+          m.card?.card_type === "training_draft" &&
+          !isDraftLocked(m.card.status)
+        ) {
+          return { ...m, card: expireDraft(m.card) };
+        }
+        return m;
+      });
+    });
     const id = turnIdOf(msgId, turnId);
     qc.setQueryData<ConversationState>(["chat-conversation", me?.id], (prev) => {
       if (!prev) return prev;
+      const targetIdx = prev.messages.findIndex(
+        (row) => row.id === msgId || (id != null && row.turn_id === id),
+      );
       return {
         ...prev,
-        messages: prev.messages.map((row) =>
-          row.id === msgId || (id != null && row.turn_id === id)
-            ? { ...row, card: confirmedCard }
-            : row,
-        ),
+        messages: prev.messages.map((row, idx) => {
+          if (row.id === msgId || (id != null && row.turn_id === id)) {
+            return { ...row, card: confirmedCard };
+          }
+          if (
+            (targetIdx === -1 || idx < targetIdx) &&
+            row.card?.card_type === "training_draft" &&
+            !isDraftLocked(row.card.status)
+          ) {
+            return { ...row, card: expireDraft(row.card) };
+          }
+          return row;
+        }),
       };
     });
     if (id) {

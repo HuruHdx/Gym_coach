@@ -31,6 +31,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
   const [newName, setNewName] = useState("");
   const [newMuscle, setNewMuscle] = useState<string>("胸");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [lockedExpanded, setLockedExpanded] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, ResolvedThumb>>({});
   const locked = isLocked(card.status);
   const todayDone = todayStatus === "done";
@@ -237,38 +238,75 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
 
   if (locked) {
     const selected = card.items.filter((i) => i.selected);
-    const label =
-      card.status === "expired"
-        ? "昨日草稿已失效"
-        : adoptedForTomorrow
-          ? "已设为明日"
-          : "已采纳";
+    const displayItems = selected.length ? selected : card.items;
+    const isExpired = card.status === "expired";
+    const expiredReason = String(card.meta?.expired_reason || "");
+    const label = isExpired
+      ? expiredReason === "superseded"
+        ? "已更新"
+        : "已失效"
+      : adoptedForTomorrow
+        ? "已设为明日"
+        : "已采纳";
+    const summaryText = draftSummary?.label || `${displayItems.length} 个动作`;
     return (
-      <div className="rounded-xl border border-line bg-elevated/80 p-4 opacity-90">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-base font-bold text-muted">{card.title}</h2>
-          <span className="rounded bg-line px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-muted">
-            {label}
-          </span>
-        </div>
-        {draftSummary && (
-          <p className="num mt-1 text-[11px] font-semibold text-muted">{draftSummary.label}</p>
+      <div
+        className={`rounded-xl border transition-opacity ${
+          isExpired
+            ? "border-line/70 bg-bg/60 opacity-70"
+            : "border-line bg-elevated/85 opacity-95"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setLockedExpanded((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+        >
+          <div className="min-w-0 flex-1">
+            <h2
+              className={`truncate font-display text-sm font-bold ${
+                isExpired ? "text-muted line-through decoration-line" : "text-ink"
+              }`}
+            >
+              {card.title}
+            </h2>
+            <p className="num mt-0.5 truncate text-[11px] font-medium text-muted">{summaryText}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                isExpired ? "bg-line/80 text-muted" : "bg-tint text-accent-text"
+              }`}
+            >
+              {label}
+            </span>
+            <span className="text-[11px] font-semibold text-muted">
+              {lockedExpanded ? "收起" : "明细"}
+            </span>
+          </div>
+        </button>
+
+        {lockedExpanded && (
+          <div className="border-t border-line/60 px-4 pb-3.5 pt-2.5">
+            <ul className="space-y-1 text-xs text-muted">
+              {displayItems.slice(0, 12).map((it) => (
+                <li key={it.id}>
+                  · {it.title}
+                  {` · ${rebuildSubtitle(it.meta)}`}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-muted">
+              {isExpired
+                ? expiredReason === "superseded"
+                  ? "已有新版或已采纳其他方案，本草稿不再作为当前训练计划。"
+                  : "旧草稿已失效，请重新跟教练说今天想练什么。"
+                : adoptedForTomorrow
+                  ? "已设为明日待练；明天打开「今日」即可直接开练。"
+                  : "已进入今日执行；如需改计划，请直接告诉教练或新开一版草稿。"}
+            </p>
+          </div>
         )}
-        <ul className="mt-2 space-y-1 text-xs text-muted">
-          {(selected.length ? selected : card.items).slice(0, 12).map((it) => (
-            <li key={it.id}>
-              · {it.title}
-              {` · ${rebuildSubtitle(it.meta)}`}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-[11px] text-muted">
-          {card.status === "expired"
-            ? "请重新跟教练说今天想练什么。"
-            : adoptedForTomorrow
-              ? "已设为明日待练；明天打开「今日」即可直接开练。"
-              : "已进入今日执行；如需改计划，请新开一版草稿。"}
-        </p>
       </div>
     );
   }
@@ -276,21 +314,16 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
   return (
     <>
       <div className="rounded-xl border border-line bg-elevated p-4 shadow-[0_12px_40px_rgba(18,20,15,0.08)] pop-in">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
-            <h2 className="font-display text-lg font-bold">{card.title}</h2>
-          </div>
-          <span className="shrink-0 whitespace-nowrap rounded bg-accent/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-accent-ink">
-            可定制草稿
-          </span>
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
+          <h2 className="font-display text-lg font-bold">{card.title}</h2>
         </div>
         {draftSummary && (
           <p className="num mt-1.5 inline-flex items-center rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text">
             {draftSummary.label}
           </p>
         )}
-        <p className="mt-1 text-xs text-muted">按住左侧把手拖动排序，难的放前面 · 点 ⟳ 换动作</p>
+        <p className="mt-1 text-xs text-muted">拖动排序 · 点组次调重量/组数 · 点 ⟳ 换动作</p>
 
         <ReorderList
           ids={card.items.map((it) => it.id)}
@@ -399,7 +432,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
                     <span className="num min-w-0 flex-1 leading-relaxed">
                       {rebuildSubtitle(it.meta)}
                     </span>
-                    <span className="shrink-0 whitespace-nowrap text-[10px] text-accent-ink/70">
+                    <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-accent-text">
                       {open ? "▲ 收起" : minutes != null ? "▼ 调时长" : noLoad ? "▼ 调轮数" : "▼ 调重量/组数"}
                     </span>
                   </button>

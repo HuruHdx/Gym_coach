@@ -1018,3 +1018,275 @@ def reject_candidate(session: Session, candidate_id: int) -> dict[str, Any]:
     session.commit()
     session.refresh(row)
     return candidate_out(row, session)
+
+
+_CASE_CODE_RE = re.compile(r"\b([CR]L?\d{2,3})\b")
+_TITLE_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]\s*)?(?:[CR]L?\d{2,3}\s*)?")
+
+
+def _clean_title(desc: str, fallback: str) -> str:
+    cleaned = _TITLE_PREFIX_RE.sub("", desc or "").strip()
+    return cleaned or desc or fallback
+
+
+def _load_latest_eval_runs() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    out_dir = repo_root() / "eval" / "out"
+    by_desc: dict[str, dict[str, Any]] = {}
+    summary: dict[str, Any] = {}
+    for key, filename in (("single", "core-qa.json"), ("thread", "core-long.json")):
+        path = out_dir / filename
+        if not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        res_wrap = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+        rows = res_wrap.get("results") if isinstance(res_wrap.get("results"), list) else []
+        ran_at = res_wrap.get("timestamp")
+        latencies: list[int] = []
+        passed = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            tc = row.get("testCase") if isinstance(row.get("testCase"), dict) else {}
+            desc = str(tc.get("description") or "").strip()
+            ok = bool(row.get("success"))
+            lat = row.get("latencyMs")
+            lat_int = int(lat) if isinstance(lat, (int, float)) else None
+            if lat_int is not None:
+                latencies.append(lat_int)
+            if ok:
+                passed += 1
+            if desc:
+                by_desc[desc] = {
+                    "pass": ok,
+                    "latency_ms": lat_int,
+                    "score": row.get("score"),
+                    "ran_at": ran_at,
+                }
+        latencies.sort()
+        p50 = latencies[len(latencies) // 2] if latencies else None
+        summary[key] = {
+            "passed": passed,
+            "total": len(rows),
+            "p50_ms": p50,
+            "ran_at": ran_at,
+        }
+    return by_desc, summary
+
+
+def _extract_case_entry(
+    raw: dict[str, Any],
+    *,
+    suite: str,
+    file_name: str,
+    index: int,
+    runs_by_desc: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    desc = str(raw.get("description") or "").strip()
+    meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+    vars_ = raw.get("vars") if isinstance(raw.get("vars"), dict) else {}
+    dims_raw = meta.get("dims")
+    if isinstance(dims_raw, list) and dims_raw:
+        dims = [str(d) for d in dims_raw if d]
+    elif meta.get("dim"):
+        dims = [str(meta.get("dim"))]
+    else:
+        dims = []
+    tags = [str(t) for t in (raw.get("tags") or []) if t]
+    turns_raw = ((vars_.get("thread") or {}).get("turns") or []) if isinstance(vars_.get("thread"), dict) else []
+    turns = [
+        str(t.get("text") if isinstance(t, dict) else t)
+        for t in turns_raw
+        if t
+    ]
+    question = str(vars_.get("question") or (turns[0] if turns else "") or vars_.get("name") or "").strip()
+    asserts = [a for a in (raw.get("assert") or []) if isinstance(a, dict)]
+    m = _CASE_CODE_RE.search(desc)
+    if suite == "l2_badcase":
+        code = Path(file_name).stem
+    elif m:
+        code = m.group(1)
+    else:
+        code = f"{'CL' if suite == 'l1_thread' else 'C'}{index:02d}"
+    return {
+        "code": code,
+        "suite": suite,
+        "file": file_name,
+        "title": _clean_title(desc, question or code),
+        "description": desc or code,
+        "tags": tags,
+        "dims": dims,
+        "p0": bool(meta.get("p0")),
+        "question": question,
+        "turns": turns,
+        "has_history": bool(vars_.get("history")),
+        "assert_count": len(asserts),
+        "asserts": asserts,
+        "last_run": (runs_by_desc or {}).get(desc) if desc else None,
+    }
+
+
+def _load_yaml_suite(
+    path: Path,
+    *,
+    suite: str,
+    runs_by_desc: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(parsed, list):
+        return []
+    rel = path.name
+    return [
+        _extract_case_entry(row, suite=suite, file_name=rel, index=idx, runs_by_desc=runs_by_desc)
+        for idx, row in enumerate(parsed, start=1)
+        if isinstance(row, dict)
+    ]
+
+
+def list_eval_suites() -> dict[str, Any]:
+    root = repo_root() / "eval"
+    runs_by_desc, latest_runs = _load_latest_eval_runs()
+    l1_single = _load_yaml_suite(root / "cases-core.yaml", suite="l1_single", runs_by_desc=runs_by_desc)
+    l1_thread = _load_yaml_suite(root / "cases-core-long.yaml", suite="l1_thread", runs_by_desc=runs_by_desc)
+    l2_badcase: list[dict[str, Any]] = []
+    bc_dir = badcase_dir()
+    if bc_dir.is_dir():
+        for idx, path in enumerate(sorted(bc_dir.glob("*.yaml")), start=1):
+            try:
+                parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(parsed, dict):
+                l2_badcase.append(
+                    _extract_case_entry(parsed, suite="l2_badcase", file_name=path.name, index=idx, runs_by_desc=runs_by_desc)
+                )
+
+    dimensions: dict[str, int] = {}
+    for item in (*l1_single, *l1_thread, *l2_badcase):
+        for dim in item["dims"] or ["other"]:
+            dimensions[dim] = dimensions.get(dim, 0) + 1
+
+    return {
+        "l1_single": l1_single,
+        "l1_thread": l1_thread,
+        "l2_badcase": l2_badcase,
+        "dimensions": dimensions,
+        "latest_runs": latest_runs,
+    }
+
+
+def _find_raw_suite_case(suite: str, code: str, file_name: str | None) -> dict[str, Any]:
+    root = repo_root() / "eval"
+    if suite == "l2_badcase":
+        target_name = file_name or f"{code}.yaml"
+        path = _locked_replace(target_name)
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=404, detail="题库文件无效")
+        return parsed
+    yaml_path = root / ("cases-core-long.yaml" if suite == "l1_thread" else "cases-core.yaml")
+    if not yaml_path.is_file():
+        raise HTTPException(status_code=404, detail="核心集文件不存在")
+    rows = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=404, detail="核心集格式异常")
+    for idx, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        entry = _extract_case_entry(row, suite=suite, file_name=yaml_path.name, index=idx)
+        if entry["code"] == code:
+            return row
+    raise HTTPException(status_code=404, detail=f"未找到考题 {code}")
+
+
+async def run_suite_case(suite: str, code: str, file_name: str | None = None) -> dict[str, Any]:
+    if not settings.eval_live_trial_enabled:
+        raise HTTPException(status_code=409, detail="进程内试跑已关闭")
+    raw = _find_raw_suite_case(suite, code, file_name)
+    vars_ = raw.get("vars") if isinstance(raw.get("vars"), dict) else {}
+    assertions = list(raw.get("assert") or [])
+
+    if suite == "l1_thread":
+        async with _TRIAL_LOCK:
+            from app.brain.eval_runner import run_eval_thread_inprocess
+
+            res = await run_eval_thread_inprocess(vars_)
+        turns_out = [
+            {
+                "turn": t.turn,
+                "user": t.user,
+                "answer": t.answer,
+                "route": t.route,
+                "topic": t.topic,
+                "card_title": t.card_title,
+                "card_items": t.card_items,
+            }
+            for t in (res.turns or [])
+        ]
+        return {
+            "suite": suite,
+            "code": code,
+            "pass": res.error is None,
+            "latency_ms": res.latency_ms,
+            "answer": turns_out[-1]["answer"] if turns_out else "",
+            "turns": turns_out,
+            "error": res.error,
+            "results": [],
+        }
+
+    question = str(vars_.get("question") or "")
+    chat_mode = str(vars_.get("chat_mode") or "coach")
+    async with _TRIAL_LOCK:
+        from app.brain.eval_runner import run_eval_qa_inprocess
+
+        body = await run_eval_qa_inprocess(
+            {**vars_, "question": question},
+            trace_tags=["gym-coach", "eval", "suite-run", chat_mode],
+        )
+        checked = await _run_verify(body, assertions, question)
+        output = str(checked.get("output") or "")
+        if not output:
+            output = await _assembled_output(body, question)
+        rubric_results = await _run_rubrics(question, output, assertions)
+
+    results = list(checked.get("results") or []) + rubric_results
+    return {
+        "suite": suite,
+        "code": code,
+        "pass": _round_pass(checked, rubric_results),
+        "latency_ms": body.get("latency_ms"),
+        "route": body.get("route"),
+        "branch": body.get("branch"),
+        "answer": body.get("answer") or output,
+        "card_title": (body.get("card") or {}).get("title") if isinstance(body.get("card"), dict) else None,
+        "turns": [],
+        "error": checked.get("error"),
+        "results": results,
+    }
+
+
+def get_eval_counts(session: Session) -> dict[str, int]:
+    fb_rows = session.exec(
+        select(FeedbackEvent).where(
+            FeedbackEvent.rating == "down",
+            FeedbackEvent.export_status == "pending",
+        )
+    ).all()
+    cand_rows = session.exec(select(EvalCaseCandidate)).all()
+    by_status: dict[str, int] = {}
+    for row in cand_rows:
+        by_status[row.status] = by_status.get(row.status, 0) + 1
+    return {
+        "pending_feedbacks": len(fb_rows),
+        "draft": by_status.get("draft", 0) + by_status.get("not_reproducible", 0),
+        "reproduced": by_status.get("reproduced", 0),
+        "fixed": by_status.get("fixed", 0),
+        "promoted": by_status.get("promoted", 0),
+    }

@@ -128,6 +128,9 @@ class ExerciseDetail(TypedDict):
     coach_core: NotRequired[bool]
     name_en: NotRequired[str]
     joint_stress: NotRequired[dict[str, str]]
+    sub_region: NotRequired[str]
+    movement_pattern: NotRequired[str]
+    slot_roles: NotRequired[list[str]]
 
 
 _lock = threading.Lock()
@@ -203,6 +206,7 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
     if not roles:
         roles = [muscle]
     js = enriched.get("joint_stress")
+    raw_slots = enriched.get("slot_roles")
     detail: ExerciseDetail = {
         "name": name,
         "muscle": muscle,
@@ -214,6 +218,9 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
         "coach_core": bool(enriched.get("coach_core")),
         "name_en": enriched.get("name_en") or "",
         "joint_stress": dict(js) if isinstance(js, dict) else {},
+        "sub_region": str(enriched.get("sub_region") or "").strip(),
+        "movement_pattern": str(enriched.get("movement_pattern") or "").strip(),
+        "slot_roles": [str(r) for r in raw_slots if r] if isinstance(raw_slots, list) else [],
     }
     return detail
 
@@ -272,6 +279,9 @@ def _load_db_exercises() -> tuple[dict[str, ExerciseDetail], set[str]]:
             "coach_core": bool(ex.coach_core),
             "name_en": ex.name_en or "",
             "joint_stress": dict(ex.joint_stress) if isinstance(ex.joint_stress, dict) else {},
+            "sub_region": str(getattr(ex, "sub_region", "") or "").strip(),
+            "movement_pattern": str(getattr(ex, "movement_pattern", "") or "").strip(),
+            "slot_roles": [str(r) for r in (getattr(ex, "slot_roles", None) or []) if r],
         }
     return overrides, disabled_ids
 
@@ -563,6 +573,17 @@ def retrieve_candidates(
         if primary_n >= drop_synergy_if_primary_ge:
             scored = [(s, it, syn) for s, it, syn in scored if not syn]
 
+    # 精选/历史/点名动作已足够排课时，不为了凑满 limit 硬混冷门长尾
+    strong = [
+        (s, it, syn)
+        for s, it, syn in scored
+        if _is_curated_item(it)
+        or it["name"] in boost_set
+        or any(f and (f in it["name"] or it["name"] in f) for f in focus_set)
+    ]
+    if len(strong) >= 12:
+        scored = strong
+
     # 同档内打乱，避免每次都同一套「最热」动作，保留定制随机感
     by_band: dict[int, list[ExerciseDetail]] = {}
     for score, item, _ in scored:
@@ -584,14 +605,39 @@ def retrieve_candidates(
     return out
 
 
+_SLOT_ZH = {"main": "主项", "assist": "辅助", "isolation": "孤立", "warmup": "热身"}
+_JOINT_ZH = {"shoulder": "肩", "knee": "膝", "waist": "腰", "elbow": "肘", "wrist": "腕"}
+_LEVEL_ZH = {"high": "高", "medium": "中"}
+
+
 def format_candidates_block(items: list[ExerciseDetail]) -> str:
     if not items:
         return ""
     lines = ["候选动作库："]
     for it in items:
-        roles = "/".join(roles_of(detail=it) or [it["muscle"]])
-        mod = (it.get("modality") or "抗阻")
-        lines.append(f"- {it['name']} | 可作={roles} | 课型={mod} | 器械={it['category']}")
+        parts = [it["name"]]
+        sub = str(it.get("sub_region") or "").strip()
+        if sub:
+            parts.append(f"细分={sub}")
+        mp = str(it.get("movement_pattern") or "").strip()
+        if mp:
+            parts.append(f"模式={mp}")
+        slots = [_SLOT_ZH.get(r, r) for r in (it.get("slot_roles") or []) if r]
+        if slots:
+            parts.append(f"定位={'/'.join(slots[:2])}")
+        mod = it.get("modality") or "抗阻"
+        if mod != "抗阻":
+            parts.append(f"课型={mod}")
+        parts.append(f"器械={it['category']}")
+        js = it.get("joint_stress") or {}
+        stress = [
+            f"{_JOINT_ZH[k]}{_LEVEL_ZH[v]}"
+            for k, v in js.items()
+            if k in _JOINT_ZH and v in _LEVEL_ZH
+        ]
+        if stress:
+            parts.append(f"压力={','.join(stress)}")
+        lines.append(f"- {' | '.join(parts)}")
     return "\n".join(lines)
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -98,12 +98,41 @@ def _plan_block(title: str | None, items: list[Any]) -> str:
     return "\n".join(lines)
 
 
-def render_turn(role: str, text: str, card_title: str | None, card_items: list[Any]) -> str:
+def _plan_summary_line(title: str | None, items: list[Any], *, status: str | None) -> str:
+    names = [_item_name(item) for item in (items or [])]
+    count = len([n for n in names if n])
+    label = (title or "训练").strip() or "训练"
+    if status == "confirmed":
+        return f"（已采纳《{label}》，共 {count} 个动作）"
+    if status == "expired":
+        return f"（曾给出《{label}》草稿，共 {count} 个动作，已失效）"
+    return f"（曾给出《{label}》草稿，共 {count} 个动作）"
+
+
+def render_turn(
+    role: str,
+    text: str,
+    card_title: str | None,
+    card_items: list[Any],
+    *,
+    card_type: str | None = None,
+    compact_card_status: str | None = None,
+) -> str:
     who = "用户" if role == "user" else "教练"
     body = (text or "").strip()
     if role == "assistant" and (card_title or card_items):
-        plan = _plan_block(card_title, list(card_items or []))
-        body = f"{body}\n{plan}" if body else plan
+        if card_type == "exercise_ref":
+            names = [_item_name(item) for item in (card_items or []) if _item_name(item)]
+            plan = f"（附动作参考：{'、'.join(names[:4])}）" if names else ""
+        elif card_type == "plan_recommend":
+            names = [_item_name(item) for item in (card_items or []) if _item_name(item)]
+            plan = f"（曾推荐计划模板：{'、'.join(names[:4])}）" if names else ""
+        elif compact_card_status is not None:
+            plan = _plan_summary_line(card_title, list(card_items or []), status=compact_card_status)
+        else:
+            plan = _plan_block(card_title, list(card_items or []))
+        if plan:
+            body = f"{body}\n{plan}" if body else plan
     if not body:
         return ""
     return f"{who}：{body}"
@@ -115,15 +144,36 @@ def format_short_term(
     draft_title: str | None = None,
     draft_items: list[Any] | None = None,
 ) -> str:
-    """当前对话段里、今天的上下文。最新一张计划用屏幕上的勾选状态。"""
+    """当前对话段里、今天的上下文。最新未锁定的草稿保留屏幕状态，已采纳或已失效的旧卡仅一句话带过。"""
+    last_draft_idx: int | None = None
+    for idx, turn in enumerate(turns):
+        if (
+            str(turn.get("role") or "user") == "assistant"
+            and (turn.get("card_title") or turn.get("card_items"))
+            and turn.get("card_type") in (None, "training_draft")
+        ):
+            last_draft_idx = idx
+
     rendered: list[str] = []
-    for turn in turns:
+    for idx, turn in enumerate(turns):
+        role = str(turn.get("role") or "user")
+        card_type = turn.get("card_type")
+        card_status = turn.get("card_status")
+        has_card = bool(turn.get("card_title") or turn.get("card_items"))
+        compact_status: str | None = None
+        if role == "assistant" and has_card and card_type in (None, "training_draft"):
+            if card_status in ("confirmed", "expired"):
+                compact_status = str(card_status)
+            elif last_draft_idx is not None and idx != last_draft_idx:
+                compact_status = "expired"
         rendered.append(
             render_turn(
-                str(turn.get("role") or "user"),
+                role,
                 str(turn.get("text") or ""),
                 turn.get("card_title"),
                 list(turn.get("card_items") or []),
+                card_type=str(card_type) if card_type else None,
+                compact_card_status=compact_status,
             )
         )
     rendered = [line for line in rendered if line]
@@ -154,6 +204,8 @@ def format_past(turns: list[dict[str, Any]]) -> str:
             str(t.get("text") or ""),
             t.get("card_title"),
             list(t.get("card_items") or []),
+            card_type=str(t.get("card_type")) if t.get("card_type") else None,
+            compact_card_status=str(t.get("card_status") or "historical"),
         )
         for t in turns
     ]
@@ -276,6 +328,7 @@ def extract_session_minutes(
 
 
 def _row_to_dict(row: ChatTurn) -> dict[str, Any]:
+    card = _as_dict(row.card)
     return {
         "id": row.id,
         "conversation_id": row.conversation_id or "",
@@ -283,7 +336,9 @@ def _row_to_dict(row: ChatTurn) -> dict[str, Any]:
         "text": row.text or "",
         "card_title": row.card_title,
         "card_items": [str(item) for item in _as_list(row.card_items) if str(item).strip()],
-        "card": _as_dict(row.card),
+        "card": card,
+        "card_type": card.get("card_type") if isinstance(card, dict) else None,
+        "card_status": card.get("status") if isinstance(card, dict) else None,
         "suggestions": _suggestions(row.suggestions),
         "session_day": row.session_day.isoformat(),
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -333,10 +388,28 @@ def get_or_create_active_conversation_id(session: Session) -> str:
     return cid
 
 
+def _is_stale_review(active: ActiveChat | None) -> bool:
+    """深聊模式仅当天有效；跨天后自动退出，避免次日进教练页仍卡在复盘深聊欢迎页。"""
+    if not active or getattr(active, "mode", None) != "review_session":
+        return False
+    updated_at = getattr(active, "updated_at", None)
+    if updated_at is None:
+        return True
+    local_day = updated_at.replace(tzinfo=timezone.utc).astimezone().date()
+    return local_day < date.today()
+
+
 def get_active_chat_meta(session: Session) -> dict[str, Any]:
     """返回当前活跃对话 id 与会话模式（coach | review_session）。"""
     cid = get_or_create_active_conversation_id(session)
     active = session.exec(_active_chat_q().limit(1)).first()
+    if _is_stale_review(active):
+        cid = start_new_conversation(session, mode="coach", context_session_id=None)
+        return {
+            "conversation_id": cid,
+            "mode": "coach",
+            "context_session_id": None,
+        }
     mode = (getattr(active, "mode", None) or "coach") if active else "coach"
     ctx_sid = getattr(active, "context_session_id", None) if active else None
     return {
@@ -453,6 +526,22 @@ def load_conversation_messages(session: Session, conversation_id: str | None = N
                 "trace_id": row.trace_id,
             }
         )
+    last_draft_msg_idx: int | None = None
+    for idx, msg in enumerate(messages):
+        c = msg.get("card")
+        if isinstance(c, dict) and c.get("card_type") == "training_draft":
+            last_draft_msg_idx = idx
+    if last_draft_msg_idx is not None:
+        for idx in range(last_draft_msg_idx):
+            c = messages[idx].get("card")
+            if isinstance(c, dict) and c.get("card_type") == "training_draft" and c.get("status") not in ("confirmed", "expired"):
+                c = dict(c)
+                c["status"] = "expired"
+                c["actions"] = []
+                meta = dict(c.get("meta") or {})
+                meta.setdefault("expired_reason", "superseded")
+                c["meta"] = meta
+                messages[idx]["card"] = c
     return {
         "conversation_id": cid,
         "mode": mode,
@@ -563,6 +652,49 @@ def build_worker_context(
     return "\n\n".join(parts) + "\n"
 
 
+def _expire_prior_drafts(
+    session: Session,
+    *,
+    uid: int | None,
+    cid: str,
+    before_turn_id: int | None = None,
+    reason: str = "superseded",
+) -> int:
+    if not cid:
+        return 0
+    stmt = (
+        select(ChatTurn)
+        .where(ChatTurn.conversation_id == cid)
+        .where(ChatTurn.role == "assistant")
+    )
+    if uid is not None:
+        stmt = stmt.where(ChatTurn.user_id == uid)
+    else:
+        stmt = stmt.where(ChatTurn.user_id == None)  # noqa: E711
+    if before_turn_id is not None:
+        stmt = stmt.where(ChatTurn.id < before_turn_id)
+
+    expired_count = 0
+    for row in session.exec(stmt).all():
+        card = _as_dict(row.card)
+        if not isinstance(card, dict):
+            continue
+        if card.get("card_type") != "training_draft":
+            continue
+        if card.get("status") in ("confirmed", "expired"):
+            continue
+        card["status"] = "expired"
+        card["actions"] = []
+        meta = dict(card.get("meta") or {})
+        meta["expired_reason"] = reason
+        card["meta"] = meta
+        row.card = card
+        flag_modified(row, "card")
+        session.add(row)
+        expired_count += 1
+    return expired_count
+
+
 def save_exchange(
     session: Session,
     user_text: str,
@@ -612,6 +744,8 @@ def save_exchange(
         meta = dict(card_payload.get("meta") or {})
         meta["companion_cards"] = companion_cards
         card_payload["meta"] = meta
+    if isinstance(card_payload, dict) and card_payload.get("card_type") == "training_draft":
+        _expire_prior_drafts(session, uid=uid, cid=cid, reason="superseded")
     tip_rows: list[dict[str, Any]] = []
     for tip in suggestions or []:
         if isinstance(tip, dict):
@@ -636,6 +770,10 @@ def save_exchange(
         trace_id=trace_id,
     )
     session.add(assistant)
+    active = session.exec(_active_chat_q().limit(1)).first()
+    if active:
+        active.updated_at = utcnow()
+        session.add(active)
     session.commit()
     session.refresh(assistant)
     return assistant.id
@@ -648,14 +786,15 @@ def mark_card_adopted(
     *,
     adopted_for_tomorrow: bool = False,
 ) -> bool:
-    """采纳后把这张卡片标成已采纳，再进教练页不会又出现采纳按钮。"""
+    """采纳后把这张卡片标成已采纳，并把同段更早的未采纳草稿标成失效。"""
     turn = session.get(ChatTurn, turn_id)
-    if turn is None or turn.role != "assistant" or not isinstance(turn.card, dict):
+    parsed_card = _as_dict(turn.card) if turn is not None else None
+    if turn is None or turn.role != "assistant" or not isinstance(parsed_card, dict):
         return False
     uid = current_user_id()
     if uid is not None and turn.user_id != uid:
         return False
-    card = dict(turn.card)
+    card = dict(parsed_card)
     meta = dict(card.get("meta") or {})
     meta["adopted_session_id"] = adopted_session_id
     if adopted_for_tomorrow:
@@ -666,5 +805,12 @@ def mark_card_adopted(
     turn.card = card
     flag_modified(turn, "card")
     session.add(turn)
+    _expire_prior_drafts(
+        session,
+        uid=turn.user_id,
+        cid=turn.conversation_id or "",
+        before_turn_id=turn.id,
+        reason="superseded",
+    )
     session.commit()
     return True
