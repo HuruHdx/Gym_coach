@@ -182,6 +182,20 @@ def make_poster_frame(
     return out
 
 
+def poster_offset(start: float, end: float, cover_sec: float | None = None) -> float:
+    """封面相对切片起点的秒数。有落在选区内的 cover_sec 就用它，否则取 45% 处。"""
+    duration = max(0.5, float(end) - float(start))
+    if cover_sec is not None:
+        try:
+            cover = float(cover_sec)
+        except (TypeError, ValueError):
+            cover = None
+        else:
+            if float(start) <= cover <= float(end):
+                return min(max(0.0, cover - float(start)), max(0.0, duration - 0.1))
+    return round(duration * 0.45, 3)
+
+
 def make_demo_pair(
     input_path: str | Path,
     *,
@@ -189,17 +203,18 @@ def make_demo_pair(
     end: float,
     out_dir: str | Path,
     stem: str = "demo",
+    cover_sec: float | None = None,
 ) -> tuple[Path, Path]:
-    """一次产出静音小 MP4 + 封面 JPG。
-
-    封面取**切片成品的第 0 帧**（= 动图首帧），与 H5 循环播放起点一致；
-    不再取选区中点，也不再对源片粗略 seek。
-    """
+    """一次产出静音小 MP4 + 封面 JPG。封面取 cover_sec，否则取切片 45% 处。"""
     duration = max(0.5, float(end) - float(start))
     root = Path(out_dir)
     root.mkdir(parents=True, exist_ok=True)
     mp4 = make_loop_clip(input_path, root / f"{stem}_loop.mp4", start=start, duration=duration)
-    jpg = make_poster_frame(mp4, root / f"{stem}_cover.jpg", at_time=0.0)
+    jpg = make_poster_frame(
+        mp4,
+        root / f"{stem}_cover.jpg",
+        at_time=poster_offset(start, end, cover_sec),
+    )
     return mp4, jpg
 
 
@@ -210,13 +225,18 @@ def make_highlight_pair(
     end: float,
     out_dir: str | Path,
     stem: str = "highlight",
+    cover_sec: float | None = None,
 ) -> tuple[Path, Path]:
-    """一次产出带声教学 MP4 + 封面 JPG（封面取切片第 0 帧）。"""
+    """一次产出带声教学 MP4 + 封面 JPG。封面取 cover_sec，否则取切片 45% 处。"""
     duration = max(0.5, float(end) - float(start))
     root = Path(out_dir)
     root.mkdir(parents=True, exist_ok=True)
     mp4 = make_highlight_clip(
         input_path, root / f"{stem}_highlight.mp4", start=start, duration=duration
     )
-    jpg = make_poster_frame(mp4, root / f"{stem}_cover.jpg", at_time=0.0)
+    jpg = make_poster_frame(
+        mp4,
+        root / f"{stem}_cover.jpg",
+        at_time=poster_offset(start, end, cover_sec),
+    )
     return mp4, jpg

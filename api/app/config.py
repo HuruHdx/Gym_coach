@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     eval_live_trial_enabled: bool = True
     eval_trial_repro_runs: int = 1
     eval_trial_fix_runs: int = 2
+    # 内容工坊二次视觉校验（豆包等 OpenAI 兼容视觉模型）。默认关闭；未配 key 时跳过，不影响纯字幕流程
+    vlm_enabled: bool = False
+    vlm_api_key: str = ""
+    vlm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
+    vlm_model: str = "doubao-seed-2-1-lite-260915"
 
 
 settings = Settings()

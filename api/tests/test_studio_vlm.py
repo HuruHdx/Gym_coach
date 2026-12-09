@@ -1,0 +1,410 @@
+"""豆包 VLM 抽帧窗口、封面帧与草稿回写。全程 Mock，不发真实请求。"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.config import settings
+from app.models import StudioTask
+from app.services import media_clip, studio_service, studio_vlm
+
+
+def _session() -> Session:
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    return Session(engine)
+
+
+def _enable_vlm(monkeypatch, *, base_url: str, model: str) -> None:
+    monkeypatch.setattr(settings, "vlm_enabled", True)
+    monkeypatch.setattr(settings, "vlm_api_key", "unit-test-placeholder")
+    monkeypatch.setattr(settings, "vlm_base_url", base_url)
+    monkeypatch.setattr(settings, "vlm_model", model)
+
+
+def test_window_expand_cap_and_step():
+    assert studio_vlm.normalize_contact_window(10, 16) == (5.0, 21.0)
+    assert studio_vlm.normalize_contact_window(0, 80) == (0.0, 30.0)
+    assert studio_vlm.normalize_contact_window(2, 6, video_duration=8) == (0.0, 8.0)
+    assert studio_vlm.normalize_contact_window(90, 140, video_duration=100) == (90.0, 100.0)
+
+    step, times, rows = studio_vlm.contact_frame_plan(0, 30)
+    assert step == max(1.0, round(30 / 16.0, 2))
+    assert 12 <= len(times) <= 20
+    assert rows == math.ceil(len(times) / 4)
+    assert times[0] == 0
+    assert times[-1] < 30
+
+    step_short, times_short, _rows = studio_vlm.contact_frame_plan(0, 12)
+    assert step_short == 1.0
+    assert len(times_short) == 12
+
+
+def test_contact_sheet_ffmpeg_flags(monkeypatch, tmp_path: Path):
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        cmds.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"\xff\xd8\xff\xd9")
+
+        class _Proc:
+            returncode = 0
+            stderr = ""
+            stdout = ""
+
+        return _Proc()
+
+    monkeypatch.setattr(studio_vlm.subprocess, "run", fake_run)
+    monkeypatch.setattr(studio_vlm, "resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: Path("C:/Windows/Fonts/arial.ttf"))
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    out = tmp_path / "sheet.jpg"
+    path, start, end = studio_vlm.build_contact_sheet(
+        video, win_start=0, win_end=80, out_path=out, video_duration=100
+    )
+    assert path == out
+    assert (start, end) == (0.0, 30.0)
+    cmd = cmds[0]
+    vf = cmd[cmd.index("-vf") + 1]
+    assert cmd[cmd.index("-ss") + 1] == "0.000"
+    assert cmd[cmd.index("-t") + 1] == "30.000"
+    assert cmd[cmd.index("-q:v") + 1] == "6"
+    assert cmd[cmd.index("-frames:v") + 1] == "1"
+    assert cmd[cmd.index("-update") + 1] == "1"
+    assert "scale=320:-2" in vf
+    assert "tile=4x" in vf
+    assert r"C\:/Windows/Fonts/arial.ttf" in vf
+    assert r"%{eif\:t+0.000\:d}s" in vf
+
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+    studio_vlm.build_contact_sheet(video, win_start=10, win_end=16, out_path=out)
+    plain = cmds[1][cmds[1].index("-vf") + 1]
+    assert "drawtext" not in plain
+    assert "tile=4x" in plain
+    assert cmds[1][cmds[1].index("-ss") + 1] == "5.000"
+
+
+def test_judge_doubao_json_and_bad_seconds(monkeypatch, tmp_path: Path):
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(b"\xff\xd8\xff\xd9")
+        return out_path, 10.0, 40.0
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    captured: list[dict] = []
+    payloads = [
+        '```json\n{"verdict":"green","reason":"标准示范清晰","start_sec":12.0,"end_sec":17.0,"cover_sec":14.5}\n```',
+        '{"verdict":"green","reason":"秒数乱了","start_sec":1.0,"end_sec":1.5,"cover_sec":1.2}',
+        '{"verdict":"yellow","reason":"封面跑出选区","start_sec":12,"end_sec":16,"cover_sec":30}',
+    ]
+
+    def fake_post(url, **kwargs):
+        captured.append({"url": url, "json": kwargs["json"], "headers": kwargs["headers"]})
+
+        class _Resp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"choices": [{"message": {"content": payloads[len(captured) - 1]}}]}
+
+        return _Resp()
+
+    monkeypatch.setattr(studio_vlm.httpx, "post", fake_post)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    good = studio_vlm.judge_exercise_window(
+        video, exercise_name="杠铃卧推", win_start=12, win_end=20, subtitle_text="下放再推起"
+    )
+    assert good["verdict"] == "green"
+    assert good["start_sec"] == 12.0
+    assert good["end_sec"] == 17.0
+    assert good["cover_sec"] == 14.5
+    assert "error" not in good
+    body = captured[0]["json"]
+    assert body["model"] == "doubao-seed-2-1-lite-260915"
+    assert body["temperature"] == 0.1
+    assert body["max_tokens"] == 400
+    assert body["thinking"] == {"type": "disabled"}
+    assert captured[0]["url"].endswith("/chat/completions")
+    assert captured[0]["headers"]["Authorization"] == "Bearer unit-test-placeholder"
+    user = body["messages"][1]["content"][0]["text"]
+    assert "第1格=" in user
+    assert "杠铃卧推" in user
+    assert "下放再推起" in user
+
+    bad = studio_vlm.judge_exercise_window(video, exercise_name="杠铃卧推", win_start=12, win_end=20)
+    assert bad["verdict"] == "green"
+    assert bad["start_sec"] is None
+    assert bad["end_sec"] is None
+    assert bad["cover_sec"] is None
+
+    off_cover = studio_vlm.judge_exercise_window(
+        video, exercise_name="杠铃卧推", win_start=12, win_end=20
+    )
+    assert off_cover["start_sec"] == 12.0
+    assert off_cover["end_sec"] == 16.0
+    assert off_cover["cover_sec"] is None
+
+    monkeypatch.setattr(settings, "vlm_base_url", "https://example.com/v1")
+    monkeypatch.setattr(settings, "vlm_model", "vision-lite")
+    studio_vlm.judge_exercise_window(video, exercise_name="杠铃卧推", win_start=12, win_end=20)
+    assert "thinking" not in captured[-1]["json"]
+
+
+def test_judge_network_and_ffmpeg_degrade(monkeypatch, tmp_path: Path):
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+
+    def fake_post(*args, **kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(studio_vlm.httpx, "post", fake_post)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None):
+        out_path.write_bytes(b"\xff\xd8\xff\xd9")
+        return out_path, 0.0, 20.0
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    failed = studio_vlm.judge_exercise_window(video, exercise_name="深蹲", win_start=1, win_end=8)
+    assert failed["verdict"] == "yellow"
+    assert failed["reason"] == "视觉校验失败，请人工确认"
+    assert "offline" in failed["error"]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("ffmpeg missing")
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", boom)
+    again = studio_vlm.judge_exercise_window(video, exercise_name="深蹲", win_start=1, win_end=8)
+    assert again["verdict"] == "yellow"
+    assert again["reason"] == "视觉校验失败，请人工确认"
+    assert "ffmpeg missing" in again["error"]
+
+
+def test_make_demo_pair_cover_offset(monkeypatch, tmp_path: Path):
+    seen: dict[str, float] = {}
+
+    def fake_clip(inp, out, *, start, duration):
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_bytes(b"mp4")
+        return Path(out)
+
+    def fake_poster(inp, out, *, at_time):
+        seen["at"] = at_time
+        Path(out).write_bytes(b"jpg")
+        return Path(out)
+
+    monkeypatch.setattr(media_clip, "make_loop_clip", fake_clip)
+    monkeypatch.setattr(media_clip, "make_highlight_clip", fake_clip)
+    monkeypatch.setattr(media_clip, "make_poster_frame", fake_poster)
+    media_clip.make_demo_pair(tmp_path / "v.mp4", start=10, end=20, out_dir=tmp_path)
+    assert seen["at"] == round(10 * 0.45, 3)
+    media_clip.make_demo_pair(tmp_path / "v.mp4", start=10, end=20, out_dir=tmp_path, cover_sec=16)
+    assert seen["at"] == 6.0
+    media_clip.make_demo_pair(tmp_path / "v.mp4", start=10, end=20, out_dir=tmp_path, cover_sec=30)
+    assert seen["at"] == round(10 * 0.45, 3)
+    media_clip.make_highlight_pair(tmp_path / "v.mp4", start=10, end=20, out_dir=tmp_path / "hi")
+    assert seen["at"] == round(10 * 0.45, 3)
+
+
+def _task_with_rows(session: Session, video: Path) -> StudioTask:
+    task = StudioTask(
+        stored_path=str(video),
+        status="done",
+        mode="plan_single",
+        draft_json={
+            "blocks": [
+                {
+                    "title": "胸",
+                    "exercises": [
+                        {
+                            "id": "row-a",
+                            "spoken_name": "卧推",
+                            "exercise_name": "卧推",
+                            "traffic": "green",
+                            "snippet": {"start": 10, "end": 18, "spoken_at": 10.2},
+                        },
+                        {
+                            "id": "row-b",
+                            "spoken_name": "跳过",
+                            "exercise_name": "跳过",
+                            "traffic": "amber",
+                        },
+                        {
+                            "id": "row-c",
+                            "spoken_name": "错误示范",
+                            "exercise_name": "错误示范",
+                            "traffic": "red",
+                            "snippet": {"start": 40, "end": 48, "spoken_at": 40},
+                        },
+                        {
+                            "id": "row-d",
+                            "spoken_name": "口播",
+                            "exercise_name": "口播",
+                            "traffic": "amber",
+                            "spoken_at": 70,
+                        },
+                    ],
+                }
+            ]
+        },
+        transcript_json={"segments": [{"start": 10, "end": 14, "text": "标准卧推，再来一次"}]},
+    )
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    return task
+
+
+def test_verify_task_with_vlm_writes_draft(monkeypatch, tmp_path: Path):
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"video")
+    monkeypatch.setattr(studio_service, "vlm_available", lambda: True)
+    monkeypatch.setattr(studio_service, "_probe_duration_sec", lambda path: 90.0)
+
+    def fake_judge(video_path, *, exercise_name, win_start, win_end, subtitle_text="", video_duration=None, work_dir=None):
+        if exercise_name == "跳过":
+            raise AssertionError("无时间锚点的行不应送审")
+        if exercise_name == "错误示范":
+            return {
+                "verdict": "red",
+                "reason": "画面为错误示范",
+                "start_sec": 30.0,
+                "end_sec": 34.0,
+                "cover_sec": 32.0,
+            }
+        if exercise_name == "口播":
+            raise RuntimeError("boom")
+        assert "标准卧推" in subtitle_text
+        return {
+            "verdict": "green",
+            "reason": "标准示范清晰",
+            "start_sec": win_start + 1,
+            "end_sec": win_start + 5,
+            "cover_sec": win_start + 3,
+        }
+
+    monkeypatch.setattr(studio_service, "judge_exercise_window", fake_judge)
+    session = _session()
+    task = _task_with_rows(session, video)
+    res = studio_service.verify_task_with_vlm(session, int(task.id or 0))
+    assert res["ok"] is True
+    assert res["checked"] == 3
+    assert res["green"] == 1
+    assert res["yellow"] == 1
+    assert res["red"] == 1
+    rows = {
+        ex["id"]: ex
+        for ex in res["task"]["draft_json"]["blocks"][0]["exercises"]
+    }
+    assert rows["row-a"]["vlm_verdict"] == "green"
+    assert rows["row-a"]["vlm_reason"] == "标准示范清晰"
+    assert rows["row-a"]["vlm_checked_at"]
+    assert rows["row-a"]["snippet"]["start"] == 11
+    assert rows["row-a"]["snippet"]["end"] == 15
+    assert rows["row-a"]["snippet"]["spoken_at"] == 10.2
+    assert rows["row-a"]["cover_sec"] == 13
+    assert rows["row-a"]["traffic"] == "green"
+    assert "vlm_verdict" not in rows["row-b"]
+    assert rows["row-c"]["vlm_verdict"] == "red"
+    assert rows["row-c"]["snippet"]["start"] == 40
+    assert rows["row-c"]["snippet"]["end"] == 48
+    assert "cover_sec" not in rows["row-c"]
+    assert rows["row-d"]["vlm_verdict"] == "yellow"
+    assert rows["row-d"]["vlm_reason"] == "视觉校验失败，请人工确认"
+
+    only = studio_service.verify_task_with_vlm(session, int(task.id or 0), row_ids=["row-c"])
+    assert only["checked"] == 1
+    assert only["red"] == 1
+
+
+def test_verify_requires_vlm_switch(monkeypatch, tmp_path: Path):
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"v")
+    monkeypatch.setattr(studio_service, "vlm_available", lambda: False)
+    session = _session()
+    task = StudioTask(stored_path=str(video), status="done", draft_json={"blocks": []})
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    with pytest.raises(HTTPException) as exc:
+        studio_service.verify_task_with_vlm(session, int(task.id or 0))
+    assert exc.value.status_code == 400
+    assert "VLM_ENABLED" in str(exc.value.detail)
+    assert "VLM_API_KEY" in str(exc.value.detail)
+
+
+def test_build_draft_auto_vlm_is_optional(monkeypatch, tmp_path: Path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    calls: list[int] = []
+
+    def fake_apply(task, draft, row_ids=None):
+        calls.append(1)
+        draft["blocks"][0]["exercises"][0]["vlm_verdict"] = "yellow"
+        return {"checked": 1, "green": 0, "yellow": 1, "red": 0}
+
+    def fresh_row() -> dict:
+        return {
+            "id": "row-0",
+            "spoken_name": "卧推",
+            "snippet": {"start": 1, "end": 6, "spoken_at": 1},
+            "match_score": 10,
+            "match_confidence": 0.1,
+            "role": "main",
+        }
+
+    monkeypatch.setattr(studio_service, "vlm_available", lambda: True)
+    monkeypatch.setattr(studio_service, "_apply_vlm_to_draft", fake_apply)
+    task = StudioTask(id=3, stored_path=str(video), mode="plan_single", status="parsing")
+    draft, _score = studio_service._build_draft(
+        task,
+        [{"block_title": "胸", "target_muscle": "胸", "exercises": [fresh_row()]}],
+        title="胸",
+        parse_engine="heuristic",
+    )
+    assert calls == [1]
+    assert draft["blocks"][0]["exercises"][0]["vlm_verdict"] == "yellow"
+    assert draft["blocks"][0]["exercises"][0]["traffic"] == "red"
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("vlm down")
+
+    monkeypatch.setattr(studio_service, "_apply_vlm_to_draft", boom)
+    draft2, _score2 = studio_service._build_draft(
+        task,
+        [{"block_title": "胸", "target_muscle": "胸", "exercises": [fresh_row()]}],
+        title="胸",
+        parse_engine="heuristic",
+    )
+    assert "vlm_verdict" not in draft2["blocks"][0]["exercises"][0]
+
+    calls.clear()
+    monkeypatch.setattr(studio_service, "vlm_available", lambda: False)
+    monkeypatch.setattr(studio_service, "_apply_vlm_to_draft", fake_apply)
+    studio_service._build_draft(
+        task,
+        [{"block_title": "胸", "target_muscle": "胸", "exercises": [fresh_row()]}],
+        title="胸",
+        parse_engine="heuristic",
+    )
+    assert calls == []

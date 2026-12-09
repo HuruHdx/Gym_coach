@@ -1,9 +1,14 @@
-"""批量为「有图但 cues 为空」的非核心动作补齐中文要点（可断点续传 / 并发 / 限额）。
+"""批量为 cues 为空的动作补齐中文要点（可断点续传 / 并发 / 限额）。
 
 复用 app.brain.llm；只填空白，不覆盖已有 cues_zh。
+默认：有图且非核心。`--include-core` 把核心并进有图范围。
+`--core-only`：只补 coach_core 且要点为空的有效动作（允许暂无图）。
+
+空 cues 不在 SQL 里和 JSON/JSONB 比较（Postgres 会报 jsonb = json），查出候选后在 Python 侧判断。
 
 Usage (from api/):
   python scripts/backfill_pictured_cues.py --dry-run --limit 3
+  python scripts/backfill_pictured_cues.py --core-only --dry-run --limit 5
   python scripts/backfill_pictured_cues.py --limit 50 --concurrency 5
   python scripts/backfill_pictured_cues.py --limit 3   # 小批量实写验证
 """
@@ -70,31 +75,44 @@ def _save_checkpoint(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def iter_candidates(session: Session, *, include_core: bool = False) -> list[Exercise]:
-    """有图且 cues 为空的有效动作；默认跳过 coach_core。"""
+def _cues_blank(raw: Any) -> bool:
+    """空要点：None / [] / "" / 字面量 "[]"，或清洗后没有有效句子。"""
+    if raw is None or raw == [] or raw == "":
+        return True
+    if isinstance(raw, str) and raw.strip() in {"", "[]", "null", "None"}:
+        return True
+    return not _clean_list(raw, limit=8)
+
+
+def iter_candidates(
+    session: Session,
+    *,
+    include_core: bool = False,
+    core_only: bool = False,
+) -> list[Exercise]:
+    """有效且 cues 为空的动作。
+
+    默认：有图且非 coach_core。
+    include_core：有图，含核心。
+    core_only：只取 coach_core（允许暂无图），优先于 include_core。
+    空 cues 在 Python 侧判断，SQLite 与 PostgreSQL JSONB 都不再做 jsonb = json。
+    """
     from sqlalchemy import and_, or_
 
-    published_media = select(ExerciseMedia.exercise_id).where(ExerciseMedia.status == "published")
-    has_image = or_(
-        and_(col(Exercise.image_start).is_not(None), Exercise.image_start != ""),
-        col(Exercise.id).in_(published_media),
-    )
-    # cues_zh 在 SQLite/JSON 里空列表常存成 '[]'；两边都挡
-    empty_cues = or_(
-        col(Exercise.cues_zh).is_(None),
-        Exercise.cues_zh == [],  # type: ignore[arg-type]
-        Exercise.cues_zh == "[]",  # type: ignore[arg-type]
-    )
-    filters = [
-        Exercise.is_valid_exercise.is_(True),
-        has_image,
-        empty_cues,
-    ]
-    if not include_core:
-        filters.append(Exercise.coach_core.is_(False))
-    return list(
-        session.exec(select(Exercise).where(and_(*filters)).order_by(col(Exercise.id))).all()
-    )
+    filters = [Exercise.is_valid_exercise.is_(True)]
+    if core_only:
+        filters.append(Exercise.coach_core.is_(True))
+    else:
+        published_media = select(ExerciseMedia.exercise_id).where(ExerciseMedia.status == "published")
+        has_image = or_(
+            and_(col(Exercise.image_start).is_not(None), Exercise.image_start != ""),
+            col(Exercise.id).in_(published_media),
+        )
+        filters.append(has_image)
+        if not include_core:
+            filters.append(Exercise.coach_core.is_(False))
+    rows = session.exec(select(Exercise).where(and_(*filters)).order_by(col(Exercise.id))).all()
+    return [ex for ex in rows if _cues_blank(ex.cues_zh)]
 
 
 async def _generate_for(ex: Exercise) -> dict[str, list[str]]:
@@ -136,6 +154,7 @@ async def run_backfill(
     dry_run: bool,
     checkpoint_path: Path,
     include_core: bool,
+    core_only: bool = False,
 ) -> dict[str, Any]:
     checkpoint = _load_checkpoint(checkpoint_path)
     done_ids = set(checkpoint.get("done_ids") or [])
@@ -154,13 +173,18 @@ async def run_backfill(
                 "modality": ex.modality,
                 "instructions_zh": list(ex.instructions_zh or []),
             }
-            for ex in iter_candidates(session, include_core=include_core)
+            for ex in iter_candidates(session, include_core=include_core, core_only=core_only)
             if ex.id not in done_ids
         ]
+    matched = len(candidates)
     if limit > 0:
         candidates = candidates[:limit]
 
-    print(f"待处理 {len(candidates)} 条（已跳过 checkpoint {len(done_ids)}） dry_run={dry_run}")
+    mode = "core-only" if core_only else ("pictured+core" if include_core else "pictured")
+    print(
+        f"待处理 {len(candidates)} 条（命中 {matched}，已跳过 checkpoint {len(done_ids)}）"
+        f" dry_run={dry_run} mode={mode}"
+    )
     if dry_run:
         for item in candidates[:20]:
             print(f"  would fill {item['id']} {item['name_zh']}")
@@ -231,7 +255,7 @@ async def run_backfill(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Backfill cues for pictured non-core exercises")
+    parser = argparse.ArgumentParser(description="Backfill empty cues_zh for pictured or core exercises")
     parser.add_argument("--limit", type=int, default=50, help="本批最多处理条数；0=不限")
     parser.add_argument("--concurrency", type=int, default=5)
     parser.add_argument("--dry-run", action="store_true")
@@ -239,7 +263,12 @@ def main() -> int:
     parser.add_argument(
         "--include-core",
         action="store_true",
-        help="默认跳过 coach_core（核心已有要点）；需要时再打开",
+        help="在默认「有图」范围内连核心一起补；与 --core-only 同时出现时以 --core-only 为准",
+    )
+    parser.add_argument(
+        "--core-only",
+        action="store_true",
+        help="只补 coach_core=True 且 cues_zh 为空的有效动作（允许暂无图）",
     )
     args = parser.parse_args()
 
@@ -255,6 +284,7 @@ def main() -> int:
             dry_run=bool(args.dry_run),
             checkpoint_path=Path(args.checkpoint),
             include_core=bool(args.include_core),
+            core_only=bool(args.core_only),
         )
     )
     print(json.dumps(result, ensure_ascii=False))

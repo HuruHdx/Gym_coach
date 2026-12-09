@@ -34,6 +34,7 @@ from app.models import (
     utcnow,
 )
 from app.services.media_clip import ffmpeg_available, make_demo_pair, make_highlight_pair
+from app.services.studio_vlm import judge_exercise_window, vlm_available
 from app.services.storage import save_public_asset
 from app.exercise_match import repair_spoken_name, resolve_spoken_match
 from app.taxonomy import canonicalize_exercise
@@ -209,6 +210,8 @@ def studio_deps() -> dict[str, Any]:
         "llm": llm_ok,
         "llm_model": settings.llm_model if llm_ok else None,
         "cookie_source": (load_cookies().get("source") or "paste"),
+        "vlm": bool(settings.vlm_enabled and settings.vlm_api_key.strip()),
+        "vlm_model": settings.vlm_model or None,
     }
 
 
@@ -669,6 +672,7 @@ def attach_demo_now(
     end: float,
     row_id: str | None = None,
     write_to_library: bool = False,
+    cover_sec: float | None = None,
 ) -> dict[str, Any]:
     """立刻把选区压成静音小 MP4 + 封面。
 
@@ -708,8 +712,19 @@ def attach_demo_now(
         raise HTTPException(status_code=400, detail="挂本计划时请提供 row_id 或 exercise_id")
 
     stem = target_row or str(eid)
+    resolved_cover = cover_sec
+    if resolved_cover is None:
+        resolved_cover = _cover_from_draft_row(
+            task,
+            row_id=target_row,
+            exercise_id=eid,
+            start=float(start),
+            end=float(end),
+        )
     if do_library and eid:
-        meta = _attach_demo_media(session, task, eid, float(start), float(end))
+        meta = _attach_demo_media(
+            session, task, eid, float(start), float(end), cover_sec=resolved_cover
+        )
         # 写库后刷新问答索引，避免 JSON 快照没有该 SKU 时检索不到
         try:
             from app.exercises_catalog import reload_all
@@ -718,7 +733,9 @@ def attach_demo_now(
         except Exception:
             pass
     else:
-        meta = _render_plan_demo_clip(task, float(start), float(end), stem=stem)
+        meta = _render_plan_demo_clip(
+            task, float(start), float(end), stem=stem, cover_sec=resolved_cover
+        )
     if not meta:
         raise HTTPException(status_code=400, detail="切片失败：本地视频不存在或 ffmpeg 出错")
 
@@ -1239,6 +1256,11 @@ _DOWNLOAD_PROGRESS_RE = re.compile(
 )
 
 
+def _is_bilibili_url(url: str) -> bool:
+    u = (url or "").lower()
+    return "bilibili.com" in u or "b23.tv" in u
+
+
 def _referer_for_url(url: str) -> str | None:
     """按域名给 Referer；写死抖音会让 B 站 playurl 直接 403。"""
     u = (url or "").lower()
@@ -1254,7 +1276,18 @@ def _referer_for_url(url: str) -> str | None:
 def _friendly_download_error(raw: str, *, url: str = "") -> str:
     text = (raw or "").strip()
     low = text.lower()
-    bili = "bilibili" in (url or "").lower() or "b23.tv" in (url or "").lower()
+    bili = _is_bilibili_url(url)
+    if (
+        "failed to decrypt with dpapi" in low
+        or "dpapi" in low
+        or "app-bound" in low
+        or "could not decrypt" in low
+        or ("could not copy" in low and "cookie" in low)
+    ):
+        return (
+            "Windows 下 Chrome/Edge 新版 Cookie 加密限制了自动读取。"
+            "请改用浏览器扩展导出 cookies.txt，在「Cookie 设置」切到粘贴模式填入后重试，或直接补传本地 MP4。"
+        )
     if "fresh cookies" in low:
         return (
             "平台要求登录态 Cookie。"
@@ -1270,8 +1303,6 @@ def _friendly_download_error(raw: str, *, url: str = "") -> str:
             "平台拒绝访问（403）。"
             "可先不配 Cookie 重试；仍失败再用「从本机浏览器读取」，或补传本地 MP4。"
         )
-    if "could not copy" in low and "cookie database" in low:
-        return "读不到浏览器 Cookie 库。请先完全退出该浏览器再重试，或改用导出的 cookies.txt。"
     if "private video" in low or "author has closed" in low or "video is unavailable" in low:
         return "作者已关闭或视频不可见。请换一条公开链接，或补传本地 MP4。"
     if "requested format is not available" in low or "no video formats" in low:
@@ -1331,12 +1362,31 @@ def _run_ytdlp_once(
     referer = _referer_for_url(url)
     if referer:
         cmd.extend(["--referer", referer])
+    fmt = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+    extra: list[str] = []
+    if _is_bilibili_url(url):
+        fmt = (
+            "bv*[height<=720][vcodec^=avc]+ba[ext=m4a]"
+            "/bv*[height<=720]+ba/b[height<=720]/b"
+        )
+        extra = ["--retries", "3", "--fragment-retries", "3"]
+    ff_args: list[str] = []
+    try:
+        from app.services.media_clip import resolve_ffmpeg
+
+        ff = resolve_ffmpeg()
+    except Exception:
+        ff = None
+    if ff:
+        ff_args = ["--ffmpeg-location", ff]
     cmd.extend(
         [
             "-f",
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+            fmt,
+            *extra,
             "--merge-output-format",
             "mp4",
+            *ff_args,
             "-o",
             out_tmpl,
             *cookie_arg,
@@ -1403,6 +1453,18 @@ def _run_ytdlp_once(
     return ok, log, stalled
 
 
+def _clear_download_partials(task_id: int) -> None:
+    """清掉上一轮 yt-dlp 留下的半成品，避免下一轮把 .part 当成已下完。"""
+    folder = _task_dir(task_id)
+    for pattern in ("source.*.part*", "source.*.ytdl*"):
+        for stale in folder.glob(pattern):
+            try:
+                if stale.is_file():
+                    stale.unlink()
+            except OSError:
+                pass
+
+
 def _download_url(
     task: StudioTask,
     *,
@@ -1429,16 +1491,16 @@ def _download_url(
         mp4s = [f for f in files if f.suffix.lower() in (".mp4", ".webm", ".mkv", ".mov")]
         return mp4s[0] if mp4s else None
 
-    # 公开视频（尤其 B 站 480/720P）多数不需要 Cookie：先裸下，失败再带 Cookie 重试
-    attempts: list[list[str]] = [[]]
-    if cookie_arg:
-        attempts.append(cookie_arg)
+    # 配了 Cookie 就先带上（B 站限速/风控常把裸下拖到 30s stall）；失败再裸下
+    attempts: list[list[str]] = [cookie_arg, []] if cookie_arg else [[]]
 
     last_log = ""
     last_stalled = False
     for i, args in enumerate(attempts):
-        if i > 0 and on_progress:
-            on_progress({"stage": "downloading", "percent": 0, "size": None, "speed": None, "eta": None})
+        if i > 0:
+            _clear_download_partials(task.id)
+            if on_progress:
+                on_progress({"stage": "downloading", "percent": 0, "size": None, "speed": None, "eta": None})
         ok, log, stalled = _run_ytdlp_once(
             base_cmd=base_cmd,
             out_tmpl=out_tmpl,
@@ -1451,8 +1513,8 @@ def _download_url(
         if ok and dest:
             task.stored_path = f"/static/studio/{task.id}/{dest.name}"
             return True, None
-        # 无 Cookie 可重试时直接结束；有 Cookie 则进入下一轮
-        if i + 1 < len(attempts) and not stalled:
+        # stall 也允许进入下一轮；没有下一档候选才停
+        if i + 1 < len(attempts):
             continue
         break
 
@@ -2345,6 +2407,7 @@ def _build_draft(
         "total": len(exercise_rows),
         "parse_engine": parse_engine,
     }
+    _maybe_auto_vlm(task, draft)
     return draft, score
 
 
@@ -3014,7 +3077,12 @@ def quick_create_exercise(
 
 
 def _render_plan_demo_clip(
-    task: StudioTask, start: float, end: float, *, stem: str
+    task: StudioTask,
+    start: float,
+    end: float,
+    *,
+    stem: str,
+    cover_sec: float | None = None,
 ) -> dict[str, Any] | None:
     """只切片存静态文件，不写动作库。供计划行 / 草稿挂载。"""
     video = _abs_video(task)
@@ -3023,7 +3091,9 @@ def _render_plan_demo_clip(
     task_id = int(task.id or 0)
     safe = re.sub(r"[^\w\-]+", "_", stem)[:40] or "row"
     tmp = _task_dir(task_id) / f"plan_demo_{safe}"
-    mp4, jpg = make_demo_pair(video, start=start, end=end, out_dir=tmp, stem=safe)
+    mp4, jpg = make_demo_pair(
+        video, start=start, end=end, out_dir=tmp, stem=safe, cover_sec=cover_sec
+    )
     token = uuid.uuid4().hex[:10]
     demo_url = save_public_asset(
         mp4.read_bytes(), f"studio/{task_id}/plan_demos/{safe}_{token}.mp4", "video/mp4"
@@ -3106,14 +3176,21 @@ def _attach_highlight_media(
 
 
 def _attach_demo_media(
-    session: Session, task: StudioTask, exercise_id: str, start: float, end: float
+    session: Session,
+    task: StudioTask,
+    exercise_id: str,
+    start: float,
+    end: float,
+    cover_sec: float | None = None,
 ) -> dict[str, Any] | None:
     """切片并写入动作库 SKU（会归档旧 published demo/start）。"""
     video = _abs_video(task)
     if not video or not video.exists() or not ffmpeg_available():
         return None
     tmp = _task_dir(task.id or 0) / f"demo_{exercise_id}"
-    mp4, jpg = make_demo_pair(video, start=start, end=end, out_dir=tmp, stem=exercise_id)
+    mp4, jpg = make_demo_pair(
+        video, start=start, end=end, out_dir=tmp, stem=exercise_id, cover_sec=cover_sec
+    )
     # 每次新文件名。固定成 {id}_demo.mp4 时，库里旧示范同路径，浏览器不重新拉，看起来像没换成博主这段。
     token = uuid.uuid4().hex[:10]
     demo_url = save_public_asset(
@@ -3937,6 +4014,369 @@ def _task_publish_label(t: StudioTask) -> str:
     return f"任务#{t.id}"
 
 
+_PURGE_RUNNING = ("queued", "downloading", "transcribing", "parsing")
+_KEEP_URL_KEYS = (
+    "cover_url",
+    "demo_url",
+    "demo_cover_url",
+    "highlight_url",
+    "highlight_cover_url",
+)
+
+
+def _static_root() -> Path:
+    return _STUDIO_ROOT.parent
+
+
+def _path_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _resolve_public_media(url: str | None) -> Path | None:
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    raw = raw.split("?", 1)[0].split("#", 1)[0].replace("\\", "/")
+    if raw.startswith(("http://", "https://")):
+        from urllib.parse import urlparse
+
+        raw = urlparse(raw).path or ""
+    marker = "/static/"
+    if marker in raw:
+        raw = raw.split(marker, 1)[1]
+    else:
+        raw = raw.lstrip("/")
+        if raw.startswith("static/"):
+            raw = raw[len("static/") :]
+    if not raw or ".." in raw.split("/"):
+        return None
+    return (_static_root() / raw).resolve()
+
+
+def _draft_keep_paths(task: StudioTask) -> set[Path]:
+    keep: set[Path] = set()
+    draft = task.draft_json if isinstance(task.draft_json, dict) else {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in _KEEP_URL_KEYS and isinstance(value, str):
+                    resolved = _resolve_public_media(value)
+                    if resolved is not None:
+                        keep.add(resolved)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(draft)
+    return keep
+
+
+def _optional_cover_sec(raw: Any, start: float, end: float) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        cover = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if float(start) <= cover <= float(end):
+        return cover
+    return None
+
+
+def _cover_from_draft_row(
+    task: StudioTask,
+    *,
+    row_id: str,
+    exercise_id: str | None,
+    start: float,
+    end: float,
+) -> float | None:
+    draft = task.draft_json if isinstance(task.draft_json, dict) else {}
+    target = (row_id or "").strip()
+    eid = (exercise_id or "").strip()
+    for block in draft.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        for ex in block.get("exercises") or []:
+            if not isinstance(ex, dict):
+                continue
+            if target and str(ex.get("id") or "") == target:
+                return _optional_cover_sec(ex.get("cover_sec"), start, end)
+            if not target and eid and str(ex.get("exercise_id") or "") == eid:
+                return _optional_cover_sec(ex.get("cover_sec"), start, end)
+    return None
+
+
+def _coarse_window(ex: dict[str, Any]) -> tuple[float, float] | None:
+    snip = ex.get("snippet") if isinstance(ex.get("snippet"), dict) else {}
+    ev = ex.get("evidence") if isinstance(ex.get("evidence"), dict) else {}
+    has_snip = snip.get("start") is not None or snip.get("end") is not None
+    has_anchor = (
+        ex.get("spoken_at") is not None or ev.get("start") is not None or ev.get("end") is not None
+    )
+    if not has_snip and not has_anchor:
+        return None
+    if has_snip:
+        start = float(snip.get("start") if snip.get("start") is not None else (ev.get("start") or ex.get("spoken_at") or 0))
+        end = float(snip.get("end") if snip.get("end") is not None else start + 5.0)
+    elif ev.get("start") is not None or ev.get("end") is not None:
+        start = float(ev.get("start") or 0)
+        end = float(ev.get("end") if ev.get("end") is not None else start + 5.0)
+    else:
+        start = float(ex.get("spoken_at") or 0)
+        end = start + 8.0
+    if end <= start:
+        end = start + 5.0
+    return start, end
+
+
+def _subtitle_for_window(task: StudioTask, ex: dict[str, Any], start: float, end: float) -> str:
+    transcript = task.transcript_json if isinstance(task.transcript_json, dict) else {}
+    lines: list[str] = []
+    for seg in transcript.get("segments") or []:
+        if not isinstance(seg, dict):
+            continue
+        seg_start = float(seg.get("start") or 0)
+        seg_end = float(seg.get("end") or seg_start)
+        if seg_end < start - 1.0 or seg_start > end + 1.0:
+            continue
+        text = str(seg.get("text") or "").strip()
+        if text:
+            lines.append(text)
+    if lines:
+        return "\n".join(lines)[:1800]
+    ev = ex.get("evidence") if isinstance(ex.get("evidence"), dict) else {}
+    bits = [str(ev.get("text") or "").strip()]
+    for cue in ex.get("cues") or []:
+        if isinstance(cue, dict) and str(cue.get("text") or "").strip():
+            bits.append(str(cue.get("text")).strip())
+    return "\n".join(bit for bit in bits if bit)[:1800]
+
+
+def _usable_vlm_span(result: dict[str, Any]) -> tuple[float, float, float | None] | None:
+    if result.get("start_sec") is None or result.get("end_sec") is None:
+        return None
+    try:
+        start = float(result["start_sec"])
+        end = float(result["end_sec"])
+    except (TypeError, ValueError):
+        return None
+    if not (2.0 <= end - start <= 8.0):
+        return None
+    cover: float | None = None
+    if result.get("cover_sec") is not None:
+        try:
+            cover = float(result["cover_sec"])
+        except (TypeError, ValueError):
+            cover = None
+        else:
+            if not (start <= cover <= end):
+                cover = None
+    return start, end, cover
+
+
+def _apply_vlm_to_draft(
+    task: StudioTask,
+    draft: dict[str, Any],
+    *,
+    row_ids: list[str] | None = None,
+) -> dict[str, int]:
+    """就地写入 vlm_* / 收紧 snippet。单行失败记黄灯，不打断其它行。"""
+    counts = {"checked": 0, "green": 0, "yellow": 0, "red": 0}
+    video = _abs_video(task)
+    if not video or not video.exists():
+        return counts
+    wanted = {str(x) for x in row_ids} if row_ids is not None else None
+    duration = None
+    try:
+        duration = _probe_duration_sec(video)
+    except Exception:
+        duration = None
+    for block in draft.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        for ex in block.get("exercises") or []:
+            if not isinstance(ex, dict):
+                continue
+            row_id = str(ex.get("id") or "")
+            if wanted is not None and row_id not in wanted:
+                continue
+            window = _coarse_window(ex)
+            if window is None:
+                continue
+            win_start, win_end = window
+            name = str(ex.get("exercise_name") or ex.get("spoken_name") or "动作")
+            try:
+                result = judge_exercise_window(
+                    video,
+                    exercise_name=name,
+                    win_start=win_start,
+                    win_end=win_end,
+                    subtitle_text=_subtitle_for_window(task, ex, win_start, win_end),
+                    video_duration=duration,
+                    work_dir=_task_dir(int(task.id or 0)) / "vlm" / (row_id or "row"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                result = {
+                    "verdict": "yellow",
+                    "reason": "视觉校验失败，请人工确认",
+                    "error": str(exc)[:300],
+                }
+            verdict = str(result.get("verdict") or "yellow").strip().lower()
+            if verdict not in ("green", "yellow", "red"):
+                verdict = "yellow"
+            ex["vlm_verdict"] = verdict
+            ex["vlm_reason"] = str(result.get("reason") or "")[:40]
+            ex["vlm_checked_at"] = utcnow().isoformat()
+            counts["checked"] += 1
+            counts[verdict] = int(counts.get(verdict) or 0) + 1
+            if verdict not in ("green", "yellow"):
+                continue
+            span = _usable_vlm_span(result)
+            if not span:
+                continue
+            start_sec, end_sec, cover = span
+            prev = ex.get("snippet") if isinstance(ex.get("snippet"), dict) else {}
+            snippet: dict[str, Any] = {"start": round(start_sec, 3), "end": round(end_sec, 3)}
+            if prev.get("spoken_at") is not None:
+                snippet["spoken_at"] = prev.get("spoken_at")
+            ex["snippet"] = snippet
+            if cover is not None:
+                ex["cover_sec"] = round(cover, 3)
+    return counts
+
+
+def _maybe_auto_vlm(task: StudioTask, draft: dict[str, Any]) -> None:
+    """拆课结束后顺手跑视觉校验。失败只跳过，任务仍可进入 done。"""
+    try:
+        if not vlm_available():
+            return
+        video = _abs_video(task)
+        if not video or not video.exists():
+            return
+        _apply_vlm_to_draft(task, draft)
+    except Exception:
+        return
+
+
+def verify_task_with_vlm(
+    session: Session,
+    task_id: int,
+    *,
+    row_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    task = session.get(StudioTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    video = _abs_video(task)
+    if not video or not video.exists():
+        raise HTTPException(status_code=400, detail="还没有本地源视频，请先下载或补传")
+    if not vlm_available():
+        raise HTTPException(
+            status_code=400,
+            detail="请在 .env 开启 VLM_ENABLED=true 并配置 VLM_API_KEY",
+        )
+    draft = copy.deepcopy(task.draft_json) if isinstance(task.draft_json, dict) else {"blocks": []}
+    if not isinstance(draft.get("blocks"), list):
+        draft["blocks"] = []
+    counts = _apply_vlm_to_draft(task, draft, row_ids=row_ids)
+    task.draft_json = draft
+    flag_modified(task, "draft_json")
+    task.updated_at = utcnow()
+    session.add(task)
+    session.commit()
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "checked": counts["checked"],
+        "green": counts["green"],
+        "yellow": counts["yellow"],
+        "red": counts["red"],
+        "task": get_task(session, task_id),
+    }
+
+
+def purge_task_source(session: Session, task_id: int) -> dict[str, Any]:
+    """删掉任务目录里的原始大视频，保留已切片段与封面。"""
+    task = session.get(StudioTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.status in _PURGE_RUNNING:
+        raise HTTPException(status_code=400, detail="任务处理中，请等待完成后再清理源视频")
+
+    task_dir = _task_dir(task_id).resolve()
+    static_root = _static_root().resolve()
+    forbidden = (
+        (static_root / "exercises").resolve(),
+        (static_root / "plans").resolve(),
+    )
+    keep = _draft_keep_paths(task)
+    stored = _resolve_public_media(task.stored_path)
+
+    candidates: list[Path] = []
+    if task_dir.is_dir():
+        candidates.extend(task_dir.glob("source.*"))
+        candidates.extend(task_dir.glob("preview_*.mp4"))
+    if stored is not None:
+        candidates.append(stored)
+
+    deleted_names: list[str] = []
+    freed_bytes = 0
+    seen: set[Path] = set()
+    for raw in candidates:
+        try:
+            path = raw.resolve()
+        except OSError:
+            continue
+        if path in seen:
+            continue
+        seen.add(path)
+        if path in keep or not path.is_file():
+            continue
+        if not _path_within(path, task_dir):
+            continue
+        if any(_path_within(path, ban) for ban in forbidden):
+            continue
+        name = path.name
+        is_source = name.startswith("source.")
+        is_preview = name.startswith("preview_") and name.lower().endswith(".mp4")
+        is_stored = stored is not None and path == stored
+        if not (is_source or is_preview or is_stored):
+            continue
+        try:
+            size = path.stat().st_size
+            path.unlink()
+        except OSError:
+            continue
+        freed_bytes += size
+        deleted_names.append(name)
+
+    freed_mb = round(freed_bytes / (1024 * 1024), 2)
+    ref = dict(task.result_ref or {})
+    ref["source_purged_at"] = utcnow().isoformat()
+    ref["source_purged_mb"] = freed_mb
+    task.stored_path = None
+    task.result_ref = ref
+    flag_modified(task, "result_ref")
+    task.updated_at = utcnow()
+    session.add(task)
+    session.commit()
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "freed_bytes": freed_bytes,
+        "freed_mb": freed_mb,
+        "deleted_files": deleted_names,
+    }
+
+
 def confirm_plan(
     session: Session,
     *,
@@ -3945,6 +4385,7 @@ def confirm_plan(
     append_to_plan_id: str | None = None,
     merge_task_ids: list[int] | None = None,
     publish: bool = True,
+    purge_source: bool = False,
 ) -> dict[str, Any]:
     task = session.get(StudioTask, task_id)
     if not task:
@@ -3974,7 +4415,14 @@ def confirm_plan(
                 snip = ex.get("snippet") or {}
                 st = float(snip.get("start") or 0)
                 en = float(snip.get("end") or (st + 5))
-                _attach_demo_media(session, task, str(ex["exercise_id"]), st, en)
+                _attach_demo_media(
+                    session,
+                    task,
+                    str(ex["exercise_id"]),
+                    st,
+                    en,
+                    cover_sec=_optional_cover_sec(ex.get("cover_sec"), st, en),
+                )
                 attached += 1
         data["blocks"] = blocks_in
         task.draft_json = data
@@ -4178,7 +4626,14 @@ def confirm_plan(
                         end=en,
                     )
                 else:
-                    _attach_demo_media(session, origin, str(ex["exercise_id"]), st, en)
+                    _attach_demo_media(
+                        session,
+                        origin,
+                        str(ex["exercise_id"]),
+                        st,
+                        en,
+                        cover_sec=_optional_cover_sec(ex.get("cover_sec"), st, en),
+                    )
 
     if append_to_plan_id:
         tpl = session.get(PlanTemplate, plan_id)
@@ -4210,12 +4665,29 @@ def confirm_plan(
         session.add(t)
 
     session.commit()
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "plan_id": plan_id,
         "block_ids": created_block_ids,
         "merged_task_ids": [int(x.id) for x in batch_tasks if x.id],
     }
+    if purge_source and publish:
+        purged_mb = 0.0
+        purged_ids: list[int] = []
+        for origin in list(batch_tasks):
+            origin_id = int(origin.id) if origin.id else 0
+            if not origin_id:
+                continue
+            try:
+                info = purge_task_source(session, origin_id)
+            except Exception:
+                session.rollback()
+                continue
+            purged_mb += float(info.get("freed_mb") or 0)
+            purged_ids.append(origin_id)
+        result["purged_source_mb"] = round(purged_mb, 2)
+        result["purged_task_ids"] = purged_ids
+    return result
 
 
 def sync_published_plan(

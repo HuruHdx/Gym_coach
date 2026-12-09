@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
@@ -79,6 +79,8 @@ class AttachDemoIn(BaseModel):
     row_id: str | None = Field(default=None, max_length=64)
     # False=只挂计划/草稿行（默认）；True=同时写入动作库 SKU 示范
     write_to_library: bool = False
+    # 落在选区内时，封面取这一秒；缺省则用草稿行 cover_sec 或切片 45%
+    cover_sec: float | None = None
 
 
 class AttachHighlightIn(BaseModel):
@@ -89,6 +91,10 @@ class AttachHighlightIn(BaseModel):
     row_id: str | None = Field(default=None, max_length=64)
     # 教学视频默认写库（教练卡/详情页读 SKU）；False=只挂草稿行
     write_to_library: bool = True
+
+
+class VlmVerifyIn(BaseModel):
+    row_ids: list[str] | None = None
 
 
 class DraftIn(BaseModel):
@@ -102,6 +108,7 @@ class ConfirmPlanIn(BaseModel):
     # 多条合成一套：额外勾选的其它可发布任务 id（不含 task_id）
     merge_task_ids: list[int] | None = None
     publish: bool = True
+    purge_source: bool = False
 
 
 class SyncPlanIn(BaseModel):
@@ -343,6 +350,7 @@ def attach_demo(
         end=body.end,
         row_id=body.row_id,
         write_to_library=body.write_to_library,
+        cover_sec=body.cover_sec,
     )
 
 
@@ -418,7 +426,31 @@ def confirm_plan(
         append_to_plan_id=body.append_to_plan_id,
         merge_task_ids=body.merge_task_ids,
         publish=body.publish,
+        purge_source=body.purge_source,
     )
+
+
+@router.post("/tasks/{task_id}/vlm-verify")
+def vlm_verify(
+    task_id: int,
+    body: VlmVerifyIn | None = Body(default=None),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return studio_service.verify_task_with_vlm(
+        session,
+        task_id,
+        row_ids=body.row_ids if body else None,
+    )
+
+
+@router.post("/tasks/{task_id}/purge-source")
+def purge_task_source(
+    task_id: int,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return studio_service.purge_task_source(session, task_id)
 
 
 @router.post("/tasks/{task_id}/sync-plan")
