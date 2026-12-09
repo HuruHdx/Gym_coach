@@ -767,7 +767,18 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
     if int(intent.params.get("target_date_offset") or 0) == 1:
         parts.append("安排日期=明天（回复口吻说「明天」或「明天的训练」，不要说「今天」）")
     if intent.params.get("equipment"):
-        parts.append(f"器械限制={','.join(intent.params['equipment'])}（勿推荐场馆固定器械/绳索）")
+        equip = [str(e).strip() for e in intent.params["equipment"] if str(e or "").strip()]
+        has_fixed = any(e in ("固定器械", "器械") for e in equip)
+        has_cable = any(e in ("绳索", "龙门架") for e in equip)
+        forbid: list[str] = []
+        if not has_fixed:
+            forbid.append("场馆固定器械")
+        if not has_cable:
+            forbid.append("绳索")
+        if forbid:
+            parts.append(f"器械限制={','.join(equip)}（勿推荐{'/'.join(forbid)}）")
+        else:
+            parts.append(f"器械限制={','.join(equip)}（仅限上述器械）")
     if intent.params.get("session_minutes"):
         mins = intent.params["session_minutes"]
         src = intent.params.get("minutes_source")

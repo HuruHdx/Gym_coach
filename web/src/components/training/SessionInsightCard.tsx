@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, RefreshCw } from "lucide-react";
@@ -18,6 +18,21 @@ const POINT_BADGE: Record<InsightPoint["kind"], { cls: string; fallback: string 
   caution: { cls: "bg-tint text-[color:var(--warn)]", fallback: "留意" },
   next: { cls: "bg-tint text-accent-text", fallback: "下次" },
 };
+
+/** 渲染私教短评里的 **重点** 加粗（不做完整 markdown）。 */
+function renderCoachComment(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-extrabold text-ink">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 export function SessionInsightCard({
   session,
@@ -89,9 +104,10 @@ export function SessionInsightCard({
     session.estimated_kcal_max != null &&
     session.estimated_kcal_min > 0;
   const headline = insight?.headline || session.summary || "";
+  const comment = (insight?.comment || "").trim();
   const points = insight?.points || [];
 
-  if (!headline && points.length === 0 && !isPending && !hasKcal) {
+  if (!headline && !comment && points.length === 0 && !isPending && !hasKcal) {
     return null;
   }
 
@@ -147,6 +163,10 @@ export function SessionInsightCard({
           <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
           <p className="text-[11px] text-soft">教练正在结合你的历史数据整理复盘…</p>
         </div>
+      ) : comment ? (
+        <p className="mt-2.5 text-[13px] leading-relaxed text-muted">
+          {renderCoachComment(comment)}
+        </p>
       ) : points.length > 0 ? (
         <ul className="mt-3 space-y-2">
           {points.map((pt, idx) => {

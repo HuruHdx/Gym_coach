@@ -113,6 +113,10 @@ def test_named_muscle_runs_plan_nodes(monkeypatch):
     assert nodes == ["rewrite_intent", "assemble_memory", "draft_plan", "validate"]
     assert reply.blocks
     assert trace.payload["graph"]["route"] == "plan"
+    # 大部位首次直排：草稿返回胸部分侧重微调胶囊
+    labels = {s.label for s in (reply.suggestions or [])}
+    assert labels == {"上胸为主", "中缝泵感", "卧推力量"}
+    assert all("把这套改成" in s.prompt for s in reply.suggestions)
 
 
 def test_dialogue_history_reaches_intent_and_plan_prompt(monkeypatch):

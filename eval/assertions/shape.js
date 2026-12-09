@@ -48,8 +48,14 @@ module.exports = (output, context) => {
     }
   }
 
-  // suggestions：只有 ask / clarify 允许带快捷选项；其它分支必须是空数组
-  if (!['ask', 'clarify'].includes(branch) && opts.length) push(`suggestions_on_${branch}`);
+  // suggestions：ask / clarify 可带快捷选项；plan 允许草稿微调胶囊 / 伤病建议；其余分支必须空
+  if (!['ask', 'clarify', 'plan'].includes(branch) && opts.length) push(`suggestions_on_${branch}`);
+  if (branch === 'plan' && opts.length) {
+    if (opts.length > 4) push(`plan_options=${opts.length}>4`);
+    for (const s of opts) {
+      if (!s || !s.label || !s.prompt) push('plan_option_shape');
+    }
+  }
   if (branch === 'ask') {
     if (m.route !== 'chat') push(`ask_route=${m.route}`);
     if (opts.length < 2) push(`ask_options=${opts.length}`);

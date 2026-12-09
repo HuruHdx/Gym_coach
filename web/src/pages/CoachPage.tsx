@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api, resetCoachChat } from "../lib/api";
 import { COACH_NAME } from "../lib/brand";
+import { ChatRichText } from "../components/ChatRichText";
 import { CoachMark } from "../components/CoachMark";
 import { DraftCard } from "../components/DraftCard";
 import { ExerciseRefCards } from "../components/ExerciseRefCards";
@@ -725,7 +726,7 @@ export function CoachPage({ profile }: Props) {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end rise-in">
-                  <div className="max-w-[85%] rounded-lg rounded-tr-sm bg-ink px-4 py-2.5 text-meta font-medium text-accent-ink shadow-card">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-tr-sm bg-ink px-4 py-2.5 text-meta font-medium text-accent-ink shadow-card">
                     {m.text}
                   </div>
                 </div>
@@ -766,28 +767,31 @@ export function CoachPage({ profile }: Props) {
                                 : `${m.elapsedSec}s`}
                           </div>
                         )}
-                        <p className="text-meta leading-relaxed text-ink">{m.text}</p>
+                        <ChatRichText text={m.text} />
                       </div>
 
                       {(m.traceId != null || m.turnId != null) && (
                         <MessageFeedback traceId={m.traceId} turnId={m.turnId} />
                       )}
 
-                      {m.suggestions && m.suggestions.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {m.suggestions.map((s) => (
-                            <button
-                              key={s.prompt}
-                              type="button"
-                              disabled={busy}
-                              className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
-                              onClick={() => void handleSend(s.prompt)}
-                            >
-                              {s.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      {/* 普通文字消息（clarify / 知识问答）的快捷胶囊仍挂在正文下方 */}
+                      {!(m.card?.card_type === "training_draft") &&
+                        m.suggestions &&
+                        m.suggestions.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {m.suggestions.map((s) => (
+                              <button
+                                key={s.prompt}
+                                type="button"
+                                disabled={busy}
+                                className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
+                                onClick={() => void handleSend(s.prompt)}
+                              >
+                                {s.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                       {m.card && m.card.card_type === "training_draft" && (
                         <div className="mt-2.5">
@@ -805,6 +809,28 @@ export function CoachPage({ profile }: Props) {
                               handleAdopted(session, confirmedCard, m.id, m.turnId)
                             }
                           />
+                          {/* 草稿下方挂微调胶囊；已采纳/锁定后隐藏，避免过时按钮残留 */}
+                          {!(
+                            isDraftLocked(m.card.status) ||
+                            (Number(m.card.meta?.target_date_offset || 0) !== 1 &&
+                              cardMatchesToday(m.card, todaySession))
+                          ) &&
+                            m.suggestions &&
+                            m.suggestions.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {m.suggestions.map((s) => (
+                                  <button
+                                    key={s.prompt}
+                                    type="button"
+                                    disabled={busy}
+                                    className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
+                                    onClick={() => void handleSend(s.prompt)}
+                                  >
+                                    {s.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                         </div>
                       )}
 

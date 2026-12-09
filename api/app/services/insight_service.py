@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from typing import Any, Optional
 
@@ -11,31 +12,35 @@ from sqlmodel import Session, col, select
 
 from app.config import settings
 from app.models import DebugTrace, TrainingSession, TrainingSetLog, utcnow
-from app.performance import judge_performance
 from app.tenancy import current_user_id, get_current_profile, set_current_user_id
 
 log = logging.getLogger("gym.insight")
 
-INSIGHT_SYSTEM_PROMPT = """你是一位专业、克制、重数据的专属私人健身教练。
-请根据学员档案和本场训练的结构化数据（已与历史同动作/同部位做过对比），输出精炼的单场训练复盘。
+INSIGHT_SYSTEM_PROMPT = """你是一位靠谱、懂行、有温度、说人话的真人私人健身教练。
+请根据学员档案和本场训练的结构化数据（已与历史同动作/同部位做过对比），写一句像当面说的短评。
 
 严格只输出 JSON：
 {
-  "headline": "不超过20字的简短总评（用于战绩海报与卡片标题，直白有力，不写空话）",
-  "points": [
-    {"kind": "highlight", "label": "突破", "text": "不超过26字，基于输入数据的亮点或完成度"},
-    {"kind": "caution", "label": "留意", "text": "不超过26字，疲劳/薄弱/缺组提示（无明显异常可改为恢复建议）"},
-    {"kind": "next", "label": "下次", "text": "不超过26字，下次具体重量、次数或动作微调建议"}
-  ]
+  "headline": "10~18字有温度的简短总评（同时印在战绩海报上，像真人私教的真诚认可/鼓励）",
+  "comment": "45~85字、1~2句连贯自然的真人私教点评；用 **...** 精准标出 2~3 处最值得记住的动作/重量/下次实操微调，严禁整句加粗，严禁分点列 1/2/3 或写“突破：/留意：/下次：”"
 }
 
-硬性规则：
-1. points 固定输出 2 到 3 条，kind 只能是 highlight / caution / next。
-2. 严禁编造输入中不存在的动作名、重量或百分比；没有对比历史时不要硬说“破纪录”。
-3. 只有当输入写明「计时器记录」时，才允许评价时长或组间节奏；否则禁止提“练得仓促”或时长评价。
-4. 禁止在 headline 或 points 中孤立报出“容量XXXXkg”或“总容量XXXXkg”（对用户无直观意义）；重点写具体动作重量/次数表现、体感反馈和下次微调建议。
-5. 禁止“今天主要是…”“系统综合状态…”等机器模板腔，总字数控制在 60~100 字内。"""
+语气与红线：
+1. 首次练某部位/动作：重点肯定起步、给成就感（例如肯定第一次就把动作稳稳拿下、开局很顺）；严禁出现「未突破 / 没有突破 / 表现一般 / 基准 / 建档」这类扫兴词、考官腔或工程师词。
+2. 没有明显异常（掉组 / 多组力竭 / 伤病备注）时不硬挑刺；有异常则温和客观地提醒恢复或调整。
+3. 严禁编造输入中不存在的动作名、重量或百分比；没有历史对比不硬说“破纪录”。
+4. 仅当输入标明「计时器记录」才允许提时长/节奏；禁止孤立报“总容量 XXXXkg”；禁止“今天主要是…”“系统综合…”等机器套话，也不写浮夸鸡汤。
+5. 当输入标明「重量记录不完整」或某动作无有效重量时：严禁建议“下次加 X kg / +2.5kg / 加 X 公斤 / 增重”，改为聊动作质量、次数/体感控制，或顺手提醒补录重量。"""
 
+_SAFE_COMMENT_NO_WEIGHT = (
+    "本场重量还没记齐，先把 **动作节奏和体感** 稳住；下次记得 **补录重量**，方便给你更准的建议。"
+)
+_WEIGHT_BUMP_RE = re.compile(
+    r"(?:[＋+]\s*\d+(?:\.\d+)?\s*(?:kg|公斤)|加\s*\d+(?:\.\d+)?\s*(?:kg|公斤)|增重\s*\d+(?:\.\d+)?\s*(?:kg|公斤))",
+    re.IGNORECASE,
+)
+# 兼容旧测试/调用方别名
+_SAFE_NEXT_NO_WEIGHT = _SAFE_COMMENT_NO_WEIGHT
 
 def _epley_1rm(weight: Optional[float], reps: Optional[int]) -> Optional[float]:
     if weight is None or weight <= 0 or reps is None or reps <= 0:
@@ -160,6 +165,7 @@ def build_session_insight_facts(
 
     pr_lifts: list[dict[str, Any]] = []
     exercise_lines: list[str] = []
+    first_exercise_names: list[str] = []
     for name, group in by_name.items():
         done_g = [s for s in group if s.completed]
         if not done_g:
@@ -199,13 +205,13 @@ def build_session_insight_facts(
             default=None,
         )
 
-        perf = judge_performance(group) or "完成"
         parts = [f"完成{len(done_g)}/{len(group)}组"]
         if today_max_w is not None:
             parts.append(f"最高{today_max_w:g}kg")
         if today_best_1rm is not None:
             parts.append(f"估1RM {today_best_1rm:g}kg")
 
+        is_first_ex = not prev_logs
         if prev_best_w is not None and today_max_w is not None and today_max_w > prev_best_w:
             diff = round(today_max_w - prev_best_w, 1)
             parts.append(f"重量PR(+{diff:g}kg)")
@@ -219,8 +225,8 @@ def build_session_insight_facts(
                 parts.append(f"较上次({prev_last_w:g}kg)加重")
             elif today_max_w < prev_last_w:
                 parts.append(f"较上次({prev_last_w:g}kg)略降")
-        elif not prev_logs:
-            parts.append("首次记录")
+        elif is_first_ex:
+            parts.append("首次记录（请给予起步鼓励，勿提“未突破”或“一般”）")
 
         feelings = [s.feeling for s in done_g if s.feeling]
         if feelings:
@@ -228,8 +234,10 @@ def build_session_insight_facts(
         notes = [s.note.strip() for s in done_g if s.note and s.note.strip()]
         if notes:
             parts.append(f"备注「{'；'.join(notes[:2])}」")
-        parts.append(f"判定:{perf}")
+        # 故意不传「判定:一般/达标」等评价词，避免模型跟成考官腔
         exercise_lines.append(f"- {name}：{'，'.join(parts)}")
+        if is_first_ex:
+            first_exercise_names.append(name)
 
     profile = get_current_profile(session)
     p_bits: list[str] = []
@@ -259,6 +267,7 @@ def build_session_insight_facts(
     if not weights_complete:
         volume_delta_pct = None
 
+    first_muscle_session = prev_same_date is None
     if not weights_complete:
         vol_line = "重量记录不完整（勿提总容量）"
     elif volume_delta_pct is not None and prev_same_date:
@@ -279,15 +288,52 @@ def build_session_insight_facts(
         "sessions_14d": sessions_14d,
         "feeling_counts": feeling_counts,
         "primary_muscle": dom_muscle,
+        "weights_complete": weights_complete,
+        "first_muscle_session": first_muscle_session,
+        "first_exercise_names": first_exercise_names[:6],
     }
+
+    extra_guards: list[str] = []
+    if not weights_complete:
+        extra_guards.append(
+            "【重量护栏】重量记录不完整（含自重/未填重量）：严禁建议下次加 X kg / +2.5kg / 加 X 公斤 / 增重；"
+            "请围绕动作质量、次数与体感控制，或提醒下次补录重量。"
+        )
+    if first_muscle_session or first_exercise_names:
+        named = "、".join(first_exercise_names[:4]) if first_exercise_names else (dom_muscle or "本部位")
+        extra_guards.append(
+            f"【起步鼓励】首次记录（{named}）：请给予起步肯定与成就感，"
+            "严禁「未突破 / 没有突破 / 表现一般 / 基准 / 建档」。"
+        )
 
     prompt_facts = (
         f"【学员】{' | '.join(p_bits) if p_bits else '无档案'}\n"
         f"【本场】{sess.split_label or dom_muscle or '训练'} | 完成:{done_count}/{total_count}组({completion_pct}%) | {vol_line}\n"
         f"【时长与频率】时长:{dur_text} | 近14天第{sessions_14d}练 | 体感统计:轻松{feeling_counts['轻松']}/合适{feeling_counts['合适']}/力竭{feeling_counts['力竭']}\n"
         f"【各动作明细】\n" + ("\n".join(exercise_lines) if exercise_lines else "- 无动作明细")
+        + (("\n" + "\n".join(extra_guards)) if extra_guards else "")
     )
     return metrics, prompt_facts
+
+
+def _clip_comment(text: str, *, limit: int = 120) -> str:
+    cleaned = re.sub(r"\s*\n+\s*", " ", str(text or "")).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip(" ，,;；") + "…"
+
+
+def _stitch_legacy_points(raw_points: list[Any]) -> str:
+    bits: list[str] = []
+    for item in raw_points[:3]:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        bits.append(text if text.endswith(("。", "！", "？", ".", "!", "?")) else f"{text}。")
+    return "".join(bits)
 
 
 def rule_fallback_insight(metrics: dict[str, Any], sess: TrainingSession) -> dict[str, Any]:
@@ -298,67 +344,65 @@ def rule_fallback_insight(metrics: dict[str, Any], sess: TrainingSession) -> dic
     pr_lifts = metrics.get("pr_lifts") or []
     feelings = metrics.get("feeling_counts") or {}
     exhausted = int(feelings.get("力竭") or 0)
+    done_sets = int(metrics.get("done_sets") or 0)
+    total_sets = int(metrics.get("total_sets") or 0)
+    first_muscle = bool(metrics.get("first_muscle_session"))
+    first_names = [str(n) for n in (metrics.get("first_exercise_names") or []) if n]
+    no_weight = not metrics.get("weights_complete", True)
 
     if pr_lifts:
-        top_pr = pr_lifts[0]
-        headline = f"{top_pr['name']}突破新高，状态在线"
-    elif vol_delta is not None and vol_delta >= 5:
-        headline = f"{split}容量涨{vol_delta}%，稳步超负荷"
-    elif pct >= 95:
-        headline = f"{split}全组按计划打满，节奏扎实"
-    elif pct >= 60:
-        headline = f"{split}完成{pct}%组次，主项已到位"
-    else:
-        headline = f"{split}已收尾，量力留余力"
-
-    points: list[dict[str, str]] = []
-    if pr_lifts:
-        p = pr_lifts[0]
-        tag = "1RM" if p.get("kind") == "1rm" else "重量"
-        points.append({
-            "kind": "highlight",
-            "label": "突破",
-            "text": f"{p['name']}{tag}创近期新高(+{p['delta']:g}kg)。",
-        })
-    elif vol_delta is not None:
-        sign = "+" if vol_delta > 0 else ""
-        points.append({
-            "kind": "highlight",
-            "label": "容量",
-            "text": f"较上次同部位总容量 {sign}{vol_delta}%，共完成 {metrics.get('done_sets', 0)} 组。",
-        })
-    else:
-        points.append({
-            "kind": "highlight",
-            "label": "完成",
-            "text": f"完成 {metrics.get('done_sets', 0)}/{metrics.get('total_sets', 0)} 组有效训练（{pct}%）。",
-        })
-
-    if exhausted >= 3:
-        points.append({
-            "kind": "caution",
-            "label": "留意",
-            "text": f"有 {exhausted} 组打到力竭，赛后注意补充睡眠与蛋白。",
-        })
-    elif pct < 75 and metrics.get("total_sets", 0) > 0:
-        points.append({
-            "kind": "caution",
-            "label": "留意",
-            "text": "部分组次未打满，可留意是否疲劳或选重略高。",
-        })
-
-    if pr_lifts:
-        next_text = f"下次{pr_lifts[0]['name']}先稳住新重量，把控离心节奏。"
+        top = pr_lifts[0]
+        headline = f"{top['name']}今天真有进步"
+        comment = (
+            f"**{top['name']}** 创了近期新高（+{top['delta']:g}kg），手感在线；"
+            f"下次先 **稳住这个重量**，把离心节奏控好就更扎实。"
+        )
+    elif first_muscle or first_names:
+        focus = first_names[0] if first_names else split
+        headline = f"{split}开局很顺，给自己点个赞"
+        comment = (
+            f"第一次就把 **{focus}** 稳稳拿下，开局很漂亮；"
+            f"先把动作节奏练熟，下次继续保持这份手感就很好。"
+        )
     elif exhausted >= 3:
-        next_text = "同部位建议间隔 48~72 小时恢复后再开练。"
+        headline = f"{split}练到位了，记得好好恢复"
+        comment = (
+            f"这场有 **{exhausted} 组打到力竭**，说明刺激够了；"
+            f"回去补点睡眠和蛋白，同部位建议 **隔 48~72 小时** 再开练。"
+        )
+    elif no_weight:
+        headline = f"{split}收工了，节奏先稳住"
+        comment = _SAFE_COMMENT_NO_WEIGHT
+    elif vol_delta is not None and vol_delta >= 5:
+        headline = f"{split}比上次更充实"
+        comment = (
+            f"同部位容量大概 **+{vol_delta}%**，共完成 **{done_sets} 组**；"
+            f"下次首组稳稳达标后，可尝试微调 **+2.5kg** 或多做 1 次。"
+        )
+    elif pct >= 95:
+        headline = f"{split}全组打满，扎实收工"
+        comment = (
+            f"**{split}** 计划组次基本打满（{done_sets}/{total_sets}），动作完成度很好；"
+            f"下次首组达标后，可试着 **多做 1 次** 或微调重量。"
+        )
+    elif pct >= 60:
+        headline = f"{split}主项到位，收得干净"
+        comment = (
+            f"主项完成 **{pct}%** 组次，整体已经够用；"
+            f"若某组偏吃力，下次可先 **略降重量把次数做满**。"
+        )
     else:
-        next_text = "下次首组稳稳达标后，可尝试微调 +2.5kg 或多做 1 次。"
-    points.append({"kind": "next", "label": "下次", "text": next_text})
+        headline = f"{split}量力收工，也很值得"
+        comment = (
+            f"这场完成了 **{done_sets}/{total_sets} 组**，量力而为同样重要；"
+            f"下次把 **动作质量** 放第一，组数再慢慢往上凑。"
+        )
 
     return {
         "status": "ready",
         "headline": headline[:24],
-        "points": points[:3],
+        "comment": _clip_comment(comment),
+        "points": [],
         "metrics": metrics,
         "source": "rule",
         "generated_at": utcnow().isoformat() + "Z",
@@ -371,28 +415,22 @@ def _sanitize_llm_insight(
     sess: TrainingSession,
 ) -> dict[str, Any] | None:
     headline = str(raw.get("headline") or "").strip().strip("。.")
+    comment = str(raw.get("comment") or "").strip()
     raw_points = raw.get("points")
-    if not headline or not isinstance(raw_points, list) or not raw_points:
+    if not comment and isinstance(raw_points, list) and raw_points:
+        comment = _stitch_legacy_points(raw_points)
+    if not headline or not comment:
         return None
-    label_defaults = {"highlight": "亮点", "caution": "留意", "next": "下次"}
-    points: list[dict[str, str]] = []
-    for item in raw_points[:3]:
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("kind") or "highlight").strip()
-        if kind not in label_defaults:
-            kind = "highlight"
-        label = str(item.get("label") or label_defaults[kind]).strip()[:4] or label_defaults[kind]
-        text = str(item.get("text") or "").strip()
-        if not text:
-            continue
-        points.append({"kind": kind, "label": label, "text": text[:36]})
-    if not points:
-        return None
+
+    no_weight = not metrics.get("weights_complete", True)
+    if no_weight and _WEIGHT_BUMP_RE.search(comment):
+        comment = _SAFE_COMMENT_NO_WEIGHT
+
     return {
         "status": "ready",
         "headline": headline[:26],
-        "points": points,
+        "comment": _clip_comment(comment),
+        "points": [],
         "metrics": metrics,
         "source": "llm",
         "generated_at": utcnow().isoformat() + "Z",
@@ -416,6 +454,7 @@ def prepare_pending_insight(session: Session, session_id: int, uid: int | None =
     return {
         "status": "pending",
         "headline": rule_preview["headline"],
+        "comment": "",
         "points": [],
         "metrics": metrics,
         "source": "pending",

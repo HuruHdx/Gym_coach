@@ -107,6 +107,17 @@ def list_public_exercises(
     page_size = min(max(1, page_size), 60)
 
     filters = [Exercise.is_valid_exercise.is_(True)]
+    # 默认隐藏无图非核心冷门变体：只展精选核心，或已有可用图/媒体的动作
+    published_media_ids = select(ExerciseMedia.exercise_id).where(
+        ExerciseMedia.status == "published"
+    )
+    filters.append(
+        or_(
+            Exercise.coach_core.is_(True),
+            and_(col(Exercise.image_start).is_not(None), Exercise.image_start != ""),
+            col(Exercise.id).in_(published_media_ids),
+        )
+    )
     if muscle:
         filters.append(Exercise.muscle == muscle)
     if sub_region:

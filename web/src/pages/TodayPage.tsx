@@ -53,6 +53,8 @@ export function TodayPage() {
   const [order, setOrder] = useState<string[]>([]);
   const orderRef = useRef<string[]>([]);
   orderRef.current = order;
+  const timerAnchorRef = useRef<HTMLDivElement>(null);
+  const [timerPinned, setTimerPinned] = useState(false);
   const [blockPickerOpen, setBlockPickerOpen] = useState(false);
   useEffect(() => {
     setLocal(session ?? null);
@@ -61,11 +63,34 @@ export function TodayPage() {
     setOrder([]);
   }, [session?.id]);
   const running = Boolean(local?.timer_started_at) && local?.status === "active";
+  const sessionAllSetsDone =
+    (local?.progress.total ?? 0) > 0 &&
+    (local?.progress.done ?? 0) >= (local?.progress.total ?? 0);
   useEffect(() => {
     if (!running) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [running]);
+  // 进行中且未全打完：顶部「本场用时」滚出视野后显示左下角圆形小表盘
+  useEffect(() => {
+    const track = running && local?.status === "active" && !sessionAllSetsDone;
+    if (!track) {
+      setTimerPinned(false);
+      return;
+    }
+    const el = timerAnchorRef.current;
+    if (!el) return;
+    const root = el.closest("main");
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setTimerPinned(!entry.isIntersecting);
+      },
+      { root: root instanceof Element ? root : null, threshold: 0 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [running, local?.status, local?.id, sessionAllSetsDone]);
 
   const baseGroups = useMemo(() => groupByExercise(local?.sets || []), [local]);
   const groups = useMemo(() => sortGroups(baseGroups, order), [baseGroups, order]);
@@ -79,8 +104,8 @@ export function TodayPage() {
   useEffect(() => {
     if (pickedOpen) return;
     if (local?.status === "done") return;
-    const firstOpen =
-      groups.find((g) => g.sets.some((s) => !s.completed))?.name ?? groups[0]?.name ?? null;
+    // 全打完时全部收起，勿回退展开第一项
+    const firstOpen = groups.find((g) => g.sets.some((s) => !s.completed))?.name ?? null;
     setOpenName(firstOpen);
   }, [groups, pickedOpen, local?.status]);
 
@@ -299,7 +324,8 @@ export function TodayPage() {
           if (groupDone && name) {
             const ordered = sortGroups(groupByExercise(sets), orderRef.current);
             const next = ordered.find((group) => group.sets.some((s) => !s.completed));
-            if (next) setOpenName(next.name);
+            // 勾完最后一组：收起当前卡（含此前手动展开），保持收尾清爽
+            setOpenName(next?.name ?? null);
           }
         }
         return { ...prev, sets, progress: { done, total: sets.length } };
@@ -388,10 +414,13 @@ export function TodayPage() {
       return;
     }
     const unfinished = local.progress.total > 0 && local.progress.done < local.progress.total;
-    const confirmMsg = unfinished
-      ? `还有 ${local.progress.total - local.progress.done} 组没打完，确定提前结束本场训练吗？`
-      : "确定结束本场训练并生成复盘总结吗？";
-    if (manualMinutes == null && !forceAsIs && !confirm(confirmMsg)) {
+    // 全部打完直接提交；仅提前结束（仍有未完成组）才二次确认
+    if (
+      unfinished &&
+      manualMinutes == null &&
+      !forceAsIs &&
+      !confirm(`还有 ${local.progress.total - local.progress.done} 组没打完，确定提前结束本场训练吗？`)
+    ) {
       return;
     }
     try {
@@ -469,26 +498,36 @@ export function TodayPage() {
   }
 
   const remainMoves = groups.filter((g) => g.sets.some((s) => !s.completed)).length;
-  const allSetsDone =
-    local.progress.total > 0 && local.progress.done >= local.progress.total;
+  const allSetsDone = sessionAllSetsDone;
   const estimatedKcal = estimateSessionKcal(
     profile?.weight_kg,
     local.duration_minutes,
   );
   const dateLabel = formatTodayLabel();
+  const showFinishBar = !isDone && allSetsDone;
+  const showFloatTimer = running && !isDone && !allSetsDone && timerPinned;
 
   return (
-    <div className="flex min-h-full flex-col px-5 pb-6 pt-4 rise-in">
+    <div
+      className={[
+        "flex min-h-full flex-col px-5 pt-4 rise-in",
+        showFinishBar
+          ? "pb-[calc(108px+env(safe-area-inset-bottom))]"
+          : showFloatTimer
+            ? "pb-[calc(88px+env(safe-area-inset-bottom))]"
+            : "pb-6",
+      ].join(" ")}
+    >
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
         {running && !isDone ? (
-          <div className="text-right">
+          <div ref={timerAnchorRef} className="text-right">
             <p className="text-[10px] font-bold tracking-wide text-muted">本场用时</p>
             <p className="font-num mt-0.5 text-[26px] font-extrabold leading-none tracking-tight">
               {formatClock(seconds)}
             </p>
-            {/* 组次未打完时结束放次级；打完后主 CTA 在 Hero 里 */}
+            {/* 组次未打完时结束放次级；打完后主 CTA 在底部收尾条 */}
             {!allSetsDone ? (
               <button
                 type="button"
@@ -966,6 +1005,40 @@ export function TodayPage() {
           <DoneNextHint />
         </div>
       ) : null}
+
+      {/* 打卡中途：顶部计时滚出后显示左下角圆形小表盘（全打完时由收尾条接管） */}
+      {showFloatTimer
+        ? createPortal(
+            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
+              <div className="pointer-events-none relative w-full max-w-md">
+                <SessionTimerDial seconds={seconds} progressPct={pct} />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {/* 全组打完：吸底收尾条，免滑回顶部点结束 */}
+      {showFinishBar
+        ? createPortal(
+            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 flex justify-center px-3">
+              <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-line bg-elevated/95 px-3 py-2.5 shadow-float backdrop-blur-sm">
+                <p className="min-w-0 flex-1 text-[12px] font-semibold leading-snug text-ink">
+                  全部组次已完成 · 本场用时{" "}
+                  <span className="num font-extrabold">{formatClock(seconds)}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void completeSession()}
+                  className="pressable shrink-0 rounded-xl bg-accent px-3 py-2.5 text-[13px] font-extrabold text-accent-ink"
+                >
+                  结束并生成复盘
+                </button>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -2006,6 +2079,75 @@ function formatClock(seconds: number): string {
   const mm = String(m).padStart(2, "0");
   const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** 左下角圆形小表盘：组进度环 + 等宽用时（可复用于未来组间倒计时） */
+function SessionTimerDial({
+  seconds,
+  progressPct,
+}: {
+  seconds: number;
+  progressPct: number;
+}) {
+  const size = 54;
+  const stroke = 2.5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const ratio = Math.min(100, Math.max(0, progressPct)) / 100;
+  const offset = c * (1 - ratio);
+  const label = formatClock(seconds);
+  const long = label.length >= 7; // 1:00:00+
+
+  return (
+    <div
+      className="relative grid h-[54px] w-[54px] place-items-center rounded-full bg-ink text-bg shadow-float"
+      aria-label={`本场用时 ${label}`}
+    >
+      <svg
+        className="pointer-events-none absolute inset-0 -rotate-90"
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        aria-hidden
+      >
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          style={{ transition: "stroke-dashoffset 280ms ease-out" }}
+        />
+      </svg>
+      <span
+        className="absolute top-[9px] h-1.5 w-1.5 rounded-full bg-accent"
+        style={{ animation: "session-timer-breathe 2.4s ease-in-out infinite" }}
+        aria-hidden
+      />
+      <span
+        className={[
+          "num relative z-[1] font-extrabold leading-none tracking-tight text-bg",
+          long ? "text-[9px]" : "text-[12px]",
+        ].join(" ")}
+      >
+        {label}
+      </span>
+      <style>{`@keyframes session-timer-breathe{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}`}</style>
+    </div>
+  );
 }
 
 function sortGroups<T extends { name: string }>(groups: T[], order: string[]): T[] {

@@ -58,6 +58,12 @@ _SWAP_OR_ADD_CUES = ("换", "改动作", "加", "补", "新增", "替换", "替�
 _ADD_CUES = ("加一个", "加个", "再加", "新增", "补充", "加进")
 _GEAR_WORDS = ("哑铃", "杠铃", "壶铃", "绳索", "史密斯")
 _SETS_ALL_RE = re.compile(r"(?:都|全|全部|统统)(?:改成|改为|调成|设为|改到)?\s*(\d{1,2})\s*组")
+# 动作数 / 总组数豁免拆开：单动作「做 5 组」不豁免整场动作数上限
+_EXPLICIT_ACTION_COUNT_RE = re.compile(r"\d{1,2}\s*个(?:动作|项目)")
+_EXPLICIT_TOTAL_SETS_RE = re.compile(
+    r"(?:(?:一共|总共|合计|总计)\s*\d{1,3}\s*组"
+    r"|(?:都|全|全部|统统)(?:改成|改为|调成|设为|改到)?\s*\d{1,2}\s*组)"
+)
 
 
 def _canon_title(name: str) -> str:
@@ -86,6 +92,38 @@ def _exempt_catalog(ctx: ToolContext) -> set[str]:
         if str(f or "").strip()
     }
     return existing | focus
+
+
+def _sum_item_sets(items: list[Any]) -> int:
+    """汇总卡片总组数；缺省或非法 sets 跳过。"""
+    total = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        raw = meta.get("sets")
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            total += n
+    return total
+
+
+def _capacity_limits(ctx: ToolContext) -> tuple[int, int]:
+    """单部位力量课更紧；多部位/全身或带核心/有氧/HIIT 放宽一档。"""
+    muscles = [str(m).strip() for m in (ctx.intent.muscles or []) if str(m or "").strip()]
+    modality = [str(m).strip() for m in ((ctx.intent.params or {}).get("modality") or []) if str(m or "").strip()]
+    is_expanded = (
+        len(muscles) >= 2
+        or "全身" in muscles
+        or "核心" in muscles
+        or any(m in ("有氧", "HIIT") for m in modality)
+    )
+    if is_expanded:
+        return 8, 28
+    return 6, 22
 
 
 def _verify_plan_submission(
@@ -160,6 +198,29 @@ def _verify_plan_submission(
     if params.get("fatigue") and scene in ("plan_fresh", "plan_switch") and len(items) > 4:
         violations.append(
             f"当前处于疲劳降阶状态，动作数不能超过 4 个（当前 {len(items)} 个），请精简动作数。"
+        )
+
+    # 动作数 / 总组数防疯护栏（Verify-and-Repair；动作数与总组数豁免拆开，避免「做5组」误放行整场动作数）
+    max_actions, max_sets = _capacity_limits(ctx)
+    action_count = len(items)
+    total_sets = _sum_item_sets(items)
+    focus_n = len([
+        f for f in (params.get("focus_exercises") or []) if str(f or "").strip()
+    ])
+    revise_add = scene == "plan_revise" and wants_add
+    actions_exempt = (
+        focus_n > max_actions
+        or bool(_EXPLICIT_ACTION_COUNT_RE.search(raw_text))
+        or revise_add
+    )
+    sets_exempt = bool(_EXPLICIT_TOTAL_SETS_RE.search(raw_text)) or revise_add
+    if not actions_exempt and action_count > max_actions:
+        violations.append(
+            f"动作数超限：当前 {action_count} 个，上限 {max_actions} 个，请精简后重新交卷。"
+        )
+    if not sets_exempt and total_sets > max_sets:
+        violations.append(
+            f"总组数超限：当前 {total_sets} 组，上限 {max_sets} 组，请精简组数或动作后重新交卷。"
         )
 
     # 局部改稿完整性校验（防止保留标题丢掉、误删多项、或换器械名不对）

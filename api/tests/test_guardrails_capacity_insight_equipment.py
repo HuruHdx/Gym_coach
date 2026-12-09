@@ -1,0 +1,279 @@
+"""护栏单测：排课容量 / 复盘空重 / 器械限制文案。"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.brain.memory import Intent, format_intent_for_prompt
+from app.brain.plan_loop import _verify_plan_submission
+from app.brain.tools import build_tool_context
+from app.models import Goal, Profile, TrainingSession, TrainingSetLog
+from app.services.insight_service import (
+    _SAFE_NEXT_NO_WEIGHT,
+    _sanitize_llm_insight,
+    build_session_insight_facts,
+    rule_fallback_insight,
+)
+from app.tenancy import set_current_user_id
+
+
+def _session() -> Session:
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    db = Session(engine)
+    db.add(Profile(goal=Goal.BULK, weight_kg=70, injuries=[]))
+    db.commit()
+    return db
+
+
+def _items(n: int, sets: int = 3, muscle: str = "胸") -> list[dict]:
+    return [
+        {"title": f"测试动作{i}", "meta": {"sets": sets, "reps": "8-10", "muscle": muscle}}
+        for i in range(1, n + 1)
+    ]
+
+
+def _plan(items: list[dict], title: str = "胸训") -> dict:
+    return {"text": "ok", "card": {"title": title, "items": items}}
+
+
+def test_capacity_guard_single_muscle_blocks_too_many_actions_and_sets():
+    db = _session()
+    profile = db.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="帮我排胸",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    ctx = build_tool_context(db, intent, profile)
+
+    too_many_actions = _verify_plan_submission(
+        _plan(_items(7, sets=3)), ctx, "draft_create", {}
+    )
+    assert any("动作数超限" in v and "当前 7" in v and "上限 6" in v for v in too_many_actions)
+
+    too_many_sets = _verify_plan_submission(
+        _plan(_items(5, sets=5)), ctx, "draft_create", {}  # 25 > 22
+    )
+    assert any("总组数超限" in v and "当前 25" in v and "上限 22" in v for v in too_many_sets)
+
+    ok = _verify_plan_submission(_plan(_items(6, sets=3)), ctx, "draft_create", {})
+    assert not any("超限" in v for v in ok)
+    db.close()
+
+
+def test_capacity_guard_multi_muscle_or_cardio_uses_looser_caps():
+    db = _session()
+    profile = db.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸", "背"],
+        raw="今天练胸背",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    ctx = build_tool_context(db, intent, profile)
+
+    assert not any(
+        "动作数超限" in v
+        for v in _verify_plan_submission(_plan(_items(7, sets=3)), ctx, "draft_create", {})
+    )
+    blocked = _verify_plan_submission(_plan(_items(9, sets=3)), ctx, "draft_create", {})
+    assert any("动作数超限" in v and "上限 8" in v for v in blocked)
+
+    sets_blocked = _verify_plan_submission(
+        _plan(_items(8, sets=4)), ctx, "draft_create", {}  # 32 > 28
+    )
+    assert any("总组数超限" in v and "上限 28" in v for v in sets_blocked)
+
+    cardio_intent = Intent(
+        expert="training",
+        muscles=["全身"],
+        raw="做点 HIIT",
+        params={"modality": ["HIIT"], "ready": True},
+    )
+    cardio_ctx = build_tool_context(db, cardio_intent, profile)
+    assert not any(
+        "动作数超限" in v
+        for v in _verify_plan_submission(
+            _plan(_items(7, sets=3), title="HIIT"), cardio_ctx, "draft_create", {}
+        )
+    )
+    db.close()
+
+
+def test_capacity_guard_exempts_focus_explicit_count_and_revise_add():
+    db = _session()
+    profile = db.exec(select(Profile).limit(1)).first()
+
+    focus = [f"点名动作{i}" for i in range(7)]
+    focus_intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="就按这几个练",
+        params={"modality": ["抗阻"], "focus_exercises": focus, "ready": True},
+    )
+    focus_ctx = build_tool_context(db, focus_intent, profile)
+    focus_v = _verify_plan_submission(_plan(_items(7, sets=3)), focus_ctx, "draft_create", {})
+    assert not any("动作数超限" in v for v in focus_v)
+
+    explicit_intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="给我排8个动作的胸训",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    explicit_ctx = build_tool_context(db, explicit_intent, profile)
+    # 仅豁免动作数；sets=2 保证总组数仍在单部位 22 组内，避免测串
+    explicit_v = _verify_plan_submission(
+        _plan(_items(8, sets=2)), explicit_ctx, "draft_create", {}
+    )
+    assert not any("动作数超限" in v for v in explicit_v)
+
+    revise_intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="再加一个飞鸟",
+        params={"modality": ["抗阻"], "draft_relation": "revise", "ready": True},
+    )
+    draft = _items(6, sets=4)
+    revise_ctx = build_tool_context(
+        db, revise_intent, profile, draft_title="胸训", draft_items=draft
+    )
+    revise_items = draft + [
+        {"title": "绳索飞鸟", "meta": {"sets": 3, "reps": "12", "muscle": "胸"}}
+    ]
+    revise_v = _verify_plan_submission(
+        _plan(revise_items), revise_ctx, "draft_patch", {"ops": [{"action": "add"}]}
+    )
+    assert not any("超限" in v for v in revise_v)
+    db.close()
+
+
+def test_capacity_guard_per_exercise_sets_does_not_exempt_action_cap():
+    """「卧推想做 5 组」只点单动作组数，不得豁免整场动作数上限。"""
+    db = _session()
+    profile = db.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="卧推想做 5 组，帮我排胸",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    ctx = build_tool_context(db, intent, profile)
+    violations = _verify_plan_submission(
+        _plan(_items(7, sets=3)), ctx, "draft_create", {}
+    )
+    assert any("动作数超限" in v and "当前 7" in v and "上限 6" in v for v in violations)
+    db.close()
+
+
+def test_insight_no_weight_bump_when_weights_incomplete():
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add(Profile(user_id=1, goal=Goal.BULK, weight_kg=70))
+        sess = TrainingSession(
+            user_id=1, session_date=date(2026, 12, 8), split_label="自重核心", status="done"
+        )
+        db.add(sess)
+        db.flush()
+        for i in range(1, 4):
+            db.add(
+                TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name="平板支撑",
+                    muscle="核心",
+                    set_index=i,
+                    actual_weight=None,
+                    actual_reps=45,
+                    completed=True,
+                    is_warmup=False,
+                )
+            )
+        db.commit()
+
+        set_current_user_id(1)
+        try:
+            metrics, facts = build_session_insight_facts(db, sess.id or 0, uid=1)
+            assert metrics.get("weights_complete") is False
+            assert "重量记录不完整" in facts
+            assert "严禁建议下次加" in facts
+
+            rule = rule_fallback_insight(metrics, sess)
+            assert rule.get("comment")
+            assert "+2.5kg" not in rule["comment"]
+            assert "2.5kg" not in rule["comment"]
+            assert "加 2.5" not in rule["comment"]
+            assert rule.get("points") == []
+
+            dirty = _sanitize_llm_insight(
+                {
+                    "headline": "核心练完了",
+                    "comment": "平板支撑三组打满，下次各加 2.5kg 试试。",
+                },
+                metrics,
+                sess,
+            )
+            assert dirty is not None
+            assert dirty["comment"] == _SAFE_NEXT_NO_WEIGHT
+            assert "+2.5kg" not in dirty["comment"]
+
+            dirty_zh = _sanitize_llm_insight(
+                {
+                    "headline": "核心练完了",
+                    "comment": "下次加 2.5 公斤试试。",
+                },
+                metrics,
+                sess,
+            )
+            assert dirty_zh is not None
+            assert dirty_zh["comment"] == _SAFE_NEXT_NO_WEIGHT
+
+            # 旧 points 格式可兜底拼成 comment，并仍触发空重清洗
+            legacy = _sanitize_llm_insight(
+                {
+                    "headline": "核心练完了",
+                    "points": [
+                        {"kind": "next", "label": "下次", "text": "下次各加 2.5kg 试试。"},
+                    ],
+                },
+                metrics,
+                sess,
+            )
+            assert legacy is not None
+            assert legacy["comment"] == _SAFE_NEXT_NO_WEIGHT
+        finally:
+            set_current_user_id(None)
+
+
+def test_equipment_prompt_avoids_self_contradiction():
+    only_db = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="只有哑铃",
+        params={"equipment": ["哑铃", "自重"], "modality": ["抗阻"]},
+    )
+    line_db = format_intent_for_prompt(only_db)
+    assert "器械限制=哑铃,自重（勿推荐场馆固定器械/绳索）" in line_db
+
+    cable = Intent(
+        expert="training",
+        muscles=["背"],
+        raw="用绳索练背",
+        params={"equipment": ["绳索", "哑铃"], "modality": ["抗阻"]},
+    )
+    line_cable = format_intent_for_prompt(cable)
+    assert "器械限制=绳索,哑铃（勿推荐场馆固定器械）" in line_cable
+
+    both = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="器械房",
+        params={"equipment": ["固定器械", "绳索"], "modality": ["抗阻"]},
+    )
+    line_both = format_intent_for_prompt(both)
+    assert "器械限制=固定器械,绳索（仅限上述器械）" in line_both
+    assert "勿推荐" not in line_both

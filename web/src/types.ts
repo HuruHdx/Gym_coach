@@ -172,6 +172,9 @@ export type SessionInsightMetrics = {
 export type SessionInsight = {
   status: "pending" | "ready" | "failed";
   headline: string;
+  /** 真人私教短评；可用 **...** 标重点。新格式主字段。 */
+  comment?: string;
+  /** 旧版三标签结构；新格式为空数组，仅兼容历史缓存。 */
   points: InsightPoint[];
   metrics?: SessionInsightMetrics;
   source?: string;

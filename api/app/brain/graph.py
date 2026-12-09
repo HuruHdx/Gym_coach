@@ -23,9 +23,12 @@ from typing_extensions import TypedDict
 from app.tenancy import get_current_profile
 
 from app.brain.intent_rewrite import (
+    _broad_muscle_only,
     bind_rejected_draft_item,
     build_clarification,
+    focus_suggestions,
     generate_clarification,
+    is_draft_revision,
     needs_clarification,
     rewrite_intent,
 )
@@ -425,7 +428,8 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
 async def recommend_plans_node(state: ChatState) -> dict[str, Any]:
     """荐模板：不进动作库 plan_loop / validate。
 
-    空库或无匹配时不反问用户，改走今日草稿兜底（有画像就直接排）。
+    空库或泛匹配失败时不反问用户，改走今日草稿兜底（有画像就直接排）。
+    明确减脂目标但库无减脂/有氧/HIIT 模板时：输出思路短评 + 行动胶囊，不出 plan_recommend 卡、不兜底今日草稿。
     """
     started = time.perf_counter()
     from app.brain.plan_recommend import recommend_plans_reply
@@ -474,6 +478,7 @@ async def recommend_plans_node(state: ChatState) -> dict[str, Any]:
             text=text,
             suggestions=[s.get("label") for s in suggestions if isinstance(s, dict)],
             recommended_plan_ids=grounding.get("recommended_plan_ids") or [],
+            goal_miss=grounding.get("branch") == "recommend_goal_miss",
         ),
     }
 
@@ -994,6 +999,20 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
         )
         if attached:
             dumped.extend(attached)
+
+    # 大类目部位首次直排：草稿下方挂 2～3 个快捷微调胶囊（不覆盖伤病建议）
+    if (
+        has_draft
+        and not suggestions
+        and intent.params.get("plan_kind") != "recommend_plan"
+        and intent.params.get("draft_relation") not in ("revise", "fresh", "confirm")
+        and not is_draft_revision(raw_text, intent.params)
+        and _broad_muscle_only(intent)
+    ):
+        muscles = [m for m in (intent.muscles or []) if m != "全身"]
+        if len(muscles) == 1:
+            suggestions = focus_suggestions(muscles[0])
+
     titles = [b.get("title") for b in dumped if b.get("kind") == "card"]
     return {
         "blocks": dumped,

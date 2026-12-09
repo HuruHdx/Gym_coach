@@ -1241,7 +1241,7 @@ def apply_coach_routing(
         return intent
 
     params = dict(intent.params or {})
-    # 荐模板走独立分支，跳过今日课空白/老炮追问
+    # 荐模板走独立分支，跳过今日课空白/强度等追问
     if params.get("plan_kind") == "recommend_plan":
         params["ready"] = True
         params.pop("tension", None)
@@ -1275,12 +1275,9 @@ def apply_coach_routing(
         params["ready"] = True
         return Intent(expert=intent.expert, muscles=list(intent.muscles), raw=intent.raw, params=params)
 
-    exp = ""
     goal = params.get("goal") or ""
-    if profile is not None:
-        exp = profile.experience.value if hasattr(profile.experience, "value") else str(profile.experience)
-        if not goal:
-            goal = profile.goal.value if hasattr(profile.goal, "value") else str(profile.goal)
+    if profile is not None and not goal:
+        goal = profile.goal.value if hasattr(profile.goal, "value") else str(profile.goal)
 
     raw = intent.raw or ""
     # 0) 出差场景：场地不明优先问场地
@@ -1305,20 +1302,9 @@ def apply_coach_routing(
         }
         return Intent(expert=intent.expert, muscles=list(intent.muscles), raw=intent.raw, params=params)
 
-    # 2) 资深 + 大类目部位：只标记要问侧重，话术交给模型
-    if exp == "老炮" and _broad_muscle_only(intent, params):
-        muscle = next((m for m in intent.muscles if m != "全身"), "腿")
-        params["ready"] = False
-        params["tension"] = {
-            "has_tension": True,
-            "kind": "focus",
-            "muscle": muscle,
-            "question": "",
-            "suggestions": [],
-        }
-        return Intent(expert=intent.expert, muscles=list(intent.muscles), raw=intent.raw, params=params)
-
-    # 3) 增肌/力量 + 模糊有氧：只标记要问强度，不写死问句
+    # 2) 增肌/力量 + 模糊有氧：只标记要问强度，不写死问句
+    # （资深用户只说大部位如「练胸/练腿」不再拦进 focus 追问，直接均衡排课；
+    #   细分侧重改由草稿下方的微调胶囊承接，见 focus_suggestions）
     if goal in ("增肌", "力量") and _vague_cardio(intent):
         params["ready"] = False
         params["tension"] = {
@@ -1329,37 +1315,42 @@ def apply_coach_routing(
         }
         return Intent(expert=intent.expert, muscles=list(intent.muscles), raw=intent.raw, params=params)
 
-    # 新手/进阶大类目或已明确：开排
+    # 大类目部位 / 已明确：开排（含老炮只说练胸/练腿）
     if _plan_ready(list(intent.muscles), params):
         params["ready"] = True
         params.pop("tension", None)
     return Intent(expert=intent.expert, muscles=list(intent.muscles), raw=intent.raw, params=params)
 
 
-def _focus_suggestions(muscle: str) -> list[dict[str, str]]:
+def focus_suggestions(muscle: str) -> list[dict[str, str]]:
+    """大部位直排草稿下方的改稿微调胶囊（点击即发改稿指令）。"""
     if muscle == "腿":
         return [
-            {"label": "主攻股四前侧", "prompt": "今天练腿，主攻股四头肌前侧"},
-            {"label": "主攻后链臀腿", "prompt": "今天练腿，主攻腘绳肌和臀后链"},
-            {"label": "大复合深蹲", "prompt": "今天练腿，以杠铃深蹲为主力复合"},
+            {"label": "股四前侧", "prompt": "把这套改成股四前侧为主"},
+            {"label": "后链臀腿", "prompt": "把这套改成后链臀腿为主"},
+            {"label": "深蹲主力", "prompt": "把这套改成深蹲主力"},
         ]
     if muscle == "背":
         return [
-            {"label": "宽度下拉", "prompt": "今天练背，主攻背阔宽度"},
-            {"label": "厚度划船", "prompt": "今天练背，主攻中背厚度"},
-            {"label": "硬拉力量", "prompt": "今天练背，以硬拉为主力"},
+            {"label": "宽度下拉", "prompt": "把这套改成宽度下拉为主"},
+            {"label": "厚度划船", "prompt": "把这套改成厚度划船为主"},
+            {"label": "硬拉力量", "prompt": "把这套改成硬拉力量为主"},
         ]
     if muscle == "胸":
         return [
-            {"label": "上胸为主", "prompt": "今天练胸，主攻上胸"},
-            {"label": "中缝泵感", "prompt": "今天练胸，主攻中缝泵感"},
-            {"label": "卧推力量", "prompt": "今天练胸，以杠铃卧推为主力"},
+            {"label": "上胸为主", "prompt": "把这套改成上胸为主"},
+            {"label": "中缝泵感", "prompt": "把这套改成中缝泵感为主"},
+            {"label": "卧推力量", "prompt": "把这套改成卧推力量为主"},
         ]
     return [
-        {"label": f"均衡练{muscle}", "prompt": f"今天均衡练{muscle}"},
-        {"label": "复合打头", "prompt": f"今天练{muscle}，复合动作打头"},
-        {"label": "细节雕刻", "prompt": f"今天练{muscle}，偏孤立细节"},
+        {"label": f"均衡练{muscle}", "prompt": f"把这套保持均衡练{muscle}"},
+        {"label": "复合打头", "prompt": f"把这套改成复合动作打头练{muscle}"},
+        {"label": "细节雕刻", "prompt": f"把这套改成偏孤立细节练{muscle}"},
     ]
+
+
+# 兼容旧调用名
+_focus_suggestions = focus_suggestions
 
 
 def needs_clarification(intent: Intent, has_draft: bool = False) -> bool:

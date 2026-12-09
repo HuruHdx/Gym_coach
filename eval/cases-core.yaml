@@ -23,7 +23,8 @@
   assert:
     - type: javascript
       value: file://assertions/topic.js
-      config: {topic: plan, plan_kind: today_session, route: ["plan", "clarify"]}
+      # 大部位直排不再因经验档位进 focus clarify；直接 plan 出均衡草稿
+      config: {topic: plan, plan_kind: today_session, route: plan}
     - type: javascript
       value: file://assertions/branch.js
       config: {search_called: false}

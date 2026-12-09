@@ -398,14 +398,40 @@ def test_novice_broad_leg_plans_directly():
     assert not needs_clarification(routed)
 
 
-def test_advanced_broad_leg_asks_focus():
+def test_advanced_broad_leg_plans_directly():
+    """老炮只说「今天练腿」不再 clarify 追问侧重，直接 ready 出均衡课。"""
     intent = parse_intent("今天练腿")
     profile = Profile(goal=Goal.BULK, experience=Experience.ADVANCED, weight_kg=72)
     routed = apply_coach_routing(intent, profile)
-    assert needs_clarification(routed)
-    assert routed.params.get("tension", {}).get("kind") == "focus"
-    text, _options = build_clarification(routed)
-    assert text == ""
+    assert routed.params.get("ready") is True
+    assert not needs_clarification(routed)
+    assert not (routed.params.get("tension") or {}).get("has_tension")
+
+
+def test_advanced_broad_chest_plans_directly():
+    """老炮只说「今天练胸」同样直接排课。"""
+    intent = parse_intent("今天练胸")
+    profile = Profile(goal=Goal.BULK, experience=Experience.ADVANCED, weight_kg=72)
+    routed = apply_coach_routing(intent, profile)
+    assert routed.params.get("ready") is True
+    assert not needs_clarification(routed)
+
+
+def test_focus_suggestions_for_broad_muscles():
+    """大部位直排对应改稿口吻的快捷微调胶囊。"""
+    from app.brain.intent_rewrite import focus_suggestions
+
+    chest = focus_suggestions("胸")
+    assert len(chest) == 3
+    assert {s["label"] for s in chest} == {"上胸为主", "中缝泵感", "卧推力量"}
+    assert all("把这套改成" in s["prompt"] for s in chest)
+
+    leg = focus_suggestions("腿")
+    assert {s["label"] for s in leg} == {"股四前侧", "后链臀腿", "深蹲主力"}
+    assert all("把这套改成" in s["prompt"] for s in leg)
+
+    back = focus_suggestions("背")
+    assert {s["label"] for s in back} == {"宽度下拉", "厚度划船", "硬拉力量"}
 
 
 def test_back_width_followup_plans_instead_of_second_clarify():

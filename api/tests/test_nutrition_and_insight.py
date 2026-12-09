@@ -170,7 +170,11 @@ def test_insight_isolates_user_and_excludes_warmup():
             assert completed.insight.headline
             assert completed.estimated_kcal_min is not None
             fallback = rule_fallback_insight(metrics, curr_u1)
-            assert len(fallback["points"]) >= 2
+            assert fallback.get("headline")
+            assert fallback.get("comment")
+            assert "**" in fallback["comment"]
+            assert fallback.get("points") == []
+            assert "判定:" not in facts
         finally:
             set_current_user_id(None)
 

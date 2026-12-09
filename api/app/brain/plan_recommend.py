@@ -1,6 +1,7 @@
 """教练荐模板：检索已发布计划 + 库驱动澄清（与今日排课工具分离）。
 
 场景只认库内真实 scene_tag；不按用户口语写死同义词表，不按画像性别筛。
+明确减脂/燃脂目标时按标题·副标题·分化·场景做门禁，禁止把增肌力量分化兜底推出。
 """
 
 from __future__ import annotations
@@ -21,6 +22,58 @@ CUSTOMIZE_TODAY_CHIP = {
     "label": "按部位当场排一场",
     "prompt": "今天按我的情况帮我排一场训练",
 }
+
+# 用户明确要减脂方向时，模板文本须真实命中其一（场景「减脂塑形」等）
+_FAT_LOSS_PLAN_MARKERS = ("减脂", "燃脂", "瘦身", "有氧", "hiit")
+
+FAT_LOSS_MISS_TEXT = (
+    "你想减脂，我先不拿增肌三分化硬塞给你。\n\n"
+    "减脂核心其实是 **力量保肌 + 练后有氧/HIIT + 温和热量缺口**；"
+    "目前模板库暂无专门减脂成套，可以直接当场为你定制。"
+)
+
+FAT_LOSS_MISS_CHIPS = [
+    {
+        "label": "排一场燃脂HIIT",
+        "prompt": "今天帮我排一场25分钟燃脂HIIT",
+    },
+    {
+        "label": "力量+练后有氧",
+        "prompt": "今天帮我排一场力量加练后有氧的减脂课",
+    },
+    {
+        "label": "减脂每天吃多少",
+        "prompt": "结合我的档案，减脂期每天大概该吃多少热量和蛋白？",
+    },
+]
+
+
+def is_fat_loss_recommend_intent(*, goal: str | None, raw: str) -> bool:
+    """本句明确要减脂/燃脂/瘦身，或点名 HIIT/有氧计划。"""
+    if str(goal or "").strip() == "减脂":
+        return True
+    text = str(raw or "")
+    if any(k in text for k in ("减脂", "燃脂", "瘦身")):
+        return True
+    lowered = text.lower()
+    if "有氧计划" in text:
+        return True
+    if "hiit" in lowered and any(k in text for k in ("计划", "课", "推荐", "安排")):
+        return True
+    return False
+
+
+def _plan_matches_fat_loss(card: dict[str, Any]) -> bool:
+    """标题/副标题/分化/场景标签是否命中减脂或有氧/HIIT 方向。"""
+    blob = " ".join(
+        [
+            str(card.get("title") or ""),
+            str(card.get("subtitle") or ""),
+            str(card.get("split_summary") or ""),
+            str(card.get("scene_tag") or ""),
+        ]
+    ).lower()
+    return any(marker in blob for marker in _FAT_LOSS_PLAN_MARKERS)
 
 
 def aggregate_plan_facets(session: Session) -> dict[str, Any]:
@@ -105,9 +158,14 @@ def retrieve_plans(
     gender: str | None = None,
     allow_opposite_gender: bool = False,
     single_day_only: bool = False,
+    goal_filter: str | None = None,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
-    """只查已发布计划，按粗匹配打分后取前 limit 张摘要。"""
+    """只查已发布计划，按粗匹配打分后取前 limit 张摘要。
+
+    goal_filter=\"减脂\" 时只保留标题/副标题/分化/场景真实命中减脂或有氧/HIIT 的计划；
+    无一命中则返回空列表（禁止把 match_score==0 的增肌力量分化兜底吐出）。
+    """
     cards = list_published_plans(
         session,
         scene_tag=scene_tag if scene_tag and scene_tag != "全部" else None,
@@ -116,11 +174,14 @@ def retrieve_plans(
     )
     q_norm = (q or "").strip().lower()
     muscle_set = {str(m).strip() for m in (muscles or []) if m and m != "全身"}
+    fat_loss_gate = str(goal_filter or "").strip() == "减脂"
     scored: list[tuple[int, dict[str, Any]]] = []
     for card in cards:
         if _gender_conflict(card, gender, allow_opposite=allow_opposite_gender):
             continue
         if single_day_only and not _is_single_day_plan(card):
+            continue
+        if fat_loss_gate and not _plan_matches_fat_loss(card):
             continue
         score = 0
         title = str(card.get("title") or "")
@@ -141,7 +202,11 @@ def retrieve_plans(
         if q_norm:
             if q_norm in blob:
                 score += 5
+        if fat_loss_gate:
+            score += 5  # 已过门禁，记为真实命中，避免与「零分兜底」混淆
         scored.append((score, card))
+    if fat_loss_gate and not scored:
+        return []
     scored.sort(key=lambda x: (-x[0], int(x[1].get("sort_order") or 0), str(x[1].get("id") or "")))
     out: list[dict[str, Any]] = []
     for score, card in scored[: max(1, min(limit, 5))]:
@@ -280,7 +345,7 @@ def recommend_plans_reply(
     session: Session,
     intent: Any,
 ) -> dict[str, Any]:
-    """返回 blocks + suggestions；可能是澄清、推荐卡、或空库 fallback。"""
+    """返回 blocks + suggestions；可能是澄清、推荐卡、减脂无匹配短评、或空库 fallback。"""
     from app.tenancy import get_current_profile
 
     params = dict(getattr(intent, "params", None) or {})
@@ -290,6 +355,7 @@ def recommend_plans_reply(
     gender = getattr(profile, "gender", None) if profile else None
     facets = aggregate_plan_facets(session)
     total = int(facets.get("total") or 0)
+    fat_loss = is_fat_loss_recommend_intent(goal=params.get("goal"), raw=raw)
 
     scene_tag = resolve_plan_scene(
         raw=raw,
@@ -309,14 +375,24 @@ def recommend_plans_reply(
     days_raw = params.get("plan_days_per_week")
     days_per_week = int(days_raw) if isinstance(days_raw, int) and 2 <= days_raw <= 6 else None
 
+    # 明确目标（含减脂/燃脂口语）算有方向，不进泛澄清
+    has_direction = bool(params.get("goal")) or fat_loss
     vague = (
         not scene_tag
         and not level
         and days_per_week is None
         and not muscles
+        and not has_direction
     )
 
     if total == 0:
+        if fat_loss:
+            # 空库 + 明确减脂：给思路短评与行动胶囊，不硬兜底今日草稿卡
+            return {
+                "blocks": [{"kind": "text", "text": FAT_LOSS_MISS_TEXT}],
+                "suggestions": list(FAT_LOSS_MISS_CHIPS),
+                "grounding": {"branch": "recommend_goal_miss", "goal": "减脂"},
+            }
         # 空库：不反问、不丢芯片，由图路由兜底直接排今日草稿
         return {
             "blocks": [],
@@ -349,9 +425,16 @@ def recommend_plans_reply(
         q=None,
         gender=gender,
         allow_opposite_gender=allow_opposite,
+        goal_filter="减脂" if fat_loss else None,
         limit=3,
     )
     if not hits:
+        if fat_loss:
+            return {
+                "blocks": [{"kind": "text", "text": FAT_LOSS_MISS_TEXT}],
+                "suggestions": list(FAT_LOSS_MISS_CHIPS),
+                "grounding": {"branch": "recommend_goal_miss", "goal": "减脂"},
+            }
         # 有库但无匹配：同样直接兜底今日草稿，不让用户再点一遍
         return {
             "blocks": [],
@@ -384,5 +467,6 @@ def recommend_plans_reply(
             "branch": "recommend",
             "recommended_plan_ids": [str(c.get("id")) for c in hits if c.get("id")],
             "plan_scene": scene_tag,
+            "goal": "减脂" if fat_loss else params.get("goal"),
         },
     }

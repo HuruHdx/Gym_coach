@@ -209,6 +209,8 @@ def build_overview(session: Session) -> dict[str, Any]:
     all_media_maps = _published_media_by_exercise(session, [ex.id for ex in valid_rows])
     active_rows: list[Exercise] = []
     core_with_demo = 0
+    core_with_media = 0
+    active_catalog_count = 0
     enriched_core = 0
     with_start = 0
     for ex in valid_rows:
@@ -216,10 +218,18 @@ def build_overview(session: Session) -> dict[str, Any]:
         has_start = bool(flags["start"] or ex.image_start)
         if has_start:
             with_start += 1
-        has_any_media = has_start or bool(flags["end"] or ex.image_end or flags["demo"] or flags["highlight_video"])
+        has_published_media = bool(all_media_maps.get(ex.id))
+        has_any_media = has_start or bool(
+            flags["end"] or ex.image_end or flags["demo"] or flags["highlight_video"]
+        )
+        # 与 C 端 list_public_exercises 默认可见池对齐：精选核心 或 有图/媒体
+        if ex.coach_core or has_start or has_published_media:
+            active_catalog_count += 1
         if ex.coach_core or has_any_media or (ex.text_source or "") == "admin_create":
             active_rows.append(ex)
         if ex.coach_core:
+            if has_start or has_published_media:
+                core_with_media += 1
             if flags.get("demo"):
                 core_with_demo += 1
             if ex.cues_zh:
@@ -352,6 +362,9 @@ def build_overview(session: Session) -> dict[str, Any]:
             "exercises": total,
             "active_exercises": len(active_rows),
             "coach_core": coach_core,
+            "core_with_media": core_with_media,
+            "core_missing_media": max(0, coach_core - core_with_media),
+            "active_catalog_count": active_catalog_count,
             "core_with_demo": core_with_demo,
             "core_missing_demo": max(0, coach_core - core_with_demo),
             "demo_core_rate": demo_core_rate,

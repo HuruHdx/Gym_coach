@@ -85,6 +85,7 @@ def test_public_catalog_supports_comma_separated_modality():
                 gear="有氧器械",
                 modality="有氧",
                 is_valid_exercise=True,
+                image_start="Treadmill/0.jpg",
             )
         )
         s.add(
@@ -96,6 +97,7 @@ def test_public_catalog_supports_comma_separated_modality():
                 gear="自重",
                 modality="HIIT",
                 is_valid_exercise=True,
+                coach_core=True,
             )
         )
         s.add(
@@ -107,6 +109,7 @@ def test_public_catalog_supports_comma_separated_modality():
                 gear="杠铃",
                 modality="抗阻",
                 is_valid_exercise=True,
+                image_start="Bench/0.jpg",
             )
         )
         s.commit()
@@ -114,6 +117,93 @@ def test_public_catalog_supports_comma_separated_modality():
         res = public_catalog.list_public_exercises(s, modality="有氧,HIIT", page=1, page_size=20)
         names = {item["name_zh"] for item in res["items"]}
         assert names == {"跑步机慢跑", "波比跳"}
+
+
+def test_public_list_hides_picturedless_non_core_but_detail_still_resolves():
+    from app.models import ExerciseMedia
+    from app.services import admin_catalog
+
+    with _make_session() as s:
+        s.add(
+            Exercise(
+                id="core1",
+                name_en="core squat",
+                name_zh="精选深蹲",
+                muscle="腿",
+                gear="杠铃",
+                modality="抗阻",
+                coach_core=True,
+                is_valid_exercise=True,
+                # 核心无图仍可进列表
+            )
+        )
+        s.add(
+            Exercise(
+                id="pic1",
+                name_en="pictured fly",
+                name_zh="有图飞鸟",
+                muscle="胸",
+                gear="哑铃",
+                modality="抗阻",
+                coach_core=False,
+                is_valid_exercise=True,
+                image_start="Fly/0.jpg",
+            )
+        )
+        s.add(
+            Exercise(
+                id="cold1",
+                name_en="obscure variant",
+                name_zh="冷门白板变体",
+                muscle="胸",
+                gear="哑铃",
+                modality="抗阻",
+                coach_core=False,
+                is_valid_exercise=True,
+            )
+        )
+        s.add(
+            Exercise(
+                id="media1",
+                name_en="media only row",
+                name_zh="仅媒体有图",
+                muscle="背",
+                gear="绳索",
+                modality="抗阻",
+                coach_core=False,
+                is_valid_exercise=True,
+            )
+        )
+        s.add(
+            ExerciseMedia(
+                exercise_id="media1",
+                role="start",
+                url="Row/0.jpg",
+                status="published",
+                source="seed",
+            )
+        )
+        s.commit()
+
+        listed = public_catalog.list_public_exercises(s, page=1, page_size=40)
+        ids = {item["id"] for item in listed["items"]}
+        assert "core1" in ids
+        assert "pic1" in ids
+        assert "media1" in ids
+        assert "cold1" not in ids
+
+        # 详情与按名解析仍可读冷门有效动作（历史记录/计划引用）
+        detail = public_catalog.get_public_exercise(s, "cold1")
+        assert detail is not None
+        assert detail["name_zh"] == "冷门白板变体"
+        resolved = public_catalog.resolve_by_names(s, ["冷门白板变体"])
+        assert resolved["冷门白板变体"]["id"] == "cold1"
+
+        overview = admin_catalog.build_overview(s)
+        totals = overview["totals"]
+        assert totals["core_with_media"] == 0  # core1 无图
+        assert totals["coach_core"] == 1
+        assert totals["active_catalog_count"] == 3  # core1 + pic1 + media1
 
 
 def test_batch_set_coach_core_reset_and_update():
