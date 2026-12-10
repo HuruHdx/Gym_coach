@@ -87,8 +87,19 @@ expect('shape 数字 citation 类型', run(shape, 'x', withMeta(kbMeta, {citatio
 expect('shape knowledge 正常', run(shape, 'x', knowledgeMeta), true);
 expect('shape knowledge 带了引用', run(shape, 'x', withMeta(knowledgeMeta, {citations: ['1350']})), false);
 expect('shape knowledge 却没调模型', run(shape, 'x', withMeta(knowledgeMeta, {model_called: false})), false);
-expect('shape knowledge 却给了选项', run(shape, 'x', withMeta(knowledgeMeta, {
-  suggestions: [{label: '杠杆坐姿划船', prompt: 'x'}]})), false);
+expect('shape knowledge 减脂胶囊合法', run(shape, 'x', withMeta(knowledgeMeta, {
+  suggestions: [{label: '排一场力量+有氧减脂课', prompt: '今天帮我排一场力量加练后有氧的减脂课'}]})), true);
+expect('shape knowledge 胶囊缺 prompt', run(shape, 'x', withMeta(knowledgeMeta, {
+  suggestions: [{label: '只有标签'}]})), false);
+expect('shape kb 在 decide 减脂胶囊合法', run(shape, 'x', withMeta(kbMeta, {
+  intent: {topic: 'qa', qa_kind: 'decide'},
+  suggestions: [{label: '排一场力量+有氧减脂课', prompt: '今天帮我排一场力量加练后有氧的减脂课'}]})), true);
+expect('shape kb 非 decide 带胶囊非法', run(shape, 'x', withMeta(kbMeta, {
+  intent: {topic: 'qa', qa_kind: 'explain'},
+  suggestions: [{label: '排一场力量+有氧减脂课', prompt: 'x'}]})), false);
+expect('shape search 在 decide 减脂胶囊合法', run(shape, 'x', withMeta(searchMeta, {
+  intent: {topic: 'qa', qa_kind: 'decide'},
+  suggestions: [{label: '排一场力量+有氧减脂课', prompt: '今天帮我排一场力量加练后有氧的减脂课'}]})), true);
 expect('shape knowledge 却搜索了', run(shape, 'x', withMeta(knowledgeMeta, {
   search: {called: true, query: 'x', results: []}})), false);
 expect('shape ask 正常', run(shape, 'x', askMeta), true);

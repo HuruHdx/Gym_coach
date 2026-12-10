@@ -29,14 +29,30 @@ def _enable_vlm(monkeypatch, *, base_url: str, model: str) -> None:
 
 
 def test_window_expand_cap_and_step():
+    # 短窗无下一锚：前扩 5 + 后扩 5
     assert studio_vlm.normalize_contact_window(10, 16) == (5.0, 21.0)
-    assert studio_vlm.normalize_contact_window(0, 80) == (0.0, 30.0)
+    # 无下一锚、无片长：总长上限 120s（不再砍到 30）
+    assert studio_vlm.normalize_contact_window(0, 80) == (0.0, 80.0)
     assert studio_vlm.normalize_contact_window(2, 6, video_duration=8) == (0.0, 8.0)
-    assert studio_vlm.normalize_contact_window(90, 140, video_duration=100) == (90.0, 100.0)
+    # 前扩 5 后夹紧到片内
+    assert studio_vlm.normalize_contact_window(90, 140, video_duration=100) == (85.0, 100.0)
+
+    # next_anchor 扩窗：留 1.5s 缓冲，上限 120s
+    wide = studio_vlm.normalize_contact_window(10, 15, next_anchor_sec=100)
+    assert wide == (5.0, 98.5)
+    capped = studio_vlm.normalize_contact_window(10, 15, next_anchor_sec=200)
+    assert capped[0] == 5.0
+    assert capped[1] == 125.0
+    assert capped[1] - capped[0] == 120.0
+    # 有下一锚时不盲目拉到片尾
+    bounded = studio_vlm.normalize_contact_window(
+        10, 15, video_duration=300, next_anchor_sec=40
+    )
+    assert bounded == (5.0, 38.5)
 
     step, times, rows = studio_vlm.contact_frame_plan(0, 30)
     assert step == max(1.0, round(30 / 16.0, 2))
-    assert 12 <= len(times) <= 20
+    assert 12 <= len(times) <= 16
     assert rows == math.ceil(len(times) / 4)
     assert times[0] == 0
     assert times[-1] < 30
@@ -44,6 +60,12 @@ def test_window_expand_cap_and_step():
     step_short, times_short, _rows = studio_vlm.contact_frame_plan(0, 12)
     assert step_short == 1.0
     assert len(times_short) == 12
+
+    # 120s 长窗仍控制在 ≤16 帧
+    step_long, times_long, rows_long = studio_vlm.contact_frame_plan(0, 120)
+    assert step_long == max(1.0, round(120 / 16.0, 2))
+    assert 12 <= len(times_long) <= 16
+    assert rows_long == math.ceil(len(times_long) / 4)
 
 
 def test_contact_sheet_ffmpeg_flags(monkeypatch, tmp_path: Path):
@@ -70,11 +92,12 @@ def test_contact_sheet_ffmpeg_flags(monkeypatch, tmp_path: Path):
         video, win_start=0, win_end=80, out_path=out, video_duration=100
     )
     assert path == out
-    assert (start, end) == (0.0, 30.0)
+    # 无下一锚：拉到片尾（本例片长 100），不再砍 30s
+    assert (start, end) == (0.0, 100.0)
     cmd = cmds[0]
     vf = cmd[cmd.index("-vf") + 1]
     assert cmd[cmd.index("-ss") + 1] == "0.000"
-    assert cmd[cmd.index("-t") + 1] == "30.000"
+    assert cmd[cmd.index("-t") + 1] == "100.000"
     assert cmd[cmd.index("-q:v") + 1] == "6"
     assert cmd[cmd.index("-frames:v") + 1] == "1"
     assert cmd[cmd.index("-update") + 1] == "1"
@@ -99,7 +122,9 @@ def test_judge_doubao_json_and_bad_seconds(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
 
-    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None):
+    def fake_sheet(
+        video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None
+    ):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(b"\xff\xd8\xff\xd9")
         return out_path, 10.0, 40.0
@@ -178,7 +203,9 @@ def test_judge_network_and_ffmpeg_degrade(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(studio_vlm.httpx, "post", fake_post)
 
-    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None):
+    def fake_sheet(
+        video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None
+    ):
         out_path.write_bytes(b"\xff\xd8\xff\xd9")
         return out_path, 0.0, 20.0
 
@@ -275,13 +302,88 @@ def _task_with_rows(session: Session, video: Path) -> StudioTask:
     return task
 
 
+def test_vlm_next_anchor_skips_near_same_second(monkeypatch, tmp_path: Path):
+    """同秒附近（<= +1.5s）的后续锚点应跳过，取第一个严格更晚的。"""
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"video")
+    monkeypatch.setattr(studio_service, "vlm_available", lambda: True)
+    monkeypatch.setattr(studio_service, "_probe_duration_sec", lambda path: 120.0)
+    seen: dict[str, float | None] = {}
+
+    def fake_judge(
+        video_path,
+        *,
+        exercise_name,
+        win_start,
+        win_end,
+        subtitle_text="",
+        video_duration=None,
+        next_anchor_sec=None,
+        work_dir=None,
+    ):
+        seen[exercise_name] = next_anchor_sec
+        return {"verdict": "yellow", "reason": "跳过", "start_sec": None, "end_sec": None}
+
+    monkeypatch.setattr(studio_service, "judge_exercise_window", fake_judge)
+    session = _session()
+    task = StudioTask(
+        stored_path=str(video),
+        status="done",
+        mode="plan_single",
+        draft_json={
+            "blocks": [
+                {
+                    "title": "胸",
+                    "exercises": [
+                        {
+                            "id": "r1",
+                            "exercise_name": "A",
+                            "spoken_at": 10.0,
+                            "snippet": {"start": 10, "end": 16, "spoken_at": 10},
+                        },
+                        {
+                            "id": "r2",
+                            "exercise_name": "B",
+                            "spoken_at": 11.0,  # <= 10 + 1.5，应跳过
+                            "snippet": {"start": 11, "end": 17, "spoken_at": 11},
+                        },
+                        {
+                            "id": "r3",
+                            "exercise_name": "C",
+                            "spoken_at": 40.0,
+                            "snippet": {"start": 40, "end": 46, "spoken_at": 40},
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    studio_service.verify_task_with_vlm(session, int(task.id or 0))
+    assert seen["A"] == 40.0
+    assert seen["B"] == 40.0
+    assert seen["C"] is None
+
+
 def test_verify_task_with_vlm_writes_draft(monkeypatch, tmp_path: Path):
     video = tmp_path / "source.mp4"
     video.write_bytes(b"video")
     monkeypatch.setattr(studio_service, "vlm_available", lambda: True)
     monkeypatch.setattr(studio_service, "_probe_duration_sec", lambda path: 90.0)
 
-    def fake_judge(video_path, *, exercise_name, win_start, win_end, subtitle_text="", video_duration=None, work_dir=None):
+    def fake_judge(
+        video_path,
+        *,
+        exercise_name,
+        win_start,
+        win_end,
+        subtitle_text="",
+        video_duration=None,
+        next_anchor_sec=None,
+        work_dir=None,
+    ):
         if exercise_name == "跳过":
             raise AssertionError("无时间锚点的行不应送审")
         if exercise_name == "错误示范":
@@ -295,6 +397,9 @@ def test_verify_task_with_vlm_writes_draft(monkeypatch, tmp_path: Path):
         if exercise_name == "口播":
             raise RuntimeError("boom")
         assert "标准卧推" in subtitle_text
+        # row-a 下一锚是 row-c@40
+        if exercise_name == "卧推":
+            assert next_anchor_sec == 40.0
         return {
             "verdict": "green",
             "reason": "标准示范清晰",

@@ -34,7 +34,7 @@ from app.models import (
     utcnow,
 )
 from app.services.media_clip import ffmpeg_available, make_demo_pair, make_highlight_pair
-from app.services.studio_vlm import judge_exercise_window, vlm_available
+from app.services.studio_vlm import judge_exercise_window, normalize_contact_window, vlm_available
 from app.services.storage import save_public_asset
 from app.exercise_match import repair_spoken_name, resolve_spoken_match
 from app.taxonomy import canonicalize_exercise
@@ -210,7 +210,7 @@ def studio_deps() -> dict[str, Any]:
         "llm": llm_ok,
         "llm_model": settings.llm_model if llm_ok else None,
         "cookie_source": (load_cookies().get("source") or "paste"),
-        "vlm": bool(settings.vlm_enabled and settings.vlm_api_key.strip()),
+        "vlm": vlm_available(),
         "vlm_model": settings.vlm_model or None,
     }
 
@@ -663,6 +663,17 @@ def skip_transcribe(session: Session, task_id: int) -> dict[str, Any]:
     return get_task(session, task_id)
 
 
+def _exercise_has_published_demo(session: Session, exercise_id: str) -> bool:
+    row = session.exec(
+        select(ExerciseMedia).where(
+            ExerciseMedia.exercise_id == exercise_id,
+            ExerciseMedia.role == "demo",
+            ExerciseMedia.status == "published",
+        )
+    ).first()
+    return row is not None
+
+
 def attach_demo_now(
     session: Session,
     *,
@@ -672,11 +683,13 @@ def attach_demo_now(
     end: float,
     row_id: str | None = None,
     write_to_library: bool = False,
+    fill_library_if_missing: bool = False,
     cover_sec: float | None = None,
 ) -> dict[str, Any]:
     """立刻把选区压成静音小 MP4 + 封面。
 
-    默认只挂草稿/计划行（不盖动作库，允许未绑库）；write_to_library=True 才写入 SKU 示范。
+    默认只挂草稿/计划行（不盖动作库，允许未绑库）；write_to_library=True 才强制写入 SKU 示范。
+    fill_library_if_missing=True：已绑有效 SKU 且总库尚无 published demo 时顺手写库，已有则只挂本计划。
     仅「动作素材」模式默认仍写库。
     """
     task = session.get(StudioTask, task_id)
@@ -694,12 +707,12 @@ def attach_demo_now(
         mode = str(task.draft_json.get("mode") or task.mode or "")
     else:
         mode = str(task.mode or "")
-    # 单独拆动作入库：默认写库；计划工坊默认只挂行
-    do_library = bool(write_to_library) or mode == "exercise_only"
 
     eid = (exercise_id or "").strip() or None
     target_row = str(row_id or "").strip()
-    if do_library:
+    explicit_library = bool(write_to_library) or mode == "exercise_only"
+    do_library = False
+    if explicit_library:
         if not eid or not session.get(Exercise, eid):
             raise HTTPException(
                 status_code=404,
@@ -708,6 +721,10 @@ def attach_demo_now(
                     "请在清单重新绑到现有动作后再写入示范。"
                 ),
             )
+        do_library = True
+    elif fill_library_if_missing and eid and session.get(Exercise, eid):
+        # 总库尚无 published demo → 挂本计划同时顺手写库；已有则绝不覆盖
+        do_library = not _exercise_has_published_demo(session, eid)
     elif not eid and not target_row:
         raise HTTPException(status_code=400, detail="挂本计划时请提供 row_id 或 exercise_id")
 
@@ -721,10 +738,12 @@ def attach_demo_now(
             start=float(start),
             end=float(end),
         )
+    wrote_to_library = False
     if do_library and eid:
         meta = _attach_demo_media(
             session, task, eid, float(start), float(end), cover_sec=resolved_cover
         )
+        wrote_to_library = True
         # 写库后刷新问答索引，避免 JSON 快照没有该 SKU 时检索不到
         try:
             from app.exercises_catalog import reload_all
@@ -739,7 +758,7 @@ def attach_demo_now(
     if not meta:
         raise HTTPException(status_code=400, detail="切片失败：本地视频不存在或 ffmpeg 出错")
 
-    draft = dict(task.draft_json or {}) if isinstance(task.draft_json, dict) else {}
+    draft = copy.deepcopy(task.draft_json) if isinstance(task.draft_json, dict) else {}
     blocks = list(draft.get("blocks") or [])
     changed = False
 
@@ -753,9 +772,9 @@ def attach_demo_now(
             ex["exercise_id"] = eid
         ex["media_status"] = "clipped"
         ex["attach_demo"] = True
-        # replace_demo / write_library：显式写库标记；默认切片不盖 SKU
-        ex["replace_demo"] = bool(do_library)
-        ex["write_library"] = bool(do_library)
+        # replace_demo / write_library：本次是否实际写库；默认切片不盖 SKU
+        ex["replace_demo"] = bool(wrote_to_library)
+        ex["write_library"] = bool(wrote_to_library)
         ex["demo_url"] = meta.get("demo_url")
         ex["demo_cover_url"] = meta.get("cover_url")
         changed = True
@@ -786,6 +805,7 @@ def attach_demo_now(
         if task.review_state == "published" or _published_plan_id(task):
             draft["unsynced_changes"] = True
         task.draft_json = draft
+        flag_modified(task, "draft_json")
         task.updated_at = utcnow()
         session.add(task)
     session.commit()
@@ -794,7 +814,8 @@ def attach_demo_now(
         "exercise_id": eid,
         "row_id": target_row or None,
         "demo": meta,
-        "write_to_library": do_library,
+        "write_to_library": bool(wrote_to_library),
+        "wrote_to_library": bool(wrote_to_library),
         "synced_text": {"ok": False, "reason": "drawer_only"},
     }
 
@@ -2048,6 +2069,8 @@ _STUDIO_PARSE_SYSTEM = """你是健身房跟练视频拆课助手。根据带全
 _PARSE_CHUNK_SECONDS = 300.0  # 5 分钟一块
 _PARSE_CHUNK_OVERLAP = 30.0  # 块间重叠，避免跨块动作被切丢
 _MERGE_NEAR_SEC = 45.0  # 同动作仅在局部重叠窗内合并，不跨整片覆盖
+_NEAR_ANCHOR_DEDUP_SEC = 10.0  # 同板块近锚点重复动作自动合并
+_NAME_DEDUP_PUNCT_RE = re.compile(r"[\s\-_/·．，。、，（）()【】\[\]《》<>\"'：:；;！!？?]+")
 _DROP_SCENES = frozenset({"example", "recall", "intro"})
 _KEEP_SCENES = frozenset({"teaching", "warmup"})
 
@@ -2139,6 +2162,156 @@ def _llm_item_teach_score(item: dict[str, Any]) -> float:
 
 def _item_spoken_at(item: dict[str, Any]) -> float:
     return float(item.get("spoken_at") or 0)
+
+
+def _normalize_name_for_contain(name: str) -> str:
+    return _NAME_DEDUP_PUNCT_RE.sub("", str(name or "").strip().lower())
+
+
+def _names_mutually_contain(a: str, b: str) -> bool:
+    na = _normalize_name_for_contain(a)
+    nb = _normalize_name_for_contain(b)
+    if len(na) < 2 or len(nb) < 2:
+        return False
+    return na in nb or nb in na
+
+
+def _draft_row_anchor_sec(ex: dict[str, Any]) -> float | None:
+    """取动作锚点秒数；无 spoken_at / snippet.start 时返回 None（勿兜底 0）。"""
+    snip = ex.get("snippet") if isinstance(ex.get("snippet"), dict) else {}
+    if ex.get("spoken_at") is not None:
+        try:
+            return float(ex.get("spoken_at"))
+        except (TypeError, ValueError):
+            pass
+    if snip.get("spoken_at") is not None:
+        try:
+            return float(snip.get("spoken_at"))
+        except (TypeError, ValueError):
+            pass
+    if snip.get("start") is not None:
+        try:
+            return float(snip.get("start"))
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def _anchor_sort_key(ex: dict[str, Any], idx: int = 0) -> tuple[bool, float, int, str]:
+    """无锚点的行排在末尾。"""
+    at = _draft_row_anchor_sec(ex)
+    return (at is None, float(at or 0.0), idx, str(ex.get("id") or ""))
+
+
+def _draft_row_display_name(ex: dict[str, Any]) -> str:
+    return str(ex.get("exercise_name") or ex.get("spoken_name") or "").strip()
+
+
+def _draft_row_keep_score(ex: dict[str, Any]) -> tuple[int, int, int, int]:
+    """保留优先级：已绑 SKU > 非 suspect > 动作名更长 > 有组次。"""
+    has_sku = 1 if str(ex.get("exercise_id") or "").strip() else 0
+    not_suspect = 0 if ex.get("suspect") else 1
+    name_len = len(_draft_row_display_name(ex))
+    has_sets = 1 if (ex.get("target_sets") or ex.get("target_reps")) else 0
+    return (has_sku, not_suspect, name_len, has_sets)
+
+
+def _snippet_span_len(ex: dict[str, Any]) -> float:
+    snip = ex.get("snippet") if isinstance(ex.get("snippet"), dict) else {}
+    try:
+        start = float(snip.get("start") or 0)
+        end = float(snip.get("end") or start)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, end - start)
+
+
+def _merge_near_anchor_pair(keep: dict[str, Any], drop: dict[str, Any]) -> dict[str, Any]:
+    """把 drop 的缺失信息补进 keep；snippet 取更完整区间。"""
+    out = dict(keep)
+    for key in ("cues", "mistakes", "cues_zh", "common_mistakes_zh"):
+        cur = out.get(key)
+        alt = drop.get(key)
+        empty = cur is None or cur == [] or cur == ""
+        if empty and alt:
+            out[key] = alt
+    if not out.get("evidence") and drop.get("evidence"):
+        out["evidence"] = drop.get("evidence")
+    keep_snip = out.get("snippet") if isinstance(out.get("snippet"), dict) else {}
+    drop_snip = drop.get("snippet") if isinstance(drop.get("snippet"), dict) else {}
+    if keep_snip or drop_snip:
+        # 合并时取并集区间，保留更完整的覆盖
+        merged_snip = dict(keep_snip or {})
+        try:
+            ks = float(keep_snip.get("start")) if keep_snip.get("start") is not None else None
+            ke = float(keep_snip.get("end")) if keep_snip.get("end") is not None else None
+            ds = float(drop_snip.get("start")) if drop_snip.get("start") is not None else None
+            de = float(drop_snip.get("end")) if drop_snip.get("end") is not None else None
+        except (TypeError, ValueError):
+            ks = ke = ds = de = None
+        starts = [x for x in (ks, ds) if x is not None]
+        ends = [x for x in (ke, de) if x is not None]
+        if starts:
+            merged_snip["start"] = round(min(starts), 2)
+        if ends:
+            merged_snip["end"] = round(max(ends), 2)
+        spoken = keep_snip.get("spoken_at") if keep_snip else None
+        if spoken is None and drop_snip:
+            spoken = drop_snip.get("spoken_at")
+        if spoken is not None:
+            merged_snip["spoken_at"] = spoken
+        out["snippet"] = merged_snip
+    if not out.get("exercise_id") and drop.get("exercise_id"):
+        out["exercise_id"] = drop.get("exercise_id")
+        if not out.get("exercise_name") and drop.get("exercise_name"):
+            out["exercise_name"] = drop.get("exercise_name")
+    if not out.get("target_sets") and drop.get("target_sets"):
+        out["target_sets"] = drop.get("target_sets")
+    if not out.get("target_reps") and drop.get("target_reps"):
+        out["target_reps"] = drop.get("target_reps")
+    return out
+
+
+def _should_merge_near_anchor(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    ta = _draft_row_anchor_sec(a)
+    tb = _draft_row_anchor_sec(b)
+    # 任一方无时间戳：禁止近锚点合并（避免无锚点被当成 0s 误并）
+    if ta is None or tb is None:
+        return False
+    if abs(ta - tb) > _NEAR_ANCHOR_DEDUP_SEC:
+        return False
+    eid_a = str(a.get("exercise_id") or "").strip()
+    eid_b = str(b.get("exercise_id") or "").strip()
+    if eid_a and eid_b and eid_a == eid_b:
+        return True
+    return _names_mutually_contain(_draft_row_display_name(a), _draft_row_display_name(b))
+
+
+def dedupe_near_anchor_exercises(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同板块内 ±10s 同锚点：名互相包含或同 SKU → 合并为更完整的一条。"""
+    if len(rows) <= 1:
+        return list(rows)
+    ordered = sorted(
+        enumerate(rows),
+        key=lambda pair: _anchor_sort_key(pair[1], pair[0]),
+    )
+    kept: list[dict[str, Any]] = []
+    for _idx, row in ordered:
+        merged_into = False
+        for i, existing in enumerate(kept):
+            if not _should_merge_near_anchor(existing, row):
+                continue
+            if _draft_row_keep_score(row) > _draft_row_keep_score(existing):
+                kept[i] = _merge_near_anchor_pair(row, existing)
+            else:
+                kept[i] = _merge_near_anchor_pair(existing, row)
+            merged_into = True
+            break
+        if not merged_into:
+            kept.append(dict(row))
+    # 按锚点稳定排序，保持时间线（无锚点排末尾）
+    kept.sort(key=lambda ex: _anchor_sort_key(ex))
+    return kept
 
 
 def _is_multi_day_split(blocks: list[dict[str, Any]]) -> bool:
@@ -2338,11 +2511,14 @@ def _build_draft(
     title: str | None,
     parse_engine: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """blocks_in: [{block_title, target_muscle, exercises:[row...]}]；动作行已构造好。"""
+    """blocks_in: [{block_title, target_muscle, exercises:[row...]}]；动作行已构造好。
+
+    近锚点去重必须在 SKU 匹配与 suspect 标记之后执行，否则 has_sku / not_suspect 优先级失效。
+    """
     exercise_rows: list[dict[str, Any]] = []
     out_blocks: list[dict[str, Any]] = []
     for block in blocks_in:
-        exs = list(block.get("exercises") or [])
+        exs = [ex for ex in (block.get("exercises") or []) if isinstance(ex, dict)]
         if not exs:
             continue
         muscle = str(block.get("target_muscle") or "").strip()
@@ -2369,6 +2545,12 @@ def _build_draft(
         )
     _keep_snippets_on_own_action(exercise_rows)
     _mark_overlap_suspects(exercise_rows)
+    # SKU / suspect 已就绪：同板块近锚点去重，再与 exercise_rows 对齐
+    exercise_rows = []
+    for block in out_blocks:
+        exs = dedupe_near_anchor_exercises(list(block.get("exercises") or []))
+        block["exercises"] = exs
+        exercise_rows.extend(exs)
     _finalize_exercise_traffic(exercise_rows)
     kept_title = None
     kept_scene = None
@@ -4202,9 +4384,32 @@ def _apply_vlm_to_draft(
     for block in draft.get("blocks") or []:
         if not isinstance(block, dict):
             continue
-        for ex in block.get("exercises") or []:
-            if not isinstance(ex, dict):
+        block_rows = [ex for ex in (block.get("exercises") or []) if isinstance(ex, dict)]
+        # 按锚点排序后取「下一个动作」锚点，把 VLM 窗口拉到下一动作前（上限 120s）
+        timed: list[tuple[float, dict[str, Any]]] = []
+        for ex in block_rows:
+            window = _coarse_window(ex)
+            if window is None:
                 continue
+            at = _draft_row_anchor_sec(ex)
+            if at is None:
+                at = float(window[0])
+            timed.append((at, ex))
+        timed.sort(key=lambda pair: (pair[0], str(pair[1].get("id") or "")))
+        next_anchor_by_id: dict[str, float | None] = {}
+        for i, (cur_at, ex) in enumerate(timed):
+            row_id = str(ex.get("id") or "")
+            if not row_id:
+                continue
+            # 跳过与当前同秒（<= cur_at + 1.5）的后续项，取第一个严格更晚的锚点
+            nxt: float | None = None
+            for j in range(i + 1, len(timed)):
+                cand = timed[j][0]
+                if cand > cur_at + 1.5:
+                    nxt = cand
+                    break
+            next_anchor_by_id[row_id] = nxt
+        for ex in block_rows:
             row_id = str(ex.get("id") or "")
             if wanted is not None and row_id not in wanted:
                 continue
@@ -4212,6 +4417,13 @@ def _apply_vlm_to_draft(
             if window is None:
                 continue
             win_start, win_end = window
+            next_anchor = next_anchor_by_id.get(row_id)
+            norm_start, norm_end = normalize_contact_window(
+                win_start,
+                win_end,
+                duration,
+                next_anchor_sec=next_anchor,
+            )
             name = str(ex.get("exercise_name") or ex.get("spoken_name") or "动作")
             try:
                 result = judge_exercise_window(
@@ -4219,8 +4431,9 @@ def _apply_vlm_to_draft(
                     exercise_name=name,
                     win_start=win_start,
                     win_end=win_end,
-                    subtitle_text=_subtitle_for_window(task, ex, win_start, win_end),
+                    subtitle_text=_subtitle_for_window(task, ex, norm_start, norm_end),
                     video_duration=duration,
+                    next_anchor_sec=next_anchor,
                     work_dir=_task_dir(int(task.id or 0)) / "vlm" / (row_id or "row"),
                 )
             except Exception as exc:  # noqa: BLE001
@@ -4431,12 +4644,27 @@ def confirm_plan(
         task.updated_at = utcnow()
         session.add(task)
         session.commit()
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "plan_id": None,
             "block_ids": [],
             "attached": attached,
         }
+        # 旧路径曾提前 return，跳过下方 purge_source；与计划发布共用清理口径
+        if purge_source and publish:
+            purged_mb = 0.0
+            purged_ids: list[int] = []
+            origin_id = int(task.id) if task.id else 0
+            if origin_id:
+                try:
+                    info = purge_task_source(session, origin_id)
+                    purged_mb += float(info.get("freed_mb") or 0)
+                    purged_ids.append(origin_id)
+                except Exception:
+                    session.rollback()
+            result["purged_source_mb"] = round(purged_mb, 2)
+            result["purged_task_ids"] = purged_ids
+        return result
 
     raw_merge = [
         int(x)

@@ -197,6 +197,32 @@ def _following_soft_line(session: Session | None, profile: Profile | None) -> st
     return f"当前跟练：《{title}》"
 
 
+def _nutrition_brief_for_profile(profile: Profile) -> str:
+    """轻量热量/蛋白参考行；字段不全时只点出缺项，供饮食/减脂问答温和提醒。"""
+    from app.services.nutrition_calc import (
+        compute_profile_nutrition,
+        nutrition_missing_fields,
+    )
+
+    nut = compute_profile_nutrition(profile)
+    if nut is None:
+        missing = nutrition_missing_fields(profile)
+        if not missing:
+            return "每日热量参考：待补全"
+        return f"每日热量参考：待补全（缺{'、'.join(missing)}）"
+    # 档案已存目标优先；始终保留 TDEE，方便本轮问减脂时从维持量另扣缺口
+    stored_kcal = getattr(profile, "calorie_target", None)
+    stored_protein = getattr(profile, "protein_target_g", None)
+    target_kcal = int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
+    protein_g = (
+        int(round(float(stored_protein))) if stored_protein is not None else int(nut["protein_g"])
+    )
+    return (
+        f"每日热量参考：TDEE约{int(nut['tdee'])}kcal、"
+        f"当前目标参考约{target_kcal}kcal、蛋白约{protein_g}g"
+    )
+
+
 def format_profile_for_llm(
     profile: Profile | None,
     *,
@@ -234,6 +260,7 @@ def format_profile_for_llm(
         parts.append(f"伤痛：{'、'.join(injuries)}")
     if avoid:
         parts.append(f"以后避开：{'、'.join(avoid)}")
+    parts.append(_nutrition_brief_for_profile(profile))
     follow = _following_soft_line(session, profile)
     if follow:
         parts.append(follow)

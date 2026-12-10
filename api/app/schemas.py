@@ -242,6 +242,7 @@ class EvalProfileIn(BaseModel):
     session_minutes: Optional[int] = None
     gender: Optional[str] = None
     birth_date: Optional[str] = None
+    height_cm: Optional[float] = None
 
 
 class SearchHitIn(BaseModel):

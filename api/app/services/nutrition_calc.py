@@ -71,6 +71,24 @@ def infer_activity_level(days_per_week: int | None) -> str:
     return "high"
 
 
+def nutrition_missing_fields(profile: Any, today: date | None = None) -> list[str]:
+    """Return Chinese labels of body fields still needed for BMR/TDEE."""
+    if profile is None:
+        return ["性别", "出生日期", "身高", "体重"]
+    missing: list[str] = []
+    if getattr(profile, "gender", None) not in ("男", "女"):
+        missing.append("性别")
+    if calc_age(getattr(profile, "birth_date", None), today=today) is None:
+        missing.append("出生日期")
+    height_cm = getattr(profile, "height_cm", None)
+    if height_cm is None or height_cm <= 0:
+        missing.append("身高")
+    weight_kg = getattr(profile, "weight_kg", None)
+    if weight_kg is None or weight_kg <= 0:
+        missing.append("体重")
+    return missing
+
+
 def compute_profile_nutrition(
     profile: Any,
     today: date | None = None,

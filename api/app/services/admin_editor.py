@@ -614,6 +614,44 @@ def _process_image_bytes(data: bytes, ext: str) -> tuple[bytes, str]:
     return out.getvalue(), ".jpg"
 
 
+def _try_gif_demo_transcode(
+    *,
+    exercise_id: str,
+    filename: str,
+    raw: bytes,
+    token: str,
+) -> tuple[bytes, str, str, bytes | None, str | None] | None:
+    """demo 槽收到 GIF 且 ffmpeg 可用时，转 480p 静音 MP4 + JPG 封面。
+
+    返回 ``(mp4_bytes, .mp4, mime, poster_bytes|None, poster_key|None)``；
+    不可用或失败返回 ``None``（调用方静默降级存原 GIF）。
+    """
+    from app.services.media_clip import ffmpeg_available, gif_to_demo_mp4_and_poster
+
+    if not ffmpeg_available():
+        return None
+    import tempfile
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="gif_demo_") as tmp:
+            root = Path(tmp)
+            gif_path = root / f"src_{_safe_name(filename)}.gif"
+            gif_path.write_bytes(raw)
+            mp4_path, jpg_path = gif_to_demo_mp4_and_poster(
+                gif_path, out_dir=root / "out", stem=f"demo_{token}"
+            )
+            mp4_bytes = mp4_path.read_bytes()
+            poster_bytes = jpg_path.read_bytes() if jpg_path.exists() else None
+            poster_key = (
+                f"exercises/custom/{exercise_id}/start_{token}_gif_cover.jpg"
+                if poster_bytes
+                else None
+            )
+            return mp4_bytes, ".mp4", "video/mp4", poster_bytes, poster_key
+    except Exception:
+        return None
+
+
 def save_media_bytes(
     session: Session,
     exercise_id: str,
@@ -649,6 +687,17 @@ def save_media_bytes(
         payload, save_ext = _process_image_bytes(raw, ext)
 
     token = uuid.uuid4().hex[:10]
+    poster_bytes: bytes | None = None
+    poster_key: str | None = None
+    gif_converted = False
+    if role == "demo" and ext == ".gif":
+        converted = _try_gif_demo_transcode(
+            exercise_id=exercise_id, filename=filename, raw=raw, token=token
+        )
+        if converted:
+            payload, save_ext, _mime_hint, poster_bytes, poster_key = converted
+            gif_converted = True
+
     out_name = f"{role}_{token}_{_safe_name(filename)}{save_ext}"
     key = f"exercises/custom/{exercise_id}/{out_name}"
     mime = {
@@ -662,6 +711,16 @@ def save_media_bytes(
         ".mov": "video/quicktime",
     }.get(save_ext.lower(), "application/octet-stream")
     stored_url = save_public_asset(payload, key, mime)
+
+    # GIF→MP4 成功且原本无静图：顺手回填 image_start（绝不覆盖已有）
+    fill_start_url: str | None = None
+    if (
+        gif_converted
+        and poster_bytes
+        and poster_key
+        and not (ex.image_start or "").strip()
+    ):
+        fill_start_url = save_public_asset(poster_bytes, poster_key, "image/jpeg")
 
     old_drafts = session.exec(
         select(ExerciseMedia).where(
@@ -691,14 +750,43 @@ def save_media_bytes(
         if role == "end":
             ex.image_end = stored_url
 
+    media_meta: dict[str, Any] = {"original_name": filename, "bytes": len(payload)}
+    if gif_converted:
+        media_meta["converted_from"] = "gif"
+        media_meta["original_bytes"] = len(raw)
+
     media = ExerciseMedia(
         exercise_id=exercise_id,
         role=role,
         url=stored_url,
         status=status,
         source=source,
-        meta={"original_name": filename, "bytes": len(payload)},
+        meta=media_meta,
     )
+    if fill_start_url:
+        # 封面媒体与 image_start 种子字段仅在 publish 时写入，与 start_media.status 一致
+        if publish:
+            old_starts = session.exec(
+                select(ExerciseMedia).where(
+                    ExerciseMedia.exercise_id == exercise_id,
+                    ExerciseMedia.role == "start",
+                    ExerciseMedia.status == "published",
+                )
+            ).all()
+            for row in old_starts:
+                row.status = "archived"
+                session.add(row)
+            # 路径来自 save_public_asset，已是 /static/...，勿再拼前缀
+            ex.image_start = fill_start_url
+        start_media = ExerciseMedia(
+            exercise_id=exercise_id,
+            role="start",
+            url=fill_start_url,
+            status="published" if publish else "draft",
+            source=source,
+            meta={"original_name": f"{Path(filename).stem}_cover.jpg", "from_gif_demo": True},
+        )
+        session.add(start_media)
     ex.updated_at = utcnow()
     session.add(media)
     session.add(ex)

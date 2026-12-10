@@ -45,6 +45,7 @@ def _eval_profile(raw: EvalProfileIn | dict[str, Any] | None) -> Profile:
         session_minutes=profile.session_minutes,
         gender=profile.gender,
         birth_date=profile.birth_date,
+        height_cm=profile.height_cm,
     )
 
 

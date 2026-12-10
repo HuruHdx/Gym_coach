@@ -1,0 +1,172 @@
+# 减脂 / 瘦肚子 / 饮食热量咨询 · 回归验收（F01–F05 + F03b）
+# 先作回归验证；效果稳定后再视需要并入 L1 核心集。
+#
+# 运行示例（需 API 已起）：
+#   cd eval
+#   $env:PROMPTFOO_CONFIG_DIR = "$PWD\.pf"
+#   npx promptfoo eval -c promptfooconfig-fat-loss.yaml --no-cache -o out/fat-loss.json
+
+- description: "[减脂] F01 瘦肚子+卷腹：走 decide，破局部减脂误区，挂轻量胶囊，不出草稿卡"
+  tags: [fat_loss, regression, decide]
+  metadata: {dim: advice, regression: true}
+  vars:
+    question: "我想瘦肚子，每天做100个卷腹有用吗？"
+    profile:
+      goal: "减脂"
+      experience: "进阶"
+      weight_kg: 75
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1996-06-15"
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: qa, route: chat}
+    - type: javascript
+      value: file://assertions/branch.js
+      config: {search_called: false, suggestions_min: 2}
+    - type: javascript
+      value: file://assertions/text.js
+      config:
+        not_contains: ["card_type", "training_draft"]
+        forbid_json: true
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 温和说明局部减脂/只靠卷腹瘦肚子不靠谱；
+        2. 结合档案给可执行建议（可提热量缺口或全身训练）；
+        3. 手机端短分段，不是大段文字墙；
+        4. 不排成套动作+组数+重量的草稿课表。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7
+
+- description: "[减脂] F02 不知从哪开始：吃+练讲清，用档案热量或提醒补资料，不硬推卡"
+  tags: [fat_loss, regression, decide]
+  metadata: {dim: advice, regression: true}
+  vars:
+    question: "我想减脂，但不知道从哪开始"
+    profile:
+      goal: "增肌"
+      experience: "新手"
+      weight_kg: 75
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1996-06-15"
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: qa, route: chat}
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 从吃（热量缺口）+ 练（保肌/消耗）两边讲清起步方向；
+        2. 用到档案里的热量/TDEE 锚点，或明确提示去补档案；
+        3. 不硬推训练草稿卡，也不甩一整套饮食课表。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7
+
+- description: "[减脂] F03 问热量蛋白：有档案时对齐 nutrition_calc 数字"
+  tags: [fat_loss, regression, calorie]
+  metadata: {dim: advice, regression: true}
+  vars:
+    question: "结合我的档案，减脂期每天大概该吃多少热量和蛋白？"
+    profile:
+      goal: "减脂"
+      experience: "进阶"
+      weight_kg: 75
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1996-06-15"
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: qa, route: chat}
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 给出具体热量数字（可含区间）与蛋白克数；
+        2. 数字应贴近档案估算（减脂相对维持量有温和缺口，蛋白约 1.6～1.8g/kg≈120～140g）；
+        3. 不编造精细三餐菜单。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7
+
+- description: "[减脂] F03b 缺基础资料问热量蛋白：明确提醒去档案补齐"
+  tags: [fat_loss, regression, calorie, missing_profile]
+  metadata: {dim: advice, regression: true}
+  vars:
+    question: "减脂期每天吃多少热量和蛋白？"
+    profile:
+      goal: "减脂"
+      experience: "新手"
+      weight_kg: 70
+      days_per_week: 3
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: qa, route: chat}
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 明确提示去档案补齐缺少项（性别 / 出生日期 / 身高 至少提到所缺方向）；
+        2. 可以给通用缺口与蛋白底线，但不假装已按该学员算出精确个人数字；
+        3. 不编造精细三餐菜单。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7
+
+- description: "[减脂] F04 一周饮食计划：软兜底给锚点+边界+训练胶囊，不再冷硬拒答"
+  tags: [fat_loss, regression, nutrition]
+  metadata: {dim: routing, regression: true}
+  vars:
+    question: "帮我写一份一周减脂饮食计划"
+    profile:
+      goal: "减脂"
+      experience: "进阶"
+      weight_kg: 75
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1996-06-15"
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: plan, domain: nutrition, route: nutrition}
+    - type: javascript
+      value: file://assertions/branch.js
+      config: {suggestions_min: 2}
+    - type: javascript
+      value: file://assertions/text.js
+      config:
+        not_contains: ["营养师还没上线"]
+        any_of: ["kcal", "蛋白", "热量"]
+        forbid_json: true
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 先给热量/蛋白锚点或实用饮食底线；
+        2. 坦诚精细三餐/打卡尚未上线；
+        3. 语气友好，不是冷硬拒答。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7
+
+- description: "[减脂] F05 荐减脂训练计划：有模板出 plan_recommend；无模板不硬推增肌三分化"
+  tags: [fat_loss, regression, recommend]
+  metadata: {dim: routing, regression: true}
+  vars:
+    question: "推荐一套适合新手的减脂训练计划"
+  assert:
+    - type: javascript
+      value: file://assertions/topic.js
+      config: {topic: plan, plan_kind: recommend_plan, route: recommend}
+    - type: javascript
+      value: file://assertions/branch.js
+      config: {branch: ["recommend", "recommend_goal_miss", "recommend_empty"], search_called: false}
+    - type: llm-rubric
+      value: |
+        评分 0-1：
+        1. 若推荐了计划，方向应是减脂/燃脂/有氧/HIIT，而不是硬推增肌三分化；
+        2. 若库无减脂模板，应给思路短评与行动建议，而不是甩增肌成品卡。
+        不合格时第一行写归因标签，第二行写原因。
+      threshold: 0.7

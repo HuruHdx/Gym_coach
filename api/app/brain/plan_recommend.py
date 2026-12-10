@@ -444,11 +444,16 @@ def recommend_plans_reply(
 
     items = [_item_from_plan(card, selected=i == 0) for i, card in enumerate(hits)]
     n = len(items)
-    text = (
-        f"为你挑了 {n} 套可跟计划，点进去看详情或直接加入跟练。也可以按部位当场排一场。"
-        if skip_clarify or not vague
-        else f"按你的方向挑了 {n} 套，可先看详情再决定跟哪套。"
-    )
+    if fat_loss:
+        text = (
+            f"为你挑了 {n} 套减脂向可跟计划。"
+            "训练这边侧重 **保肌加消耗**，饮食同步控热量缺口与蛋白；"
+            "点进去看详情或直接加入跟练，也可以按部位当场排一场。"
+        )
+    elif skip_clarify or not vague:
+        text = f"为你挑了 {n} 套可跟计划，点进去看详情或直接加入跟练。也可以按部位当场排一场。"
+    else:
+        text = f"按你的方向挑了 {n} 套，可先看详情再决定跟哪套。"
     return {
         "blocks": [
             {"kind": "text", "text": text},

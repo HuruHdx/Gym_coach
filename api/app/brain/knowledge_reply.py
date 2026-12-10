@@ -85,11 +85,17 @@ DECIDE_SYSTEM = f"""【个人决策】
 
 【长期记忆】
 用户消息里的档案是长期记忆，每一问都在。结论必须用到其中至少一项（或用户在对话中明确提到的近期训练/伤痛事实），并把用到的字段名写进 basis。
-basis 只能取这些名字：训练经验、长期目标、每周、伤痛、训练记录、体重、身高、器械偏好。
+basis 只能取这些名字：训练经验、长期目标、每周、伤痛、训练记录、体重、身高、器械偏好、每日热量参考。
 档案不是「无」时，basis 不能是空数组。
 text 里的理由要能对上 basis 里的字段。不要只说「都行」「看你自己」就结束。
 不要把档位、目标当称呼。不要排成一堂课（不要同时给出动作名单、组数和重量）。
 有伤痛且和这问有关时，basis 带上「伤痛」。只有当用户明确询问自己的打卡进度/哪里练得少时，才引用【训练统计】与【部位热力/周节奏】（没记录就说没记录）；用户没问打卡进度时，不要主动念叨「本周 0/N」或「暂无历史」。
+
+【减脂 / 瘦肚子 / 饮食热量】
+1) 用户问「瘦肚子 / 局部减脂 / 只练某一部位就能瘦」：先温和破除局部减脂误区（卷腹再多也难单独瘦肚子），再说全身减脂才管用。
+2) 聊减脂大方向 / 「不知道从哪开始」这类泛诉求：从「吃 + 练」两半答——先认饮食热量缺口占大头（档案有「每日热量参考」且已算出 TDEE/目标热量时，给具体数字锚点；若写着「待补全（缺…）」就顺手提醒去档案补齐对应项）；再讲训练侧重 **保肌、提消耗、收线条** 的价值。档案长期目标若是增肌但本轮问减脂，以 TDEE 为基准另扣约 300～500kcal 回答，不要死盯增肌目标热量。
+3) 纯训练动作 / 频率 / 能不能做某动作：只答训练本身，不要主动念叨热量或催补档案。
+4) 用户明确问热量/蛋白时，优先对齐档案里的 TDEE 与参考数字；缺基础资料就明确说缺哪几项。
 
 【格式】
 严格只输出 JSON：{{"basis":["训练经验"],"text":"你的中文回复"}}
@@ -109,7 +115,52 @@ _BASIS_ALIASES = {
     "体重": "体重",
     "身高": "身高",
     "器械偏好": "器械偏好",
+    "每日热量参考": "每日热量参考",
+    "热量参考": "每日热量参考",
+    "TDEE": "每日热量参考",
+    "热量": "每日热量参考",
 }
+
+_FAT_LOSS_DECIDE_CUES = ("减脂", "瘦肚子", "瘦腰", "燃脂", "瘦身", "掉秤", "减重", "局部减脂")
+_CALORIE_ASK_CUES = ("热量", "吃多少", "蛋白", "饮食", "卡路里", "kcal", "千卡")
+
+FAT_LOSS_DECIDE_CHIPS = [
+    {
+        "label": "排一场力量+有氧减脂课",
+        "prompt": "今天帮我排一场力量加练后有氧的减脂课",
+    },
+    {
+        "label": "排25分钟燃脂HIIT",
+        "prompt": "今天帮我排一场25分钟燃脂HIIT",
+    },
+    {
+        "label": "看看减脂训练计划",
+        "prompt": "推荐一套适合我的减脂训练计划",
+    },
+    {
+        "label": "减脂每天吃多少",
+        "prompt": "结合我的档案，减脂期每天大概该吃多少热量和蛋白？",
+    },
+]
+
+
+def is_fat_loss_decide_question(question: str, *, goal: str | None = None) -> bool:
+    """本轮是否明确属于减脂/瘦肚子/燃脂诉求（用于挂轻量行动胶囊）。"""
+    if str(goal or "").strip() == "减脂":
+        return True
+    text = question or ""
+    return any(cue in text for cue in _FAT_LOSS_DECIDE_CUES)
+
+
+def fat_loss_decide_suggestions(question: str) -> list[dict[str, str]]:
+    """减脂 decide 回复下挂 2～3 个行动胶囊；已问热量时不再塞「每天吃多少」。"""
+    asked_calorie = any(cue in (question or "") for cue in _CALORIE_ASK_CUES)
+    training = [dict(c) for c in FAT_LOSS_DECIDE_CHIPS if c["label"] != "减脂每天吃多少"]
+    calorie = next(c for c in FAT_LOSS_DECIDE_CHIPS if c["label"] == "减脂每天吃多少")
+    if asked_calorie:
+        return training[:3]
+    # 没问热量：2 个训练出口 + 1 个热量胶囊
+    return training[:2] + [dict(calorie)]
 
 
 def normalize_basis(raw: Any) -> list[str]:
@@ -597,11 +648,21 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             error = str(exc)
             text = f"这句我暂时答不上来：{exc}"
             raw = {"basis": [], "text": text}
+        fat_loss_chips: list[dict[str, str]] | None = None
+        # 仅本句点名的 goal（utterance）可触发减脂胶囊；档案回填的 profile goal 不算
+        utterance_goal = (
+            intent.params.get("goal")
+            if intent.params.get("goal_source") == "utterance"
+            else None
+        )
+        if is_fat_loss_decide_question(question, goal=utterance_goal):
+            fat_loss_chips = fat_loss_decide_suggestions(question)
         reply = _with_exercise_card(
             _finish_reply(
                 started,
                 grounding,
                 text,
+                suggestions=fat_loss_chips,
                 model_called=True,
                 prompt=prompt,
                 raw=raw if parse_ok else {"text": text},

@@ -113,6 +113,14 @@ class PlanExerciseIn(BaseModel):
     order_index: int | None = None
 
 
+class PlanBlockMergeIn(BaseModel):
+    target_block_id: int
+
+
+class PlanExerciseReorderIn(BaseModel):
+    exercise_ids: list[int] = Field(min_length=1)
+
+
 class ExerciseCreateIn(BaseModel):
     name_zh: str = Field(min_length=1, max_length=120)
     name_en: str | None = Field(default=None, max_length=160)
@@ -553,6 +561,19 @@ def delete_plan_block(
     return admin_plans.delete_block(session, block_id)
 
 
+@router.post("/plans/{plan_id}/blocks/{source_block_id}/merge")
+def merge_plan_blocks(
+    plan_id: str,
+    source_block_id: int,
+    body: PlanBlockMergeIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return admin_plans.merge_blocks(
+        session, plan_id, source_block_id, body.target_block_id
+    )
+
+
 @router.post("/plan-blocks/{block_id}/exercises")
 def post_plan_exercise(
     block_id: int,
@@ -561,6 +582,16 @@ def post_plan_exercise(
     _: object = Depends(require_admin),
 ):
     return admin_plans.create_plan_exercise(session, block_id, body.model_dump(exclude_unset=True))
+
+
+@router.post("/plan-blocks/{block_id}/exercises/reorder")
+def reorder_plan_exercises(
+    block_id: int,
+    body: PlanExerciseReorderIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+):
+    return admin_plans.reorder_plan_exercises(session, block_id, body.exercise_ids)
 
 
 @router.put("/plan-exercises/{ex_id}")

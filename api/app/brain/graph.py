@@ -655,7 +655,59 @@ _PROGRESS_CUES = (
     "多久没练",
     "热力",
 )
-_NUTRITION_TEXT = "营养师还没上线。饮食相关以后会单独接；现在先问训练计划或动作问题。"
+_NUTRITION_TRAINING_CHIPS = [
+    {
+        "label": "排一场力量+有氧减脂课",
+        "prompt": "今天帮我排一场力量加练后有氧的减脂课",
+    },
+    {
+        "label": "看看减脂训练计划",
+        "prompt": "推荐一套适合我的减脂训练计划",
+    },
+]
+
+
+def _nutrition_soft_reply(profile: Any | None) -> str:
+    """纯饮食计划占位：给热量/蛋白锚点与底线，坦诚精细食谱未上线。"""
+    from app.services.nutrition_calc import (
+        compute_profile_nutrition,
+        nutrition_missing_fields,
+    )
+
+    nut = compute_profile_nutrition(profile) if profile is not None else None
+    if nut is not None and profile is not None:
+        stored_kcal = getattr(profile, "calorie_target", None)
+        stored_protein = getattr(profile, "protein_target_g", None)
+        target_kcal = (
+            int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
+        )
+        protein_g = (
+            int(round(float(stored_protein)))
+            if stored_protein is not None
+            else int(nut["protein_g"])
+        )
+        tdee = int(nut["tdee"])
+        # 本轮明确要饮食计划时，附带减脂常用维持量区间锚点（TDEE 扣 300～500）
+        cut_low = max(int(nut["bmr"]), tdee - 500)
+        cut_high = max(cut_low, tdee - 300)
+        return (
+            f"按你档案粗算：维持大约 **{tdee}kcal/天**；"
+            f"减脂可先看 **{cut_low}～{cut_high}kcal** 这一档，"
+            f"当前档案目标参考约 **{target_kcal}kcal**、蛋白约 **{protein_g}g**。\n\n"
+            "先守两条实用底线就够用：\n"
+            "1. 相对维持量温和缺口约 **300～500kcal**，别长期压太狠\n"
+            "2. 蛋白尽量吃到约 **1.6～1.8g/kg**\n\n"
+            "精细三餐食谱和饮食打卡还在开发中；训练这边我现在就能帮你安排。"
+        )
+    missing = nutrition_missing_fields(profile)
+    miss_text = "、".join(missing) if missing else "性别、出生日期、身高、体重"
+    return (
+        "精细三餐食谱还没上线，不过减脂饮食可以先守两条底线：\n"
+        "1. 相对维持量温和缺口约 **300～500kcal**\n"
+        "2. 蛋白大约 **1.6～1.8g/kg** 体重\n\n"
+        f"去档案补齐 **{miss_text}**，我就能按你的情况算出更准的每日热量和蛋白目标。"
+        "训练这边我现在就能帮你安排。"
+    )
 
 
 _FOLLOWUP_CUES = (
@@ -758,8 +810,11 @@ async def eval_shortcut_node(state: ChatState) -> dict[str, Any]:
     """评测里的排课 / 反问 / 营养不跑工具循环，只回路由说明。"""
     started = time.perf_counter()
     route = state.get("route") or "plan"
+    nutrition_chips: list[dict[str, str]] = []
     if route == "nutrition":
-        text = _NUTRITION_TEXT
+        profile = get_current_profile(_session())
+        text = _nutrition_soft_reply(profile)
+        nutrition_chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
     elif route == "clarify":
         text = "这句先确认一下训练安排。"
     else:
@@ -767,7 +822,7 @@ async def eval_shortcut_node(state: ChatState) -> dict[str, Any]:
     grounding = {
         "branch": route,
         "model_called": False,
-        "suggestions": [],
+        "suggestions": nutrition_chips,
         "citations": [],
         "answer": text,
         "kb": {
@@ -783,7 +838,7 @@ async def eval_shortcut_node(state: ChatState) -> dict[str, Any]:
     }
     return {
         "blocks": [{"kind": "text", "text": text}],
-        "suggestions": [],
+        "suggestions": nutrition_chips,
         "grounding": grounding,
         "parse_ok": True,
         **_step("eval_shortcut", started, route=route),
@@ -875,11 +930,14 @@ async def chat_reply_node(state: ChatState) -> dict[str, Any]:
 
 async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
-    text = _NUTRITION_TEXT
+    profile = get_current_profile(_session())
+    text = _nutrition_soft_reply(profile)
+    chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
     blocks = [{"kind": "text", "text": text}]
     return {
         "blocks": blocks,
-        "suggestions": [],
+        "suggestions": chips,
+        "grounding": {"branch": "nutrition", "suggestions": chips},
         **_step("nutrition_reply", started, text=text),
     }
 

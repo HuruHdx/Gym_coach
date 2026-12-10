@@ -79,6 +79,8 @@ class AttachDemoIn(BaseModel):
     row_id: str | None = Field(default=None, max_length=64)
     # False=只挂计划/草稿行（默认）；True=同时写入动作库 SKU 示范
     write_to_library: bool = False
+    # True：已绑 SKU 且总库缺 published demo 时顺手写库；已有 demo 则只挂本计划（不覆盖）
+    fill_library_if_missing: bool = False
     # 落在选区内时，封面取这一秒；缺省则用草稿行 cover_sec 或切片 45%
     cover_sec: float | None = None
 
@@ -350,6 +352,7 @@ def attach_demo(
         end=body.end,
         row_id=body.row_id,
         write_to_library=body.write_to_library,
+        fill_library_if_missing=body.fill_library_if_missing,
         cover_sec=body.cover_sec,
     )
 

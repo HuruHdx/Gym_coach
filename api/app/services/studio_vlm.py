@@ -56,17 +56,31 @@ def normalize_contact_window(
     win_start: float,
     win_end: float,
     video_duration: float | None = None,
+    next_anchor_sec: float | None = None,
 ) -> tuple[float, float]:
-    """短窗口向前后各扩 5 秒；总长截断到 30 秒；已知片长时夹紧到片内。"""
+    """按锚点扩窗：起点最多前扩 5 秒；终点跟下一动作锚点（留 1.5s）或片尾；总长 ≤120 秒。
+
+    ``next_anchor_sec`` 可选，缺省时保持向后兼容（短窗再后扩 5 秒；有片长则拉到片尾）。
+    """
     start = float(win_start)
     end = float(win_end)
     if end < start:
         start, end = end, start
-    if end - start < 12.0:
-        start -= 5.0
+    # 起点：相对当前锚点最多前扩 5 秒
+    start = max(0.0, start - 5.0)
+    buffer = 1.5
+    if next_anchor_sec is not None:
+        nxt = float(next_anchor_sec)
+        if nxt > start:
+            end = max(end, nxt - buffer)
+    elif video_duration is not None and float(video_duration) > 0:
+        # 无下一个动作：向后延伸至视频结束（再被 120s 截断）
+        end = max(end, float(video_duration))
+    elif end - start < 12.0:
+        # 无下一锚、无片长：短窗再后扩 5 秒（兼容旧 ±5 行为）
         end += 5.0
-    if end - start > 30.0:
-        end = start + 30.0
+    if end - start > 120.0:
+        end = start + 120.0
     dur = float(video_duration) if video_duration is not None else None
     if dur is not None and dur > 0:
         start = min(max(0.0, start), dur)
@@ -80,12 +94,12 @@ def normalize_contact_window(
 
 
 def contact_frame_plan(start: float, end: float) -> tuple[float, list[float], int]:
-    """步长让抽帧落在约 12～20 帧；返回 (step, 绝对秒列表, 行数)。片长短于 12 秒时帧数可以更少。"""
+    """步长随窗口动态调整，总帧数约 12～16（片长短于 12 秒时可更少）；返回 (step, 绝对秒列表, 行数)。"""
     span = max(0.0, float(end) - float(start))
     step = max(1.0, round(span / 16.0, 2)) if span > 0 else 1.0
     times: list[float] = []
     cursor = 0.0
-    while cursor < span - 1e-6 and len(times) < 20:
+    while cursor < span - 1e-6 and len(times) < 16:
         times.append(round(float(start) + cursor, 3))
         cursor += step
     if not times:
@@ -124,9 +138,12 @@ def build_contact_sheet(
     win_end: float,
     out_path: Path,
     video_duration: float | None = None,
+    next_anchor_sec: float | None = None,
 ) -> tuple[Path, float, float]:
     """生成 1 张 4 列低分 JPG。找不到字体时退化为无水印 tile。返回 (图路径, 规范化起点, 规范化终点)。"""
-    start, end = normalize_contact_window(win_start, win_end, video_duration)
+    start, end = normalize_contact_window(
+        win_start, win_end, video_duration, next_anchor_sec=next_anchor_sec
+    )
     step, times, rows = contact_frame_plan(start, end)
     span = max(0.2, end - start)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,6 +277,7 @@ def judge_exercise_window(
     win_end: float,
     subtitle_text: str = "",
     video_duration: float | None = None,
+    next_anchor_sec: float | None = None,
     work_dir: Path | None = None,
 ) -> dict[str, Any]:
     """看一张拼图 + 口播，返回绿/黄/红与标准示范时段。任何失败都降级为黄灯。"""
@@ -275,6 +293,7 @@ def judge_exercise_window(
             win_end=win_end,
             out_path=sheet,
             video_duration=video_duration,
+            next_anchor_sec=next_anchor_sec,
         )
         try:
             encoded = base64.b64encode(out_path.read_bytes()).decode("ascii")

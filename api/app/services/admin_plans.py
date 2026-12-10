@@ -18,6 +18,7 @@ from app.models import (
     PlanBlock,
     PlanExercise,
     PlanTemplate,
+    TrainingSession,
     utcnow,
 )
 _STATIC_ROOT = Path(__file__).resolve().parents[2] / "static"
@@ -522,6 +523,106 @@ def delete_plan_exercise(session: Session, ex_id: int) -> dict[str, Any]:
     session.delete(row)
     session.commit()
     return {"ok": True, "id": ex_id}
+
+
+def merge_blocks(
+    session: Session,
+    plan_id: str,
+    source_block_id: int,
+    target_block_id: int,
+) -> dict[str, Any]:
+    """把 source 板块下全部动作并入 target（保留 role），删空源板块并重排 block.order_index。"""
+    tpl = session.get(PlanTemplate, plan_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="计划不存在")
+    if int(source_block_id) == int(target_block_id):
+        raise HTTPException(status_code=400, detail="源板块与目标板块不能相同")
+
+    source = session.get(PlanBlock, source_block_id)
+    target = session.get(PlanBlock, target_block_id)
+    if not source or not target:
+        raise HTTPException(status_code=404, detail="板块不存在")
+    if source.template_id != plan_id or target.template_id != plan_id:
+        raise HTTPException(status_code=400, detail="板块不属于该计划")
+
+    source_rows = session.exec(
+        select(PlanExercise)
+        .where(PlanExercise.block_id == source_block_id)
+        .order_by(col(PlanExercise.order_index), col(PlanExercise.id))
+    ).all()
+    target_rows = session.exec(
+        select(PlanExercise)
+        .where(PlanExercise.block_id == target_block_id)
+        .order_by(col(PlanExercise.order_index), col(PlanExercise.id))
+    ).all()
+
+    merged = list(target_rows) + list(source_rows)
+    for idx, row in enumerate(merged):
+        row.block_id = target_block_id
+        row.order_index = idx
+        session.add(row)
+    session.flush()
+
+    # plan_block_id 无 FK（delete_block 也不清），但合并后源块消失，场次溯源改指存活的 target
+    for ts in session.exec(
+        select(TrainingSession).where(TrainingSession.plan_block_id == source_block_id)
+    ).all():
+        ts.plan_block_id = target_block_id
+        session.add(ts)
+
+    session.delete(source)
+    session.flush()
+
+    remaining = session.exec(
+        select(PlanBlock)
+        .where(PlanBlock.template_id == plan_id)
+        .order_by(col(PlanBlock.order_index), col(PlanBlock.id))
+    ).all()
+    for idx, block in enumerate(remaining):
+        if block.order_index != idx:
+            block.order_index = idx
+            session.add(block)
+
+    tpl.updated_at = utcnow()
+    tpl.days_per_week = max(1, len(remaining))
+    session.add(tpl)
+    session.commit()
+    return get_admin_plan(session, plan_id)
+
+
+def reorder_plan_exercises(
+    session: Session,
+    block_id: int,
+    exercise_ids: list[int],
+) -> dict[str, Any]:
+    """按给定顺序重排板块内动作（连续 order_index 0..n-1），供详情页 ↑/↓ 调用。"""
+    block = session.get(PlanBlock, block_id)
+    if not block:
+        raise HTTPException(status_code=404, detail="板块不存在")
+    if not exercise_ids:
+        raise HTTPException(status_code=400, detail="exercise_ids 不能为空")
+
+    rows = session.exec(
+        select(PlanExercise).where(PlanExercise.block_id == block_id)
+    ).all()
+    by_id = {int(r.id): r for r in rows if r.id is not None}
+    wanted = [int(x) for x in exercise_ids]
+    if len(set(wanted)) != len(wanted):
+        raise HTTPException(status_code=400, detail="exercise_ids 含重复项")
+    if set(wanted) != set(by_id.keys()):
+        raise HTTPException(status_code=400, detail="exercise_ids 必须覆盖该板块全部动作")
+
+    for idx, eid in enumerate(wanted):
+        row = by_id[eid]
+        row.order_index = idx
+        session.add(row)
+
+    tpl = session.get(PlanTemplate, block.template_id)
+    if tpl:
+        tpl.updated_at = utcnow()
+        session.add(tpl)
+    session.commit()
+    return _block_out(session, block)
 
 
 def _process_landscape_cover(data: bytes) -> tuple[bytes, str]:

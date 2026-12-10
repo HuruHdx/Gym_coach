@@ -287,6 +287,9 @@ def profile_to_replay(profile: Any) -> dict[str, Any] | None:
     weight = getattr(profile, "weight_kg", None)
     if weight is not None:
         data["weight_kg"] = weight
+    height = getattr(profile, "height_cm", None)
+    if height is not None:
+        data["height_cm"] = height
     minutes = getattr(profile, "session_minutes", None)
     if minutes is not None:
         data["session_minutes"] = minutes

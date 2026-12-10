@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     vlm_api_key: str = ""
     vlm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     vlm_model: str = "doubao-seed-2-1-lite-260915"
+    # 本机 ffmpeg 绝对路径（可选）。IDE 旧终端 PATH 未刷新时优先读这里，避免找不到 ffmpeg
+    ffmpeg_bin: str = ""
 
 
 settings = Settings()

@@ -6,9 +6,9 @@
  */
 // 过渡期：后端闲聊当前发 branch="llm"（graph.py），旧值 "chitchat" 保留兼容。
 // 契约（评测架构需求 §5.3）在这两个值里二选一后，删掉另一个。
-const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'recommend_empty', 'clarify', 'nutrition', 'analysis'];
-const ROUTED = ['plan', 'recommend', 'recommend_empty', 'clarify', 'nutrition', 'analysis']; // 不查库、不搜
-const NO_MODEL = ['ask', 'adopt', 'memory', 'recommend', 'nutrition'];
+const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'recommend_empty', 'recommend_goal_miss', 'clarify', 'nutrition', 'analysis'];
+const ROUTED = ['plan', 'recommend', 'recommend_empty', 'recommend_goal_miss', 'clarify', 'nutrition', 'analysis']; // 不查库、不搜
+const NO_MODEL = ['ask', 'adopt', 'memory', 'recommend', 'recommend_goal_miss', 'nutrition'];
 
 module.exports = (output, context) => {
   const m = (context && context.metadata) || {};
@@ -48,12 +48,18 @@ module.exports = (output, context) => {
     }
   }
 
-  // suggestions：ask / clarify 可带快捷选项；plan 允许草稿微调胶囊 / 伤病建议；其余分支必须空
-  if (!['ask', 'clarify', 'plan'].includes(branch) && opts.length) push(`suggestions_on_${branch}`);
-  if (branch === 'plan' && opts.length) {
-    if (opts.length > 4) push(`plan_options=${opts.length}>4`);
+  const isDecide = (m.intent && m.intent.qa_kind) === 'decide';
+  const chipAllowed =
+    ['plan', 'nutrition', 'knowledge', 'recommend_goal_miss'].includes(branch) ||
+    (isDecide && ['kb', 'search'].includes(branch));
+  // suggestions：ask / clarify / plan / nutrition 软兜底 / recommend_goal_miss / decide（含 kb·search·knowledge）可带胶囊；其余必须空
+  if (!['ask', 'clarify'].includes(branch) && !chipAllowed && opts.length) {
+    push(`suggestions_on_${branch}`);
+  }
+  if (chipAllowed && opts.length) {
+    if (opts.length > 4) push(`chip_options=${opts.length}>4`);
     for (const s of opts) {
-      if (!s || !s.label || !s.prompt) push('plan_option_shape');
+      if (!s || !s.label || !s.prompt) push('chip_option_shape');
     }
   }
   if (branch === 'ask') {
