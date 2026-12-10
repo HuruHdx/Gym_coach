@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from io import BytesIO
@@ -30,6 +31,33 @@ _SLUG_RE = re.compile(r"[^a-z0-9\-]+")
 LEVELS = ("beginner", "intermediate", "advanced")
 TEMPLATE_TYPES = ("framework", "fixed")
 LOCK_LEVELS = ("fixed", "slot")
+
+
+def _as_str_list(raw: Any) -> list[str]:
+    """JSON 列表。TEXT 列会读成原始 JSON 字符串，禁止 list(str) 拆成单字符。"""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text or text in ("null", "[]"):
+            return []
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return [text]
+        if isinstance(parsed, str):
+            return _as_str_list(parsed)
+        raw = parsed
+    if isinstance(raw, list):
+        out: list[str] = []
+        for item in raw:
+            if item is None:
+                continue
+            text = item.strip() if isinstance(item, str) else str(item).strip()
+            if text:
+                out.append(text)
+        return out
+    return []
 
 
 def _slugify(raw: str) -> str:
@@ -158,14 +186,14 @@ def _exercise_out(session: Session, row: PlanExercise) -> dict[str, Any]:
         "target_reps": row.target_reps,
         "warmup_sets": row.warmup_sets or 0,
         "target_muscle": getattr(row, "target_muscle", None),
-        "alternatives": list(row.alternatives or []),
+        "alternatives": _as_str_list(row.alternatives),
         "note": row.note,
         "demo_url": plan_demo,
         "demo_cover_url": plan_cover,
         "highlight_url": getattr(row, "highlight_url", None),
         "highlight_cover_url": getattr(row, "highlight_cover_url", None),
-        "cues_zh": list(getattr(row, "cues_zh", None) or []),
-        "common_mistakes_zh": list(getattr(row, "common_mistakes_zh", None) or []),
+        "cues_zh": _as_str_list(getattr(row, "cues_zh", None)),
+        "common_mistakes_zh": _as_str_list(getattr(row, "common_mistakes_zh", None)),
         "thumb_url": thumb,
         "pending": not (row.exercise_id or row.exercise_name),
     }

@@ -53,6 +53,16 @@ def unfollow_plan(
     return plan_service.unfollow_plan(session)
 
 
+@router.get("/exercises/{row_id}")
+def plan_exercise_public(
+    row_id: int,
+    session: Session = Depends(get_session),
+    _: AuthContext = Depends(bind_auth),
+):
+    """已发布计划的单行公开展示。必须写在 /{plan_id} 之前，避免被当成计划 id。"""
+    return plan_service.get_plan_exercise_public(session, row_id)
+
+
 @router.get("/{plan_id}")
 def plan_detail(
     plan_id: str,

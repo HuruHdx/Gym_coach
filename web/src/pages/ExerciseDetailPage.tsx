@@ -59,6 +59,27 @@ const LEVEL_LABELS: Record<string, string> = {
   high: "高",
 };
 
+type PlanRowDetail = {
+  id?: number;
+  exercise_id?: string | null;
+  exercise_name?: string | null;
+  target_muscle?: string | null;
+  role?: string | null;
+  role_label?: string | null;
+  demo_url?: string | null;
+  demo_cover_url?: string | null;
+  highlight_url?: string | null;
+  highlight_cover_url?: string | null;
+  cues_zh?: string[];
+  common_mistakes_zh?: string[];
+  note?: string | null;
+};
+
+function asStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
 function isVideo(url: string) {
   return /\.(mp4|webm|mov)(\?|$)/i.test(url);
 }
@@ -68,8 +89,10 @@ function normSentence(text: string): string {
 }
 
 export function ExerciseDetailPage() {
-  const { id: raw = "" } = useParams();
-  const id = decodeURIComponent(raw);
+  const { id: rawId = "", rowId: rawRowId = "" } = useParams();
+  const catalogId = rawId ? decodeURIComponent(rawId) : "";
+  const rowId = rawRowId ? decodeURIComponent(rawRowId) : "";
+  const planOnly = Boolean(rowId);
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
@@ -84,32 +107,38 @@ export function ExerciseDetailPage() {
   const [demoAspect, setDemoAspect] = useState<number | null>(null);
   const [highlightAspect, setHighlightAspect] = useState<number | null>(null);
 
-  const planExercise = (
-    location.state as {
-      planExercise?: {
-        exercise_name?: string | null;
-        demo_url?: string | null;
-        demo_cover_url?: string | null;
-        highlight_url?: string | null;
-        highlight_cover_url?: string | null;
-        cues_zh?: string[];
-        common_mistakes_zh?: string[];
-      };
-    } | null
+  const statePlan = (
+    location.state as { planExercise?: PlanRowDetail } | null
   )?.planExercise;
 
-  const showAddCta =
-    Boolean((location.state as { fromCatalog?: boolean } | null)?.fromCatalog) ||
-    new URLSearchParams(location.search).get("from") === "catalog";
-
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["catalog-exercise", id],
-    queryFn: () => api<CatalogDetail>(`/api/exercises/${encodeURIComponent(id)}`),
-    enabled: Boolean(id),
+  const {
+    data: fetchedPlan,
+    isLoading: planLoading,
+    isError: planError,
+  } = useQuery({
+    queryKey: ["plan-exercise-row", rowId],
+    queryFn: () => api<PlanRowDetail>(`/api/plans/exercises/${encodeURIComponent(rowId)}`),
+    enabled: planOnly && !statePlan,
     staleTime: 5 * 60 * 1000,
   });
 
-  const exerciseName = data?.name_zh || "";
+  const planExercise: PlanRowDetail | undefined = planOnly
+    ? statePlan ?? fetchedPlan
+    : statePlan;
+
+  const showAddCta =
+    !planOnly &&
+    (Boolean((location.state as { fromCatalog?: boolean } | null)?.fromCatalog) ||
+      new URLSearchParams(location.search).get("from") === "catalog");
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["catalog-exercise", catalogId],
+    queryFn: () => api<CatalogDetail>(`/api/exercises/${encodeURIComponent(catalogId)}`),
+    enabled: Boolean(catalogId) && !planOnly,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const exerciseName = data?.name_zh || planExercise?.exercise_name || "";
   const needStats = Boolean(exerciseName) && tab !== "guide";
   const { data: sessions = [], isLoading: histLoading } = useQuery({
     queryKey: ["training-sessions"],
@@ -159,10 +188,12 @@ export function ExerciseDetailPage() {
   const demoMediaUrl =
     demoUrl || (frame === "end" ? endUrl : startUrl) || startUrl || endUrl || null;
 
-  const displayCues = planExercise?.cues_zh?.length ? planExercise.cues_zh : data?.cues_zh ?? [];
-  const displayMistakes = planExercise?.common_mistakes_zh?.length
-    ? planExercise.common_mistakes_zh
-    : data?.common_mistakes_zh ?? [];
+  const planCues = asStringList(planExercise?.cues_zh);
+  const planMistakes = asStringList(planExercise?.common_mistakes_zh);
+  const displayCues = planCues.length ? planCues : asStringList(data?.cues_zh);
+  const displayMistakes = planMistakes.length
+    ? planMistakes
+    : asStringList(data?.common_mistakes_zh);
 
   // 动作要领 + 发力口诀去重合并
   const { instructionSteps, uniqueCues } = useMemo(() => {
@@ -189,7 +220,7 @@ export function ExerciseDetailPage() {
     setAddMsg("");
     setAddErr("");
     setPlayingHighlight(false);
-  }, [id, demoUrl, highlightUrl]);
+  }, [catalogId, rowId, demoUrl, highlightUrl]);
 
   useEffect(() => {
     if (!canFlip || !autoFlip) return;
@@ -197,7 +228,7 @@ export function ExerciseDetailPage() {
       setFrame((prev) => (prev === "start" ? "end" : "start"));
     }, 1300);
     return () => window.clearInterval(timer);
-  }, [canFlip, autoFlip, id]);
+  }, [canFlip, autoFlip, catalogId, rowId]);
 
   const demoIsPortrait = demoAspect !== null && demoAspect < 0.92;
   const demoIsLandscape = demoAspect !== null && demoAspect >= 1.25;
@@ -212,6 +243,17 @@ export function ExerciseDetailPage() {
   const risks = Object.entries(data?.joint_stress || {})
     .filter(([, level]) => level && level !== "low")
     .map(([joint, level]) => `${JOINT_LABELS[joint] || joint}部压力${LEVEL_LABELS[level] || level}`);
+
+  const pageTitle = data?.name_zh || planExercise?.exercise_name || "动作";
+  const pageNameEn = data?.name_en || "";
+  const pageGear = data?.gear || "";
+  const pageMuscle = data?.muscle || planExercise?.target_muscle || "";
+  const pageSubRegion = data?.sub_region || "";
+  const pageRoleLabel = planOnly ? planExercise?.role_label || "" : "";
+  const pageSecondary = data?.secondary_muscles_zh || [];
+  const pageLoading = planOnly ? planLoading && !planExercise : isLoading;
+  const pageError = planOnly ? planError && !planExercise : isError;
+  const pageReady = planOnly ? Boolean(planExercise) : Boolean(data);
 
   function goBack() {
     if (window.history.length > 1) navigate(-1);
@@ -264,7 +306,7 @@ export function ExerciseDetailPage() {
         )}
       </header>
 
-      {isLoading && (
+      {pageLoading && (
         <div className="space-y-3 px-4 pt-1">
           <div className="h-32 animate-pulse rounded-2xl border border-line bg-elevated" />
           <div className="h-52 animate-pulse rounded-2xl border border-line bg-elevated" />
@@ -272,35 +314,40 @@ export function ExerciseDetailPage() {
         </div>
       )}
 
-      {isError && (
+      {pageError && (
         <p className="px-4 py-8 text-center text-sm text-danger">动作加载失败或不存在。</p>
       )}
 
-      {data && (
+      {pageReady && (
         <div className="space-y-3 px-4 pt-0.5">
           {/* 顶部总览白卡：标题 + 精简标签 + 胶囊 Tab */}
           <section className="rounded-2xl border border-line bg-elevated p-4">
             <h1 className="font-display text-[22px] font-extrabold leading-snug tracking-tight text-ink">
-              {data.name_zh}
+              {pageTitle}
             </h1>
-            {data.name_en ? (
-              <p className="mt-0.5 truncate text-[12px] text-soft">{data.name_en}</p>
+            {pageNameEn ? (
+              <p className="mt-0.5 truncate text-[12px] text-soft">{pageNameEn}</p>
             ) : null}
 
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              {data.gear ? (
+              {pageGear ? (
                 <span className="rounded-md bg-tint px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
-                  {data.gear}
+                  {pageGear}
                 </span>
               ) : null}
-              {data.muscle ? (
+              {pageMuscle ? (
                 <span className="rounded-md border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-muted">
-                  {data.muscle}
+                  {pageMuscle}
                 </span>
               ) : null}
-              {data.sub_region ? (
+              {pageRoleLabel ? (
                 <span className="rounded-md border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-muted">
-                  {data.sub_region}
+                  {pageRoleLabel}
+                </span>
+              ) : null}
+              {pageSubRegion ? (
+                <span className="rounded-md border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+                  {pageSubRegion}
                 </span>
               ) : null}
               {risks.map((r) => (
@@ -471,7 +518,7 @@ export function ExerciseDetailPage() {
                           <img
                             key={demoMediaUrl}
                             src={demoMediaUrl}
-                            alt={data.name_zh}
+                            alt={pageTitle}
                             className="h-full w-full object-contain"
                           />
                         )}
@@ -589,11 +636,13 @@ export function ExerciseDetailPage() {
               )}
 
               {/* 5. 训练肌群图（高精度正反解剖图） */}
-              <MuscleFocusDiagram
-                primary={data.muscle}
-                secondary={data.secondary_muscles_zh || []}
-                subRegion={data.sub_region}
-              />
+              {(data || pageMuscle) && (
+                <MuscleFocusDiagram
+                  primary={pageMuscle}
+                  secondary={pageSecondary}
+                  subRegion={pageSubRegion}
+                />
+              )}
             </>
           )}
 

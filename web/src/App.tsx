@@ -126,6 +126,7 @@ export default function App() {
         <Route path="/training/form-check" element={<FormCheckPage />} />
         <Route path="/training/exercise/:name" element={<ExerciseTrendPage />} />
         <Route path="/exercises" element={<ExercisesPage />} />
+        <Route path="/exercises/plan-row/:rowId" element={<ExerciseDetailPage />} />
         <Route path="/exercises/:id" element={<ExerciseDetailPage />} />
         <Route path="/plans" element={<PlansPage />} />
         <Route path="/plans/:id" element={<PlanDetailPage />} />

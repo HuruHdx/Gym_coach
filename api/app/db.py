@@ -27,14 +27,31 @@ def _set_sqlite_pragma(dbapi_connection, connection_record) -> None:  # type: ig
         cursor.close()
 
 
+# 后补 JSON 列若仍是 TEXT：空值按数组 / 对象 / NULL 升级。已是 jsonb（或 json）则跳过。
+# 元组：(表, 列, 空文本要写成的 SQL；数组 []、对象 {}、可空对象 NULL)
+_JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
+    ("chatturn", "card", "NULL"),
+    ("chatturn", "suggestions", "'[]'::jsonb"),
+    ("trainingsession", "insight_json", "NULL"),
+    ("exercises", "joint_stress", "'{}'::jsonb"),
+    ("exercises", "cues_zh", "'[]'::jsonb"),
+    ("exercises", "common_mistakes_zh", "'[]'::jsonb"),
+    ("exercises", "slot_roles", "'[]'::jsonb"),
+    ("plan_exercises", "source_snippet", "NULL"),
+    ("plan_exercises", "cues_zh", "'[]'::jsonb"),
+    ("plan_exercises", "common_mistakes_zh", "'[]'::jsonb"),
+    ("profile", "avoid_exercises", "'[]'::jsonb"),
+    ("feedbackevent", "ai_diagnosis", "NULL"),
+    ("studio_tasks", "transcript_json", "'{}'::jsonb"),
+    ("studio_tasks", "draft_json", "'{}'::jsonb"),
+    ("studio_tasks", "score", "'{}'::jsonb"),
+    ("studio_tasks", "result_ref", "'{}'::jsonb"),
+)
+
+
 def _promote_text_to_jsonb(conn) -> None:  # type: ignore[no-untyped-def]
-    """后补列当初建成了 TEXT。Postgres 的 JSON 类型不会再解析文本，读出来是字符串。"""
-    columns = (
-        ("chatturn", "card", "NULL"),
-        ("chatturn", "suggestions", "'[]'::jsonb"),
-        ("trainingsession", "insight_json", "NULL"),
-    )
-    for table, column, empty_sql in columns:
+    """后补列当初建成了 TEXT。Postgres 不会把 TEXT 当 JSON 反序列化，读出来是原始字符串。"""
+    for table, column, empty_sql in _JSON_TEXT_PROMOTIONS:
         if not conn.execute(text("SELECT to_regclass(:name)"), {"name": table}).scalar():
             continue
         data_type = conn.execute(
@@ -143,6 +160,7 @@ def _ensure_columns() -> None:
             ("chatturn", "card"),
             ("chatturn", "suggestions"),
             ("trainingsession", "insight_json"),
+            ("profile", "avoid_exercises"),
             ("exercises", "joint_stress"),
             ("exercises", "cues_zh"),
             ("exercises", "common_mistakes_zh"),

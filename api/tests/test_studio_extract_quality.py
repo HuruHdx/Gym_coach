@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.services.studio_service import (
     _DROP_SCENES,
     _apply_structure_suspect,
+    _finalize_exercise_traffic,
     _format_segment_lines,
     _keep_snippets_on_own_action,
     _llm_item_teach_score,
@@ -128,3 +129,20 @@ def test_structure_suspect_and_overlap():
 def test_drop_scenes_constant():
     assert "example" in _DROP_SCENES
     assert "intro" in _DROP_SCENES
+
+
+def test_finalize_warmup_blank_sets_defaults_light():
+    rows = [
+        {"role": "warmup", "target_sets": None, "target_reps": None, "match_score": 80},
+        {"role": "warmup", "target_sets": None, "target_reps": "15秒", "match_score": 90},
+        {"role": "main", "target_sets": None, "target_reps": None, "match_score": 70},
+    ]
+    _finalize_exercise_traffic(rows)
+    assert rows[0]["target_sets"] == 1
+    assert rows[0]["target_reps"] == "30秒"
+    assert rows[0]["sets_from_transcript"] is False
+    assert rows[1]["target_sets"] == 1
+    assert rows[1]["target_reps"] == "15秒"
+    assert rows[1]["sets_from_transcript"] is False
+    assert rows[2]["target_sets"] == 3
+    assert rows[2]["target_reps"] == "8-12"

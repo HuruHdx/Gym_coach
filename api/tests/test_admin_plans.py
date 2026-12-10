@@ -205,3 +205,79 @@ def test_merge_blocks_and_reorder_exercises():
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_expand_warmup_blank_defaults_not_working_sets():
+    """热身空组次采纳后是 1×30秒，正式空组次仍是 3×8-12。"""
+    client, engine = _client()
+    try:
+        headers = _admin_headers()
+        created = client.post(
+            "/api/admin/plans",
+            headers=headers,
+            json={
+                "id": "warmup-default-plan",
+                "title": "热身兜底",
+                "template_type": "fixed",
+                "days_per_week": 1,
+                "is_published": True,
+            },
+        )
+        assert created.status_code == 200, created.text
+
+        block = client.post(
+            "/api/admin/plans/warmup-default-plan/blocks",
+            headers=headers,
+            json={"title": "推", "muscles": ["胸"]},
+        )
+        assert block.status_code == 200, block.text
+        block_id = block.json()["id"]
+
+        warm = client.post(
+            f"/api/admin/plan-blocks/{block_id}/exercises",
+            headers=headers,
+            json={"role": "warmup", "exercise_name": "开合跳", "lock_level": "fixed"},
+        )
+        kept = client.post(
+            f"/api/admin/plan-blocks/{block_id}/exercises",
+            headers=headers,
+            json={
+                "role": "warmup",
+                "exercise_name": "开合跳计时",
+                "lock_level": "fixed",
+                "target_reps": "15秒",
+            },
+        )
+        main = client.post(
+            f"/api/admin/plan-blocks/{block_id}/exercises",
+            headers=headers,
+            json={"role": "main", "exercise_name": "卧推", "lock_level": "fixed"},
+        )
+        assert warm.status_code == 200, warm.text
+        assert kept.status_code == 200, kept.text
+        assert main.status_code == 200, main.text
+        assert warm.json()["target_sets"] is None
+        assert warm.json()["target_reps"] is None
+
+        phone = "13900002222"
+        client.post("/api/auth/register", json={"phone": phone, "password": "abcdef"})
+        login = client.post("/api/auth/login", json={"phone": phone, "password": "abcdef"})
+        assert login.status_code == 200, login.text
+        user_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        expanded = client.post(
+            "/api/plans/warmup-default-plan/expand",
+            headers=user_headers,
+            json={"block_id": block_id},
+        )
+        assert expanded.status_code == 200, expanded.text
+        by_title = {item["title"]: item for item in expanded.json()["card"]["items"]}
+        assert by_title["开合跳"]["meta"]["sets"] == 1
+        assert by_title["开合跳"]["meta"]["reps"] == "30秒"
+        assert "1×30秒" in by_title["开合跳"]["subtitle"]
+        assert by_title["开合跳计时"]["meta"]["sets"] == 1
+        assert by_title["开合跳计时"]["meta"]["reps"] == "15秒"
+        assert by_title["卧推"]["meta"]["sets"] == 3
+        assert by_title["卧推"]["meta"]["reps"] == "8-12"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

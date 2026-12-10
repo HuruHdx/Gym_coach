@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -70,6 +71,33 @@ ROLE_LABEL = {
     "isolation": "孤立",
     "warmup": "热身",
 }
+
+
+def _as_str_list(raw: Any) -> list[str]:
+    """JSON 列表。TEXT 列会读成原始 JSON 字符串，禁止 list(str) 拆成单字符。"""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text or text in ("null", "[]"):
+            return []
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return [text]
+        if isinstance(parsed, str):
+            return _as_str_list(parsed)
+        raw = parsed
+    if isinstance(raw, list):
+        out: list[str] = []
+        for item in raw:
+            if item is None:
+                continue
+            text = item.strip() if isinstance(item, str) else str(item).strip()
+            if text:
+                out.append(text)
+        return out
+    return []
 
 LEVEL_LABEL = {
     "beginner": "新手",
@@ -249,16 +277,16 @@ def get_plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
                     "target_sets": ex.target_sets,
                     "target_reps": ex.target_reps,
                     "warmup_sets": ex.warmup_sets or 0,
-                    "alternatives": list(ex.alternatives or []),
+                    "alternatives": _as_str_list(ex.alternatives),
                     "note": ex.note,
                     "thumb_url": thumb,
                     "demo_url": getattr(ex, "demo_url", None),
                     "demo_cover_url": getattr(ex, "demo_cover_url", None),
                     "highlight_url": getattr(ex, "highlight_url", None),
                     "highlight_cover_url": getattr(ex, "highlight_cover_url", None),
-                    "cues_zh": list(getattr(ex, "cues_zh", None) or []),
-                    "common_mistakes_zh": list(
-                        getattr(ex, "common_mistakes_zh", None) or []
+                    "cues_zh": _as_str_list(getattr(ex, "cues_zh", None)),
+                    "common_mistakes_zh": _as_str_list(
+                        getattr(ex, "common_mistakes_zh", None)
                     ),
                     "pending": not bool(name),
                     "preview_filled": preview_filled,
@@ -286,6 +314,32 @@ def get_plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     detail["is_following"] = following.get("active_plan_id") == plan_id
     detail["week_progress"] = following.get("week") if detail["is_following"] else None
     return detail
+
+
+def get_plan_exercise_public(session: Session, row_id: int) -> dict[str, Any]:
+    """已发布计划里的单行公开展示。未绑动作库的「仅本计划」行也能打开详情。"""
+    row = session.get(PlanExercise, row_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="动作不存在")
+    block = session.get(PlanBlock, row.block_id)
+    tpl = session.get(PlanTemplate, block.template_id) if block else None
+    if not block or not tpl or not tpl.is_published:
+        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    return {
+        "id": row.id,
+        "exercise_id": row.exercise_id,
+        "exercise_name": row.exercise_name,
+        "target_muscle": getattr(row, "target_muscle", None),
+        "role": row.role,
+        "role_label": ROLE_LABEL.get(row.role, row.role),
+        "demo_url": getattr(row, "demo_url", None),
+        "demo_cover_url": getattr(row, "demo_cover_url", None),
+        "highlight_url": getattr(row, "highlight_url", None),
+        "highlight_cover_url": getattr(row, "highlight_cover_url", None),
+        "cues_zh": _as_str_list(getattr(row, "cues_zh", None)),
+        "common_mistakes_zh": _as_str_list(getattr(row, "common_mistakes_zh", None)),
+        "note": row.note,
+    }
 
 
 def _sessions_for_user():
@@ -632,8 +686,12 @@ def expand_plan_block(session: Session, plan_id: str, block_id: int) -> dict[str
         if name and not pending:
             weight = _suggest_weight(session, name, experience)
 
-        sets = row.target_sets or 3
-        reps = row.target_reps or "8-12"
+        if row.role == "warmup":
+            sets = row.target_sets or 1
+            reps = row.target_reps or "30秒"
+        else:
+            sets = row.target_sets or 3
+            reps = row.target_reps or "8-12"
         muscle = picked.get("muscle") or _primary_muscle(block, row)
         note_bits = []
         if row.note:
@@ -677,9 +735,9 @@ def expand_plan_block(session: Session, plan_id: str, block_id: int) -> dict[str
                     "sub_region": picked.get("sub_region"),
                     "thumb_url": plan_thumb,
                     "demo_url": getattr(row, "demo_url", None),
-                    "cues_zh": list(getattr(row, "cues_zh", None) or []),
-                    "common_mistakes_zh": list(
-                        getattr(row, "common_mistakes_zh", None) or []
+                    "cues_zh": _as_str_list(getattr(row, "cues_zh", None)),
+                    "common_mistakes_zh": _as_str_list(
+                        getattr(row, "common_mistakes_zh", None)
                     ),
                 },
             }

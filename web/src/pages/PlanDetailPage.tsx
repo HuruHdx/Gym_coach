@@ -385,11 +385,31 @@ function CoverTag({ label }: { label: string }) {
   );
 }
 
+function formatTargetReps(reps: string) {
+  const text = reps.trim();
+  if (!text) return "";
+  if (/[秒分次组sS]|min/i.test(text)) return text;
+  return `${text} 次`;
+}
+
+function planRowHasViewerContent(exercise: PlanExerciseRow) {
+  return Boolean(
+    exercise.demo_url ||
+      exercise.highlight_url ||
+      exercise.thumb_url ||
+      (exercise.cues_zh?.length ?? 0) > 0 ||
+      (exercise.common_mistakes_zh?.length ?? 0) > 0,
+  );
+}
+
 function ExerciseRow({ exercise }: { exercise: PlanExerciseRow }) {
   const name = exercise.exercise_name || "待补充";
-  const detailPath = exercise.exercise_id
-    ? `/exercises/${encodeURIComponent(exercise.exercise_id)}`
-    : null;
+  const canOpen = Boolean(exercise.exercise_id) || planRowHasViewerContent(exercise);
+  const detailPath = !canOpen
+    ? null
+    : exercise.exercise_id
+      ? `/exercises/${encodeURIComponent(exercise.exercise_id)}`
+      : `/exercises/plan-row/${exercise.id}`;
   const inner = (
     <>
       <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-tint text-[10px] font-bold text-accent-text">
@@ -418,7 +438,7 @@ function ExerciseRow({ exercise }: { exercise: PlanExerciseRow }) {
           <p className="font-num text-[12px] font-extrabold">{exercise.target_sets} 组</p>
         )}
         {exercise.target_reps && (
-          <p className="mt-0.5 text-[10.5px] text-muted">{exercise.target_reps} 次</p>
+          <p className="mt-0.5 text-[10.5px] text-muted">{formatTargetReps(exercise.target_reps)}</p>
         )}
       </div>
       {detailPath && <ChevronRight size={16} className="shrink-0 text-muted/50" />}
@@ -432,13 +452,21 @@ function ExerciseRow({ exercise }: { exercise: PlanExerciseRow }) {
           to={detailPath}
           state={{
             planExercise: {
+              id: exercise.id,
+              exercise_id: exercise.exercise_id,
               exercise_name: exercise.exercise_name,
+              target_muscle: exercise.target_muscle,
+              role: exercise.role,
+              role_label: exercise.role_label,
               demo_url: exercise.demo_url,
               demo_cover_url: exercise.demo_cover_url,
               highlight_url: exercise.highlight_url,
               highlight_cover_url: exercise.highlight_cover_url,
-              cues_zh: exercise.cues_zh,
-              common_mistakes_zh: exercise.common_mistakes_zh,
+              cues_zh: Array.isArray(exercise.cues_zh) ? exercise.cues_zh : [],
+              common_mistakes_zh: Array.isArray(exercise.common_mistakes_zh)
+                ? exercise.common_mistakes_zh
+                : [],
+              note: exercise.note,
             },
           }}
           className="pressable flex items-center gap-3 py-3"

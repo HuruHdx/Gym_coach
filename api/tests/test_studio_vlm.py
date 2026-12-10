@@ -173,10 +173,11 @@ def test_judge_doubao_json_and_bad_seconds(monkeypatch, tmp_path: Path):
     assert "下放再推起" in user
 
     bad = studio_vlm.judge_exercise_window(video, exercise_name="杠铃卧推", win_start=12, win_end=20)
-    assert bad["verdict"] == "green"
+    assert bad["verdict"] == "yellow"
     assert bad["start_sec"] is None
     assert bad["end_sec"] is None
     assert bad["cover_sec"] is None
+    assert bad["reason"] == "起止秒不稳，请人工确认"
 
     off_cover = studio_vlm.judge_exercise_window(
         video, exercise_name="杠铃卧推", win_start=12, win_end=20
@@ -189,6 +190,301 @@ def test_judge_doubao_json_and_bad_seconds(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(settings, "vlm_model", "vision-lite")
     studio_vlm.judge_exercise_window(video, exercise_name="杠铃卧推", win_start=12, win_end=20)
     assert "thinking" not in captured[-1]["json"]
+
+
+def _jpeg(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\xd8\xff\xd9")
+
+
+def _fake_post(payloads: list[str], captured: list[dict]):
+    def fake_post(url, **kwargs):
+        captured.append({"url": url, "json": kwargs["json"], "headers": kwargs["headers"]})
+
+        class _Resp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"choices": [{"message": {"content": payloads[len(captured) - 1]}}]}
+
+        return _Resp()
+
+    return fake_post
+
+
+def test_short_window_asks_vlm_once(monkeypatch, tmp_path: Path):
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None):
+        _jpeg(out_path)
+        return out_path, 0.0, 16.0
+
+    exact_calls: list[tuple[float, float]] = []
+
+    def fake_exact(video_path, start, end, out_path):
+        exact_calls.append((start, end))
+        _jpeg(out_path)
+        return out_path, start, end
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    monkeypatch.setattr(studio_vlm, "_build_exact_sheet", fake_exact)
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        studio_vlm.httpx,
+        "post",
+        _fake_post(
+            ['{"verdict":"green","reason":"标准示范清晰","start_sec":2.0,"end_sec":6.0,"cover_sec":4.0}'],
+            captured,
+        ),
+    )
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    step, _times, _rows = studio_vlm.contact_frame_plan(0, 16)
+    assert step <= 2.0
+    result = studio_vlm.judge_exercise_window(video, exercise_name="卧推", win_start=0, win_end=16)
+    assert len(captured) == 1
+    assert exact_calls == []
+    assert "已经进入标准动作执行中" in captured[0]["json"]["messages"][0]["content"]
+    assert "粗扫" not in captured[0]["json"]["messages"][0]["content"]
+    assert result["verdict"] == "green"
+    assert result["start_sec"] == 2.0
+    assert result["end_sec"] == 6.0
+
+
+def test_long_window_coarse_then_fine(monkeypatch, tmp_path: Path):
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None):
+        _jpeg(out_path)
+        return out_path, 0.0, 120.0
+
+    exact_calls: list[tuple[float, float]] = []
+
+    def fake_exact(video_path, start, end, out_path):
+        exact_calls.append((float(start), float(end)))
+        _jpeg(out_path)
+        return out_path, float(start), float(end)
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    monkeypatch.setattr(studio_vlm, "_build_exact_sheet", fake_exact)
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        studio_vlm.httpx,
+        "post",
+        _fake_post(
+            [
+                '{"verdict":"green","reason":"粗定位到示范","start_sec":50.0,"end_sec":64.0,"cover_sec":57.0}',
+                '{"verdict":"green","reason":"标准示范清晰","start_sec":52.0,"end_sec":56.5,"cover_sec":54.0}',
+            ],
+            captured,
+        ),
+    )
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    step, _times, _rows = studio_vlm.contact_frame_plan(0, 120)
+    assert step == 7.5
+    result = studio_vlm.judge_exercise_window(video, exercise_name="卧推", win_start=0, win_end=120)
+    assert len(captured) == 2
+    assert "粗扫" in captured[0]["json"]["messages"][0]["content"]
+    assert "3～30" in captured[0]["json"]["messages"][0]["content"]
+    assert exact_calls == [(50.0, 64.0)]
+    fine_step, fine_times, _rows = studio_vlm.contact_frame_plan(50.0, 64.0)
+    assert fine_step == 1.0
+    assert "已经进入标准动作执行中" in captured[1]["json"]["messages"][0]["content"]
+    assert "50.00s" in captured[1]["json"]["messages"][1]["content"][0]["text"]
+    assert f"第1格={fine_times[0]:.1f}s" in captured[1]["json"]["messages"][1]["content"][0]["text"]
+    assert result["verdict"] == "green"
+    assert result["start_sec"] == 52.0
+    assert result["end_sec"] == 56.5
+    assert 4.0 <= result["end_sec"] - result["start_sec"] <= 6.0
+    assert result["cover_sec"] == 54.0
+
+
+def test_long_window_red_skips_fine_scan(monkeypatch, tmp_path: Path):
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None):
+        _jpeg(out_path)
+        return out_path, 0.0, 120.0
+
+    exact_calls: list[tuple[float, float]] = []
+
+    def fake_exact(video_path, start, end, out_path):
+        exact_calls.append((start, end))
+        _jpeg(out_path)
+        return out_path, start, end
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    monkeypatch.setattr(studio_vlm, "_build_exact_sheet", fake_exact)
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        studio_vlm.httpx,
+        "post",
+        _fake_post(
+            ['{"verdict":"red","reason":"没有标准示范","start_sec":null,"end_sec":null,"cover_sec":null}'],
+            captured,
+        ),
+    )
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    result = studio_vlm.judge_exercise_window(video, exercise_name="卧推", win_start=0, win_end=120)
+    assert len(captured) == 1
+    assert exact_calls == []
+    assert result["verdict"] == "red"
+    assert result["start_sec"] is None
+
+
+def test_coarse_45s_enters_cover_centered_fine_scan(monkeypatch, tmp_path: Path):
+    """长跟练连续示范 45s 不再被 40s 上限丢掉，精扫窗以 cover_sec 为中心。"""
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None):
+        _jpeg(out_path)
+        return out_path, 250.0, 400.0
+
+    exact_calls: list[tuple[float, float]] = []
+
+    def fake_exact(video_path, start, end, out_path):
+        exact_calls.append((float(start), float(end)))
+        _jpeg(out_path)
+        return out_path, float(start), float(end)
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    monkeypatch.setattr(studio_vlm, "_build_exact_sheet", fake_exact)
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        studio_vlm.httpx,
+        "post",
+        _fake_post(
+            [
+                '{"verdict":"green","reason":"连续示范清晰","start_sec":297.0,"end_sec":342.0,"cover_sec":320.0}',
+                '{"verdict":"green","reason":"标准示范清晰","start_sec":316.0,"end_sec":320.0,"cover_sec":318.0}',
+            ],
+            captured,
+        ),
+    )
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    result = studio_vlm.judge_exercise_window(video, exercise_name="哥本哈根支撑", win_start=290, win_end=350)
+    assert len(captured) == 2
+    assert exact_calls == [(312.0, 328.0)]
+    assert exact_calls[0][1] - exact_calls[0][0] == 16.0
+    assert result["verdict"] == "green"
+    assert result["start_sec"] == 316.0
+    assert result["end_sec"] == 320.0
+    assert result["cover_sec"] == 318.0
+
+
+def test_fine_11s_span_shrinks_to_8s_and_stays_green(monkeypatch, tmp_path: Path):
+    """慢速/拉伸完整一周期 11s 收成 8s，保留绿灯，不再整段降黄。"""
+    _enable_vlm(
+        monkeypatch,
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="doubao-seed-2-1-lite-260915",
+    )
+    monkeypatch.setattr(studio_vlm, "find_drawtext_font", lambda: None)
+
+    def fake_sheet(video_path, *, win_start, win_end, out_path, video_duration=None, next_anchor_sec=None):
+        _jpeg(out_path)
+        return out_path, 0.0, 120.0
+
+    def fake_exact(video_path, start, end, out_path):
+        _jpeg(out_path)
+        return out_path, float(start), float(end)
+
+    monkeypatch.setattr(studio_vlm, "build_contact_sheet", fake_sheet)
+    monkeypatch.setattr(studio_vlm, "_build_exact_sheet", fake_exact)
+    monkeypatch.setattr(
+        studio_vlm.httpx,
+        "post",
+        _fake_post(
+            [
+                '{"verdict":"green","reason":"粗定位到示范","start_sec":47.0,"end_sec":58.0,"cover_sec":57.0}',
+                '{"verdict":"green","reason":"慢速完整一周期","start_sec":47.0,"end_sec":58.0,"cover_sec":57.0}',
+            ],
+            [],
+        ),
+    )
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    result = studio_vlm.judge_exercise_window(video, exercise_name="伟大者伸展", win_start=40, win_end=70)
+    assert result["verdict"] == "green"
+    assert result["reason"] == "慢速完整一周期"
+    assert result["start_sec"] == 50.0
+    assert result["end_sec"] == 58.0
+    assert result["end_sec"] - result["start_sec"] == 8.0
+    assert result["cover_sec"] == 57.0
+    assert result["start_sec"] <= result["cover_sec"] <= result["end_sec"]
+
+
+def test_apply_vlm_green_without_span_downgrades(monkeypatch, tmp_path: Path):
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"video")
+    monkeypatch.setattr(studio_service, "_probe_duration_sec", lambda path: 90.0)
+
+    def fake_judge(
+        video_path,
+        *,
+        exercise_name,
+        win_start,
+        win_end,
+        subtitle_text="",
+        video_duration=None,
+        next_anchor_sec=None,
+        work_dir=None,
+    ):
+        return {
+            "verdict": "green",
+            "reason": "",
+            "start_sec": None,
+            "end_sec": None,
+            "cover_sec": None,
+        }
+
+    monkeypatch.setattr(studio_service, "judge_exercise_window", fake_judge)
+    task = StudioTask(id=9, stored_path=str(video), status="done")
+    draft = {
+        "blocks": [
+            {
+                "exercises": [
+                    {
+                        "id": "row-a",
+                        "exercise_name": "卧推",
+                        "snippet": {"start": 10, "end": 18, "spoken_at": 10.2},
+                    }
+                ]
+            }
+        ]
+    }
+    counts = studio_service._apply_vlm_to_draft(task, draft)
+    row = draft["blocks"][0]["exercises"][0]
+    assert counts["green"] == 0
+    assert counts["yellow"] == 1
+    assert row["vlm_verdict"] == "yellow"
+    assert row["vlm_reason"] == "起止秒无效，请人工确认"
+    assert row["snippet"]["start"] == 10
+    assert row["snippet"]["end"] == 18
+    assert "cover_sec" not in row
 
 
 def test_judge_network_and_ffmpeg_degrade(monkeypatch, tmp_path: Path):

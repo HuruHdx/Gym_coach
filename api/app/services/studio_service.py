@@ -2482,11 +2482,16 @@ def _llm_extract_plan(
 def _finalize_exercise_traffic(exercises: list[dict[str, Any]]) -> None:
     """灯色与百分制对齐：≥90 预填可绿/黄；有候选未绑=黄；无候选=红。
 
-    热身 role=warmup 不填默认 3×8-12，避免看起来像正式组。
+    热身 role=warmup 且组数空：轻量默认 1 组，次数保留口播原值，否则 30秒。
+    正式动作组数空仍兜底 3×8-12。
     """
     for ex in exercises:
         role = str(ex.get("role") or "")
-        if ex.get("target_sets") is None and role != "warmup":
+        if role == "warmup" and ex.get("target_sets") is None:
+            ex["target_sets"] = 1
+            ex["target_reps"] = ex.get("target_reps") or "30秒"
+            ex["sets_from_transcript"] = False
+        elif ex.get("target_sets") is None and role != "warmup":
             ex["target_sets"] = 3
             ex["target_reps"] = ex.get("target_reps") or "8-12"
             ex["sets_from_transcript"] = False
@@ -2691,9 +2696,10 @@ def _parse_and_score(
         sets = item.get("target_sets")
         reps = item.get("target_reps")
         if scene == "warmup":
-            # 热身不填假组次
+            # 组数不套正式组，留给 _finalize 兜底 1 组；口播里的次数/秒数保留。
+            recognized_reps = str(reps).strip() if reps not in (None, "") else ""
             row["target_sets"] = None
-            row["target_reps"] = None
+            row["target_reps"] = recognized_reps or None
             row["sets_from_transcript"] = False
         elif isinstance(sets, int) and sets > 0:
             row["target_sets"] = sets
@@ -4350,7 +4356,7 @@ def _usable_vlm_span(result: dict[str, Any]) -> tuple[float, float, float | None
         end = float(result["end_sec"])
     except (TypeError, ValueError):
         return None
-    if not (2.0 <= end - start <= 8.0):
+    if not (2.0 <= end - start <= 10.5):
         return None
     cover: float | None = None
     if result.get("cover_sec") is not None:
@@ -4445,14 +4451,19 @@ def _apply_vlm_to_draft(
             verdict = str(result.get("verdict") or "yellow").strip().lower()
             if verdict not in ("green", "yellow", "red"):
                 verdict = "yellow"
+            span = _usable_vlm_span(result)
+            reason = str(result.get("reason") or "").strip()
+            if verdict == "green" and not span:
+                verdict = "yellow"
+                if not reason:
+                    reason = "起止秒无效，请人工确认"
             ex["vlm_verdict"] = verdict
-            ex["vlm_reason"] = str(result.get("reason") or "")[:40]
+            ex["vlm_reason"] = reason[:40]
             ex["vlm_checked_at"] = utcnow().isoformat()
             counts["checked"] += 1
             counts[verdict] = int(counts.get(verdict) or 0) + 1
             if verdict not in ("green", "yellow"):
                 continue
-            span = _usable_vlm_span(result)
             if not span:
                 continue
             start_sec, end_sec, cover = span
