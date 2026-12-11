@@ -71,6 +71,8 @@ export type AgentReply = {
   suggestions?: Suggestion[];
   trace_id?: number | null;
   turn_id?: number | null;
+  confirmed_pending_ids?: number[];
+  dismissed_pending_ids?: number[];
 };
 
 export type ConversationMessage = {

@@ -3,7 +3,7 @@
 rewrite_intent →
   coach_plan + not ready → clarify
   coach_plan + ready → assemble_memory → draft_plan → validate
-  coach_chat → ground_knowledge → knowledge_reply（动作问答）或 chat_reply（采纳 / 记忆）
+  coach_chat → ground_knowledge → knowledge_reply（动作问答 / 查数）或 chat_reply（采纳）
   nutrition → nutrition_reply
 """
 
@@ -897,28 +897,6 @@ def _is_progress_question(text: str) -> bool:
     return any(cue in (text or "") for cue in _PROGRESS_CUES)
 
 
-def _answer_from_records(hits: list[dict[str, Any]]) -> str:
-    """有记录就用记录里的数。没有记录才说没有。"""
-    parts: list[str] = []
-    for hit in hits:
-        weight = hit.get("last_weight")
-        if weight is None or weight == "":
-            continue
-        name = str(hit.get("name") or "这个动作")
-        if isinstance(weight, (int, float)):
-            weight_text = f"{weight:g}"
-        else:
-            weight_text = str(weight)
-        reps = hit.get("last_reps")
-        if reps:
-            parts.append(f"你上次{name}是{weight_text}公斤，{reps}次。")
-        else:
-            parts.append(f"你上次{name}是{weight_text}公斤。")
-    if not parts:
-        return "档案里没有可核对的历史重量记录。"
-    return "".join(parts)
-
-
 def _should_bypass_ask_short_circuit(intent: Any, question: str) -> bool:
     """decide / nutrition / 减脂泛咨询：禁止动作库模糊检索短路进 branch=ask。"""
     params = getattr(intent, "params", None) or {}
@@ -973,16 +951,11 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话
         decided = Grounding(branch="llm", reason="chitchat", queried=False, hit=False)
-    elif (
-        _is_memory_question(question)
-        and not _is_progress_question(question)
-        and not _has_followup_question(question)
-    ):
-        decided = Grounding(branch="memory", reason="not_queried", queried=False, hit=False)
-    elif _is_memory_question(question) and _has_followup_question(question):
-        # 查数/档案 + 追问建议（如「上次卧推多重，下次怎么调」「体重多少，适合练深蹲吗」）：
-        # 走 knowledge 分支交模型把数字和建议一起答全，避免 ask 消歧或 memory 截断
-        decided = Grounding(branch="knowledge", reason="memory_followup", queried=True, hit=False)
+    elif _is_memory_question(question) and not _is_progress_question(question):
+        # 纯查数与带追问查数统一走 knowledge：模型组织口吻，stats 仍随回复带出。
+        # queried=True 满足 shape 对 knowledge 的查库标记；branch=memory 按契约不调模型，不能再用。
+        reason = "memory_followup" if _has_followup_question(question) else "memory_recall"
+        decided = Grounding(branch="knowledge", reason=reason, queried=True, hit=False)
     else:
         decided = ground_question(question, state.get("history"))
         # Phase A：decide/nutrition/减脂泛咨询不再被 ask 硬截胡，交 LLM 组织人话
@@ -1089,44 +1062,12 @@ async def chat_reply_node(state: ChatState) -> dict[str, Any]:
     intent = _intent(state.get("intent") or {})
     grounding = dict(state.get("grounding") or {})
     branch = grounding.get("branch")
-    question = state.get("user_text") or ""
 
     if branch == "adopt" or intent.params.get("adopt_hint"):
         has_draft = bool(state.get("draft_items"))
         text = _ADOPT_HINT_WITH_DRAFT if has_draft else _ADOPT_HINT_NO_DRAFT
         grounding["branch"] = "adopt"
         return _finish_reply(started, grounding, text)
-
-    if branch == "memory":
-        profile = get_current_profile(_session())
-        if "体重" in question and "上次" not in question and profile is not None:
-            if profile.weight_kg is None:
-                text = "档案里还没填体重，记一笔后再问我。"
-            else:
-                text = f"你的体重是{profile.weight_kg:g}公斤。"
-            return _finish_reply(
-                started,
-                grounding,
-                text,
-                profile_text=build_profile_summary(profile, session=_session()),
-            )
-        from app.brain.knowledge_reply import collect_training_stats
-
-        _stats_text, stats = collect_training_stats(
-            _session(),
-            intent,
-            question,
-            stats_fixture=state.get("stats_fixture") or None,
-        )
-        text = _answer_from_records(stats.get("hits") or [])
-        reply = _finish_reply(
-            started,
-            grounding,
-            text,
-            profile_text=build_profile_summary(profile, session=_session()),
-        )
-        reply["stats"] = stats
-        return reply
 
     return _finish_reply(started, grounding, "可以说具体一点。")
 
@@ -1336,7 +1277,7 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
 
 def _after_ground(state: ChatState) -> Literal["chat_reply", "knowledge_reply"]:
     branch = (state.get("grounding") or {}).get("branch")
-    if branch in ("adopt", "memory"):
+    if branch == "adopt":
         return "chat_reply"
     return "knowledge_reply"
 

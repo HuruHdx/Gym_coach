@@ -1027,16 +1027,18 @@ async def run_agent_harness(
                         )
                         if facts:
                             fix_nudge = f"{fix_nudge}\n\n{facts}"
-                        _append_user_nudge(messages, fix_nudge)
+                        # 先落下脏稿再追加 user，保证发给模型时最后一条是 user
                         if merged:
                             messages.append({"role": "assistant", "content": merged})
+                        _append_user_nudge(messages, fix_nudge)
+                        retry_prev_calls = usage_bucket["calls"]
                         retry_turn = await llm.chat_turn(
                             messages,
                             tools=None,
                             temperature=cfg.temperature,
                         )
                         manual_tokens += _extract_manual_tokens(
-                            retry_turn, usage_bucket, usage_bucket["calls"]
+                            retry_turn, usage_bucket, retry_prev_calls
                         )
                         retry_merged = str(retry_turn.get("content") or "").strip()
                         if retry_merged:

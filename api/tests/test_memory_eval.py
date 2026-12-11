@@ -496,7 +496,7 @@ def test_pending_memory_user_isolation_and_multi_field_merge():
 
 
 def test_natural_goal_and_habit_minutes_trigger_but_temp_minutes_skip():
-    """自然口语可触发长期变更；「今天只有30分钟」不进 session_minutes 档案。"""
+    """自然口语可改长期目标；当天时长和习惯时长都不进 session_minutes 档案确认。"""
     session = _db()
     goal_hit = apply_user_memory(session, "可我想减脂啊")
     assert any(p.field == "goal" and p.new_value == "减脂" for p in goal_hit.proposals)
@@ -507,13 +507,8 @@ def test_natural_goal_and_habit_minutes_trigger_but_temp_minutes_skip():
         session.add(row)
     session.commit()
 
-    habit = apply_user_memory(session, "平时一次一个半小时")
-    assert any(p.field == "session_minutes" and p.new_value == "90" for p in habit.proposals)
-
-    for row in session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).all():
-        row.status = "dismissed"
-        session.add(row)
-    session.commit()
+    habit = apply_user_memory(session, "平时一次练一个半小时")
+    assert not any(p.field == "session_minutes" for p in habit.proposals)
 
     temp = apply_user_memory(session, "今天只有30分钟")
     assert not any(p.field == "session_minutes" for p in temp.proposals)
@@ -641,3 +636,224 @@ def test_text_confirm_syncs_profile_confirm_card_status():
     turn = session.get(ChatTurn, turn_id)
     session.close()
     assert turn is not None and turn.card["status"] == "confirmed"
+
+
+def test_stated_goal_rejects_ability_consult_phase_and_keeps_real_switches():
+    """部位力量、咨询比较、减脂期不弹改目标卡；明确改目标的口语仍命中。"""
+    from app.brain.memory_write import _parse_stated_goal
+
+    negatives = [
+        "我觉得腿部力量不够",
+        "上肢力量太弱了",
+        "想问减脂和增肌先做哪个",
+        "我减脂期容易饿怎么办",
+        "减脂期容易饿",
+        "我想了解一下减脂和塑形的区别",
+        "我不想增肌",
+        "我不要减脂",
+        "体脂高需要减脂吗",
+    ]
+    for text in negatives:
+        assert _parse_stated_goal(text) is None, text
+        session = _db()
+        effect = apply_user_memory(session, text)
+        session.close()
+        assert not any(p.field == "goal" for p in effect.proposals), text
+
+    assert _parse_stated_goal("可我想减脂啊") == Goal.CUT
+    assert _parse_stated_goal("我现在想减脂") == Goal.CUT
+    assert _parse_stated_goal("我打算增肌") == Goal.BULK
+    assert _parse_stated_goal("目标改成减脂") == Goal.CUT
+    assert _parse_stated_goal("以后改成塑形") == Goal.SHAPE
+    assert _parse_stated_goal("长期目标是力量") == Goal.STRENGTH
+
+    mixed = "肚子肉有点多，可我想减脂啊，平时一次练一个半小时，饮食和训练该怎么调整？"
+    assert _parse_stated_goal(mixed) == Goal.CUT
+    for text in ("怎么瘦肚子", "局部减脂靠谱吗", "怎么减脂最快"):
+        assert _parse_stated_goal(text) is None, text
+
+    session = _db()
+    hit = apply_user_memory(session, "可我想减脂啊")
+    session.close()
+    assert any(p.field == "goal" and p.new_value == "减脂" for p in hit.proposals)
+
+    session = _db()
+    both = apply_user_memory(session, mixed)
+    session.close()
+    assert any(p.field == "goal" and p.new_value == "减脂" for p in both.proposals)
+    assert not any(p.field == "session_minutes" for p in both.proposals)
+
+
+def test_same_sentence_keeps_injury_note_and_profile_confirm(monkeypatch):
+    """同一句既写伤病又改频率时，轻告知和确认卡都要留下。"""
+    import asyncio
+
+    from app.brain.pipeline import run_chat_pipeline
+
+    async def fake_graph(session, **kwargs):
+        return {
+            "route": "chat",
+            "intent": {},
+            "suggestions": [],
+            "blocks": [{"kind": "text", "text": "训练上我会避开硬扛膝盖的动作。"}],
+        }
+
+    monkeypatch.setattr("app.brain.graph.invoke_chat_graph", fake_graph)
+
+    direct = _db()
+    effect = apply_user_memory(direct, "我有膝盖旧伤，现在一周六练")
+    direct.close()
+    assert "膝盖" in effect.note
+    assert any(p.field == "days_per_week" and p.new_value == "6" for p in effect.proposals)
+
+    session = _db()
+    reply = asyncio.run(run_chat_pipeline(session, "我有膝盖旧伤，现在一周六练"))
+    session.close()
+    texts = [b.text for b in reply.blocks if getattr(b, "kind", None) == "text"]
+    cards = [
+        b
+        for b in reply.blocks
+        if getattr(b, "kind", None) == "card" and getattr(b, "card_type", None) == "profile_confirm"
+    ]
+    assert any("膝盖" in text for text in texts)
+    assert cards
+    assert any(
+        (item.meta or {}).get("field") == "days_per_week" and (item.meta or {}).get("new_value") == "6"
+        for item in cards[0].items
+    )
+
+
+def test_eval_thread_attaches_profile_confirm_without_clobbering_dropped(monkeypatch):
+    """多轮评测要带上确认卡，文本确认要落库，且训练卡 dropped 不被确认卡冲掉。"""
+    import asyncio
+
+    from app.brain.eval_runner import run_eval_thread_inprocess
+    from app.models import PendingMemory
+
+    seen: dict[str, list] = {"goals": [], "cids": []}
+
+    async def fake_graph(session, user_text="", conversation_id=None, **kwargs):
+        profile = session.exec(select(Profile)).first()
+        seen["goals"].append(profile.goal.value if profile else None)
+        rows = list(session.exec(select(PendingMemory)).all())
+        if rows:
+            assert all(row.conversation_id == conversation_id for row in rows)
+            seen["cids"].append(conversation_id)
+        return {
+            "route": "plan",
+            "intent": {"params": {"topic": "plan"}},
+            "suggestions": [],
+            "blocks": [
+                {"kind": "text", "text": "先按当前目标排一节。"},
+                {
+                    "kind": "card",
+                    "card_type": "training_draft",
+                    "title": "胸训",
+                    "items": [{"title": "杠铃卧推", "selected": True, "meta": {}}],
+                    "meta": {"dropped": ["划船机"]},
+                },
+                {
+                    "kind": "card",
+                    "card_type": "plan_recommend",
+                    "title": "附卡",
+                    "items": [],
+                    "meta": {"dropped": ["不该覆盖"]},
+                },
+            ],
+        }
+
+    monkeypatch.setattr("app.brain.graph.invoke_chat_graph", fake_graph)
+    out = asyncio.run(
+        run_eval_thread_inprocess(
+            {
+                "name": "mem-confirm",
+                "turns": [{"text": "可我想减脂啊"}, {"text": "好"}],
+                "profile": {"goal": "增肌", "days_per_week": 4},
+                "short_circuit": True,
+            }
+        )
+    )
+    assert out.error is None
+    assert len(out.turns) == 2
+    first = out.turns[0]
+    assert first.dropped == ["划船机"]
+    card = first.profile_confirm_card or {}
+    assert card.get("card_type") == "profile_confirm"
+    assert card.get("items")
+    assert any((item.get("meta") or {}).get("field") == "goal" for item in card["items"])
+    assert "已把长期目标更新为" in out.turns[1].text_block
+    assert "减脂" in out.turns[1].text_block
+    assert seen["goals"] == ["增肌", "减脂"]
+    assert seen["cids"] and all(str(cid).startswith("eval-") for cid in seen["cids"])
+
+
+def test_memory_confirm_rejects_null_user_and_reply_exposes_pending_ids(monkeypatch):
+    """登录用户不能操作无主 PendingMemory；文本确认/拒绝要把 id 带回 AgentReply。"""
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.auth import AuthContext
+    from app.brain.pipeline import run_chat_pipeline
+    from app.routers.brain import confirm_pending_memory
+    from app.schemas import MemoryConfirmRequest
+    from app.tenancy import set_current_user_id
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    session = Session(engine)
+    session.add(Profile(user_id=7, goal=Goal.BULK, weight_kg=70, days_per_week=4, injuries=[]))
+    row = PendingMemory(
+        user_id=None,
+        conversation_id="orphan",
+        field="days_per_week",
+        old_value="4",
+        new_value="6",
+        status="pending",
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    try:
+        with pytest.raises(HTTPException) as raised:
+            confirm_pending_memory(
+                MemoryConfirmRequest(pending_ids=[int(row.id or 0)], action="confirm"),
+                session=session,
+                auth=AuthContext(token="user-7", user_id=7),
+            )
+        assert raised.value.status_code == 403
+        session.refresh(row)
+        assert row.status == "pending"
+        assert row.user_id is None
+    finally:
+        session.close()
+        set_current_user_id(None)
+
+    async def fake_graph(session, **kwargs):
+        return {
+            "route": "chat",
+            "intent": {},
+            "suggestions": [],
+            "blocks": [{"kind": "text", "text": "好。"}],
+        }
+
+    monkeypatch.setattr("app.brain.graph.invoke_chat_graph", fake_graph)
+
+    confirm_session = _db()
+    asked = apply_user_memory(confirm_session, "我一周六练")
+    assert asked.proposals
+    confirmed = asyncio.run(run_chat_pipeline(confirm_session, "改吧"))
+    profile = confirm_session.exec(select(Profile).limit(1)).one()
+    confirm_session.close()
+    assert confirmed.confirmed_pending_ids
+    assert profile.days_per_week == 6
+
+    dismiss_session = _db()
+    apply_user_memory(dismiss_session, "我一周六练")
+    dismissed = asyncio.run(run_chat_pipeline(dismiss_session, "不用改"))
+    kept = dismiss_session.exec(select(Profile).limit(1)).one()
+    dismiss_session.close()
+    assert dismissed.dismissed_pending_ids
+    assert dismissed.confirmed_pending_ids == []
+    assert kept.days_per_week == 4

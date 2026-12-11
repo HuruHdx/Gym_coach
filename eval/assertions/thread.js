@@ -24,6 +24,7 @@
  *   all_selected 卡片里的动作是否全部 selected
  *   drops_any    卡片 meta.dropped 至少含一个指定动作（伤痛规避）
  *   drops_none   卡片 meta.dropped 不含这些动作
+ *   profile_confirm_fields  本轮 profile_confirm 卡必须包含的档案字段（如 ["goal", "days_per_week"]）
  *   text_has / text_not_has  文案包含 / 不含
  */
 module.exports = (output, context) => {
@@ -212,6 +213,20 @@ module.exports = (output, context) => {
         if (weight == null) lost.push(`${title}（上一张 ${old.meta.weight}kg）`);
       }
       if (lost.length) errs.push(`${tag} 改稿丢了重量：${lost.join('，')}`);
+    }
+  }
+
+  if (c.profile_confirm_fields) {
+    const confirm = t.profile_confirm_card;
+    const gotFields = Array.isArray(confirm && confirm.items)
+      ? confirm.items.map((it) => String(((it && it.meta) || {}).field || '')).filter(Boolean)
+      : [];
+    const wantFields = Array.isArray(c.profile_confirm_fields)
+      ? c.profile_confirm_fields
+      : [c.profile_confirm_fields];
+    const miss = wantFields.filter((f) => !gotFields.includes(f));
+    if (miss.length) {
+      errs.push(`${tag} profile_confirm 缺字段：${miss.join('|')}（实际 [${gotFields.join(',')}]）`);
     }
   }
 

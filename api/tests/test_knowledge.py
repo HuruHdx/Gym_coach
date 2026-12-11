@@ -180,3 +180,24 @@ def test_hyperextension_spine():
     g = ground_question("山羊挺身练哪里")
     assert g.citations == ["0489"]
     assert "竖脊肌" in g.direct_answer
+
+
+def test_compare_extra_requires_table_or_bullets():
+    """动作对比要表格或分点，知识泛问仍只要求按范围口语答。"""
+    from app.brain.knowledge_reply import knowledge_extra
+
+    compare = knowledge_extra(
+        {"branch": "compare", "passage": "高位下拉 vs 引体向上"},
+        injured=False,
+    )
+    assert "【问题范围】" in compare
+    assert "高位下拉 vs 引体向上" in compare
+    assert "| 维度 | A | B |" in compare
+    assert "禁止写成连续纯文字段" in compare
+
+    knowledge = knowledge_extra(
+        {"branch": "knowledge", "passage": "蛋白质大概怎么吃"},
+        injured=False,
+    )
+    assert "按上面的范围用口语回答" in knowledge
+    assert "对比表格" not in knowledge

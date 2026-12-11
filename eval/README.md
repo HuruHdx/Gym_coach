@@ -5,7 +5,7 @@ L1 精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图
 | 套件 | 文件 | 条数 | 作用 |
 |---|---|---|---|
 | **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 18 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练/分析守门，1～2 分钟快速回归） |
-| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 12 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环/分析转排课/中文时长与画像纠偏 `CL11`） |
+| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 13 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环/分析转排课/中文时长与画像纠偏 `CL11` + 防串戏与确认卡 `CL12`） |
 | **减脂回归（真实库）** | `cases-fat-loss-regression.yaml` / `promptfooconfig-fat-loss.yaml` | 6 | F01–F05 + F03b（强制进 LLM、真实动作库防截胡、去裸术语与内部黑话） |
 | **跨能力多意图并行** | `cases-multi-intent.yaml` / `promptfooconfig-multi-intent.yaml` | 4 | M01–M04（问答+排课、热量+荐计划、查历史+排课、动作对比+腰伤建议，专治单意图吞问） |
 | **L2 badcase** | `cases/badcase/*.yaml` / `promptfooconfig-badcase.yaml` | 一题一文件 | 黄金回归。空目录用 `scripts/run-badcase.mjs` 跳过，不要直接对空 glob 跑 promptfoo |

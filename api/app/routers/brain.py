@@ -153,10 +153,9 @@ def confirm_pending_memory(
     from app.brain.memory_write import _apply_pending_rows, _dismiss_pending_rows
     from app.models import PendingMemory
     from app.routers.profile import _out
-    from app.tenancy import current_user_id, get_current_profile
+    from app.tenancy import get_current_profile
 
-    _bind_chat_user(auth)
-    uid = current_user_id()
+    uid = _bind_chat_user(auth)
     ids = list(body.pending_ids or [])
     if body.pending_id is not None and body.pending_id not in ids:
         ids.append(body.pending_id)
@@ -168,7 +167,7 @@ def confirm_pending_memory(
         row = session.get(PendingMemory, pid)
         if row is None:
             continue
-        if uid is not None and row.user_id is not None and row.user_id != uid:
+        if row.user_id != uid:
             raise HTTPException(status_code=403, detail="无权操作该待确认项")
         if row.status != "pending":
             # 幂等：已处理过的跳过

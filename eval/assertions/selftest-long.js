@@ -114,6 +114,46 @@ expect('thread 伤痛 drop 命中', runThread(M([T({ card_items: ['腿举'], car
 expect('thread 伤痛 drop 没命中', runThread(M([T({ dropped: [] })]), { turn: 1, drops_any: ['硬拉'] }), false);
 expect('thread 文案不该出现', runThread(M([CHEST]), { turn: 1, text_not_has: ['排好了'] }), false);
 expect('thread route 多选', runThread(M([T({ route: 'clarify', card_title: null, card_items: [], card_items_meta: [], card_item_count: 0, selected_count: 0 })]), { turn: 1, route: ['plan', 'clarify'] }), true);
+expect(
+  'thread profile_confirm 字段命中',
+  runThread(
+    M([
+      T({
+        route: 'chat',
+        card_title: null,
+        card_items: [],
+        card_items_meta: [],
+        card_item_count: 0,
+        selected_count: 0,
+        profile_confirm_card: {
+          card_type: 'profile_confirm',
+          items: [{ title: '长期目标', meta: { field: 'goal' } }, { title: '每周天数', meta: { field: 'days_per_week' } }],
+        },
+      }),
+    ]),
+    { turn: 1, profile_confirm_fields: ['goal', 'days_per_week'] },
+  ),
+  true,
+);
+expect(
+  'thread profile_confirm 缺字段红',
+  runThread(
+    M([
+      T({
+        route: 'chat',
+        card_title: null,
+        card_items: [],
+        card_items_meta: [],
+        card_item_count: 0,
+        selected_count: 0,
+        profile_confirm_card: { card_type: 'profile_confirm', items: [{ title: '长期目标', meta: { field: 'goal' } }] },
+      }),
+    ]),
+    { turn: 1, profile_confirm_fields: ['days_per_week'] },
+  ),
+  false,
+);
+expect('thread profile_confirm 没卡红', runThread(M([CHAT]), { turn: 1, profile_confirm_fields: ['goal'] }), false);
 expect('thread 轮次越界', runThread(M([CHEST]), { turn: 3 }), false);
 expect('thread 没有轮次结果', runThread({ turns: [] }, { turn: 1 }), false);
 

@@ -981,6 +981,94 @@ def test_harness_post_draft_text_pass_when_short_intro():
     assert any(s.get("post_draft_text_pass") for s in res.steps)
 
 
+def test_pending_text_pass_repair_second_chat_ends_with_user():
+    """pending_text_pass 的 3B 自修：无工具第二次 chat_turn 必须以 user 结尾。"""
+
+    class _DirtyMergeLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+            self.freeform: list[list[dict[str, Any]]] = []
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "unused"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if tools is None:
+                self.freeform.append([dict(m) for m in messages])
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "d1",
+                            "name": "draft_create",
+                            "arguments": {
+                                "title": "25分钟居家燃脂",
+                                "text": "今天帮你排好了燃脂课。",
+                                "items": [
+                                    {
+                                        "id": "c1",
+                                        "title": "开合跳",
+                                        "meta": {
+                                            "sets": 3,
+                                            "reps": "40秒",
+                                            "muscle": "全身",
+                                            "modality": "HIIT",
+                                        },
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                }
+            if self.calls == 2:
+                return {
+                    "content": "今天先力量打底，按你档案粗算 TDEE约2000。",
+                    "tool_calls": [],
+                }
+            return {
+                "content": "这场以 HIIT 为主，开合跳做 3 组，跟着卡片练就行。",
+                "tool_calls": [],
+            }
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["全身"],
+        raw="卷腹有用吗，顺便排25分钟燃脂",
+        params={"capabilities": ["qa", "plan"], "modality": ["HIIT"], "ready": True},
+    )
+    ctx = build_tool_context(session, intent, profile)
+    llm = _DirtyMergeLLM()
+    res = asyncio.run(
+        run_agent_harness(
+            llm,
+            "卷腹有用吗，顺便排25分钟燃脂",
+            ctx,
+            HarnessConfig(
+                scene="multi",
+                system_prompt="test",
+                max_steps=4,
+                finish_tools=frozenset({"draft_create"}),
+                continue_for_text_after_finish=True,
+                min_finish_text_len=80,
+                check_expression=True,
+                max_expression_repairs=1,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert len(llm.freeform) == 2
+    repair_messages = llm.freeform[1]
+    assert repair_messages[-2]["role"] == "assistant"
+    assert repair_messages[-1]["role"] == "user"
+    assert "力量打底" in str(repair_messages[-2]["content"])
+    assert "修正" in str(repair_messages[-1]["content"])
+
+
 def test_arbitrate_main_cards_prefers_training_draft():
     """Artifact 主卡仲裁：同时有 training_draft 与 exercise_ref 时只留草稿主卡。"""
     from app.brain.harness import arbitrate_main_cards

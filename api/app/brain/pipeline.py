@@ -317,7 +317,11 @@ async def run_chat_pipeline(
     from app.brain.memory_write import apply_user_memory
 
     chat_meta = get_active_chat_meta(session)
-    effect = apply_user_memory(session, user_text)
+    effect = apply_user_memory(
+        session,
+        user_text,
+        conversation_id=chat_meta.get("conversation_id"),
+    )
     # 文本兜底消费 PendingMemory 后，同步回写历史 profile_confirm 卡状态
     if effect.confirmed_pending_ids or effect.dismissed_pending_ids:
         from app.brain.memory_context import update_profile_confirm_status
@@ -353,7 +357,8 @@ async def run_chat_pipeline(
 
         confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
         blocks = list(blocks) + [confirm_card]
-    elif effect.note:
+    # 伤病/避练轻告知与确认卡互不覆盖：同一句可以两样都有
+    if effect.note:
         blocks = _append_memory_note(blocks, effect.note)
     suggestions = [
         Suggestion.model_validate(item) for item in (state.get("suggestions") or [])
@@ -419,7 +424,14 @@ async def run_chat_pipeline(
         suggestions=[item.model_dump() for item in suggestions],
         trace_id=trace.id,
     )
-    return AgentReply(blocks=blocks, suggestions=suggestions, trace_id=trace.id, turn_id=turn_id)
+    return AgentReply(
+        blocks=blocks,
+        suggestions=suggestions,
+        trace_id=trace.id,
+        turn_id=turn_id,
+        confirmed_pending_ids=list(effect.confirmed_pending_ids),
+        dismissed_pending_ids=list(effect.dismissed_pending_ids),
+    )
 
 
 def _append_memory_note(blocks: list[Any], note: str) -> list[Any]:

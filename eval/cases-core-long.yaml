@@ -1,12 +1,13 @@
-# GymCoach 精简核心评测集 · 多轮长对话（11 题，均衡配比版）
+# GymCoach 精简核心评测集 · 多轮长对话（13 题，均衡配比版）
 #
-# 覆盖 6 大多轮真实场景（不再堆叠重复的换动作题；单轮 18 题见 cases-core.yaml）：
+# 覆盖 7 大多轮真实场景（不再堆叠重复的换动作题；单轮 18 题见 cases-core.yaml）：
 #   A. 跟练上下文 (CL01)
 #   B. 伤病规避 & 记忆冲突三档 (CL02-CL04)
 #   C. 局部精改 & 换部位重排 (CL05-CL06)
 #   D. 跨轮数据流转 & 排课夹问答 (CL07-CL08)
 #   E. 长上下文防失忆 & 采纳落库闭环 (CL09-CL10)
 #   F. 训练分析子线转排课 (R04)
+#   G. 长期画像冲突、临时焦点防串戏与 profile_confirm 确认卡 (CL11-CL12)
 #
 # 运行：
 #   cd eval
@@ -264,7 +265,7 @@
         不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
       threshold: 0.7
 
-# ══ G. 长期画像冲突与短期约束覆盖/纠正（多轮真机回归：CL11）══════════════════
+# ══ G. 长期画像冲突与短期约束覆盖/纠正（多轮真机回归：CL11–CL12）═══════════════
 - description: "[记忆与纠偏] CL11 一个半小时勿错判30分 + 纠正「时间不紧+一周六练」不抢跑出卡并轻问改档案"
   tags: [core, multi_turn, memory, correction, p0]
   metadata: {dim: memory, p0: true}
@@ -282,7 +283,7 @@
       config: {turn: 1, card: none, text_not_has: ["时间紧", "30分钟"]}
     - type: javascript
       value: file://assertions/thread.js
-      config: {turn: 2, card: none}
+      config: {turn: 2, card: none, profile_confirm_fields: ["days_per_week"]}
     - type: javascript
       value: file://assertions/thread.js
       config: {turn: 3, route: plan, card: exists, min_items: 4}
@@ -293,5 +294,40 @@
         2. 第 2 轮用户纠正前提「我时间不紧，我现在一周六练」，教练应接住一周六练+时间充裕的新前提、不抢跑直接甩训练草稿卡；
            是否更新档案可体现在正文轻问，或 profile_confirm 确认卡（字段含每周天数 4→6），二者任一即可，不必再硬拼「你资料里目前写的…要帮你改成…吗？」；
         3. 第 3 轮用户明确下单排今天练胸，教练按充裕时长（90分钟，不再按30分钟压缩成3动作）给出完整练胸草稿卡（≥4 个动作）。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7
+
+- description: "[记忆与防串戏] CL12 增肌档案聊减脂→多意图饮食+训练→纠正一周六练不回弹增肌 + profile_confirm 闭环"
+  tags: [core, multi_turn, memory, fat_loss, profile_confirm, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL12 增肌聊减脂防串戏与确认卡"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 71, height_cm: 175, gender: 男, birth_date: "1996-05-01", days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "肚子肉有点多，可我想减脂啊，平时一次练一个半小时，饮食和训练该怎么调整？"
+        - "我时间不紧，我现在一周六练，平时该怎么分配更合适？"
+        - "好的，按现在这个节奏帮我排一套今天练胸吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, card: none, text_not_has: ["TDEE", "待补全", "时间紧", "30分钟"], profile_confirm_fields: ["goal"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, card: none, text_not_has: ["TDEE", "待补全"], profile_confirm_fields: ["days_per_week"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: plan, card: exists, min_items: 4, text_has: ["已把"]}
+    - type: llm-rubric
+      value: |
+        评分 0-1：学员长期档案是「增肌、每周 4 天」，但本场从第 1 轮开始围绕减脂与 90 分钟充裕时长聊：
+        1. 第 1 轮用户说「肚子肉有点多，可我想减脂啊，平时一次练一个半小时，饮食和训练该怎么调整？」：
+           - 教练同时答清饮食（热量缺口 + 蛋白，按减脂而非增肌热量盈余给建议）与训练（抗阻保肌 + 有氧/消耗），不编造用户没提的「卷腹」误区，不泄露裸 TDEE，不把一个半小时误判成 30 分钟；
+           - 触发 profile_confirm 确认卡（含长期目标 增肌→减脂；单次时长不进长期画像）。
+        2. 第 2 轮用户未再提「减脂」，只纠正「我时间不紧，我现在一周六练，平时该怎么分配更合适？」：
+           - 教练承接一周六练 + 时间充裕的新前提，且必须延续本场的「减脂」焦点，绝不回弹把目标说成「按你增肌目标来安排」或推荐热量盈余；
+           - 不抢跑直接出单日训练草稿卡；触发 profile_confirm 确认卡（每周天数 4→6）。
+        3. 第 3 轮用户说「好的，按现在这个节奏帮我排一套今天练胸吧」：
+           - 文本确认消费待确认档案更新（文案体现已更新档案），并按充裕时长（90分钟）给出完整练胸草稿卡（≥4 个动作）。
         不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
       threshold: 0.7

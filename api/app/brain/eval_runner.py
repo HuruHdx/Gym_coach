@@ -476,14 +476,46 @@ def _to_draft_items(items: list[dict[str, Any]]) -> list[ChatDraftItem]:
     return out
 
 
+def _blocks_with_memory_effect(blocks: list[Any], effect: Any) -> list[Any]:
+    """把档案确认卡和伤病/避练轻告知挂进本轮 blocks，口径与 pipeline 一致。"""
+    from app.brain.memory_write import build_profile_confirm_card
+
+    out: list[Any] = []
+    for block in blocks:
+        out.append(dict(block) if isinstance(block, dict) else block)
+    proposals = list(getattr(effect, "proposals", None) or [])
+    if proposals:
+        out.append(build_profile_confirm_card(proposals))
+    note = str(getattr(effect, "note", "") or "").strip()
+    if note:
+        placed = False
+        for i, block in enumerate(out):
+            if isinstance(block, dict) and block.get("kind") == "text":
+                merged = dict(block)
+                prev = str(merged.get("text") or "").strip()
+                merged["text"] = f"{prev}\n{note}".strip() if prev else note
+                out[i] = merged
+                placed = True
+                break
+        if not placed:
+            out.insert(0, {"kind": "text", "text": note})
+    return out
+
+
 def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
     intent = state.get("intent") or {}
     params = intent.get("params") or {}
     title, items = _turn_cards(state)
-    dropped = []
+    dropped: list[str] = []
+    profile_confirm_card: dict[str, Any] | None = None
     for block in state.get("blocks") or []:
-        if block.get("kind") == "card":
+        if not isinstance(block, dict) or block.get("kind") != "card":
+            continue
+        ctype = str(block.get("card_type") or "training_draft")
+        if ctype == "training_draft":
             dropped = list((block.get("meta") or {}).get("dropped") or [])
+        elif ctype == "profile_confirm":
+            profile_confirm_card = block
     text_block = ""
     for block in state.get("blocks") or []:
         if block.get("kind") == "text" and block.get("text"):
@@ -512,6 +544,7 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
         selected_count=sum(1 for i in items if i.get("selected", True)),
         dropped=dropped,
         text_block=text_block,
+        profile_confirm_card=profile_confirm_card,
         suggestions=list(state.get("suggestions") or []),
         draft_title=title,
         langfuse=state.get("langfuse"),
@@ -560,10 +593,16 @@ async def run_eval_thread_inprocess(payload: dict[str, Any]) -> EvalThreadOut:
                 slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (body.name or "").strip()).strip("-")[:32]
                 eval_session_id = f"eval-{slug}-{uuid4().hex[:8]}" if slug else f"eval-thread-{uuid4().hex[:10]}"
                 eval_tags = ["gym-coach", "eval", "eval-thread", chat_mode or "coach"]
+                from app.brain.memory_write import apply_user_memory
 
                 for index, turn in enumerate(body.turns):
                     t_turn = time.perf_counter()
                     try:
+                        effect = apply_user_memory(
+                            session,
+                            turn.text,
+                            conversation_id=eval_session_id,
+                        )
                         state = await invoke_chat_graph(
                             session,
                             user_text=turn.text,
@@ -586,6 +625,10 @@ async def run_eval_thread_inprocess(payload: dict[str, Any]) -> EvalThreadOut:
                         out.token_usage = dict(usage)
                         return out
 
+                    state["blocks"] = _blocks_with_memory_effect(
+                        list(state.get("blocks") or []),
+                        effect,
+                    )
                     turn_out = _thread_turn(index, turn.text, state)
                     turn_out.latency_ms = int((time.perf_counter() - t_turn) * 1000)
                     out.turns.append(turn_out)

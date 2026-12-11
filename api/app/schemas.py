@@ -189,6 +189,9 @@ class AgentReply(BaseModel):
     trace_id: Optional[int] = None
     # 这条助手气泡在会话流水里的 id，采纳后用来把卡片标成已采纳
     turn_id: Optional[int] = None
+    # 文本「好/改吧」或「先不改」消费 PendingMemory 后回传，供前端改卡片状态
+    confirmed_pending_ids: list[int] = Field(default_factory=list)
+    dismissed_pending_ids: list[int] = Field(default_factory=list)
 
 
 class MarkCardAdopted(BaseModel):
@@ -344,6 +347,8 @@ class EvalTurnOut(BaseModel):
     selected_count: int = 0
     dropped: list[str] = Field(default_factory=list)
     text_block: str = ""
+    # 多轮评测里的档案确认卡；没有则为空，旧客户端可忽略
+    profile_confirm_card: Optional[dict[str, Any]] = None
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
     # 本轮卡片标题（= 下一轮会带上的草稿标题）。没出卡时为空，下一轮沿用旧草稿
     draft_title: Optional[str] = None

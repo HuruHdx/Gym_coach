@@ -88,6 +88,52 @@ def _extract_json(content: str) -> dict[str, Any]:
     raise ValueError(f"Model did not return JSON: {content[:200]}")
 
 
+def _mock_dialogue_reply(system: str, user: str) -> dict[str, Any]:
+    """知识问答 / 个人决策的确定性替身：只复述提示词里已有的数字，没有记录就不编重量。"""
+    question = ""
+    if "用户本句：" in user:
+        question = user.split("用户本句：", 1)[1].split("\n", 1)[0].strip()
+
+    stats = ""
+    if "【训练统计】" in user:
+        stats = user.split("【训练统计】", 1)[1]
+        for stop in ("【部位热力", "【当前输入】", "【问题范围】", "【这一条动作】", "学员伤痛"):
+            if stop in stats:
+                stats = stats.split(stop, 1)[0]
+    stats = stats.strip()
+    if stats.startswith("（暂无") or stats.startswith("(暂无"):
+        stats = ""
+
+    recorded = re.findall(
+        r"([^\n：:]{1,30})[：:]\s*上次[= ]+\s*([0-9]+(?:\.[0-9]+)?)\s*kg",
+        stats,
+    )
+    if recorded:
+        bits = [f"{name.strip()}上次是 {kg} 公斤" for name, kg in recorded[:2]]
+        text = "，".join(bits) + "。"
+    else:
+        profile_weight = re.search(r"体重：\s*([0-9]+(?:\.[0-9]+)?)\s*kg", user)
+        asks_weight = "体重" in question and "上次" not in question
+        asks_record = any(cue in question for cue in ("上次", "上一次", "我的记录", "最近重量", "涨了"))
+        if asks_weight and profile_weight:
+            text = f"你现在是 {profile_weight.group(1)} 公斤。"
+        elif asks_record:
+            text = "我这边暂时没查到这个动作的历史记录。下次练完打个卡我就能对上数；你记得大概多重的话也可以直接告诉我。"
+        else:
+            text = "按你这句问的，先把核心结论说清楚。"
+
+    if "【个人决策】" in system:
+        basis: list[str] = []
+        if "长期目标：" in user:
+            basis.append("长期目标")
+        if "训练经验：" in user and len(basis) < 2:
+            basis.append("训练经验")
+        if not basis:
+            basis = ["训练经验"]
+        return {"basis": basis[:2], "text": text}
+    return {"text": text}
+
+
 class MockLLM(LLMClient):
     """Deterministic mock for local Phase 0/1 without API key."""
 
@@ -193,6 +239,9 @@ class MockLLM(LLMClient):
                     {"label": "全身循环", "prompt": "全身循环30分钟"},
                 ],
             }
+
+        if "【知识问答】" in system or "【个人决策】" in system:
+            return _mock_dialogue_reply(system, user)
 
         if "【INTENT_REWRITE】" in system:
             from app.brain.memory import parse_intent

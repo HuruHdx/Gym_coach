@@ -53,27 +53,29 @@ _GOAL_SESSION_PLAN_RE = re.compile(
     r"(今天|今晚|现在就|帮我|给我|排|安排|做一套|练一套).{0,16}(增肌|减脂|减肥|力量|塑形|有氧|HIIT|燃脂)"
     r"|(增肌|减脂|减肥|力量|塑形).{0,8}(有氧|HIIT|课|计划|训练|动作)"
 )
-# 个人长期/阶段新状态
+# 疑问 / 比较 / 咨询：整句不是在确立长期目标
+_GOAL_CONSULT_RE = re.compile(r"想问|问一下|了解|咨询|区别|先做哪个|哪个好|还是.+好")
+# 「减脂期」是阶段状态，不是改目标
+_GOAL_PHASE_RE = re.compile(r"(?:减脂|增肌|减肥|塑形|力量)期")
+# 部位或能力描述里的「力量」，不是长期目标
+_GOAL_STRENGTH_ABILITY_RE = re.compile(
+    r"(?:腿部|核心|上肢|下肢|背部)力量|力量(?:不够|不足|太弱|太小|跟不上|弱|差)"
+)
+# 个人长期/阶段新状态：意向词必须紧邻目标词，禁止裸目标词命中
 _GOAL_PERSONAL_RE = re.compile(
-    r"(?:可?我|我现在|我以后|以后我|我打算|我准备)?"
+    r"(?:可?我|我现在|我以后|以后我)?"
     r"(?:现在|以后|最近)?"
-    r"(?:想|要|打算|准备|改成|改为|换成|变成)?"
+    r"(?<![不没别无需主必])"
+    r"(?:想|要|打算|准备|改成|改为|换成|变成)"
+    r"\s*"
     r"(增肌|减脂|减肥|力量|塑形)"
+    r"(?!期)"
     r"(?:啊|呀|呢|吧|目标)?"
 )
 _GOAL_EXPLICIT_RE = re.compile(
     r"(?:长期)?目标(?:改成|改为|换成|是|变成)\s*(增肌|减脂|减肥|力量|塑形)"
     r"|(?:改成|改为|换成)\s*(增肌|减脂|减肥|力量|塑形)(?:目标)?"
 )
-
-# 单次临时时长：进本场便签，不进长期 session_minutes
-_TEMP_MINUTES_RE = re.compile(
-    r"(今天|今晚|这回|这次|本次|临时|眼下|现在只|只有).{0,12}"
-    r"(\d{1,3}\s*分钟|半(?:个)?小时|[一二两三四五1-5]\s*个?\s*半?\s*(?:个)?小时)"
-)
-# 常驻单次时长
-_HABIT_MINUTES_CUES = ("平时", "一般", "每次", "单次", "通常", "往后", "以后", "改成", "改为", "习惯")
-
 
 @dataclass
 class PendingProposal:
@@ -394,42 +396,33 @@ def _parse_stated_days_per_week(text: str) -> int | None:
     return None
 
 
+def _goal_scan_text(text: str) -> str:
+    """去掉阶段词和部位/能力「力量」，避免误当成长期目标。"""
+    cleaned = _GOAL_PHASE_RE.sub("", text or "")
+    return _GOAL_STRENGTH_ABILITY_RE.sub("", cleaned)
+
+
 def _parse_stated_goal(text: str) -> Goal | None:
-    """个人长期/阶段目标新状态；排除知识泛问与本场排课模态。"""
+    """个人长期/阶段目标新状态；排除知识泛问、咨询比较、阶段词与本场排课模态。"""
     t = text or ""
     if _GOAL_KNOWLEDGE_RE.search(t):
         return None
+    if _GOAL_CONSULT_RE.search(t):
+        return None
     if _GOAL_SESSION_PLAN_RE.search(t) and not re.search(r"(想|打算|目标改|改成|改为)", t):
         return None
-    m = _GOAL_EXPLICIT_RE.search(t)
+    scanned = _goal_scan_text(t)
+    m = _GOAL_EXPLICIT_RE.search(scanned)
     if m:
         word = next(g for g in m.groups() if g)
         return _GOAL_BY_WORD.get(word)
-    # 「可我想减脂啊」「我现在想增肌」等自然口语
-    if re.search(r"(怎么|如何|为什么|为啥|瘦肚子|局部)", t):
-        return None
-    m2 = _GOAL_PERSONAL_RE.search(t)
+    # 「可我想减脂啊」「我现在想增肌」等自然口语。
+    # 怎么/如何/为什么 + 目标词已由 _GOAL_KNOWLEDGE_RE 拦住，咨询比较由 _GOAL_CONSULT_RE 拦住；
+    # 意向词必须紧邻目标词，纯「怎么瘦肚子 / 局部减脂」不会命中。同句后半的「怎么调整」不再整句丢弃。
+    m2 = _GOAL_PERSONAL_RE.search(scanned)
     if not m2:
         return None
-    # 必须有个人立场词，避免单独出现「减脂」就弹窗
-    if not re.search(r"(我|想|打算|准备|目标|改成|改为|换成|变成)", t):
-        return None
     return _GOAL_BY_WORD.get(m2.group(1))
-
-
-def _parse_stated_session_minutes(text: str) -> int | None:
-    """常驻单次时长；排除「今天只有30分钟」等临时上限。"""
-    from app.brain.memory import parse_duration_minutes
-
-    t = text or ""
-    if _TEMP_MINUTES_RE.search(t) and not any(cue in t for cue in ("平时", "一般", "通常", "每次", "单次", "以后")):
-        return None
-    if not any(cue in t for cue in _HABIT_MINUTES_CUES):
-        return None
-    mins = parse_duration_minutes(t)
-    if mins is None or not (15 <= mins <= 180):
-        return None
-    return mins
 
 
 def _collect_proposals(text: str, profile: Profile) -> list[tuple[str, str, str]]:
@@ -460,12 +453,7 @@ def _collect_proposals(text: str, profile: Profile) -> list[tuple[str, str, str]
     if new_days is not None and new_days != profile.days_per_week:
         out.append(("days_per_week", str(profile.days_per_week), str(new_days)))
 
-    new_minutes = _parse_stated_session_minutes(text)
-    if new_minutes is not None:
-        current = profile.session_minutes
-        if new_minutes != current:
-            old_s = "" if current is None else str(current)
-            out.append(("session_minutes", old_s, str(new_minutes)))
+    # 单次时长（当天上限，或「平时一次练多久」）只进本场便签，不进长期档案确认。
 
     # 去重：同字段只留一条
     seen: set[str] = set()
@@ -478,12 +466,17 @@ def _collect_proposals(text: str, profile: Profile) -> list[tuple[str, str, str]
     return uniq
 
 
-def apply_user_memory(session: Session, user_text: str) -> MemoryEffect:
+def apply_user_memory(
+    session: Session,
+    user_text: str,
+    *,
+    conversation_id: str | None = None,
+) -> MemoryEffect:
     profile = get_current_profile(session)
     if profile is None:
         return MemoryEffect()
     text = user_text.strip()
-    cid = _active_conversation_id(session)
+    cid = conversation_id if conversation_id is not None else _active_conversation_id(session)
     pending_rows = _list_pending(session, conversation_id=cid if cid else None)
     # 无 conversation 过滤时仍取当前用户全部 pending（兼容旧数据）
     if not pending_rows and cid:

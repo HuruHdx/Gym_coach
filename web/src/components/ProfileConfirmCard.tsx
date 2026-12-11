@@ -126,7 +126,7 @@ export function ProfileConfirmCard({ card, turnId, onResolved }: Props) {
         <button
           type="button"
           disabled={Boolean(busy)}
-          className="pressable flex-1 rounded-lg bg-accent px-3 py-2 text-meta font-semibold text-accent-text disabled:opacity-60"
+          className="pressable flex-1 rounded-lg bg-accent px-3 py-2 text-meta font-semibold text-accent-ink disabled:opacity-60"
           onClick={() => void act("confirm")}
         >
           {busy === "confirm" ? "更新中…" : "确认更新"}

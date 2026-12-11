@@ -90,6 +90,23 @@ class GymCoachThreadProvider {
           `    卡片《${t.card_title}》(${t.card_item_count}项/选${t.selected_count}${drop})：${names.join('、')}`,
         );
       }
+      const confirm = t.profile_confirm_card;
+      if (confirm && Array.isArray(confirm.items) && confirm.items.length) {
+        const bits = confirm.items.map((it) => {
+          const meta = (it && it.meta) || {};
+          const oldDisplay = String(meta.old_display || '').trim();
+          const newDisplay = String(meta.new_display || '').trim();
+          const label = String((it && it.title) || '').trim();
+          const change = oldDisplay
+            ? `${oldDisplay} → ${newDisplay}`
+            : newDisplay
+              ? `设为 ${newDisplay}`
+              : String((it && it.subtitle) || '').trim();
+          return change ? `${label}(${change})` : label;
+        });
+        const confirmTitle = String(confirm.title || '同步更新训练档案？');
+        sub.push(`    确认卡《${confirmTitle}》：${bits.join('、')}`);
+      }
       if (t.text_block && String(t.text_block).trim()) {
         sub.push(`    教练：${String(t.text_block).trim().replace(/\n+/g, ' ')}`);
       }

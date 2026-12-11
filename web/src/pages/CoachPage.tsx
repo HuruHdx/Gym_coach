@@ -140,6 +140,34 @@ function pickProfileConfirm(
   return { main, companions: rest, profileConfirm };
 }
 
+function collectPendingIds(card: CardBlock): number[] {
+  const metaIds = card.meta?.pending_ids;
+  const fromMeta = Array.isArray(metaIds)
+    ? metaIds.map((id) => Number(id)).filter((id) => Number.isFinite(id))
+    : [];
+  const fromItems = (card.items || [])
+    .map((it) => Number(it.meta?.pending_id))
+    .filter((id) => Number.isFinite(id));
+  return fromMeta.length ? fromMeta : fromItems;
+}
+
+function nextProfileConfirmStatus(
+  card: CardBlock,
+  confirmedIds: number[],
+  dismissedIds: number[],
+): "confirmed" | "dismissed" | null {
+  if (!confirmedIds.length && !dismissedIds.length) return null;
+  const ids = collectPendingIds(card);
+  if (!ids.length) {
+    if (confirmedIds.length) return "confirmed";
+    if (dismissedIds.length) return "dismissed";
+    return null;
+  }
+  if (ids.some((id) => confirmedIds.includes(id))) return "confirmed";
+  if (ids.some((id) => dismissedIds.includes(id))) return "dismissed";
+  return null;
+}
+
 function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
   return rows.map((row) => {
     if (row.role === "user") {
@@ -438,9 +466,9 @@ export function CoachPage({ profile }: Props) {
 
       const hasNewDraft = cardBlock?.card_type === "training_draft";
       const replyText = textBlock?.text || "";
-      const profileConfirmedByText = /已把.+更新为/.test(replyText);
-      const profileDismissedByText = /先不改档案/.test(replyText);
-      if (profileConfirmedByText || profileDismissedByText) {
+      const confirmedIds = reply.confirmed_pending_ids ?? [];
+      const dismissedIds = reply.dismissed_pending_ids ?? [];
+      if (confirmedIds.length > 0) {
         void qc.invalidateQueries({ queryKey: ["profile"] });
       }
       setMessages((prev) =>
@@ -468,37 +496,41 @@ export function CoachPage({ profile }: Props) {
               createdAt: Date.now(),
             };
           }
-          if (
-            m.role === "assistant" &&
-            m.profileConfirm?.status === "pending" &&
-            (profileConfirmedByText || profileDismissedByText)
-          ) {
-            return {
-              ...m,
-              profileConfirm: {
-                ...m.profileConfirm,
-                status: profileConfirmedByText ? "confirmed" : "dismissed",
-                actions: [],
-              },
-            };
+          if (m.role !== "assistant") return m;
+          let nextMsg = m;
+          if (nextMsg.profileConfirm?.status === "pending") {
+            const nextStatus = nextProfileConfirmStatus(
+              nextMsg.profileConfirm,
+              confirmedIds,
+              dismissedIds,
+            );
+            if (nextStatus) {
+              nextMsg = {
+                ...nextMsg,
+                profileConfirm: {
+                  ...nextMsg.profileConfirm,
+                  status: nextStatus,
+                  actions: [],
+                },
+              };
+            }
           }
           if (
             hasNewDraft &&
-            m.role === "assistant" &&
-            m.card?.card_type === "training_draft" &&
-            !isDraftLocked(m.card.status)
+            nextMsg.card?.card_type === "training_draft" &&
+            !isDraftLocked(nextMsg.card.status)
           ) {
-            return {
-              ...m,
+            nextMsg = {
+              ...nextMsg,
               card: {
-                ...m.card,
+                ...nextMsg.card,
                 status: "expired",
                 actions: [],
-                meta: { ...(m.card.meta || {}), expired_reason: "superseded" },
+                meta: { ...(nextMsg.card.meta || {}), expired_reason: "superseded" },
               },
             };
           }
-          return m;
+          return nextMsg;
         }),
       );
       void qc.invalidateQueries({ queryKey: ["chat-conversation", me?.id] });

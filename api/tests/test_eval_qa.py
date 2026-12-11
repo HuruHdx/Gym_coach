@@ -138,9 +138,11 @@ def test_record_question_uses_stats_fixture(monkeypatch):
     called = {"n": 0}
 
     class _Fake:
-        async def complete_json(self, _system, _prompt, **kwargs):
+        async def complete_json(self, system, prompt, **kwargs):
             called["n"] += 1
-            return {"text": "不应编重量"}
+            assert "32.5" in prompt
+            assert "严禁编造" in system
+            return {"text": "你上次哑铃卧推是 32.5 公斤，8 次。下次可以按这个重量再做一轮。"}
 
     monkeypatch.setattr("app.brain.knowledge_reply.get_llm", lambda: _Fake())
     body = _run(
@@ -150,18 +152,48 @@ def test_record_question_uses_stats_fixture(monkeypatch):
             "stats_fixture": [{"name": "哑铃卧推", "last_weight": 32.5, "last_reps": 8, "trend": "→"}],
         },
     )
-    assert called["n"] == 0
-    assert body["branch"] == "memory"
+    assert called["n"] == 1
+    assert body["branch"] == "knowledge"
+    assert body["kb"]["reason"] == "memory_recall"
+    assert body["model_called"] is True
     assert "32.5" in body["answer"]
-    assert "没有" not in body["answer"]
+    assert "档案里没有可核对的历史重量记录" not in body["answer"]
     assert any("卧推" in hit["name"] for hit in body["stats"]["hits"])
 
 
+def test_record_followup_also_uses_knowledge_model(monkeypatch):
+    class _Fake:
+        async def complete_json(self, _system, prompt, **kwargs):
+            assert "60" in prompt
+            return {"text": "你上次卧推是 60 公斤、8 次。下次可以在这个基础上小幅加重或加一次。"}
+
+    monkeypatch.setattr("app.brain.knowledge_reply.get_llm", lambda: _Fake())
+    body = _run(
+        monkeypatch,
+        {
+            "question": "我上次卧推多重，下次怎么调",
+            "stats_fixture": [{"name": "杠铃卧推", "last_weight": 60, "last_reps": 8, "trend": "↑"}],
+        },
+    )
+    assert body["branch"] == "knowledge"
+    assert body["kb"]["reason"] == "memory_followup"
+    assert body["model_called"] is True
+    assert "60" in body["answer"]
+
+
 def test_record_question_without_fixture_does_not_invent(monkeypatch):
+    class _Fake:
+        async def complete_json(self, system, _prompt, **kwargs):
+            assert "严禁编造" in system
+            return {"text": "我这边暂时没查到卧推的历史记录。下次练完打个卡我就能对上；你记得大概多重的话也可以直接告诉我。"}
+
+    monkeypatch.setattr("app.brain.knowledge_reply.get_llm", lambda: _Fake())
     body = _run(monkeypatch, {"question": "我上次卧推多少"})
-    assert body["branch"] == "memory"
-    assert "没有" in body["answer"]
-    assert "kg" not in body["answer"] and "公斤" not in body["answer"]
+    assert body["branch"] == "knowledge"
+    assert body["kb"]["reason"] == "memory_recall"
+    assert body["model_called"] is True
+    assert "档案里没有可核对的历史重量记录" not in body["answer"]
+    assert "kg" not in body["answer"].lower() and "公斤" not in body["answer"]
 
 
 def test_eval_plan_does_not_run_the_tool_loop(monkeypatch):
