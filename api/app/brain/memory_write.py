@@ -1,11 +1,14 @@
-"""对话里出现的事实：列表合并；单值先问再覆盖；只对今天有效的不进档案。"""
+"""对话里出现的事实：列表合并；单值先问再覆盖；只对今天有效的不进档案。
+
+强状态由前端确认卡 / 文本「好/改吧」消费 PendingMemory 后落库；模型绝不直接改库。
+"""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.exercises_catalog import find_catalog_mentions_in_text
 from app.models import Experience, Goal, PendingMemory, Profile, ProfileHistory, utcnow
@@ -33,13 +36,62 @@ _LEVEL_BY_WORD = {
     "多年训练": Experience.ADVANCED,
 }
 _CONFIRM = {"要", "好", "好的", "改吧", "确认", "对", "是", "是的", "嗯", "行", "可以", "改"}
-_REJECT = ("不用", "算了", "别改", "不要改", "先不改", "取消")
+_REJECT = ("不用", "算了", "别改", "不要改", "先不改", "取消", "暂不")
+
+_FIELD_LABELS = {
+    "weight_kg": "体重",
+    "goal": "长期目标",
+    "experience": "训练经验",
+    "days_per_week": "每周天数",
+    "session_minutes": "单次时长",
+}
+
+# 知识/泛问：不触发长期画像变更
+_GOAL_KNOWLEDGE_RE = re.compile(r"(怎么|如何|为什么|为啥|啥叫|是什么|怎样).{0,12}(增肌|减脂|减肥|力量|塑形|瘦)")
+# 本场排课/模态诉求：目标词当课型，不改长期档案
+_GOAL_SESSION_PLAN_RE = re.compile(
+    r"(今天|今晚|现在就|帮我|给我|排|安排|做一套|练一套).{0,16}(增肌|减脂|减肥|力量|塑形|有氧|HIIT|燃脂)"
+    r"|(增肌|减脂|减肥|力量|塑形).{0,8}(有氧|HIIT|课|计划|训练|动作)"
+)
+# 个人长期/阶段新状态
+_GOAL_PERSONAL_RE = re.compile(
+    r"(?:可?我|我现在|我以后|以后我|我打算|我准备)?"
+    r"(?:现在|以后|最近)?"
+    r"(?:想|要|打算|准备|改成|改为|换成|变成)?"
+    r"(增肌|减脂|减肥|力量|塑形)"
+    r"(?:啊|呀|呢|吧|目标)?"
+)
+_GOAL_EXPLICIT_RE = re.compile(
+    r"(?:长期)?目标(?:改成|改为|换成|是|变成)\s*(增肌|减脂|减肥|力量|塑形)"
+    r"|(?:改成|改为|换成)\s*(增肌|减脂|减肥|力量|塑形)(?:目标)?"
+)
+
+# 单次临时时长：进本场便签，不进长期 session_minutes
+_TEMP_MINUTES_RE = re.compile(
+    r"(今天|今晚|这回|这次|本次|临时|眼下|现在只|只有).{0,12}"
+    r"(\d{1,3}\s*分钟|半(?:个)?小时|[一二两三四五1-5]\s*个?\s*半?\s*(?:个)?小时)"
+)
+# 常驻单次时长
+_HABIT_MINUTES_CUES = ("平时", "一般", "每次", "单次", "通常", "往后", "以后", "改成", "改为", "习惯")
+
+
+@dataclass
+class PendingProposal:
+    pending_id: int
+    field: str
+    old_value: str
+    new_value: str
+    old_display: str
+    new_display: str
 
 
 @dataclass
 class MemoryEffect:
     note: str = ""
     applied: list[str] = field(default_factory=list)
+    proposals: list[PendingProposal] = field(default_factory=list)
+    confirmed_pending_ids: list[int] = field(default_factory=list)
+    dismissed_pending_ids: list[int] = field(default_factory=list)
 
 
 def _clean(text: str) -> str:
@@ -59,24 +111,110 @@ def _is_reject(text: str) -> bool:
     return any(mark in text for mark in _REJECT)
 
 
-def _pending(session: Session) -> PendingMemory | None:
-    return session.exec(select(PendingMemory).order_by(PendingMemory.id.desc())).first()
+def _uid_filter(stmt):  # type: ignore[no-untyped-def]
+    uid = current_user_id()
+    if uid is not None:
+        return stmt.where(PendingMemory.user_id == uid)
+    return stmt.where(col(PendingMemory.user_id).is_(None))
 
 
-def _clear_pending(session: Session, row: PendingMemory | None) -> None:
-    if row is not None:
-        session.delete(row)
+def _active_conversation_id(session: Session) -> str:
+    try:
+        from app.brain.memory_context import get_or_create_active_conversation_id
+
+        return get_or_create_active_conversation_id(session) or ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
-def _ask(session: Session, profile_field: str, old: str, new: str, question: str) -> MemoryEffect:
-    existing = _pending(session)
-    _clear_pending(session, existing)
-    session.add(PendingMemory(field=profile_field, old_value=old, new_value=new))
+def _list_pending(
+    session: Session,
+    *,
+    conversation_id: str | None = None,
+) -> list[PendingMemory]:
+    stmt = _uid_filter(select(PendingMemory).where(PendingMemory.status == "pending"))
+    if conversation_id is not None:
+        stmt = stmt.where(PendingMemory.conversation_id == conversation_id)
+    return list(session.exec(stmt.order_by(PendingMemory.id.asc())).all())
+
+
+def _blocked_fields(session: Session, conversation_id: str) -> set[str]:
+    """同场已有 pending 或已 dismissed 的字段，本场不再重复弹。"""
+    if not conversation_id:
+        return set()
+    stmt = _uid_filter(
+        select(PendingMemory).where(
+            PendingMemory.conversation_id == conversation_id,
+            col(PendingMemory.status).in_(("pending", "dismissed")),
+        )
+    )
+    return {row.field for row in session.exec(stmt).all()}
+
+
+def _display_value(field_name: str, raw: str) -> str:
+    if not raw:
+        return ""
+    if field_name == "weight_kg":
+        return f"{raw}kg"
+    if field_name == "days_per_week":
+        return f"每周 {raw} 天"
+    if field_name == "session_minutes":
+        return f"{raw} 分钟"
+    return raw
+
+
+def _proposal_from_row(row: PendingMemory) -> PendingProposal:
+    return PendingProposal(
+        pending_id=int(row.id or 0),
+        field=row.field,
+        old_value=row.old_value or "",
+        new_value=row.new_value or "",
+        old_display=_display_value(row.field, row.old_value or ""),
+        new_display=_display_value(row.field, row.new_value or ""),
+    )
+
+
+def _upsert_pending(
+    session: Session,
+    *,
+    field_name: str,
+    old: str,
+    new: str,
+    conversation_id: str,
+) -> PendingMemory:
+    uid = current_user_id()
+    existing = session.exec(
+        _uid_filter(
+            select(PendingMemory).where(
+                PendingMemory.field == field_name,
+                PendingMemory.status == "pending",
+            )
+        )
+    ).first()
+    if existing is not None:
+        existing.old_value = old
+        existing.new_value = new
+        existing.conversation_id = conversation_id
+        existing.user_id = uid
+        session.add(existing)
+        session.commit()
+        session.refresh(existing)
+        return existing
+    row = PendingMemory(
+        user_id=uid,
+        conversation_id=conversation_id,
+        field=field_name,
+        old_value=old,
+        new_value=new,
+        status="pending",
+    )
+    session.add(row)
     session.commit()
-    return MemoryEffect(note=question)
+    session.refresh(row)
+    return row
 
 
-def _apply_pending(session: Session, profile: Profile, row: PendingMemory) -> MemoryEffect:
+def _apply_one_pending(session: Session, profile: Profile, row: PendingMemory) -> str | None:
     field_name = row.field
     new_raw = row.new_value
     old_raw = row.old_value
@@ -91,9 +229,9 @@ def _apply_pending(session: Session, profile: Profile, row: PendingMemory) -> Me
     elif field_name == "session_minutes":
         profile.session_minutes = int(new_raw)
     else:
-        _clear_pending(session, row)
-        session.commit()
-        return MemoryEffect()
+        row.status = "expired"
+        session.add(row)
+        return None
     session.add(
         ProfileHistory(
             user_id=current_user_id(),
@@ -102,33 +240,59 @@ def _apply_pending(session: Session, profile: Profile, row: PendingMemory) -> Me
             new_value=new_raw,
         )
     )
-    profile.updated_at = utcnow()
-    session.add(profile)
-    _clear_pending(session, row)
+    row.status = "confirmed"
+    session.add(row)
+    return field_name
+
+
+def _sync_nutrition_if_needed(profile: Profile, fields: list[str]) -> None:
+    if not any(f in fields for f in ("goal", "weight_kg", "days_per_week", "height_cm")):
+        return
+    try:
+        from app.services.nutrition_calc import sync_profile_nutrition_targets
+
+        sync_profile_nutrition_targets(profile)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _apply_pending_rows(
+    session: Session,
+    profile: Profile,
+    rows: list[PendingMemory],
+) -> MemoryEffect:
+    applied: list[str] = []
+    confirmed_ids: list[int] = []
+    notes: list[str] = []
+    for row in rows:
+        field_name = _apply_one_pending(session, profile, row)
+        if field_name:
+            applied.append(field_name)
+            if row.id is not None:
+                confirmed_ids.append(int(row.id))
+            label = _FIELD_LABELS.get(field_name, field_name)
+            notes.append(f"已把{label}更新为 {_display_value(field_name, row.new_value) or row.new_value}。")
+    if applied:
+        _sync_nutrition_if_needed(profile, applied)
+        profile.updated_at = utcnow()
+        session.add(profile)
     session.commit()
-    label = {
-        "weight_kg": "体重",
-        "goal": "长期目标",
-        "experience": "训练经验",
-        "days_per_week": "每周天数",
-        "session_minutes": "单次时长",
-    }.get(field_name, field_name)
-    return MemoryEffect(note=f"已把{label}更新为 {new_raw}。", applied=[field_name])
+    return MemoryEffect(
+        note="".join(notes),
+        applied=applied,
+        confirmed_pending_ids=confirmed_ids,
+    )
 
 
-def _merge_unique(current: list[str] | None, name: str) -> list[str] | None:
-    items = list(current or [])
-    if name in items:
-        return None
-    items.append(name)
-    return items
-
-
-def _drop_name(current: list[str] | None, name: str) -> list[str] | None:
-    items = list(current or [])
-    if name not in items:
-        return None
-    return [item for item in items if item != name]
+def _dismiss_pending_rows(session: Session, rows: list[PendingMemory]) -> MemoryEffect:
+    ids: list[int] = []
+    for row in rows:
+        row.status = "dismissed"
+        session.add(row)
+        if row.id is not None:
+            ids.append(int(row.id))
+    session.commit()
+    return MemoryEffect(note="那先不改档案。", dismissed_pending_ids=ids)
 
 
 _CHRONIC_INJURY_CUES = (
@@ -187,8 +351,91 @@ def _standing_avoid(text: str) -> list[str]:
     return find_catalog_mentions_in_text(text)
 
 
-def _single_value_proposal(text: str, profile: Profile) -> tuple[str, str, str, str] | None:
-    """返回 field, old, new, question。没有明确的新值则 None。"""
+_CN_DAY_NUM: dict[str, int] = {
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+}
+_WEEK_DONE_STATS_RE = re.compile(
+    r"(这周|本周|上周).{0,10}(练了|已经练|练过|完成).{0,6}([1-7一二两三四五六七])\s*(次|天)"
+)
+_DAYS_PER_WEEK_RES = (
+    re.compile(r"(?:我|现在|以后|改成|改为)?\s*(?:一|每)周\s*([1-7一二两三四五六七])\s*练"),
+    re.compile(r"(?:我|现在|以后|改成|改为)?\s*(?:一|每)周\s*练\s*([1-7一二两三四五六七])\s*(?:天|次)"),
+    re.compile(r"(?:我|现在|以后|改成|改为)?\s*每周(?:练)?\s*([1-7一二两三四五六七])\s*(?:天|次)"),
+)
+
+
+def _cn_or_digit_day(token: str) -> int | None:
+    token = (token or "").strip()
+    if token.isdigit():
+        val = int(token)
+        return val if 1 <= val <= 7 else None
+    return _CN_DAY_NUM.get(token)
+
+
+def _parse_stated_days_per_week(text: str) -> int | None:
+    """解析长期周练频率；排除「这周练了2次」这类单周统计。"""
+    t = text or ""
+    if _WEEK_DONE_STATS_RE.search(t):
+        return None
+    for pat in _DAYS_PER_WEEK_RES:
+        m = pat.search(t)
+        if not m:
+            continue
+        days = _cn_or_digit_day(m.group(1))
+        if days is not None:
+            return days
+    return None
+
+
+def _parse_stated_goal(text: str) -> Goal | None:
+    """个人长期/阶段目标新状态；排除知识泛问与本场排课模态。"""
+    t = text or ""
+    if _GOAL_KNOWLEDGE_RE.search(t):
+        return None
+    if _GOAL_SESSION_PLAN_RE.search(t) and not re.search(r"(想|打算|目标改|改成|改为)", t):
+        return None
+    m = _GOAL_EXPLICIT_RE.search(t)
+    if m:
+        word = next(g for g in m.groups() if g)
+        return _GOAL_BY_WORD.get(word)
+    # 「可我想减脂啊」「我现在想增肌」等自然口语
+    if re.search(r"(怎么|如何|为什么|为啥|瘦肚子|局部)", t):
+        return None
+    m2 = _GOAL_PERSONAL_RE.search(t)
+    if not m2:
+        return None
+    # 必须有个人立场词，避免单独出现「减脂」就弹窗
+    if not re.search(r"(我|想|打算|准备|目标|改成|改为|换成|变成)", t):
+        return None
+    return _GOAL_BY_WORD.get(m2.group(1))
+
+
+def _parse_stated_session_minutes(text: str) -> int | None:
+    """常驻单次时长；排除「今天只有30分钟」等临时上限。"""
+    from app.brain.memory import parse_duration_minutes
+
+    t = text or ""
+    if _TEMP_MINUTES_RE.search(t) and not any(cue in t for cue in ("平时", "一般", "通常", "每次", "单次", "以后")):
+        return None
+    if not any(cue in t for cue in _HABIT_MINUTES_CUES):
+        return None
+    mins = parse_duration_minutes(t)
+    if mins is None or not (15 <= mins <= 180):
+        return None
+    return mins
+
+
+def _collect_proposals(text: str, profile: Profile) -> list[tuple[str, str, str]]:
+    """返回 [(field, old, new), ...]；多字段同轮可合并。"""
+    out: list[tuple[str, str, str]] = []
+
     weight = re.search(r"(?:体重|重了|现在是?)\s*(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|千克)?", text, re.I)
     if weight is None:
         weight = re.search(r"(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|千克)", text, re.I)
@@ -197,57 +444,38 @@ def _single_value_proposal(text: str, profile: Profile) -> tuple[str, str, str, 
         old = profile.weight_kg
         if old is None or abs(new - float(old)) > 0.05:
             old_s = f"{old:g}" if old is not None else ""
-            ask = (
-                f"档案里还没填体重，记成 {new:g}kg 吗？"
-                if old is None
-                else f"档案里体重是 {old:g}kg，要改成 {new:g}kg 吗？"
-            )
-            return ("weight_kg", old_s, f"{new:g}", ask)
-    goal = re.search(r"(?:长期)?目标(?:改成|改为|换成)\s*(增肌|减脂|减肥|力量|塑形)", text)
-    if goal is None:
-        goal = re.search(r"(?:改成|改为)\s*(增肌|减脂|减肥|力量|塑形)(?:目标)?", text)
-    if goal:
-        chosen = _GOAL_BY_WORD[goal.group(1)]
-        if chosen != profile.goal:
-            return (
-                "goal",
-                profile.goal.value,
-                chosen.value,
-                f"档案里长期目标是{profile.goal.value}，要改成{chosen.value}吗？",
-            )
+            out.append(("weight_kg", old_s, f"{new:g}"))
+
+    chosen_goal = _parse_stated_goal(text)
+    if chosen_goal is not None and chosen_goal != profile.goal:
+        out.append(("goal", profile.goal.value, chosen_goal.value))
+
     level = re.search(r"经验(?:改成|改为)\s*(新手|入门|进阶|老炮|多年训练)", text)
     if level:
         chosen_level = _LEVEL_BY_WORD[level.group(1)]
         if chosen_level != profile.experience:
-            return (
-                "experience",
-                profile.experience.value,
-                chosen_level.value,
-                f"档案里训练经验是{profile.experience.value}，要改成{chosen_level.value}吗？",
-            )
-    days = re.search(r"每周(?:练)?\s*(\d)\s*天", text)
-    if days and any(mark in text for mark in ("以后", "改成", "改为")):
-        new_days = int(days.group(1))
-        if 1 <= new_days <= 7 and new_days != profile.days_per_week:
-            return (
-                "days_per_week",
-                str(profile.days_per_week),
-                str(new_days),
-                f"档案里每周 {profile.days_per_week} 天，要改成每周 {new_days} 天吗？",
-            )
-    minutes = re.search(r"(?:每次|单次)(?:练)?\s*(\d{2,3})\s*分钟", text)
-    if minutes and any(mark in text for mark in ("以后", "改成", "改为")):
-        new_minutes = int(minutes.group(1))
+            out.append(("experience", profile.experience.value, chosen_level.value))
+
+    new_days = _parse_stated_days_per_week(text)
+    if new_days is not None and new_days != profile.days_per_week:
+        out.append(("days_per_week", str(profile.days_per_week), str(new_days)))
+
+    new_minutes = _parse_stated_session_minutes(text)
+    if new_minutes is not None:
         current = profile.session_minutes
-        if 15 <= new_minutes <= 180 and new_minutes != current:
-            if current is None:
-                ask = f"档案里还没填单次时长，记成 {new_minutes} 分钟吗？"
-                old_s = ""
-            else:
-                ask = f"档案里单次约 {current} 分钟，要改成 {new_minutes} 分钟吗？"
-                old_s = str(current)
-            return ("session_minutes", old_s, str(new_minutes), ask)
-    return None
+        if new_minutes != current:
+            old_s = "" if current is None else str(current)
+            out.append(("session_minutes", old_s, str(new_minutes)))
+
+    # 去重：同字段只留一条
+    seen: set[str] = set()
+    uniq: list[tuple[str, str, str]] = []
+    for item in out:
+        if item[0] in seen:
+            continue
+        seen.add(item[0])
+        uniq.append(item)
+    return uniq
 
 
 def apply_user_memory(session: Session, user_text: str) -> MemoryEffect:
@@ -255,13 +483,16 @@ def apply_user_memory(session: Session, user_text: str) -> MemoryEffect:
     if profile is None:
         return MemoryEffect()
     text = user_text.strip()
-    pending = _pending(session)
-    if pending is not None and _is_reject(text):
-        _clear_pending(session, pending)
-        session.commit()
-        return MemoryEffect(note="那先不改档案。")
-    if pending is not None and _is_confirm(text):
-        return _apply_pending(session, profile, pending)
+    cid = _active_conversation_id(session)
+    pending_rows = _list_pending(session, conversation_id=cid if cid else None)
+    # 无 conversation 过滤时仍取当前用户全部 pending（兼容旧数据）
+    if not pending_rows and cid:
+        pending_rows = _list_pending(session)
+
+    if pending_rows and _is_reject(text):
+        return _dismiss_pending_rows(session, pending_rows)
+    if pending_rows and _is_confirm(text):
+        return _apply_pending_rows(session, profile, pending_rows)
 
     notes: list[str] = []
     applied: list[str] = []
@@ -299,9 +530,58 @@ def apply_user_memory(session: Session, user_text: str) -> MemoryEffect:
         session.add(profile)
         session.commit()
 
-    proposal = _single_value_proposal(text, profile)
-    if proposal:
-        field_name, old, new, question = proposal
-        asked = _ask(session, field_name, old, new, question)
-        notes.append(asked.note)
-    return MemoryEffect(note="".join(notes), applied=applied)
+    blocked = _blocked_fields(session, cid)
+    proposals: list[PendingProposal] = []
+    for field_name, old, new in _collect_proposals(text, profile):
+        if field_name in blocked:
+            continue
+        row = _upsert_pending(
+            session,
+            field_name=field_name,
+            old=old,
+            new=new,
+            conversation_id=cid,
+        )
+        proposals.append(_proposal_from_row(row))
+
+    # 确认句不再写入 note：由 profile_confirm 卡承接，避免与正文追问冲突
+    return MemoryEffect(note="".join(notes), applied=applied, proposals=proposals)
+
+
+def build_profile_confirm_card(proposals: list[PendingProposal]) -> dict:
+    """构造 profile_confirm 附属卡（不参与主卡互斥仲裁）。"""
+    from app.schemas import CardBlock, CardItem, CardStatus, CardType
+
+    items: list[CardItem] = []
+    for p in proposals:
+        label = _FIELD_LABELS.get(p.field, p.field)
+        if p.old_display:
+            subtitle = f"{p.old_display} → {p.new_display}"
+        else:
+            subtitle = f"设为 {p.new_display}"
+        items.append(
+            CardItem(
+                id=f"pending-{p.pending_id}",
+                title=label,
+                subtitle=subtitle,
+                meta={
+                    "pending_id": p.pending_id,
+                    "field": p.field,
+                    "old_value": p.old_value,
+                    "new_value": p.new_value,
+                    "old_display": p.old_display,
+                    "new_display": p.new_display,
+                },
+            )
+        )
+    card = CardBlock(
+        card_type=CardType.PROFILE_CONFIRM,
+        title="同步更新训练档案？",
+        status=CardStatus.PENDING,
+        items=items,
+        actions=["confirm", "dismiss"],
+        meta={
+            "pending_ids": [p.pending_id for p in proposals],
+        },
+    )
+    return card.model_dump(mode="json")

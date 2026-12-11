@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlmodel import Session
 
-from app.brain.memory import classify_exclude_mode, draft_title_for_intent
+from app.brain.memory import COACH_PERSONA_GUIDE, classify_exclude_mode, draft_title_for_intent
 from app.models import DebugTrace
 from app.taxonomy import canonicalize_exercise
 from app.schemas import AgentReply, CardBlock, CardItem, Suggestion, TextBlock
@@ -15,9 +15,8 @@ _DROP_NOISE = re.compile(
 )
 
 
-CHAT_SYSTEM = """【CHAT】
-【角色】
-你是 Gym Coach 的私人健身教练，负责解答学员疑问与核对训练数据。
+CHAT_SYSTEM = f"""【CHAT】
+{COACH_PERSONA_GUIDE}
 
 【任务】
 用简短、专业的中文回答训练知识、动作要领、伤痛规避、历史重量核对或解释当前训练草稿。
@@ -33,25 +32,23 @@ CHAT_SYSTEM = """【CHAT】
 直接切中问题要害，给出可执行、结合学员档案的建议（2~4 句话为宜）。
 
 【约束】
-1) 称呼准则：对学员一律称呼「你」，严禁将「学员属性」中的档位、目标等字段值当作称呼或头衔念出来。
-2) 职责边界：只回答知识、要领、核对。不要输出训练卡片，不要用文字写出整堂组次计划（那是排课路径的事）。档案里的单值由系统追问后再改，你不要声称已经改好了。
-3) 安全底线：若档案中有伤痛记录，解答动作与负荷时主动避开对应风险。
+1) 职责边界：只回答知识、要领、核对。不要输出训练卡片，不要用文字写出整堂组次计划（那是排课路径的事）。档案里的单值由系统追问后再改，你不要声称已经改好了。
+2) 安全底线：若档案中有伤痛记录，解答动作与负荷时主动避开对应风险。
 
 【格式】
-严格只输出 JSON：{"text":"你的中文回复"}
+严格只输出 JSON：{{"text":"你的中文回复"}}
 
 【示例】
 - 提问：「深蹲怎么避免膝内扣？」
-  输出：{"text":"深蹲时脚尖微微外展约15~30度，下蹲和起身全程让膝盖朝向脚尖方向推进，同时主动发力把地面往外旋（激活臀中肌）。如果重量较大时容易内扣，可以先降一点重量或加上弹力带绕膝做激活。"}
+  输出：{{"text":"深蹲时脚尖微微外展约15~30度，下蹲和起身全程让膝盖朝向脚尖方向推进，同时主动发力把地面往外旋（激活臀中肌）。如果重量较大时容易内扣，可以先降一点重量或加上弹力带绕膝做激活。"}}
 
 【自检】
-输出前核对：是否只输出了 {"text":"..."}？是否结合了学员伤痛/历史记录且未把属性当称呼？
+输出前核对：是否只输出了 {{"text":"..."}}？是否结合了学员伤痛/历史记录且未把属性当称呼？
 """
 
 
-SYSTEM_PROMPT = """【PLAN】
-【角色】
-你是 Gym Coach 的训练计划编排教练。
+SYSTEM_PROMPT = f"""【PLAN】
+{COACH_PERSONA_GUIDE}
 
 【任务】
 根据「结构化意图」「学员属性」与工具取回的候选/历史，生成今日单次训练草稿。
@@ -61,14 +58,13 @@ SYSTEM_PROMPT = """【PLAN】
 本提示词留给 Mock 兜底与无工具网关回退：若用户消息里已附带「候选动作库」「相关训练」，直接据此出卡。
 
 【约束】
-1) 对学员用「你」；不要把档案字段当称呼。
-2) 优先用候选库标准中文名；meta 含 sets、reps、muscle；抗阻可写 weight，有氧/自重不写。subtitle 留空，不要写动作怎么做。
-3) 有「标题=xxx」则原样用；改稿只替换不可用项。
-4) 「单次时长=N分钟」以结构化意图为准，只用来控制容量；回复不必写出这个分钟数。若「未指定」，不要硬套 40 分钟。
+1) 优先用候选库标准中文名；meta 含 sets、reps、muscle；抗阻可写 weight，有氧/自重不写。subtitle 留空，不要写动作怎么做。
+2) 有「标题=xxx」则原样用；改稿只替换不可用项。
+3) 「单次时长=N分钟」以结构化意图为准，只用来控制容量；回复不必写出这个分钟数。若「未指定」，不要硬套 40 分钟。
 
 【格式】
 只输出 JSON：
-{"text":"...","card":{"card_type":"training_draft","title":"...","items":[{"id":"c1","title":"...","subtitle":"","selected":true,"meta":{"sets":4,"reps":"8-10","weight":30,"muscle":"背"}}]}}
+{{"text":"...","card":{{"card_type":"training_draft","title":"...","items":[{{"id":"c1","title":"...","subtitle":"","selected":true,"meta":{{"sets":4,"reps":"8-10","weight":30,"muscle":"背"}}}}]}}}}
 """
 
 
@@ -322,6 +318,24 @@ async def run_chat_pipeline(
 
     chat_meta = get_active_chat_meta(session)
     effect = apply_user_memory(session, user_text)
+    # 文本兜底消费 PendingMemory 后，同步回写历史 profile_confirm 卡状态
+    if effect.confirmed_pending_ids or effect.dismissed_pending_ids:
+        from app.brain.memory_context import update_profile_confirm_status
+
+        if effect.confirmed_pending_ids:
+            update_profile_confirm_status(
+                session,
+                status="confirmed",
+                pending_ids=effect.confirmed_pending_ids,
+                conversation_id=chat_meta.get("conversation_id"),
+            )
+        if effect.dismissed_pending_ids:
+            update_profile_confirm_status(
+                session,
+                status="dismissed",
+                pending_ids=effect.dismissed_pending_ids,
+                conversation_id=chat_meta.get("conversation_id"),
+            )
     state = await invoke_chat_graph(
         session,
         user_text=user_text,
@@ -333,7 +347,13 @@ async def run_chat_pipeline(
         conversation_id=chat_meta.get("conversation_id"),
     )
     blocks = _blocks_from_state(state.get("blocks") or [])
-    if effect.note:
+    # 有 profile_confirm 卡时不再把确认句硬拼进正文，避免与正文追问冲突
+    if effect.proposals:
+        from app.brain.memory_write import build_profile_confirm_card
+
+        confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
+        blocks = list(blocks) + [confirm_card]
+    elif effect.note:
         blocks = _append_memory_note(blocks, effect.note)
     suggestions = [
         Suggestion.model_validate(item) for item in (state.get("suggestions") or [])
@@ -347,7 +367,13 @@ async def run_chat_pipeline(
         "intent": state.get("intent"),
         "grounding": state.get("grounding"),
         "blocks": [block.model_dump(mode="json") for block in blocks],
-        "memory_write": {"note": effect.note, "applied": effect.applied},
+        "memory_write": {
+            "note": effect.note,
+            "applied": effect.applied,
+            "proposal_fields": [p.field for p in effect.proposals],
+            "confirmed_pending_ids": list(effect.confirmed_pending_ids),
+            "dismissed_pending_ids": list(effect.dismissed_pending_ids),
+        },
     }
     if state.get("langfuse"):
         payload["langfuse"] = state["langfuse"]

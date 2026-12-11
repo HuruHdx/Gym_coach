@@ -200,5 +200,8 @@ def test_recommend_fat_loss_miss_returns_advice_chips_not_hypertrophy_cards():
     text = out["blocks"][0]["text"]
     assert "力量保肌" in text
     assert "**" in text
+    # Phase A：禁止内部黑话硬拼；主路径由 graph LLM 组织人话，此处只验检索层契约
+    assert "硬塞给你" not in text
+    assert "模板库暂无" not in text
     labels = [s["label"] for s in out["suggestions"]]
     assert labels == [c["label"] for c in FAT_LOSS_MISS_CHIPS]

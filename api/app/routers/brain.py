@@ -11,6 +11,7 @@ from app.brain.memory_context import (
     load_conversation_messages,
     mark_card_adopted,
     start_new_conversation,
+    update_profile_confirm_status,
 )
 from app.brain.eval_runner import (
     _eval_body,
@@ -28,6 +29,8 @@ from app.models import DebugTrace, TrainingSession
 from app.schemas import (
     AgentReply,
     MarkCardAdopted,
+    MemoryConfirmOut,
+    MemoryConfirmRequest,
     ChatRequest,
     EvalQaRequest,
     EvalThreadOut,
@@ -138,6 +141,81 @@ def mark_adopted_card(
     ):
         raise HTTPException(status_code=404, detail="卡片不存在")
     return {"ok": True}
+
+
+@router.post("/chat/memory-confirm", response_model=MemoryConfirmOut)
+def confirm_pending_memory(
+    body: MemoryConfirmRequest,
+    session: Session = Depends(get_session),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """档案确认卡确定性落库：confirm 写 Profile；dismiss 只改状态。幂等且校验 user_id。"""
+    from app.brain.memory_write import _apply_pending_rows, _dismiss_pending_rows
+    from app.models import PendingMemory
+    from app.routers.profile import _out
+    from app.tenancy import current_user_id, get_current_profile
+
+    _bind_chat_user(auth)
+    uid = current_user_id()
+    ids = list(body.pending_ids or [])
+    if body.pending_id is not None and body.pending_id not in ids:
+        ids.append(body.pending_id)
+    if not ids:
+        raise HTTPException(status_code=400, detail="pending_ids 不能为空")
+
+    rows: list[PendingMemory] = []
+    for pid in ids:
+        row = session.get(PendingMemory, pid)
+        if row is None:
+            continue
+        if uid is not None and row.user_id is not None and row.user_id != uid:
+            raise HTTPException(status_code=403, detail="无权操作该待确认项")
+        if row.status != "pending":
+            # 幂等：已处理过的跳过
+            continue
+        rows.append(row)
+
+    profile = get_current_profile(session)
+    if body.action == "dismiss":
+        if rows:
+            _dismiss_pending_rows(session, rows)
+            update_profile_confirm_status(
+                session,
+                status="dismissed",
+                pending_ids=[int(r.id) for r in rows if r.id is not None],
+                turn_id=body.turn_id,
+            )
+        return MemoryConfirmOut(
+            ok=True,
+            action="dismiss",
+            updated_fields=[],
+            profile=_out(profile) if profile else None,
+        )
+
+    if profile is None:
+        raise HTTPException(status_code=404, detail="画像不存在")
+    if not rows:
+        return MemoryConfirmOut(
+            ok=True,
+            action="confirm",
+            updated_fields=[],
+            profile=_out(profile),
+        )
+
+    effect = _apply_pending_rows(session, profile, rows)
+    update_profile_confirm_status(
+        session,
+        status="confirmed",
+        pending_ids=list(effect.confirmed_pending_ids),
+        turn_id=body.turn_id,
+    )
+    session.refresh(profile)
+    return MemoryConfirmOut(
+        ok=True,
+        action="confirm",
+        updated_fields=list(effect.applied),
+        profile=_out(profile),
+    )
 
 
 async def _read_raw_json(raw_request: Any) -> dict[str, Any]:

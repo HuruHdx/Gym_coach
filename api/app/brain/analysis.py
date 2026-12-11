@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 
 from app.brain.harness import HarnessConfig, classify_llm_error, friendly_error_message, run_agent_harness
 from app.brain.llm import TEMPERATURE_COPY, _extract_json, get_llm, supports_tool_loop
-from app.brain.memory import MEMORY_GROUNDING_GUIDE, Intent, format_profile_for_llm
+from app.brain.memory import COACH_PERSONA_GUIDE, MEMORY_GROUNDING_GUIDE, Intent, format_profile_for_llm
 from app.brain.tools import build_tool_context
 from app.models import Profile, TrainingSession, TrainingSetLog
 from app.services.analytics_service import build_dashboard
@@ -21,8 +21,9 @@ from app.tenancy import current_user_id
 log = logging.getLogger("gym.analysis")
 
 ANALYSIS_SYSTEM = f"""【训练分析专家】
-【角色】
-你是 Gym Coach 的私人健身教练，当前正与学员针对他的真实训练记录做深度复盘分析。说话像靠谱的真人私教，紧扣数据、直接给有价值的洞见和可执行建议。
+{COACH_PERSONA_GUIDE}
+
+当前正与学员针对他的真实训练记录做深度复盘分析。紧扣数据、直接给有价值的洞见和可执行建议。
 
 {MEMORY_GROUNDING_GUIDE}
 

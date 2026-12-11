@@ -253,7 +253,13 @@ def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
             }
 
     async def _run() -> None:
-        engine = create_engine("sqlite://")
+        from sqlalchemy.pool import StaticPool
+
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
         SQLModel.metadata.create_all(engine)
         with Session(engine) as db:
             prof = Profile(user_id=1, weight_kg=72, days_per_week=4)

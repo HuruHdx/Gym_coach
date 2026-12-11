@@ -20,6 +20,7 @@ import { DraftCard } from "../components/DraftCard";
 import { ExerciseRefCards } from "../components/ExerciseRefCards";
 import { MessageFeedback } from "../components/MessageFeedback";
 import { PlanRecommendCard } from "../components/PlanRecommendCard";
+import { ProfileConfirmCard } from "../components/ProfileConfirmCard";
 import { feedbackError, toast } from "../feedback";
 import type {
   AgentReply,
@@ -53,6 +54,8 @@ type ChatMessage =
       card?: CardBlock;
       /** 同条回复附加卡（如草稿后的相关模板） */
       companionCards?: CardBlock[];
+      /** 气泡内嵌档案确认附属卡 */
+      profileConfirm?: CardBlock;
       suggestions?: Suggestion[];
       awaitingConfirm?: boolean;
       traceId?: number | null;
@@ -116,6 +119,27 @@ function asCard(raw: ConversationMessage["card"] | unknown): CardBlock | undefin
   return { ...card, status: card.status || "draft" };
 }
 
+function pickProfileConfirm(
+  card: CardBlock | undefined,
+  companions: CardBlock[],
+): { main?: CardBlock; companions: CardBlock[]; profileConfirm?: CardBlock } {
+  let profileConfirm: CardBlock | undefined;
+  let main = card;
+  if (card?.card_type === "profile_confirm") {
+    profileConfirm = card;
+    main = undefined;
+  }
+  const rest: CardBlock[] = [];
+  for (const c of companions) {
+    if (c.card_type === "profile_confirm" && !profileConfirm) {
+      profileConfirm = c;
+    } else if (c.card_type !== "profile_confirm") {
+      rest.push(c);
+    }
+  }
+  return { main, companions: rest, profileConfirm };
+}
+
 function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
   return rows.map((row) => {
     if (row.role === "user") {
@@ -133,15 +157,27 @@ function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
     const companionCards = rawCompanions
       .map((item) => asCard(item))
       .filter((item): item is CardBlock => Boolean(item));
+    const picked = pickProfileConfirm(card, companionCards);
+    // 主卡 meta 里的 companion 已拆出，避免重复
+    const mainCard = picked.main
+      ? {
+          ...picked.main,
+          meta: {
+            ...(picked.main.meta || {}),
+            companion_cards: picked.companions,
+          },
+        }
+      : undefined;
     const suggestions = asSuggestions(row.suggestions);
     return {
       id: row.id,
       role: "assistant" as const,
       text: row.text,
-      card,
-      companionCards: companionCards.length ? companionCards : undefined,
+      card: mainCard,
+      companionCards: picked.companions.length ? picked.companions : undefined,
+      profileConfirm: picked.profileConfirm,
       suggestions,
-      awaitingConfirm: Boolean(suggestions?.length) && !card,
+      awaitingConfirm: Boolean(suggestions?.length) && !mainCard,
       createdAt: createdAtMs(row.created_at),
       turnId: row.turn_id ?? null,
       traceId: row.trace_id ?? null,
@@ -389,7 +425,10 @@ export function CoachPage({ profile }: Props) {
       const exerciseCard = reply.blocks.find(
         (b): b is CardBlock => b.kind === "card" && b.card_type === "exercise_ref",
       );
-      // 草稿为主；可同条附模板卡。无草稿时模板/动作卡作主卡。
+      const profileConfirmCard = reply.blocks.find(
+        (b): b is CardBlock => b.kind === "card" && b.card_type === "profile_confirm",
+      );
+      // 草稿为主；可同条附模板卡。无草稿时模板/动作卡作主卡。profile_confirm 进气泡内嵌。
       const cardBlock = draftCard || planRecommendCards[0] || exerciseCard;
       const companionCards = draftCard
         ? planRecommendCards
@@ -398,18 +437,27 @@ export function CoachPage({ profile }: Props) {
       clearInterval(timer);
 
       const hasNewDraft = cardBlock?.card_type === "training_draft";
+      const replyText = textBlock?.text || "";
+      const profileConfirmedByText = /已把.+更新为/.test(replyText);
+      const profileDismissedByText = /先不改档案/.test(replyText);
+      if (profileConfirmedByText || profileDismissedByText) {
+        void qc.invalidateQueries({ queryKey: ["profile"] });
+      }
       setMessages((prev) =>
         prev.map((m) => {
           if (m.id === thinkingId) {
             return {
               id: `ai-${Date.now()}`,
               role: "assistant",
-              text: textBlock?.text || "训练计划已为你定制生成。",
+              text: replyText || "训练计划已为你定制生成。",
               card: cardBlock
                 ? { ...cardBlock, status: cardBlock.status || "draft" }
                 : undefined,
               companionCards: companionCards.length
                 ? companionCards.map((c) => ({ ...c, status: c.status || "draft" }))
+                : undefined,
+              profileConfirm: profileConfirmCard
+                ? { ...profileConfirmCard, status: profileConfirmCard.status || "pending" }
                 : undefined,
               suggestions: reply.suggestions,
               awaitingConfirm:
@@ -418,6 +466,20 @@ export function CoachPage({ profile }: Props) {
               traceId: reply.trace_id,
               turnId: reply.turn_id,
               createdAt: Date.now(),
+            };
+          }
+          if (
+            m.role === "assistant" &&
+            m.profileConfirm?.status === "pending" &&
+            (profileConfirmedByText || profileDismissedByText)
+          ) {
+            return {
+              ...m,
+              profileConfirm: {
+                ...m.profileConfirm,
+                status: profileConfirmedByText ? "confirmed" : "dismissed",
+                actions: [],
+              },
             };
           }
           if (
@@ -768,6 +830,21 @@ export function CoachPage({ profile }: Props) {
                           </div>
                         )}
                         <ChatRichText text={m.text} />
+                        {m.profileConfirm && (
+                          <ProfileConfirmCard
+                            card={m.profileConfirm}
+                            turnId={m.turnId}
+                            onResolved={(next) => {
+                              setMessages((prev) =>
+                                prev.map((row) =>
+                                  row.id === m.id && row.role === "assistant"
+                                    ? { ...row, profileConfirm: next }
+                                    : row,
+                                ),
+                              );
+                            }}
+                          />
+                        )}
                       </div>
 
                       {(m.traceId != null || m.turnId != null) && (

@@ -20,7 +20,14 @@ from app.tenancy import set_current_user_id
 
 
 def _db() -> Session:
-    engine = create_engine("sqlite://")
+    from sqlalchemy.pool import StaticPool
+
+    # StaticPool + check_same_thread=False：并行只读各自开 Session 仍共享同一内存库
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     SQLModel.metadata.create_all(engine)
     session = Session(engine)
     session.add(Profile(goal=Goal.BULK, weight_kg=72, injuries=[]))
@@ -595,3 +602,453 @@ def test_patch_index_repair_swap_sets_and_analysis_last_step_strip(monkeypatch):
     assert a_res["text"] == "第3步强制收口总结：卧推70kg状态稳定。"
     assert a_res["harness"]["degrade_level"] == 2
     assert len(a_res["harness"]["steps"]) == 3
+
+
+def test_harness_parallel_read_partial_degrade(monkeypatch):
+    """同轮多只读并行：单路超时/报错局部降级，其余结果正常合并返回。"""
+    import json as _json
+
+    from app.brain.harness import HarnessConfig, run_agent_harness
+    from app.brain import tools as tools_mod
+    from app.brain.tools import TOOL_REGISTRY, ToolSpec
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="chat",
+        muscles=["胸"],
+        raw="热量多少，上次卧推多重",
+        params={"capabilities": ["nutrition", "recall"], "topic": "qa"},
+    )
+    ctx = build_tool_context(session, intent, profile)
+
+    def _ok_handler(_ctx, _args):
+        return {"ok": True, "value": 42, "text": "ok-tool"}
+
+    def _boom_handler(_ctx, _args):
+        raise RuntimeError("injected failure")
+
+    fake_ok = ToolSpec(
+        name="__test_read_ok",
+        domain="history",
+        risk="read",
+        scenes=frozenset({"chat", "multi"}),
+        handler=_ok_handler,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "__test_read_ok",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    fake_boom = ToolSpec(
+        name="__test_read_boom",
+        domain="nutrition",
+        risk="read",
+        scenes=frozenset({"chat", "multi"}),
+        handler=_boom_handler,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "__test_read_boom",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    TOOL_REGISTRY["__test_read_ok"] = fake_ok
+    TOOL_REGISTRY["__test_read_boom"] = fake_boom
+    real_specs = tools_mod.specs_for_scene
+
+    def _patched_specs(scene, *, ctx=None):
+        base = real_specs(scene, ctx=ctx)
+        if scene == "chat":
+            return [*base, fake_ok, fake_boom]
+        return base
+
+    monkeypatch.setattr(tools_mod, "specs_for_scene", _patched_specs)
+
+    class _ParallelLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+            self.tool_payloads: list[dict] = []
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "r1", "name": "__test_read_ok", "arguments": {}},
+                        {"id": "r2", "name": "__test_read_boom", "arguments": {}},
+                    ],
+                }
+            for m in messages:
+                if m.get("role") == "tool":
+                    self.tool_payloads.append(_json.loads(m["content"]))
+            return {
+                "content": "按已查到的信息：热量先按档案，卧推那边这项暂未查到。",
+                "tool_calls": [],
+            }
+
+    llm = _ParallelLLM()
+    try:
+        res = asyncio.run(
+            run_agent_harness(
+                llm,
+                "请查热量和卧推",
+                ctx,
+                HarnessConfig(
+                    scene="chat",
+                    system_prompt="test",
+                    max_steps=3,
+                    finish_tools=frozenset(),
+                    read_tool_timeout_sec=3.0,
+                    check_expression=False,
+                ),
+            )
+        )
+    finally:
+        TOOL_REGISTRY.pop("__test_read_ok", None)
+        TOOL_REGISTRY.pop("__test_read_boom", None)
+        session.close()
+
+    assert res.ok is True
+    assert res.tool_degrades >= 1
+    assert any(p.get("ok") is True and p.get("value") == 42 for p in llm.tool_payloads)
+    assert any(p.get("ok") is False and p.get("fallback_hint") for p in llm.tool_payloads)
+    assert "暂未查到" in res.text or "热量" in res.text
+
+
+def test_harness_read_tool_real_timeout_degrades(monkeypatch):
+    """单路只读真超时（TimeoutError）局部降级，不炸整轮。"""
+    import json as _json
+    import time as _time
+
+    from app.brain.harness import HarnessConfig, run_agent_harness
+    from app.brain import tools as tools_mod
+    from app.brain.tools import TOOL_REGISTRY, ToolSpec
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(expert="chat", muscles=[], raw="查一下", params={"topic": "qa"})
+    ctx = build_tool_context(session, intent, profile)
+
+    def _slow_handler(_ctx, _args):
+        _time.sleep(1.5)
+        return {"ok": True, "value": "too-late"}
+
+    def _ok_handler(_ctx, _args):
+        return {"ok": True, "value": 7}
+
+    fake_slow = ToolSpec(
+        name="__test_read_slow",
+        domain="history",
+        risk="read",
+        scenes=frozenset({"chat", "multi"}),
+        handler=_slow_handler,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "__test_read_slow",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    fake_ok = ToolSpec(
+        name="__test_read_fast",
+        domain="nutrition",
+        risk="read",
+        scenes=frozenset({"chat", "multi"}),
+        handler=_ok_handler,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "__test_read_fast",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    TOOL_REGISTRY["__test_read_slow"] = fake_slow
+    TOOL_REGISTRY["__test_read_fast"] = fake_ok
+    real_specs = tools_mod.specs_for_scene
+
+    def _patched_specs(scene, *, ctx=None):
+        base = real_specs(scene, ctx=ctx)
+        if scene == "chat":
+            return [*base, fake_slow, fake_ok]
+        return base
+
+    monkeypatch.setattr(tools_mod, "specs_for_scene", _patched_specs)
+
+    class _TimeoutLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+            self.tool_payloads: list[dict] = []
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "s1", "name": "__test_read_slow", "arguments": {}},
+                        {"id": "f1", "name": "__test_read_fast", "arguments": {}},
+                    ],
+                }
+            for m in messages:
+                if m.get("role") == "tool":
+                    self.tool_payloads.append(_json.loads(m["content"]))
+            return {"content": "快的那路查到了，慢的那项先跳过。", "tool_calls": []}
+
+    llm = _TimeoutLLM()
+    try:
+        res = asyncio.run(
+            run_agent_harness(
+                llm,
+                "请并行查询",
+                ctx,
+                HarnessConfig(
+                    scene="chat",
+                    system_prompt="test",
+                    max_steps=3,
+                    finish_tools=frozenset(),
+                    read_tool_timeout_sec=0.2,
+                    check_expression=False,
+                ),
+            )
+        )
+    finally:
+        TOOL_REGISTRY.pop("__test_read_slow", None)
+        TOOL_REGISTRY.pop("__test_read_fast", None)
+        session.close()
+
+    assert res.ok is True
+    assert res.tool_degrades >= 1
+    assert any(p.get("ok") is True and p.get("value") == 7 for p in llm.tool_payloads)
+    assert any(
+        p.get("ok") is False and "超时" in str(p.get("error") or "") for p in llm.tool_payloads
+    )
+
+
+def test_harness_expression_pollution_triggers_repair():
+    """3B：出稿含黑话/裸 TDEE 时触发有限自修，最终稿被清洗。"""
+    from app.brain.harness import (
+        HarnessConfig,
+        expression_pollution_hits,
+        run_agent_harness,
+        sanitize_coach_text,
+    )
+
+    dirty = "按你档案粗算 TDEE 约 2000，模板库暂无专门计划。"
+    assert "TDEE" in expression_pollution_hits(dirty)
+    assert "按你档案粗算" in expression_pollution_hits(dirty)
+    # 「大卡」不能当解释词，否则「TDEE约2663大卡」会漏检
+    assert "TDEE" in expression_pollution_hits("TDEE约2663大卡")
+    assert not expression_pollution_hits("每天大概总消耗约2663大卡")
+    cleaned = sanitize_coach_text(dirty)
+    assert "TDEE" not in cleaned
+    assert "按你档案粗算" not in cleaned
+    assert "模板库暂无" not in cleaned
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(expert="chat", muscles=[], raw="减脂吃多少", params={"topic": "qa"})
+    ctx = build_tool_context(session, intent, profile)
+
+    class _DirtyThenCleanLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "按你档案粗算：TDEE约2663，模板库暂无成套。",
+                    "tool_calls": [],
+                }
+            # 自修打回后应给出干净稿
+            return {
+                "content": "按你的身体情况，每天大概总消耗约 **2663 大卡**，先盯温和缺口就行。",
+                "tool_calls": [],
+            }
+
+    res = asyncio.run(
+        run_agent_harness(
+            _DirtyThenCleanLLM(),
+            "减脂吃多少",
+            ctx,
+            HarnessConfig(
+                scene="chat",
+                system_prompt="test",
+                max_steps=3,
+                finish_tools=frozenset(),
+                max_expression_repairs=1,
+                check_expression=True,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert res.expression_repairs == 1
+    assert "TDEE" not in res.text
+    assert "模板库暂无" not in res.text
+    assert "大概总消耗" in res.text
+
+
+def test_harness_post_draft_text_pass_when_short_intro():
+    """多意图：短 draft_create 导语通过校验后，再走 1 步无工具合并正文（对齐 M02）。"""
+
+    class _ShortDraftThenMergeLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "unused"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "d1",
+                            "name": "draft_create",
+                            "arguments": {
+                                "title": "25分钟居家燃脂",
+                                "text": "今天帮你排好了燃脂课。",
+                                "items": [
+                                    {
+                                        "id": "c1",
+                                        "title": "开合跳",
+                                        "meta": {"sets": 3, "reps": "40秒", "muscle": "全身"},
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                }
+            assert tools is None or tools == []
+            return {
+                "content": (
+                    "卷腹不能局部瘦肚子，全身减脂才管用。"
+                    "下面这场燃脂课一起安排上，动作明细看卡片就行。"
+                ),
+                "tool_calls": [],
+            }
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["全身"],
+        raw="卷腹有用吗，顺便排25分钟燃脂",
+        params={"capabilities": ["qa", "plan"], "modality": ["HIIT"], "ready": True},
+    )
+    ctx = build_tool_context(session, intent, profile)
+    res = asyncio.run(
+        run_agent_harness(
+            _ShortDraftThenMergeLLM(),
+            "卷腹有用吗，顺便排25分钟燃脂",
+            ctx,
+            HarnessConfig(
+                scene="multi",
+                system_prompt="test",
+                max_steps=4,
+                finish_tools=frozenset({"draft_create"}),
+                continue_for_text_after_finish=True,
+                min_finish_text_len=80,
+                check_expression=False,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert res.submission is not None
+    assert res.stop_reason == "completed_text_pass"
+    assert "局部瘦肚子" in res.text or "卷腹" in res.text
+    assert len(res.text) >= 80 or "燃脂课" in res.text
+    assert any(s.get("post_draft_text_pass") for s in res.steps)
+
+
+def test_arbitrate_main_cards_prefers_training_draft():
+    """Artifact 主卡仲裁：同时有 training_draft 与 exercise_ref 时只留草稿主卡。"""
+    from app.brain.harness import arbitrate_main_cards
+
+    blocks = [
+        {"kind": "text", "text": "先答疑再出课"},
+        {
+            "kind": "card",
+            "card_type": "exercise_ref",
+            "title": "开合跳",
+            "items": [{"id": "ex-1", "title": "开合跳"}],
+            "meta": {"source": "knowledge"},
+        },
+        {
+            "kind": "card",
+            "card_type": "training_draft",
+            "title": "减脂课",
+            "items": [{"id": "c1", "title": "开合跳", "meta": {"sets": 3, "reps": "30秒", "muscle": "全身"}}],
+        },
+        {
+            "kind": "card",
+            "card_type": "plan_recommend",
+            "title": "附卡",
+            "items": [],
+            "meta": {"attached": True},
+        },
+        {
+            "kind": "card",
+            "card_type": "profile_confirm",
+            "title": "同步更新训练档案？",
+            "status": "pending",
+            "items": [],
+        },
+    ]
+    out = arbitrate_main_cards(blocks)
+    types = [b.get("card_type") for b in out if isinstance(b, dict) and b.get("card_type")]
+    assert "training_draft" in types
+    assert "exercise_ref" not in types
+    # attached 附卡保留
+    assert any(b.get("card_type") == "plan_recommend" for b in out if isinstance(b, dict))
+    # profile_confirm 不参与主卡互斥，始终放行共存
+    assert "profile_confirm" in types
+
+
+def test_card_text_structure_mismatch_flags_strength_claim_on_cardio_card():
+    """3B：卡片 modality 全是有氧/HIIT 而正文宣称力量打底 → 图文不一致命中。"""
+    from app.brain.harness import card_text_structure_mismatch, draft_structure_facts
+
+    plan = {
+        "card": {
+            "card_type": "training_draft",
+            "items": [
+                {
+                    "title": "跑步机慢跑",
+                    "meta": {"sets": 1, "reps": "20分钟", "muscle": "全身", "modality": "有氧"},
+                },
+                {
+                    "title": "开合跳",
+                    "meta": {"sets": 3, "reps": "40秒", "muscle": "全身", "modality": "HIIT"},
+                },
+            ],
+        }
+    }
+    hits = card_text_structure_mismatch("今天先力量打底，再练后有氧收尾。", plan)
+    assert hits and "图文不一致" in hits[0]
+    assert not card_text_structure_mismatch("今天以有氧和 HIIT 循环为主，练后拉伸。", plan)
+
+    facts = draft_structure_facts(plan)
+    assert "最终卡片动作事实" in facts
+    assert "跑步机慢跑" in facts
+    assert "课型:有氧" in facts

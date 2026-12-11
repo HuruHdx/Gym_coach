@@ -1,0 +1,21 @@
+# 跨能力多意图并行 · 回归验收（4 题：M01–M04）
+#
+#   cd api && ... uvicorn app.main:app --port 8000
+#   cd eval && $env:PROMPTFOO_CONFIG_DIR="$PWD\.pf" && npx promptfoo eval -c promptfooconfig-multi-intent.yaml --no-cache -o out/multi-intent.json
+
+description: "gym-coach · 跨能力多意图并行回归（M01–M04）"
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - file://provider.js
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assertions/shape.js
+  options:
+    provider: "deepseek:deepseek-chat"
+
+tests: file://cases-multi-intent.yaml

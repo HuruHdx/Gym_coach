@@ -139,7 +139,10 @@ class BlockKind(str, Enum):
 
 class CardStatus(str, Enum):
     DRAFT = "draft"
+    PENDING = "pending"
     CONFIRMED = "confirmed"
+    DISMISSED = "dismissed"
+    EXPIRED = "expired"
 
 
 class CardType(str, Enum):
@@ -191,6 +194,22 @@ class AgentReply(BaseModel):
 class MarkCardAdopted(BaseModel):
     session_id: int
     adopted_for_tomorrow: bool = False
+
+
+class MemoryConfirmRequest(BaseModel):
+    """档案确认卡落库：confirm 写 Profile；dismiss 只改 PendingMemory + 卡片状态。"""
+
+    pending_ids: list[int] = Field(default_factory=list)
+    pending_id: Optional[int] = None  # 兼容单条
+    action: Literal["confirm", "dismiss"]
+    turn_id: Optional[int] = None
+
+
+class MemoryConfirmOut(BaseModel):
+    ok: bool = True
+    action: Literal["confirm", "dismiss"]
+    updated_fields: list[str] = Field(default_factory=list)
+    profile: Optional[ProfileOut] = None
 
 
 class NewConversationRequest(BaseModel):

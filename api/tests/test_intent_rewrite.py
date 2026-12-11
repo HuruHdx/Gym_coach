@@ -4,8 +4,11 @@ from app.brain.intent_rewrite import (
     apply_coach_routing,
     apply_plan_kind,
     build_clarification,
+    detect_capabilities,
+    downgrade_premise_correction,
     generate_clarification,
     intent_from_model_json,
+    is_cross_capability,
     merge_intents,
     needs_clarification,
     rewrite_intent,
@@ -1082,3 +1085,110 @@ def test_drop_only_removes_the_item_and_the_substitute():
     prompt = _draft_prompt("背训", [type("Item", (), {"title": "引体向上", "selected": True, "meta": {"muscle": "背"}})()], intent)
     assert "只删除" in prompt
     assert "换成同类" not in prompt
+
+
+def test_capabilities_nutrition_qa_not_cross_multi():
+    """F03/F03b：单纯热量/蛋白问答是信息答复，不算跨能力 multi。"""
+    f03 = Intent(
+        expert="chat",
+        raw="结合我的档案，减脂期每天大概该吃多少热量和蛋白？",
+        params={"topic": "qa", "qa_kind": "decide", "domain": "nutrition", "agent": "coach_chat"},
+    )
+    caps = detect_capabilities(f03.raw, f03)
+    assert "nutrition" in caps or "qa" in caps
+    assert "plan" not in caps
+    assert "recommend" not in caps
+    assert is_cross_capability(caps) is False
+    assert _pick_route(f03, False) == "chat"
+
+    f03b = Intent(
+        expert="chat",
+        raw="减脂期每天吃多少热量和蛋白？",
+        params={"topic": "qa", "qa_kind": "decide", "domain": "nutrition", "agent": "coach_chat"},
+    )
+    assert is_cross_capability(detect_capabilities(f03b.raw, f03b)) is False
+
+
+def test_capabilities_true_cross_qa_plus_plan():
+    """真正跨能力：问答 + 明确排课 → multi。"""
+    intent = Intent(
+        expert="chat",
+        raw="我想瘦肚子，每天卷腹有用吗，顺便帮我排一场核心课",
+        params={"topic": "qa", "qa_kind": "decide", "domain": "training", "agent": "coach_chat"},
+    )
+    caps = detect_capabilities(intent.raw, intent)
+    assert "plan" in caps
+    assert is_cross_capability(caps) is True
+
+
+def test_capabilities_model_field_merged():
+    """意图模型可输出 capabilities，并与规则并集合并。"""
+    intent = intent_from_model_json(
+        {
+            "topic": "qa",
+            "domain": "nutrition",
+            "qa_kind": "decide",
+            "capabilities": ["nutrition"],
+            "muscles": [],
+            "rewrite": "问减脂热量蛋白",
+        },
+        "结合档案问减脂热量蛋白",
+    )
+    assert "nutrition" in intent.params.get("capabilities", [])
+    assert is_cross_capability(intent.params.get("capabilities")) is False
+
+
+def test_premise_correction_does_not_hijack_plan():
+    """纠正前提（时间不紧 / 一周六练）即使模型判 plan，也须拉回 qa/decide，不抢跑出卡。"""
+    hijacked = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "training",
+            "plan_kind": "today_session",
+            "muscles": ["胸"],
+            "rewrite": "按一周六练排胸",
+        },
+        "我时间不紧，我一周六练",
+    )
+    assert hijacked.params.get("topic") == "qa"
+    assert hijacked.params.get("qa_kind") == "decide"
+    assert hijacked.params.get("agent") == "coach_chat"
+    assert hijacked.expert == "chat"
+    assert "plan" not in (hijacked.params.get("capabilities") or [])
+
+    # 排课线程粘性也不能把纠正前提强行粘回 plan
+    profile = Profile(goal=Goal.BULK, experience=Experience.ADVANCED, weight_kg=72)
+    history = [
+        {"role": "user", "text": "今天练什么好"},
+        {"role": "assistant", "text": "建议先练胸"},
+    ]
+    sticky = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="我时间不紧，我一周六练",
+        params={"topic": "plan", "agent": "coach_plan", "ready": True, "modality": ["抗阻"]},
+    )
+    routed = apply_coach_routing(sticky, profile, history)
+    assert routed.params.get("agent") == "coach_chat"
+    assert routed.expert == "chat"
+    assert routed.params.get("topic") == "qa"
+    assert routed.params.get("qa_kind") == "decide"
+
+    # 明确要排课的句子仍走 plan
+    real_plan = intent_from_model_json(
+        {"topic": "plan", "domain": "training", "muscles": ["胸"]},
+        "今天练胸，我时间不紧",
+    )
+    assert real_plan.params.get("topic") == "plan"
+    assert real_plan.params.get("agent") == "coach_plan"
+
+    # 习惯时长陈述也属纠正前提
+    habit = downgrade_premise_correction(
+        Intent(
+            expert="training",
+            raw="我平时每次一个半小时",
+            params={"topic": "plan", "agent": "coach_plan", "ready": True},
+        )
+    )
+    assert habit.params.get("topic") == "qa"
+    assert habit.params.get("qa_kind") == "decide"

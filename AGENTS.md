@@ -39,6 +39,14 @@ H5 样式底线见 `.cursor/rules/gym-ui.mdc`；设计 token 在 `gym-ui/`（该
 3. 不确定产品意图 → 先问，不要猜。  
 4. 不要新建平行「总览」md；长工单可留在 `docs/13-…` 等专题，但现状只维护地图一页。  
 5. 涉及 AI 教练架构决策、核心踩坑复盘、高杠杆小改动或评测跑分变化 → **同一回合追加记入** [`docs/20-AI架构演进与评测台账.md`](docs/20-AI架构演进与评测台账.md)（人话易读格式：日期 / 背景与坑点 / 方案 / Before-After 量化指标）。
+6. 涉及 **AI 架构分层、Harness 引擎/护栏、模型工具增删改、多端/营养等大模块落地或状态变更** → **同一回合同步演进** [`docs/design/27-GymCoach-AI整体架构与Harness蓝图.html`](docs/design/27-GymCoach-AI整体架构与Harness蓝图.html)（更新状态徽章、工具/模块卡片与版本号；该图将持续生长并作为 GitHub README 架构展示源码）。
+
+## 提交与跨机同步（双仓）
+
+完整细则见 [`.cursor/rules/git-submit.mdc`](.cursor/rules/git-submit.mdc)。当用户说「提交下 / 推一下 / 收工」时必须两步走：
+
+1. **先盘点汇报，不直接提交**：同时检查 `Gym_coach` 与 `Gym_coach_Admin` 双仓的 `git status -sb`（含已 commit 未 push 的 `ahead N`），列出改动清单，并专项核对 **DB 结构变更**、**本地 DB 数据未入仓（`api/data/`）** 及 **跨机交接 `.md`**。
+2. **用户确认后 commit + push 一步到位**：严禁只停在本地 commit；完成后回报双仓的分支、commit hash 及 `ahead 0` 同步状态。
 
 ## 常用命令
 

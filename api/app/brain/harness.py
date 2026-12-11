@@ -6,11 +6,13 @@ import asyncio
 from contextlib import ExitStack
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import httpx
+from sqlmodel import Session
 
 from app.brain.llm import LLMClient, _extract_json, track_llm_usage
 from app.brain.observability import observe_span
@@ -38,6 +40,29 @@ def set_global_trace_hook(hook: TraceFn | None) -> None:
     _DEFAULT_GLOBAL_TRACE_HOOK = hook
 
 
+# 单路只读工具默认超时（秒）；超时局部降级，不炸整轮
+DEFAULT_READ_TOOL_TIMEOUT_SEC = 3.0
+
+# 3B 表达污染：出稿黑话 / 裸术语（0 Token 轻检）
+_EXPRESSION_BLACKLIST = (
+    "模板库暂无",
+    "硬塞给你",
+    "按你档案粗算",
+    "当前档案目标参考",
+    "参考值待补全",
+    "待补全",
+    "正在开发中",
+    "我先不拿增肌",
+)
+# 仅挡拉丁字母粘连（如 xTDEEy）；「TDEE约2663大卡」须能命中
+_BARE_TERM_RE = re.compile(r"(?<![A-Za-z])(TDEE|BMR)(?![A-Za-z])")
+# 仅认真正白话解释；勿把「大卡」当解释词，否则「TDEE约2663大卡」会漏检
+_BARE_TERM_EXPLAIN_HINTS = ("总消耗", "每天消耗", "每日消耗", "基础代谢")
+
+# Artifact 主卡优先级（单轮最多 1 张主卡）
+_MAIN_CARD_PRIORITY = ("training_draft", "plan_recommend", "exercise_ref")
+
+
 @dataclass
 class HarnessConfig:
     scene: SceneName
@@ -51,6 +76,29 @@ class HarnessConfig:
     max_repairs: int = 2
     on_trace: TraceFn | None = None
     on_write_confirm: ApprovalFn | None = None
+    read_tool_timeout_sec: float = DEFAULT_READ_TOOL_TIMEOUT_SEC
+    max_expression_repairs: int = 1
+    check_expression: bool = True
+    # 多意图含排课：draft_create 文案过短时，剥离交卷工具再要 1 步完整合并回复
+    continue_for_text_after_finish: bool = False
+    min_finish_text_len: int = 80
+
+
+_POST_DRAFT_TEXT_NUDGE = (
+    "训练草稿已收下，卡片会单独展示。"
+    "请不要再调用任何工具，直接输出完整中文最终回复："
+    "① 先完整答清前面所有问答 / 查数 / 热量诉求（有历史数字就报真实数字）；"
+    "② 再自然引出今天的训练课；"
+    "③ 正文对本课结构的说明必须严格忠实于下方【最终卡片动作事实】（名称/部位/课型/组次），"
+    "禁止嘴上说力量打底/杠铃抗阻而卡片全是有氧或 HIIT；也不要把卡片动作与组次逐行再抄一遍。"
+)
+
+# 正文宣称抗阻/力量，但卡片结构化课型全是有氧/HIIT 时触发图文不一致
+_TEXT_STRENGTH_CLAIM_RE = re.compile(
+    r"(力量打底|抗阻打底|杠铃抗阻|力量为主|抗阻为主|力量训练打底|先力量后有氧)"
+)
+_CARD_CARDIO_MODALITIES = frozenset({"有氧", "HIIT"})
+_CARD_RESISTANCE_MODALITIES = frozenset({"抗阻"})
 
 
 @dataclass
@@ -67,12 +115,15 @@ class HarnessResult:
     error_detail: str | None = None
     pending_approval: dict[str, Any] | None = None
     repairs_used: int = 0
+    expression_repairs: int = 0
+    tool_degrades: int = 0
     dedup_hits: int = 0
     blocked_calls: int = 0
     elapsed_ms: int = 0
     tokens_used: int = 0
     llm_calls: int = 0
     steps: list[dict[str, Any]] = field(default_factory=list)
+    artifacts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_trace_dict(self) -> dict[str, Any]:
         return {
@@ -82,12 +133,15 @@ class HarnessResult:
             "degrade_level": self.degrade_level,
             "error_kind": self.error_kind,
             "repairs_used": self.repairs_used,
+            "expression_repairs": self.expression_repairs,
+            "tool_degrades": self.tool_degrades,
             "dedup_hits": self.dedup_hits,
             "blocked_calls": self.blocked_calls,
             "elapsed_ms": self.elapsed_ms,
             "tokens_used": self.tokens_used,
             "llm_calls": self.llm_calls,
             "steps": list(self.steps),
+            "artifacts": list(self.artifacts),
         }
 
 
@@ -262,6 +316,333 @@ def _emit_trace(cfg: HarnessConfig, result: HarnessResult) -> None:
             log.warning("harness trace hook failed: %s", exc)
 
 
+def expression_pollution_hits(text: str) -> list[str]:
+    """3B 表达污染轻检：命中内部黑话或裸 TDEE/BMR（无白话解释）则返回命中列表。"""
+    body = str(text or "")
+    if not body.strip():
+        return []
+    hits: list[str] = []
+    for phrase in _EXPRESSION_BLACKLIST:
+        if phrase in body:
+            hits.append(phrase)
+    bare = _BARE_TERM_RE.findall(body)
+    if bare and not any(h in body for h in _BARE_TERM_EXPLAIN_HINTS):
+        hits.extend(sorted(set(bare)))
+    return hits
+
+
+def _item_modality(item: dict[str, Any]) -> str:
+    """从卡片 item 或动作库结构化字段取 modality；禁止动作名黑名单。"""
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    raw = str(meta.get("modality") or "").strip()
+    if raw:
+        return raw
+    title = str(item.get("title") or "").strip()
+    if not title:
+        return ""
+    try:
+        from app.exercises_catalog import EXERCISE_BY_NAME
+        from app.taxonomy import canonicalize_exercise
+
+        detail = EXERCISE_BY_NAME.get(canonicalize_exercise(title)) or EXERCISE_BY_NAME.get(title)
+        if isinstance(detail, dict):
+            return str(detail.get("modality") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
+def draft_structure_facts(plan: dict[str, Any] | None) -> str:
+    """把已通过 3A 的最终草稿动作清单格式化为唯一事实，供正文生成忠实引用。"""
+    if not isinstance(plan, dict):
+        return ""
+    card = plan.get("card") if isinstance(plan.get("card"), dict) else {}
+    items = list(card.get("items") or plan.get("items") or [])
+    lines: list[str] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()
+        if not title:
+            continue
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        muscle = str(meta.get("muscle") or "").strip()
+        modality = _item_modality(it) or "未标注"
+        sets = meta.get("sets")
+        reps = meta.get("reps")
+        gear = str(meta.get("gear") or "").strip()
+        bits = [title]
+        if muscle:
+            bits.append(f"部位:{muscle}")
+        bits.append(f"课型:{modality}")
+        if gear:
+            bits.append(f"器械:{gear}")
+        if sets is not None or reps is not None:
+            bits.append(f"组次:{sets or '?'}×{reps or '?'}")
+        lines.append("- " + "；".join(bits))
+    if not lines:
+        return ""
+    return "【最终卡片动作事实（正文结构说明唯一依据）】\n" + "\n".join(lines)
+
+
+def card_text_structure_mismatch(text: str, plan: dict[str, Any] | None) -> list[str]:
+    """3B 轻检：最终卡片结构化课型 vs 正文宣称是否一致（基于 modality 字段）。"""
+    body = str(text or "")
+    if not body.strip() or not isinstance(plan, dict):
+        return []
+    card = plan.get("card") if isinstance(plan.get("card"), dict) else {}
+    items = [it for it in (card.get("items") or plan.get("items") or []) if isinstance(it, dict)]
+    if not items:
+        return []
+    mods = {_item_modality(it) for it in items}
+    mods.discard("")
+    if not mods:
+        return []
+    has_resistance = bool(mods & _CARD_RESISTANCE_MODALITIES)
+    only_cardio = mods and mods <= _CARD_CARDIO_MODALITIES and not has_resistance
+    hits: list[str] = []
+    if only_cardio and _TEXT_STRENGTH_CLAIM_RE.search(body):
+        hits.append("图文不一致：卡片全是有氧/HIIT，正文却宣称力量/抗阻打底")
+    return hits
+
+
+def sanitize_coach_text(text: str) -> str:
+    """兜底清洗：去掉已知黑话，裸 TDEE/BMR 改成白话。"""
+    body = str(text or "")
+    replacements = {
+        "模板库暂无": "眼下没有完全对口的成套计划",
+        "硬塞给你": "硬推给你",
+        "按你档案粗算": "按你的身体情况估算",
+        "当前档案目标参考": "目前建议目标",
+        "参考值待补全": "还缺几项身体资料",
+        "待补全": "还没填写完整",
+        "正在开发中": "还没上线",
+        "我先不拿增肌三分化硬塞给你": "我不会随便拿增肌分化凑数",
+        "我先不拿增肌": "我不会拿增肌计划硬凑",
+    }
+    for bad, good in replacements.items():
+        body = body.replace(bad, good)
+    body = _BARE_TERM_RE.sub(
+        lambda m: "每日大概总消耗" if m.group(1) == "TDEE" else "基础代谢",
+        body,
+    )
+    return body
+
+
+def arbitrate_main_cards(blocks: list[Any]) -> list[Any]:
+    """Artifact Collector：单轮最多 1 张主卡，优先级 training_draft > plan_recommend > exercise_ref。"""
+    if not blocks:
+        return []
+    main_idxs: dict[str, int] = {}
+    for i, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            continue
+        if block.get("kind") not in (None, "card") and block.get("card_type") is None:
+            # 兼容 kind=card
+            if block.get("kind") != "card":
+                continue
+        ctype = str(block.get("card_type") or "")
+        if ctype in _MAIN_CARD_PRIORITY:
+            # 附卡（attached）不参与主卡争夺
+            meta = block.get("meta") if isinstance(block.get("meta"), dict) else {}
+            if meta.get("attached"):
+                continue
+            if ctype not in main_idxs:
+                main_idxs[ctype] = i
+    if not main_idxs:
+        return list(blocks)
+    winner: str | None = None
+    for ctype in _MAIN_CARD_PRIORITY:
+        if ctype in main_idxs:
+            winner = ctype
+            break
+    if winner is None:
+        return list(blocks)
+    keep_idx = main_idxs[winner]
+    out: list[Any] = []
+    for i, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            out.append(block)
+            continue
+        ctype = str(block.get("card_type") or "")
+        meta = block.get("meta") if isinstance(block.get("meta"), dict) else {}
+        if ctype in _MAIN_CARD_PRIORITY and not meta.get("attached") and i != keep_idx:
+            continue
+        out.append(block)
+    return out
+
+
+def collect_artifacts_from_tool_result(
+    name: str,
+    tool_res: dict[str, Any],
+    *,
+    ctx: ToolContext | None = None,
+) -> list[dict[str, Any]]:
+    """从工具结果提取候选卡片（复用正式卡片构造，供主卡仲裁）。"""
+    arts: list[dict[str, Any]] = []
+    if not isinstance(tool_res, dict):
+        return arts
+    plan = tool_res.get("plan")
+    if isinstance(plan, dict) and isinstance(plan.get("card"), dict):
+        card = dict(plan["card"])
+        card.setdefault("kind", "card")
+        arts.append(card)
+    plans = tool_res.get("plans")
+    if isinstance(plans, list) and plans and tool_res.get("matched"):
+        from app.brain.plan_recommend import build_plan_recommend_card
+
+        card = build_plan_recommend_card(
+            [p for p in plans if isinstance(p, dict)],
+            source="plan_recommend_templates",
+            limit=3,
+        )
+        if card:
+            arts.append(card)
+    candidates = tool_res.get("candidates")
+    if (
+        isinstance(candidates, list)
+        and candidates
+        and ctx is not None
+        and name in ("catalog_lookup_knowledge", "catalog_search_exercises")
+    ):
+        from app.brain.knowledge_reply import build_exercise_ref_card
+
+        hits: list[dict[str, Any]] = []
+        for c in candidates[:6]:
+            if not isinstance(c, dict) or not c.get("name"):
+                continue
+            eid = str(c.get("id") or "").strip()
+            if not eid:
+                continue
+            hits.append({"name": str(c["name"]), "id": eid})
+        if hits:
+            card = build_exercise_ref_card(
+                ctx.session,
+                {"kb": {"hits": hits, "near_miss": []}},
+                ctx.intent,
+                limit=4 if name == "catalog_search_exercises" else 3,
+                allow_inline_video=False,
+            )
+            if card:
+                meta = dict(card.get("meta") or {})
+                meta["source"] = name
+                card["meta"] = meta
+                arts.append(card)
+    return arts
+
+
+def _degraded_tool_result(name: str, exc: BaseException | None = None, *, timed_out: bool = False) -> dict[str, Any]:
+    if timed_out:
+        err = f"{name} 查询超时"
+    elif exc is not None:
+        err = f"{name} 查询失败：{type(exc).__name__}"
+    else:
+        err = f"{name} 暂未查到"
+    return {
+        "ok": False,
+        "error": err,
+        "fallback_hint": "基于其余已查到的信息先答复，并自然温和说明该项暂未查到",
+    }
+
+
+def _run_tool_sync_safe(
+    name: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    *,
+    allowed_names: frozenset[str],
+) -> dict[str, Any]:
+    try:
+        return _run_traced_tool(name, args, ctx, allowed_names=allowed_names)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("harness tool %s failed: %s", name, exc)
+        return _degraded_tool_result(name, exc)
+
+
+def _run_read_tool_in_own_session(
+    name: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    *,
+    allowed_names: frozenset[str],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """在工作线程内创建/关闭独立 Session，避免跨线程共用与跨线程 close。"""
+    bind = ctx.session.get_bind()
+    session = Session(bind)
+    thread_ctx = ToolContext(
+        session=session,
+        profile=ctx.profile,
+        intent=ctx.intent,
+        injuries=list(ctx.injuries),
+        avoid=list(ctx.avoid),
+        allow_exercises=list(ctx.allow_exercises),
+        draft_title=ctx.draft_title,
+        draft_items=list(ctx.draft_items or []),
+        tool_trace=[],
+        harness_meta={},
+    )
+    try:
+        result = _run_tool_sync_safe(name, args, thread_ctx, allowed_names=allowed_names)
+        return result, list(thread_ctx.tool_trace)
+    finally:
+        session.close()
+
+
+async def _run_read_tool_with_timeout(
+    name: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    *,
+    allowed_names: frozenset[str],
+    timeout_sec: float,
+) -> dict[str, Any]:
+    """单路只读工具独立 Session + 独立超时；超时/异常局部降级，不炸整轮。"""
+    try:
+        result, traces = await asyncio.wait_for(
+            asyncio.to_thread(
+                _run_read_tool_in_own_session,
+                name,
+                args,
+                ctx,
+                allowed_names=allowed_names,
+            ),
+            timeout=max(0.1, timeout_sec),
+        )
+        if traces:
+            ctx.tool_trace.extend(traces)
+        return result
+    except asyncio.TimeoutError:
+        log.warning("harness tool %s timed out after %.1fs", name, timeout_sec)
+        return _degraded_tool_result(name, timed_out=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("harness tool %s failed: %s", name, exc)
+        return _degraded_tool_result(name, exc)
+
+
+async def _run_read_tools_parallel(
+    jobs: list[dict[str, Any]],
+    ctx: ToolContext,
+    *,
+    allowed_names: frozenset[str],
+    timeout_sec: float,
+) -> list[dict[str, Any]]:
+    """同轮只读工具并行调度（每路独立 Session）；单路失败局部降级。"""
+    return list(
+        await asyncio.gather(
+            *[
+                _run_read_tool_with_timeout(
+                    e["name"],
+                    e["args"],
+                    ctx,
+                    allowed_names=allowed_names,
+                    timeout_sec=timeout_sec,
+                )
+                for e in jobs
+            ]
+        )
+    )
+
+
 async def run_agent_harness(
     llm: LLMClient,
     user_prompt: str,
@@ -357,8 +738,29 @@ async def run_agent_harness(
 
             if not tool_calls:
                 if not cfg.finish_tools:
+                    # 3B：纯文本出稿表达污染轻检
+                    expr_hits = (
+                        expression_pollution_hits(content) if cfg.check_expression else []
+                    )
+                    if expr_hits and result.expression_repairs < cfg.max_expression_repairs:
+                        result.expression_repairs += 1
+                        step_record["repair"] = True
+                        step_record["expression_hits"] = list(expr_hits)
+                        result.steps.append(step_record)
+                        messages.append({"role": "assistant", "content": content})
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "刚才的回复含内部黑话或裸专业缩写（"
+                                    + "、".join(expr_hits)
+                                    + "），请改成普通人听得懂的大白话，不要暴露内部规则，直接给出最终中文回复。"
+                                ),
+                            }
+                        )
+                        continue
                     result.ok = True
-                    result.text = content
+                    result.text = sanitize_coach_text(content) if expr_hits else content
                     result.stop_reason = "completed"
                     result.degrade_level = 2 if forced_last_step else 0
                     result.steps.append(step_record)
@@ -406,18 +808,28 @@ async def run_agent_harness(
             messages.append(_assistant_tool_call_msg(content, tool_calls, step_idx))
             useless_only = True
             should_break_loop = False
+            step_record["degraded"] = 0
 
+            # 预分类：只读并行 / 草稿与写确认串行；鉴权与熔断在调度前完成
+            prepared: list[dict[str, Any]] = []
             for i, tc in enumerate(tool_calls):
                 name = str(tc.get("name") or "")
                 args = _parse_args(tc.get("arguments"))
                 call_id = tc.get("id") or f"call_{step_idx}_{i}"
                 spec = TOOL_REGISTRY.get(name)
-
-                # ── 护栏 1：物理白名单鉴权 + 风险分级（预留 Lv3 HITL） ──
+                entry: dict[str, Any] = {
+                    "name": name,
+                    "args": args,
+                    "call_id": call_id,
+                    "spec": spec,
+                    "tool_res": None,
+                    "skip_exec": False,
+                }
                 if spec is None or name not in allowed_names:
                     result.blocked_calls += 1
                     step_record["blocked"] += 1
-                    tool_res = _run_traced_tool(name, args, ctx, allowed_names=allowed_names)
+                    entry["tool_res"] = _run_traced_tool(name, args, ctx, allowed_names=allowed_names)
+                    entry["skip_exec"] = True
                 elif spec.risk == "write_confirm":
                     approved = cfg.on_write_confirm(name, args, ctx) if cfg.on_write_confirm else False
                     if not approved:
@@ -425,33 +837,76 @@ async def run_agent_harness(
                         step_record["blocked"] += 1
                         result.pending_approval = {"tool": name, "args": args}
                         result.stop_reason = "hitl_pending"
-                        tool_res = {
+                        entry["tool_res"] = {
                             "ok": False,
                             "pending_approval": True,
                             "error": f"操作 {name} 需学员确认后方可执行，已暂停并保留当前上下文。",
                         }
-                        ctx.tool_trace.append({"tool": name, "args": args, "hitl_pending": True, "result_keys": list(tool_res.keys())})
+                        ctx.tool_trace.append(
+                            {"tool": name, "args": args, "hitl_pending": True, "result_keys": list(entry["tool_res"].keys())}
+                        )
+                        entry["skip_exec"] = True
                         should_break_loop = True
-                    else:
-                        useless_only = False
-                        tool_res = _run_traced_tool(name, args, ctx, allowed_names=allowed_names)
-                else:
-                    # ── 护栏 2：重复调用熔断（仅对 read 工具生效） ──
+                elif spec.risk == "read":
                     sig = _tool_signature(name, args)
-                    if spec.risk == "read" and sig in seen_calls:
+                    if sig in seen_calls:
                         result.dedup_hits += 1
                         step_record["dedup"] += 1
-                        tool_res = {
+                        entry["tool_res"] = {
                             "ok": False,
                             "dedup": True,
                             "error": f"你已用相同参数查询过 {name}，结果已在上方对话中，请直接利用已有信息继续，禁止重复查询。",
                         }
-                        ctx.tool_trace.append({"tool": name, "args": args, "dedup": True, "result_keys": list(tool_res.keys())})
+                        ctx.tool_trace.append(
+                            {"tool": name, "args": args, "dedup": True, "result_keys": list(entry["tool_res"].keys())}
+                        )
+                        entry["skip_exec"] = True
                     else:
-                        if spec.risk == "read":
-                            seen_calls.add(sig)
+                        seen_calls.add(sig)
                         useless_only = False
-                        tool_res = _run_traced_tool(name, args, ctx, allowed_names=allowed_names)
+                else:
+                    useless_only = False
+                prepared.append(entry)
+
+            # ── 只读工具并行执行（单路独立超时，局部降级；SQLite 同线程串行容错） ──
+            read_jobs = [
+                e for e in prepared
+                if not e["skip_exec"] and e["spec"] is not None and e["spec"].risk == "read"
+            ]
+            if read_jobs:
+                read_results = await _run_read_tools_parallel(
+                    read_jobs,
+                    ctx,
+                    allowed_names=allowed_names,
+                    timeout_sec=cfg.read_tool_timeout_sec,
+                )
+                for e, tool_res in zip(read_jobs, read_results):
+                    e["tool_res"] = tool_res
+                    if tool_res.get("ok") is False and tool_res.get("fallback_hint"):
+                        result.tool_degrades += 1
+                        step_record["degraded"] += 1
+
+            # ── 草稿 / 已审批写工具串行执行 ──
+            for e in prepared:
+                if e["skip_exec"] or e["tool_res"] is not None:
+                    continue
+                if e["spec"] is not None and e["spec"].risk == "read":
+                    continue
+                useless_only = False
+                e["tool_res"] = _run_traced_tool(
+                    e["name"], e["args"], ctx, allowed_names=allowed_names
+                )
+
+            # 按原始顺序回填 tool 消息，并处理交卷校验 / Artifact 收集
+            pending_text_pass = False
+            for e in prepared:
+                name = e["name"]
+                args = e["args"]
+                call_id = e["call_id"]
+                tool_res = e["tool_res"] or {"ok": False, "error": f"{name} 未执行"}
+
+                for art in collect_artifacts_from_tool_result(name, tool_res, ctx=ctx):
+                    result.artifacts.append(art)
 
                 if name in cfg.finish_tools:
                     if tool_res.get("ok"):
@@ -463,10 +918,54 @@ async def run_agent_harness(
                             else []
                         )
                         if not violations:
-                            result.ok = True
-                            result.submission = plan
-                            result.stop_reason = "completed"
-                            result.degrade_level = 1 if repairs_used > 0 else (2 if forced_last_step else 0)
+                            # 3B：交卷文案表达污染 + 图文结构一致轻检
+                            plan_text = str(plan.get("text") or "")
+                            expr_hits = (
+                                expression_pollution_hits(plan_text)
+                                if cfg.check_expression
+                                else []
+                            )
+                            struct_hits = (
+                                card_text_structure_mismatch(plan_text, plan)
+                                if cfg.check_expression
+                                else []
+                            )
+                            all_hits = list(expr_hits) + list(struct_hits)
+                            if all_hits and result.expression_repairs < cfg.max_expression_repairs:
+                                result.expression_repairs += 1
+                                step_record["repair"] = True
+                                step_record["expression_hits"] = list(all_hits)
+                                tool_res = {
+                                    "ok": False,
+                                    "error": (
+                                        "回复文案需修正后重新提交："
+                                        + "、".join(all_hits)
+                                        + "。正文对本课结构的说明必须忠实于最终卡片动作的 modality/部位/组次。"
+                                    ),
+                                    "violations": all_hits,
+                                }
+                            else:
+                                if expr_hits:
+                                    plan = dict(plan)
+                                    plan["text"] = sanitize_coach_text(plan_text)
+                                    tool_res = {**tool_res, "plan": plan}
+                                result.submission = plan
+                                result.best_submission = plan
+                                plan_body = str(plan.get("text") or "").strip()
+                                need_text_pass = (
+                                    cfg.continue_for_text_after_finish
+                                    and len(plan_body) < max(1, int(cfg.min_finish_text_len or 80))
+                                )
+                                if need_text_pass:
+                                    # 多意图：短排课导语不能当最终回复，再要 1 步完整合并正文
+                                    pending_text_pass = True
+                                    step_record["post_draft_text_pass"] = True
+                                else:
+                                    result.ok = True
+                                    result.stop_reason = "completed"
+                                    result.degrade_level = (
+                                        1 if repairs_used > 0 else (2 if forced_last_step else 0)
+                                    )
                         elif repairs_used < cfg.max_repairs:
                             repairs_used += 1
                             step_record["repair"] = True
@@ -491,10 +990,93 @@ async def run_agent_harness(
                         "content": json.dumps(tool_res, ensure_ascii=False),
                     }
                 )
-                if result.ok or should_break_loop:
+                if result.ok or should_break_loop or pending_text_pass:
                     break
 
             result.steps.append(step_record)
+            if pending_text_pass and result.submission is not None:
+                facts = draft_structure_facts(result.submission)
+                nudge = _POST_DRAFT_TEXT_NUDGE
+                if facts:
+                    nudge = f"{_POST_DRAFT_TEXT_NUDGE}\n\n{facts}"
+                _append_user_nudge(messages, nudge)
+                text_t0 = time.monotonic()
+                prev_calls = usage_bucket["calls"]
+                try:
+                    text_turn = await llm.chat_turn(
+                        messages,
+                        tools=None,
+                        temperature=cfg.temperature,
+                    )
+                    manual_tokens += _extract_manual_tokens(text_turn, usage_bucket, prev_calls)
+                    merged = str(text_turn.get("content") or "").strip()
+                    expr_hits = (
+                        expression_pollution_hits(merged) if cfg.check_expression else []
+                    )
+                    struct_hits = (
+                        card_text_structure_mismatch(merged, result.submission)
+                        if cfg.check_expression
+                        else []
+                    )
+                    if merged and (expr_hits or struct_hits) and result.expression_repairs < cfg.max_expression_repairs:
+                        # 合并正文图文不一致：轻推一次自修
+                        result.expression_repairs += 1
+                        fix_nudge = (
+                            "上一稿图文不一致或含内部黑话，请只输出修正后的完整中文回复："
+                            + "、".join(list(expr_hits) + list(struct_hits))
+                        )
+                        if facts:
+                            fix_nudge = f"{fix_nudge}\n\n{facts}"
+                        _append_user_nudge(messages, fix_nudge)
+                        if merged:
+                            messages.append({"role": "assistant", "content": merged})
+                        retry_turn = await llm.chat_turn(
+                            messages,
+                            tools=None,
+                            temperature=cfg.temperature,
+                        )
+                        manual_tokens += _extract_manual_tokens(
+                            retry_turn, usage_bucket, usage_bucket["calls"]
+                        )
+                        retry_merged = str(retry_turn.get("content") or "").strip()
+                        if retry_merged:
+                            merged = retry_merged
+                            expr_hits = expression_pollution_hits(merged)
+                            struct_hits = card_text_structure_mismatch(merged, result.submission)
+                    if merged and expr_hits:
+                        merged = sanitize_coach_text(merged)
+                    result.ok = True
+                    if merged:
+                        result.text = merged
+                        result.stop_reason = "completed_text_pass"
+                    else:
+                        # 合并正文失败时仍保留草稿卡，退回短导语
+                        result.stop_reason = "completed"
+                    result.degrade_level = 1 if repairs_used > 0 else (2 if forced_last_step else 0)
+                    result.steps.append(
+                        {
+                            "step": len(result.steps) + 1,
+                            "ms": int((time.monotonic() - text_t0) * 1000),
+                            "tool_calls": [],
+                            "dedup": 0,
+                            "blocked": 0,
+                            "repair": False,
+                            "forced": True,
+                            "post_draft_text_pass": True,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    result.ok = True
+                    result.stop_reason = "completed"
+                    result.degrade_level = 2
+                    result.error_kind = classify_llm_error(exc)
+                    result.error_detail = str(exc)[:240]
+                    log.warning(
+                        "harness post-draft text pass error (%s): %s",
+                        result.error_kind,
+                        exc,
+                    )
+                break
             if result.ok or should_break_loop:
                 break
 
@@ -587,6 +1169,15 @@ async def run_agent_harness(
                 result.error_kind = classify_llm_error(exc)
                 result.error_detail = str(exc)[:240]
                 log.warning("harness force_finish error (%s): %s", result.error_kind, exc)
+
+        # 交卷后统一做 Artifact 主卡仲裁（若有候选）
+        if result.artifacts:
+            result.artifacts = arbitrate_main_cards(result.artifacts)
+        if result.submission and isinstance(result.submission.get("card"), dict):
+            # 确保交卷草稿优先生效于 artifacts
+            card = dict(result.submission["card"])
+            card.setdefault("kind", "card")
+            result.artifacts = arbitrate_main_cards([card, *result.artifacts])
 
         result.repairs_used = repairs_used
         result.elapsed_ms = int((time.monotonic() - started) * 1000)

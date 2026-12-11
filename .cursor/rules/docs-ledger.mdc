@@ -9,6 +9,7 @@ alwaysApply: true
 
 新增或改动能力、模型工具、表字段口径、prompt 位置、HTTP/卡片契约时：
 **同一回合内更新 `docs/项目地图.md` 对应小节**；若有跨模块影响，同步改 **§8 耦合表**。  
+涉及 AI 架构分层、Harness 引擎/护栏、工具注册表变更或大模块（App/营养/视频等）状态跃迁时：**同一回合同步更新 `docs/design/27-GymCoach-AI整体架构与Harness蓝图.html`**（持续生长，供 GitHub 项目简介展示）。  
 不要再新建 `docs/01.md`、`abilities.md` 等平行文档。
 
 评测用例仍写在仓库根 `eval/`，只在项目地图「评测」节必要时提一句。

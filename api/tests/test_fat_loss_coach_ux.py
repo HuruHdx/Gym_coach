@@ -49,31 +49,88 @@ def test_format_profile_injects_tdee_and_respects_stored_targets():
     nut = compute_profile_nutrition(p, today=date(2026, 12, 3))
     assert nut is not None
     brief = format_profile_for_llm(p)
-    assert f"TDEE约{int(nut['tdee'])}kcal" in brief
-    assert "当前目标参考约2200kcal" in brief
-    assert "蛋白约140g" in brief
+    # Phase A：干净语义，禁止裸 TDEE / 待补全 / 目标参考黑话
+    assert f"每日大概总消耗约{int(nut['tdee'])}大卡" in brief
+    assert "按当前增肌目标建议热量约2200大卡" in brief
+    assert "若本轮咨询其他目标请以每日大概总消耗为基准调整" in brief
+    assert "目标蛋白约140克" in brief
+    assert "TDEE" not in brief
+    assert "待补全" not in brief
+    assert "目标参考" not in brief
+
+
+def test_nutrition_targets_override_bulk_calories_when_consulting_cut():
+    """增肌画像本轮问减脂时，不得把档案增肌盈余热量当减脂目标返回。"""
+    from app.brain.memory import Intent
+    from app.brain.tools import ToolContext, tool_nutrition_get_daily_targets
+
+    p = _full_profile(calorie_target=3200.0, protein_target_g=140.0)
+    nut = compute_profile_nutrition(p, today=date(2026, 12, 3))
+    assert nut is not None
+    burn = int(nut["tdee"])
+    bmr = int(nut["bmr"])
+    intent = Intent(
+        expert="chat",
+        raw="减脂每天吃多少",
+        params={"goal": "减脂", "goal_source": "utterance"},
+    )
+    ctx = ToolContext(session=None, profile=p, intent=intent)  # type: ignore[arg-type]
+
+    out = tool_nutrition_get_daily_targets(ctx, {"goal": "减脂"})
+    assert out["ready"] is True
+    assert out["effective_goal"] == "减脂"
+    assert out["target_kcal"] == max(bmr, burn - 400)
+    assert out["target_kcal"] != 3200
+    assert out["suggested_kcal_range"] == {
+        "low": max(bmr, burn - 500),
+        "high": max(max(bmr, burn - 500), burn - 300),
+    }
+    assert "增肌" in (out.get("hint") or "")
+
+    # 档案本身就是减脂，或本轮未改目标：仍可用档案存档热量
+    cut_p = _full_profile(goal=Goal.CUT, calorie_target=1900.0, protein_target_g=130.0)
+    cut_ctx = ToolContext(
+        session=None,
+        profile=cut_p,
+        intent=Intent(expert="chat", raw="今天吃多少", params={"goal": "减脂"}),
+    )  # type: ignore[arg-type]
+    cut_out = tool_nutrition_get_daily_targets(cut_ctx, {})
+    assert cut_out["target_kcal"] == 1900
+
+    bulk_ctx = ToolContext(
+        session=None,
+        profile=p,
+        intent=Intent(expert="chat", raw="增肌吃多少", params={"goal": "增肌"}),
+    )  # type: ignore[arg-type]
+    bulk_out = tool_nutrition_get_daily_targets(bulk_ctx, {})
+    assert bulk_out["target_kcal"] == 3200
 
 
 def test_format_profile_marks_missing_nutrition_fields():
     p = Profile(goal=Goal.CUT, experience=Experience.NOVICE, weight_kg=70, days_per_week=4)
     brief = format_profile_for_llm(p)
-    assert "每日热量参考：待补全" in brief
-    assert "缺性别、出生日期、身高" in brief
+    assert "暂未填写" in brief
+    assert "性别" in brief and "出生日期" in brief and "身高" in brief
+    assert "待补全" not in brief
 
 
 def test_nutrition_soft_reply_with_and_without_profile():
     from app.brain.graph import _nutrition_soft_reply
 
     with_data = _nutrition_soft_reply(_full_profile())
-    assert "kcal" in with_data
-    assert "精细三餐食谱" in with_data
-    assert "训练这边我现在就能帮你安排" in with_data
+    assert "大卡" in with_data
+    assert "每天大概总消耗" in with_data
+    assert "训练这边" in with_data
     assert "营养师还没上线" not in with_data
+    assert "按你档案粗算" not in with_data
+    assert "正在开发中" not in with_data
+    assert "TDEE" not in with_data
 
     missing = _nutrition_soft_reply(Profile(goal=Goal.CUT, experience=Experience.NOVICE, days_per_week=3))
-    assert "1.6～1.8g/kg" in missing or "1.6~1.8g/kg" in missing
-    assert "补齐" in missing
+    assert "1.6～1.8" in missing or "1.6~1.8" in missing
+    assert "暂未填写" in missing or "还缺" in missing
     assert "营养师还没上线" not in missing
+    assert "待补全" not in missing
 
 
 def test_fat_loss_decide_chips_skip_calorie_when_already_asked():

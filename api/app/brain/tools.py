@@ -19,8 +19,17 @@ from app.taxonomy import canonicalize_exercise
 from app.tenancy import current_user_id
 
 RiskLevel = Literal["read", "draft", "write_confirm"]
-ToolDomain = Literal["catalog", "history", "draft"]
-SceneName = Literal["plan_fresh", "plan_switch", "plan_revise", "analysis"]
+ToolDomain = Literal["catalog", "history", "draft", "knowledge", "plan_lib", "nutrition"]
+SceneName = Literal[
+    "plan_fresh",
+    "plan_switch",
+    "plan_revise",
+    "analysis",
+    "chat",
+    "recommend",
+    "nutrition",
+    "multi",
+]
 
 _PURE_TWEAK_REPLACE_HINTS = ("换", "改动作", "加", "补", "新增", "替换", "替代", "换成", "改为")
 
@@ -57,6 +66,38 @@ def _stats_match_muscles(name: str, muscles: list[str]) -> bool:
     return any(m in roles for m in want)
 
 
+def _stats_query_names(args: dict[str, Any]) -> list[str]:
+    """支持 names / exercise_name / name，便于多意图跨部位按动作名查数。"""
+    out: list[str] = []
+    raw = args.get("names")
+    if isinstance(raw, list):
+        out.extend(str(x).strip() for x in raw if str(x).strip())
+    elif isinstance(raw, str) and raw.strip():
+        out.append(raw.strip())
+    for key in ("exercise_name", "name"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            out.append(val.strip())
+    return list(dict.fromkeys(out))
+
+
+def _stats_name_matches(exercise_name: str, want_names: list[str]) -> bool:
+    from app.taxonomy import canonicalize_exercise, normalize_exercise_name
+
+    en = normalize_exercise_name(exercise_name or "")
+    ec = canonicalize_exercise(exercise_name or "") or en
+    if not en:
+        return False
+    for raw in want_names:
+        wn = normalize_exercise_name(raw)
+        if not wn:
+            continue
+        wc = canonicalize_exercise(raw) or wn
+        if wn == en or wc == ec or wn in en or en in wn:
+            return True
+    return False
+
+
 def _default_muscles(ctx: ToolContext, args: dict[str, Any]) -> list[str]:
     raw = args.get("muscles")
     if isinstance(raw, list) and raw:
@@ -65,9 +106,14 @@ def _default_muscles(ctx: ToolContext, args: dict[str, Any]) -> list[str]:
 
 
 def _default_modalities(ctx: ToolContext, args: dict[str, Any]) -> list[str]:
+    # 兼容 modality / modalities 两种参数名（减脂燃脂场景常传 modality=["有氧","HIIT"]）
     raw = args.get("modalities")
+    if not isinstance(raw, list) or not raw:
+        raw = args.get("modality")
     if isinstance(raw, list) and raw:
         return [str(m) for m in raw if m]
+    if isinstance(raw, str) and raw.strip():
+        return [raw.strip()]
     mods = session_modalities(ctx.intent)
     return mods or ["抗阻"]
 
@@ -122,12 +168,36 @@ def tool_catalog_search_exercises(ctx: ToolContext, args: dict[str, Any]) -> dic
         "count": len(candidates),
         "block": block,
         "names": [c["name"] for c in candidates],
+        "candidates": [
+            {"name": c["name"], "id": str(c.get("id") or "").strip() or None}
+            for c in candidates
+            if c.get("name")
+        ],
     }
 
 
 def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    muscles = _default_muscles(ctx, args)
-    modalities = _default_modalities(ctx, args)
+    names = _stats_query_names(args)
+    # 按动作名查询时：不受本堂排课部位/课型默认过滤；显式传入的 muscles/modalities 仍生效
+    if names:
+        raw_muscles = args.get("muscles")
+        muscles = (
+            [str(m) for m in raw_muscles if m and str(m) != "全身"]
+            if isinstance(raw_muscles, list) and raw_muscles
+            else []
+        )
+        raw_mods = args.get("modalities")
+        if not isinstance(raw_mods, list) or not raw_mods:
+            raw_mods = args.get("modality")
+        if isinstance(raw_mods, list) and raw_mods:
+            modalities = [str(m) for m in raw_mods if m]
+        elif isinstance(raw_mods, str) and raw_mods.strip():
+            modalities = [raw_mods.strip()]
+        else:
+            modalities = []
+    else:
+        muscles = _default_muscles(ctx, args)
+        modalities = _default_modalities(ctx, args)
     limit = max(1, min(int(args.get("limit") or 6), 12))
     from app.brain.replay_fixture import note_exercise_stats_row
 
@@ -137,10 +207,14 @@ def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> d
     stmt = select(ExerciseStats)
     if uid is not None:
         stmt = stmt.where(ExerciseStats.user_id == uid)
-    for s in ctx.session.exec(stmt.order_by(ExerciseStats.updated_at.desc()).limit(60)).all():
+    # 按名查询时放宽扫描上限，避免被无关部位的近期更新挤掉目标动作
+    scan_limit = 120 if names else 60
+    for s in ctx.session.exec(stmt.order_by(ExerciseStats.updated_at.desc()).limit(scan_limit)).all():
+        if names and not _stats_name_matches(s.exercise_name, names):
+            continue
         if muscles and not _stats_match_muscles(s.exercise_name, muscles):
             continue
-        if not _stats_match_modalities(s.exercise_name, modalities):
+        if modalities and not _stats_match_modalities(s.exercise_name, modalities):
             continue
         note_exercise_stats_row(s)
         lines.append(_format_stat_line(s))
@@ -158,11 +232,13 @@ def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> d
         )
         if len(lines) >= limit:
             break
+    empty_hint = "（暂无该动作历史重量）" if names else "（本堂相关暂无历史重量）"
     return {
         "count": len(lines),
         "lines": lines,
         "hits": hits,
-        "text": "\n".join(lines) if lines else "（本堂相关暂无历史重量）",
+        "names": names,
+        "text": "\n".join(lines) if lines else empty_hint,
     }
 
 
@@ -410,23 +486,265 @@ def tool_history_get_session_detail(ctx: ToolContext, args: dict[str, Any]) -> d
     return {"ok": True, "session": brief, "text": detail_text}
 
 
+def tool_catalog_lookup_knowledge(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """只读查询动作知识（发力/要点/媒体）。多候选仅返回列表，禁止代码层短路反问。"""
+    from app.brain.knowledge import ensure_index, ground_question
+    from app.services.public_catalog import media_pack_by_ids
+
+    query = str(args.get("query") or args.get("name") or ctx.intent.raw or "").strip()
+    if not query:
+        return {"ok": False, "error": "缺少 query", "candidates": []}
+
+    ensure_index()
+    grounding = ground_question(query)
+    hits = list((grounding.hits if hasattr(grounding, "hits") else []) or [])
+    near = list((grounding.near_miss if hasattr(grounding, "near_miss") else []) or [])
+    # 合并候选；不在此层做 ask 短路
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in hits + near:
+        name = str(row.get("name") or "").strip()
+        eid = str(row.get("id") or "").strip()
+        key = eid or name
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        candidates.append(
+            {
+                "id": eid or None,
+                "name": name,
+                "target": row.get("target"),
+                "snippet": row.get("snippet"),
+                "score": row.get("score"),
+            }
+        )
+        if len(candidates) >= 6:
+            break
+
+    passage = str(getattr(grounding, "passage", "") or "")
+    if not candidates and passage:
+        return {
+            "ok": True,
+            "matched": False,
+            "query": query,
+            "candidates": [],
+            "passage": passage[:800],
+            "hint": "未精确命中单一动作；请结合 passage 用口语回答，真模糊时再自然追问，不要暴露内部检索过程。",
+        }
+
+    packs = media_pack_by_ids(
+        ctx.session,
+        [c["id"] for c in candidates if c.get("id")],
+    ) if candidates else {}
+    for c in candidates:
+        pack = packs.get(str(c.get("id") or "")) or {}
+        c["muscle"] = pack.get("muscle") or c.get("target")
+        c["thumb_url"] = pack.get("cover_url") or pack.get("thumb_url")
+        c["has_demo"] = bool(pack.get("demo_url") or pack.get("highlight_url"))
+
+    return {
+        "ok": True,
+        "matched": len(candidates) == 1,
+        "query": query,
+        "candidates": candidates,
+        "passage": passage[:800] if passage else None,
+        "hint": (
+            "命中多个近似候选时，把列表交给模型判断是否需要自然追问；"
+            "禁止在回复里说『库里有几种』这类内部口吻。"
+            if len(candidates) > 1
+            else None
+        ),
+    }
+
+
+def tool_plan_recommend_templates(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """只读检索已发布计划模板；减脂门禁无命中时返回 matched=false + 引导 hint。"""
+    from app.brain.plan_recommend import is_fat_loss_recommend_intent, retrieve_plans
+
+    goal = args.get("goal") or (ctx.intent.params or {}).get("goal")
+    raw = str(args.get("query") or ctx.intent.raw or "")
+    fat_loss = is_fat_loss_recommend_intent(goal=str(goal) if goal else None, raw=raw)
+    muscles = args.get("muscles")
+    if not isinstance(muscles, list):
+        muscles = list(ctx.intent.muscles or []) or None
+    scene_tag = args.get("scene_tag") or (ctx.intent.params or {}).get("plan_scene")
+    gender = getattr(ctx.profile, "gender", None) if ctx.profile else None
+    limit = max(1, min(int(args.get("limit") or 3), 5))
+
+    hits = retrieve_plans(
+        ctx.session,
+        scene_tag=str(scene_tag) if scene_tag else None,
+        muscles=muscles,
+        gender=gender,
+        goal_filter="减脂" if fat_loss else None,
+        limit=limit,
+    )
+    if hits:
+        return {
+            "ok": True,
+            "matched": True,
+            "goal_filter": "减脂" if fat_loss else None,
+            "count": len(hits),
+            "plans": [
+                {
+                    "id": p.get("id"),
+                    "title": p.get("title"),
+                    "subtitle": p.get("subtitle"),
+                    "scene_tag": p.get("scene_tag"),
+                    "split_summary": p.get("split_summary"),
+                    "days_per_week": p.get("days_per_week"),
+                    "minutes_label": p.get("minutes_label"),
+                    "level_label": p.get("level_label"),
+                    "muscle_tags": p.get("muscle_tags"),
+                    "cover_url": p.get("cover_url"),
+                }
+                for p in hits
+            ],
+        }
+    if fat_loss:
+        prefs = []
+        if ctx.profile is not None:
+            prefs = [str(p) for p in (getattr(ctx.profile, "preferences", None) or []) if str(p).strip()]
+        equip_hint = (
+            f"画像已有器械可参考：{'/'.join(prefs)}；"
+            if prefs
+            else "画像未填器械则勿脑补；"
+        )
+        return {
+            "ok": True,
+            "matched": False,
+            "goal_filter": "减脂",
+            "count": 0,
+            "plans": [],
+            "hint": (
+                "不要硬推增肌分化，也不要向用户说「模板库暂无」。"
+                f"{equip_hint}"
+                "请结合本场目标与用户本轮意愿自主调用 catalog_search_exercises 选动作："
+                "有抗阻器械且未明说只要纯有氧/HIIT 时，优先大肌群力量保肌 + 可加练后有氧；"
+                "仅自重/居家或用户明确只要有氧/HIIT 时，再搜有氧/HIIT。"
+                "挑选 3~4 个新手友好动作并自然邀请当场定制。"
+            ),
+        }
+    return {
+        "ok": True,
+        "matched": False,
+        "count": 0,
+        "plans": [],
+        "hint": "未匹配到合适模板；可自然引导按部位当场定制今日课，不要暴露内部检索细节。",
+    }
+
+
+def _goal_label(raw: Any) -> str | None:
+    """Normalize profile/intent goal to a plain Chinese label."""
+    if raw is None:
+        return None
+    if hasattr(raw, "value"):
+        raw = raw.value
+    text = str(raw).strip()
+    return text or None
+
+
+def tool_nutrition_get_daily_targets(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """只读返回干净客观的每日热量/蛋白目标 JSON（无 TDEE/待补全等黑话）。"""
+    from app.services.nutrition_calc import (
+        compute_profile_nutrition,
+        nutrition_missing_fields,
+    )
+
+    profile = ctx.profile
+    profile_goal = _goal_label(getattr(profile, "goal", None)) if profile is not None else None
+    effective_goal = (
+        _goal_label(args.get("goal"))
+        or _goal_label((ctx.intent.params or {}).get("goal"))
+        or profile_goal
+    )
+    missing = nutrition_missing_fields(profile)
+    nut = compute_profile_nutrition(profile) if profile is not None else None
+    if nut is None:
+        return {
+            "ok": True,
+            "ready": False,
+            "missing_fields": missing,
+            "daily_burn_kcal": None,
+            "suggested_kcal_range": None,
+            "target_kcal": None,
+            "protein_g": None,
+            "effective_goal": effective_goal,
+            "hint": (
+                f"暂未填写{'、'.join(missing)}，可先给通用减脂底线："
+                "温和缺口约 300～500 大卡、蛋白大约每公斤体重 1.6～1.8 克；"
+                "不要说『待补全』或『正在开发中』。"
+                if missing
+                else "身体资料不完整，给通用底线即可。"
+            ),
+        }
+
+    burn = int(nut["tdee"])
+    bmr = int(nut["bmr"])
+    cut_low = max(bmr, burn - 500)
+    cut_high = max(cut_low, burn - 300)
+    # 本轮咨询减脂、但档案长期目标不是减脂：绝不用增肌盈余 calorie_target，按总消耗扣温和缺口
+    consult_cut_override = effective_goal == "减脂" and profile_goal != "减脂"
+    if consult_cut_override:
+        target_kcal = max(bmr, burn - 400)
+        hint = (
+            "本轮按减脂咨询：以每日大概总消耗为基准扣温和缺口约 300～500 大卡；"
+            "不要引用档案里的增肌/力量建议热量；只挑 2 个核心数字；"
+            "不要细到每日三餐配菜，不要说正在开发中。"
+        )
+    else:
+        stored_kcal = getattr(profile, "calorie_target", None) if profile else None
+        target_kcal = (
+            int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
+        )
+        hint = (
+            "用大白话回复：每日大概总消耗、建议热量区间、目标蛋白克数；"
+            "只挑 2 个核心数字；不要细到每日三餐配菜，不要说正在开发中。"
+        )
+    stored_protein = getattr(profile, "protein_target_g", None) if profile else None
+    protein_g = (
+        int(round(float(stored_protein)))
+        if stored_protein is not None
+        else int(nut["protein_g"])
+    )
+    return {
+        "ok": True,
+        "ready": True,
+        "missing_fields": [],
+        "daily_burn_kcal": burn,
+        "suggested_kcal_range": {"low": cut_low, "high": cut_high},
+        "target_kcal": target_kcal,
+        "protein_g": protein_g,
+        "effective_goal": effective_goal,
+        "hint": hint,
+    }
+
+
 _PLAN_ALL_SCENES: frozenset[SceneName] = frozenset({"plan_fresh", "plan_switch", "plan_revise"})
 _READ_HIST_SCENES: frozenset[SceneName] = frozenset({"plan_fresh", "plan_switch", "analysis"})
+_CHAT_READ_SCENES: frozenset[SceneName] = frozenset({"chat", "multi", "recommend", "nutrition"})
+_RECOMMEND_SCENES: frozenset[SceneName] = frozenset({"recommend", "multi"})
+_NUTRITION_SCENES: frozenset[SceneName] = frozenset({"nutrition", "multi", "chat"})
+_KNOWLEDGE_SCENES: frozenset[SceneName] = frozenset({"chat", "multi"})
+_MULTI_CATALOG_SCENES: frozenset[SceneName] = frozenset(
+    {"plan_fresh", "plan_switch", "plan_revise", "chat", "recommend", "multi"}
+)
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="catalog_search_exercises",
         domain="catalog",
         risk="read",
-        scenes=_PLAN_ALL_SCENES,
+        scenes=_MULTI_CATALOG_SCENES,
         handler=tool_catalog_search_exercises,
         schema={
             "type": "function",
             "function": {
                 "name": "catalog_search_exercises",
                 "description": (
-                    "从动作库检索本堂候选动作（已自动过滤长期伤病与本场不适高危动作）。"
-                    "【何时调用】全新排课、换部位整套重排、或局部替换/新增动作前，必须先调用拿到标准中文动作名。"
+                    "从动作库检索候选动作（已自动过滤长期伤病与本场不适高危动作）。"
+                    "减脂/燃脂场景可传 modality=['有氧','HIIT'] 检索燃脂友好动作。"
+                    "【何时调用】全新排课、换部位整套重排、局部替换/新增动作前，或无减脂模板时挑选 3~4 个新手燃脂动作参考。"
                     "【何时禁用】仅删除动作或只改组数/次数时禁止调用，直接调 draft_patch；单场分析禁止调用。"
                 ),
                 "parameters": {
@@ -440,7 +758,12 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                         "modalities": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "课型过滤：抗阻/有氧/HIIT/灵活性",
+                            "description": "课型过滤：抗阻/有氧/HIIT/灵活性（与 modality 等价）",
+                        },
+                        "modality": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "课型过滤别名，如 ['有氧','HIIT']；与 modalities 等价",
                         },
                         "equipment": {
                             "type": "array",
@@ -467,32 +790,141 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
     ),
     ToolSpec(
+        name="catalog_lookup_knowledge",
+        domain="knowledge",
+        risk="read",
+        scenes=_KNOWLEDGE_SCENES,
+        handler=tool_catalog_lookup_knowledge,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "catalog_lookup_knowledge",
+                "description": (
+                    "查询动作发力肌群、要点与媒体信息。"
+                    "【何时调用】学员问动作怎么做/练哪里/要点，或需要核对动作知识时。"
+                    "【何时禁用】明确排课定负荷时优先 catalog_search_exercises；单场分析禁用以防跑偏。"
+                    "命中多条近似候选时只返回列表，由你决定是否自然追问，禁止暴露内部检索过程。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "动作名或问题关键词，如『杠铃卧推怎么做』",
+                        },
+                        "name": {
+                            "type": "string",
+                            "description": "动作名别名参数，与 query 等价",
+                        },
+                    },
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="plan_recommend_templates",
+        domain="plan_lib",
+        risk="read",
+        scenes=_RECOMMEND_SCENES,
+        handler=tool_plan_recommend_templates,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "plan_recommend_templates",
+                "description": (
+                    "检索已发布可跟计划模板；明确减脂时只返回减脂/有氧/HIIT 命中。"
+                    "【何时调用】学员要成品计划/长期安排，或减脂荐模板时。"
+                    "【何时禁用】已明确点部位要排今日课时改用 catalog_search_exercises + draft_create。"
+                    "无减脂模板时返回 matched=false 与中性 hint（勿向用户说模板库暂无）；"
+                    "按 hint 结合本场目标/画像器械/本轮意愿自主搜动作，勿锁死只搜有氧+HIIT。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "goal": {
+                            "type": "string",
+                            "description": "目标过滤，如『减脂』",
+                        },
+                        "query": {"type": "string", "description": "用户原话或检索关键词"},
+                        "muscles": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "部位过滤",
+                        },
+                        "scene_tag": {"type": "string", "description": "计划库场景标签"},
+                        "limit": {"type": "integer", "description": "最多返回套数，默认 3"},
+                    },
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="nutrition_get_daily_targets",
+        domain="nutrition",
+        risk="read",
+        scenes=_NUTRITION_SCENES,
+        handler=tool_nutrition_get_daily_targets,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "nutrition_get_daily_targets",
+                "description": (
+                    "按学员档案计算每日大概总消耗、建议热量区间与目标蛋白克数（干净客观 JSON）。"
+                    "本轮 goal=减脂 且档案长期目标非减脂时，按总消耗扣 300～500 缺口，不用增肌盈余热量。"
+                    "【何时调用】学员问热量/蛋白/饮食怎么吃，或减脂起步需要数字参考时。"
+                    "【何时禁用】纯训练动作要领/排课问题不要调用。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "goal": {
+                            "type": "string",
+                            "description": "本轮目标参考，如『减脂』；优先于档案长期目标；可不填",
+                        },
+                    },
+                },
+            },
+        },
+    ),
+    ToolSpec(
         name="history_get_exercise_stats",
         domain="history",
         risk="read",
-        scenes=frozenset({"plan_fresh", "plan_switch", "plan_revise", "analysis"}),
+        scenes=frozenset({"plan_fresh", "plan_switch", "plan_revise", "analysis", "chat", "multi"}),
         handler=tool_history_get_exercise_stats,
         schema={
             "type": "function",
             "function": {
                 "name": "history_get_exercise_stats",
                 "description": (
-                    "查询学员某部位/课型的历史训练【聚合统计】（最近一次重量/次数、历史最佳重量、估算 1RM、近期体感与趋势）。"
-                    "【何时调用】排课定重量前，或分析阶段看宏观进步/瓶颈趋势时调用；必须按本堂或所问 muscles 过滤，禁止拉无关肌群。"
+                    "查询学员历史训练【聚合统计】（最近一次重量/次数、历史最佳重量、估算 1RM、近期体感与趋势）。"
+                    "【何时调用】排课定重量前、分析进步瓶颈，或用户点名问某动作上次多重时调用。"
+                    "【按动作名】用户问「上次杠铃卧推多重」时，传 names=['杠铃卧推']（或 exercise_name）；"
+                    "可与本堂排课部位不同（如本堂练背、仍可查胸推），不要被本堂 muscles 挡住。"
+                    "【按部位】未点名动作时再按 muscles 过滤；未传 names 时默认跟本堂部位。"
                     "【何时禁用】只需看逐组原始衰减细节时改用 history_get_recent_sets；纯删项或只改组数时不要调用。"
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "names": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "按动作名精确/模糊查，如 ['杠铃卧推']；与本堂排课部位可不同",
+                        },
+                        "exercise_name": {
+                            "type": "string",
+                            "description": "单个动作名（等同 names=[该名]）",
+                        },
                         "muscles": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "按目标部位过滤，如 ['胸']；必须与本堂或所问部位一致",
+                            "description": "按目标部位过滤，如 ['胸']；有 names 时可选；无 names 时默认跟本堂部位",
                         },
                         "modalities": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "课型过滤：抗阻/有氧/HIIT/灵活性，默认跟本堂意图",
+                            "description": "课型过滤：抗阻/有氧/HIIT/灵活性；有 names 时默认不过滤，否则跟本堂意图",
                         },
                         "limit": {"type": "integer", "description": "最多返回动作统计条数，默认 6，最大 12"},
                     },
@@ -504,7 +936,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="history_get_recent_sets",
         domain="history",
         risk="read",
-        scenes=_READ_HIST_SCENES,
+        scenes=frozenset({"plan_fresh", "plan_switch", "analysis", "chat", "multi"}),
         handler=tool_history_get_recent_sets,
         schema={
             "type": "function",
@@ -566,7 +998,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="draft_create",
         domain="draft",
         risk="draft",
-        scenes=frozenset({"plan_fresh", "plan_switch"}),
+        scenes=frozenset({"plan_fresh", "plan_switch", "multi"}),
         handler=tool_draft_create,
         schema={
             "type": "function",
@@ -679,6 +1111,9 @@ ANALYSIS_TOOL_SCHEMAS: list[dict[str, Any]] = [
     spec.schema for spec in TOOL_SPECS if "analysis" in spec.scenes
 ]
 
+# 注册表命名前缀（域 + 动作）；单测与文档对齐用
+TOOL_NAME_PREFIXES = ("catalog_", "history_", "draft_", "plan_", "nutrition_")
+
 
 def _is_pure_draft_tweak(ctx: ToolContext) -> bool:
     """局部微调里若仅删项或改组数（不换/不加动作），连动作检索与历史统计也一并裁剪。"""
@@ -715,10 +1150,29 @@ def resolve_plan_scene(ctx: ToolContext) -> SceneName:
 
 
 def specs_for_scene(scene: SceneName, *, ctx: ToolContext | None = None) -> list[ToolSpec]:
-    """按场景动态装配最小工具包（含纯删/改组微调极致裁剪）。"""
+    """按场景动态装配最小工具包（含纯删/改组微调极致裁剪与多意图并集裁剪）。"""
     specs = [spec for spec in TOOL_SPECS if scene in spec.scenes]
     if scene == "plan_revise" and ctx is not None and _is_pure_draft_tweak(ctx):
         specs = [spec for spec in specs if spec.name == "draft_patch"]
+        return specs
+    if scene == "analysis":
+        # 物理红线：分析模式永不开放草稿工具
+        specs = [spec for spec in specs if spec.risk == "read" and spec.domain != "draft"]
+        return specs
+    if scene == "multi" and ctx is not None:
+        caps = set((ctx.intent.params or {}).get("capabilities") or [])
+        # 多意图按能力并集再裁一刀，避免无排课诉求时误开放 draft_create
+        allow_draft = "plan" in caps or (ctx.intent.params or {}).get("topic") == "plan"
+        if not allow_draft:
+            specs = [spec for spec in specs if spec.domain != "draft"]
+        elif ctx.draft_items and _is_pure_draft_tweak(ctx):
+            specs = [spec for spec in specs if spec.name == "draft_patch"]
+        # 无荐模板诉求时收掉 plan_recommend_templates
+        if "recommend" not in caps and (ctx.intent.params or {}).get("plan_kind") != "recommend_plan":
+            specs = [spec for spec in specs if spec.name != "plan_recommend_templates"]
+        # 无营养诉求时收掉 nutrition 工具
+        if "nutrition" not in caps and (ctx.intent.params or {}).get("domain") != "nutrition":
+            specs = [spec for spec in specs if spec.name != "nutrition_get_daily_targets"]
     return specs
 
 

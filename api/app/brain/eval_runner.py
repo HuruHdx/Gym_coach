@@ -362,9 +362,15 @@ def _normalize_qa_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _open_eval_db() -> tuple[Any, Session]:
+    from sqlalchemy.pool import StaticPool
     from sqlmodel import SQLModel, create_engine
 
-    engine = create_engine("sqlite://")
+    # StaticPool + check_same_thread=False：并行只读工具各自 Session(bind) 仍共享同一内存库
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     SQLModel.metadata.create_all(engine)
     return engine, Session(engine)
 

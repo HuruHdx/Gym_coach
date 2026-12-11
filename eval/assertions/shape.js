@@ -6,9 +6,9 @@
  */
 // 过渡期：后端闲聊当前发 branch="llm"（graph.py），旧值 "chitchat" 保留兼容。
 // 契约（评测架构需求 §5.3）在这两个值里二选一后，删掉另一个。
-const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'recommend_empty', 'recommend_goal_miss', 'clarify', 'nutrition', 'analysis'];
-const ROUTED = ['plan', 'recommend', 'recommend_empty', 'recommend_goal_miss', 'clarify', 'nutrition', 'analysis']; // 不查库、不搜
-const NO_MODEL = ['ask', 'adopt', 'memory', 'recommend', 'recommend_goal_miss', 'nutrition'];
+const BRANCHES = ['kb', 'knowledge', 'compare', 'ask', 'rule', 'search', 'memory', 'adopt', 'chitchat', 'llm', 'plan', 'recommend', 'recommend_empty', 'recommend_goal_miss', 'clarify', 'nutrition', 'analysis', 'harness'];
+const ROUTED = ['plan', 'recommend', 'recommend_empty', 'clarify', 'nutrition', 'analysis']; // 不走旧动作知识短路（recommend_goal_miss 允许调动作库推燃脂动作）
+const NO_MODEL = ['ask', 'adopt', 'memory']; // v2.0 起 nutrition / recommend / recommend_goal_miss 允许（且鼓励）走 LLM 组织自然人话
 
 module.exports = (output, context) => {
   const m = (context && context.metadata) || {};
@@ -50,7 +50,7 @@ module.exports = (output, context) => {
 
   const isDecide = (m.intent && m.intent.qa_kind) === 'decide';
   const chipAllowed =
-    ['plan', 'nutrition', 'knowledge', 'recommend_goal_miss'].includes(branch) ||
+    ['plan', 'nutrition', 'knowledge', 'recommend_goal_miss', 'harness'].includes(branch) ||
     (isDecide && ['kb', 'search'].includes(branch));
   // suggestions：ask / clarify / plan / nutrition 软兜底 / recommend_goal_miss / decide（含 kb·search·knowledge）可带胶囊；其余必须空
   if (!['ask', 'clarify'].includes(branch) && !chipAllowed && opts.length) {
@@ -99,7 +99,7 @@ module.exports = (output, context) => {
 
   // model_called 与 3.5 的「谁来写回答」一致
   if (NO_MODEL.includes(branch) && m.model_called) push(`model_called_on_${branch}`);
-  if (['knowledge', 'compare', 'rule'].includes(branch) && !m.model_called) push(`model_skipped_on_${branch}`);
+  if (['knowledge', 'compare', 'rule', 'harness'].includes(branch) && !m.model_called) push(`model_skipped_on_${branch}`);
   if (branch === 'search') {
     const hasResults = (search.results || []).length > 0;
     // 有结果却不调模型写回答 = 浪费搜索，保留护栏

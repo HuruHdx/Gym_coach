@@ -82,6 +82,14 @@ MEMORY_GROUNDING_GUIDE = """【事实优先级与缺省静默】
 2) 缺省静默：用户没主动查自己的记录或档案时，App 暂无记录或档案缺项保持静默，不要主动念叨「本周 0/N」「暂无历史」「身高未填」。
 3) 主动查数不编造：仅当用户明确问自己的历史重量、次数或本周进度时，有记录就准确报出，没查到就坦白说没记录，绝不编造数字。"""
 
+# 所有对外回复共用：亲和真人私教人设（禁止内部黑话/工程师词暴露给用户）
+COACH_PERSONA_GUIDE = """【真人私教人设】
+你是 Gym Coach 的私人健身教练，说话亲和接地气，像微信里熟悉的靠谱私教聊天，不端着、不官腔。
+1) 先正面接住用户这句话，再挑 **2～3 个**真正有用的重点说清楚；别堆术语墙。
+2) 面向普通人说大白话。需要提专业概念时，必须顺口带一句白话解释（例如「每天大概总消耗」），绝不要裸丢 TDEE、BMR、MET 等缩写给用户。
+3) 严禁向用户暴露内部规则、执行过程或工程师视角，例如：「模板库暂无」「我先不拿增肌三分化硬塞给你」「按你档案粗算」「参考值待补全」「当前档案目标参考」「正在开发中」「系统/工具/分支/路由」等。
+4) 对学员一律称呼「你」，不要把档案档位或目标当称呼念出来。"""
+
 # 喂给模型的近轮对话上限（轮≈一来一回里的一条）
 _DIALOGUE_MAX_TURNS = 12
 _DIALOGUE_MAX_CHARS = 1800
@@ -198,7 +206,7 @@ def _following_soft_line(session: Session | None, profile: Profile | None) -> st
 
 
 def _nutrition_brief_for_profile(profile: Profile) -> str:
-    """轻量热量/蛋白参考行；字段不全时只点出缺项，供饮食/减脂问答温和提醒。"""
+    """轻量热量/蛋白参考行；用干净客观语义，禁止 TDEE/待补全/锚点等工程师黑话。"""
     from app.services.nutrition_calc import (
         compute_profile_nutrition,
         nutrition_missing_fields,
@@ -208,18 +216,25 @@ def _nutrition_brief_for_profile(profile: Profile) -> str:
     if nut is None:
         missing = nutrition_missing_fields(profile)
         if not missing:
-            return "每日热量参考：待补全"
-        return f"每日热量参考：待补全（缺{'、'.join(missing)}）"
-    # 档案已存目标优先；始终保留 TDEE，方便本轮问减脂时从维持量另扣缺口
+            return "热量资料：暂未填写完整身体资料"
+        if len(missing) == 1:
+            return f"热量资料：暂未填写{missing[0]}"
+        if len(missing) == 2:
+            return f"热量资料：暂未填写{missing[0]}和{missing[1]}"
+        return f"热量资料：暂未填写{'、'.join(missing[:-1])}和{missing[-1]}"
+    # 档案已存目标优先；保留每日大概总消耗，方便本轮问减脂时从维持量另扣缺口
     stored_kcal = getattr(profile, "calorie_target", None)
     stored_protein = getattr(profile, "protein_target_g", None)
     target_kcal = int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
     protein_g = (
         int(round(float(stored_protein))) if stored_protein is not None else int(nut["protein_g"])
     )
+    raw_goal = getattr(profile, "goal", None)
+    goal_label = raw_goal.value if hasattr(raw_goal, "value") else str(raw_goal or "当前")
     return (
-        f"每日热量参考：TDEE约{int(nut['tdee'])}kcal、"
-        f"当前目标参考约{target_kcal}kcal、蛋白约{protein_g}g"
+        f"每日大概总消耗约{int(nut['tdee'])}大卡；"
+        f"按当前{goal_label}目标建议热量约{target_kcal}大卡；目标蛋白约{protein_g}克"
+        f"（若本轮咨询其他目标请以每日大概总消耗为基准调整）"
     )
 
 
@@ -277,15 +292,68 @@ def build_profile_summary(
     return format_profile_for_llm(profile, modalities=modalities, session=session)
 
 
-def _utterance_session_minutes(raw: str) -> int | None:
-    """本句是否明示了分钟数。意图模型爱瞎填 40，不能当用户说的。"""
-    hit = re.search(r"(\d{1,3})\s*分钟", raw or "")
-    if not hit:
+_CN_HOUR_NUM: dict[str, int] = {
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+}
+
+
+def parse_duration_minutes(text: str) -> int | None:
+    """解析口语时长为分钟。优先完整小时（含「一个半小时」），裸「半小时」仅在无数量修饰时才是 30。
+
+    有效范围 15～180。供意图槽位与本场临时约束便签共用，避免「一个半小时」被切成 30。
+    """
+    t = text or ""
+    if not t.strip():
         return None
-    minutes = int(hit.group(1))
-    if 15 <= minutes <= 180:
-        return minutes
+
+    # 1) N个半小时：一个半小时 / 1个半小时 / 两个半小时 → 90 / 90 / 150
+    m = re.search(r"([一二两三四五1-5])\s*个?\s*半\s*(?:个)?小时", t)
+    if m:
+        token = m.group(1)
+        n = int(token) if token.isdigit() else _CN_HOUR_NUM.get(token)
+        if n:
+            mins = n * 60 + 30
+            if 15 <= mins <= 180:
+                return mins
+
+    # 2) 数字小时：1.5小时 / 2小时 / 1个小时 → round(h*60)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*个?\s*小时", t)
+    if m:
+        mins = int(round(float(m.group(1)) * 60))
+        if 15 <= mins <= 180:
+            return mins
+
+    # 3) 中文整点小时：一个小时 / 一小时 / 两小时 / 两个小时
+    m = re.search(r"([一二两三四五])\s*个?\s*小时", t)
+    if m:
+        n = _CN_HOUR_NUM.get(m.group(1))
+        if n:
+            mins = n * 60
+            if 15 <= mins <= 180:
+                return mins
+
+    # 4) 分钟数
+    m = re.search(r"(\d{1,3})\s*分钟", t)
+    if m:
+        mins = int(m.group(1))
+        if 15 <= mins <= 180:
+            return mins
+
+    # 5) 裸「半小时 / 半个小时」：前面没有「一/二/两/三/数字 + 个?」修饰时才是 30
+    # （「一个半小时」已在步骤 1 命中；此处再挡一层，避免子串误切）
+    if re.search(r"半(?:个)?小时", t) and not re.search(r"[一二两三四五1-9]\s*个?\s*半", t):
+        return 30
     return None
+
+
+def _utterance_session_minutes(raw: str) -> int | None:
+    """本句是否明示了时长。意图模型爱瞎填 40，不能当用户说的。"""
+    return parse_duration_minutes(raw)
 
 
 def _apply_session_minutes(params: dict[str, Any], raw: str, profile: Profile | None) -> None:

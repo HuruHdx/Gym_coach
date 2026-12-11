@@ -26,10 +26,11 @@ CUSTOMIZE_TODAY_CHIP = {
 # 用户明确要减脂方向时，模板文本须真实命中其一（场景「减脂塑形」等）
 _FAT_LOSS_PLAN_MARKERS = ("减脂", "燃脂", "瘦身", "有氧", "hiit")
 
+# LLM 失败时的无黑话兜底（主路径应走模型组织人话）
 FAT_LOSS_MISS_TEXT = (
-    "你想减脂，我先不拿增肌三分化硬塞给你。\n\n"
-    "减脂核心其实是 **力量保肌 + 练后有氧/HIIT + 温和热量缺口**；"
-    "目前模板库暂无专门减脂成套，可以直接当场为你定制。"
+    "减脂这条路，核心其实是 **力量保肌 + 练后有氧/HIIT + 温和热量缺口**。\n\n"
+    "眼下没有完全对口的成套减脂计划，我可以先给你几个新手友好的燃脂动作参考，"
+    "也可以直接当场帮你定制今天的减脂课。"
 )
 
 FAT_LOSS_MISS_CHIPS = [
@@ -261,6 +262,34 @@ def _item_from_plan(card: dict[str, Any], *, selected: bool = True) -> dict[str,
     }
 
 
+def build_plan_recommend_card(
+    plans: list[dict[str, Any]],
+    *,
+    title: str | None = None,
+    source: str = "plan_recommend",
+    attached: bool = False,
+    limit: int = 3,
+) -> dict[str, Any] | None:
+    """正式 plan_recommend 卡：带 cover_url / days_per_week / actions，供 H5 与 Harness Artifact 复用。"""
+    cleaned = [p for p in plans if isinstance(p, dict) and (p.get("id") or p.get("title"))]
+    if not cleaned:
+        return None
+    items = [_item_from_plan(card, selected=i == 0) for i, card in enumerate(cleaned[: max(1, limit)])]
+    n = len(items)
+    meta: dict[str, Any] = {"source": source}
+    if attached:
+        meta["attached"] = True
+    return {
+        "kind": "card",
+        "card_type": "plan_recommend",
+        "title": title or f"为你挑了 {n} 套可跟计划",
+        "status": "draft",
+        "items": items,
+        "actions": [],
+        "meta": meta,
+    }
+
+
 def build_clarify_suggestions(facets: dict[str, Any]) -> list[dict[str, str]]:
     """仅从库里真实存在且选项 ≥2 的维度生成澄清芯片。"""
     suggestions: list[dict[str, str]] = []
@@ -326,19 +355,14 @@ def related_plan_card_blocks(
             filtered.append(card)
     if not filtered:
         return []
-    items = [_item_from_plan(card, selected=i == 0) for i, card in enumerate(filtered[:limit])]
-    n = len(items)
-    return [
-        {
-            "kind": "card",
-            "card_type": "plan_recommend",
-            "title": f"库里有 {n} 套同部位单日计划",
-            "status": "draft",
-            "items": items,
-            "actions": [],
-            "meta": {"source": "plan_recommend_attach", "attached": True},
-        }
-    ]
+    card = build_plan_recommend_card(
+        filtered[:limit],
+        title=f"库里有 {min(len(filtered), limit)} 套同部位单日计划",
+        source="plan_recommend_attach",
+        attached=True,
+        limit=limit,
+    )
+    return [card] if card else []
 
 
 def recommend_plans_reply(
@@ -442,8 +466,8 @@ def recommend_plans_reply(
             "grounding": {"branch": "recommend_miss", "fallback_to_today": True},
         }
 
-    items = [_item_from_plan(card, selected=i == 0) for i, card in enumerate(hits)]
-    n = len(items)
+    card = build_plan_recommend_card(hits, source="plan_recommend", limit=3)
+    n = len((card or {}).get("items") or [])
     if fat_loss:
         text = (
             f"为你挑了 {n} 套减脂向可跟计划。"
@@ -454,19 +478,11 @@ def recommend_plans_reply(
         text = f"为你挑了 {n} 套可跟计划，点进去看详情或直接加入跟练。也可以按部位当场排一场。"
     else:
         text = f"按你的方向挑了 {n} 套，可先看详情再决定跟哪套。"
+    blocks: list[dict[str, Any]] = [{"kind": "text", "text": text}]
+    if card:
+        blocks.append(card)
     return {
-        "blocks": [
-            {"kind": "text", "text": text},
-            {
-                "kind": "card",
-                "card_type": "plan_recommend",
-                "title": f"为你挑了 {n} 套可跟计划",
-                "status": "draft",
-                "items": items,
-                "actions": [],
-                "meta": {"source": "plan_recommend"},
-            },
-        ],
+        "blocks": blocks,
         "suggestions": [CUSTOMIZE_TODAY_CHIP],
         "grounding": {
             "branch": "recommend",

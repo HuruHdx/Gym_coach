@@ -149,6 +149,10 @@ def _ensure_columns() -> None:
         ("trainingsetlog", "completed_at", "TIMESTAMP"),
         ("trainingsetlog", "exercise_id", "VARCHAR"),
         ("feedbackevent", "ai_diagnosis", "TEXT"),
+        # PendingMemory：用户隔离 + 会话溯源 + 状态机（拒绝不硬删）
+        ("pendingmemory", "user_id", "INTEGER"),
+        ("pendingmemory", "conversation_id", "VARCHAR"),
+        ("pendingmemory", "status", "VARCHAR"),
     ]
     url = settings.database_url
 

@@ -69,6 +69,36 @@ def test_related_stats_tool_filters_to_back():
     assert "滑车45度腿举" not in joined
 
 
+def test_history_stats_by_name_ignores_session_muscles():
+    """多意图 M03：本堂练背仍可按动作名查胸推历史，不被 intent.muscles 挡住。"""
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["背"],
+        raw="上次杠铃卧推多重，顺便排背",
+        params={"modality": ["抗阻"], "capabilities": ["recall", "plan"]},
+    )
+    ctx = build_tool_context(session, intent, profile)
+    # 默认跟本堂背：不应带出卧推
+    by_session = execute_tool("history_get_exercise_stats", {"limit": 10}, ctx)
+    assert all(h["name"] != "杠铃卧推" for h in by_session["hits"])
+    # 按动作名：应命中卧推，即使本堂是背
+    by_name = execute_tool(
+        "history_get_exercise_stats",
+        {"names": ["杠铃卧推"], "limit": 6},
+        ctx,
+    )
+    assert any(h["name"] == "杠铃卧推" and h["last_weight"] == 70 for h in by_name["hits"])
+    by_alias = execute_tool(
+        "history_get_exercise_stats",
+        {"exercise_name": "杠铃卧推", "limit": 6},
+        ctx,
+    )
+    assert any(h["name"] == "杠铃卧推" for h in by_alias["hits"])
+    session.close()
+
+
 def test_prefetch_assemble_also_filters_by_muscle():
     session = _db()
     profile = session.exec(select(Profile).limit(1)).first()
@@ -158,11 +188,19 @@ def test_patch_high_risk_joint_stress_idempotent():
 
 
 def test_tool_registry_naming_risk_and_scene_trimming():
-    """Step 2: 工具域+动作命名、风险分级与按 4 场景动态裁剪工具包。"""
-    from app.brain.tools import TOOL_REGISTRY, resolve_plan_scene, tool_names_for_scene
+    """Step 2: 工具域+动作命名、风险分级与按场景动态裁剪工具包（含 Phase A 新只读工具）。"""
+    from app.brain.tools import (
+        TOOL_NAME_PREFIXES,
+        TOOL_REGISTRY,
+        resolve_plan_scene,
+        tool_names_for_scene,
+    )
 
     assert set(TOOL_REGISTRY.keys()) == {
         "catalog_search_exercises",
+        "catalog_lookup_knowledge",
+        "plan_recommend_templates",
+        "nutrition_get_daily_targets",
         "history_get_exercise_stats",
         "history_get_recent_sets",
         "history_get_session_detail",
@@ -170,7 +208,7 @@ def test_tool_registry_naming_risk_and_scene_trimming():
         "draft_patch",
     }
     for name, spec in TOOL_REGISTRY.items():
-        assert name.startswith(("catalog_", "history_", "draft_"))
+        assert name.startswith(TOOL_NAME_PREFIXES)
         assert spec.risk in ("read", "draft", "write_confirm")
 
     session = _db()

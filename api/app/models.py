@@ -293,12 +293,19 @@ class ChatTurn(SQLModel, table=True):
 
 
 class PendingMemory(SQLModel, table=True):
-    """单值档案变更：先问一句，确认后再覆盖。同一时间只留一条待确认。"""
+    """档案变更待确认：按 user_id 强隔离；conversation_id 供同场去重与溯源。
+
+    status: pending | confirmed | dismissed | expired（拒绝不硬删，避免本场重复打扰）。
+    同轮多字段可多行 pending，前端合并为一张 profile_confirm 卡。
+    """
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    field: str
+    user_id: Optional[int] = Field(default=None, index=True)
+    conversation_id: str = Field(default="", index=True, max_length=64)
+    field: str = Field(index=True)
     old_value: str = ""
     new_value: str = ""
+    status: str = Field(default="pending", index=True, max_length=16)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 

@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlmodel import Session, select
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.brain.memory import format_profile_for_llm
+from app.brain.memory import format_profile_for_llm, parse_duration_minutes
 from app.exercise_mapping import INJURY_JOINT_KEYS
 from app.models import ActiveChat, ChatTurn, Profile, utcnow
 from app.tenancy import current_user_id
@@ -224,8 +224,14 @@ def format_current(user_text: str, intent_line: str = "") -> str:
     return "\n".join(parts)
 
 
-_SESSION_MINUTES_RE = re.compile(r"(?:只有|大约|约|控制在|一共|就练|练)\s*(\d{2,3})\s*分钟|(\d{2,3})\s*分钟")
-_HALF_HOUR_CUES = ("半小时", "半个小时")
+_TIME_AMPLE_CUES = (
+    "时间不紧",
+    "不赶时间",
+    "时间充裕",
+    "时间够",
+    "有的是时间",
+    "不赶",
+)
 _BODY_STATE_RE = re.compile(
     r"([^，。！？；,\n]{1,18}(?:有点紧|紧绷|发紧|发酸|有点酸|酸痛|不太舒服|不舒服|不适|微痛|隐隐作痛|累瘫了|很累|没劲|只有哑铃|没有龙门架|出差|酒店)[^，。！？；,\n]{0,8})"
 )
@@ -247,14 +253,41 @@ _DISCOMFORT_CUES = (
 )
 _ORDERED_INJURY_KEYS = tuple(sorted(INJURY_JOINT_KEYS.keys(), key=len, reverse=True))
 
+_GOAL_WORD_MAP = {"增肌": "增肌", "减脂": "减脂", "减肥": "减脂", "力量": "力量", "塑形": "塑形"}
+# 本场临时目标焦点：用户明确围着某目标聊/排，且与长期档案不同才注入
+_TEMP_GOAL_FOCUS_RE = re.compile(
+    r"(?:今天|今晚|这周|本周|这回|这次|先|暂时|临时|按|围绕|针对)?"
+    r".{0,8}(?:想|要|按|走|聊|看|咨询|安排|排|做)?"
+    r".{0,6}(增肌|减脂|减肥|力量|塑形)"
+    r"|(增肌|减脂|减肥|力量|塑形)(?:思路|方向|目标|口径|为主)"
+)
+
+
+def _extract_temp_goal(text: str) -> str | None:
+    """从单句提取本场临时目标词；知识泛问（怎么瘦肚子）不抽。"""
+    t = text or ""
+    if re.search(r"(怎么|如何|为什么|为啥).{0,10}(瘦|增肌|减脂|力量|塑形)", t):
+        return None
+    m = _TEMP_GOAL_FOCUS_RE.search(t)
+    if not m:
+        return None
+    word = next((g for g in m.groups() if g), None)
+    return _GOAL_WORD_MAP.get(word or "")
+
 
 def extract_session_constraints(
     turns: list[dict[str, Any]],
     user_text: str,
+    *,
+    profile_goal: str | None = None,
 ) -> dict[str, Any]:
-    """从本场对话提取轻量临时约束便签（仅本场有效，不入长期画像）。"""
+    """从本场对话提取轻量临时约束便签（仅本场有效，不入长期画像）。
+
+    缺省静默：未提及的临时目标/时长/不适绝不注入；仅当与长期档案不同时写入临时目标焦点。
+    """
     minutes: int | None = None
     notes: list[str] = []
+    temp_goal: str | None = None
     texts: list[str] = []
     for turn in turns or []:
         if str(turn.get("role") or "user") == "user":
@@ -264,29 +297,53 @@ def extract_session_constraints(
     if (user_text or "").strip():
         texts.append(user_text.strip())
 
+    long_goal = (profile_goal or "").strip()
     for text in texts:
-        m = _SESSION_MINUTES_RE.search(text)
-        if m:
-            raw_min = m.group(1) or m.group(2)
-            if raw_min:
-                val = int(raw_min)
-                if 10 <= val <= 180:
-                    minutes = val
-        elif any(cue in text for cue in _HALF_HOUR_CUES):
-            minutes = 30
+        # 明确否定短时长 → 立刻清掉之前的 minutes 上限
+        if any(cue in text for cue in _TIME_AMPLE_CUES):
+            minutes = None
+        parsed = parse_duration_minutes(text)
+        if parsed is not None:
+            minutes = parsed
         for hit in _BODY_STATE_RE.findall(text):
             clean = hit.strip("，。！？ ")
             if clean and clean not in notes:
                 notes.append(clean)
-    return {"minutes": minutes, "notes": notes[-4:]}
+        spoken_goal = _extract_temp_goal(text)
+        if spoken_goal and spoken_goal != long_goal:
+            temp_goal = spoken_goal
+        elif spoken_goal and spoken_goal == long_goal:
+            # 与档案一致则不保留「临时焦点」，避免无意义污染
+            temp_goal = None
+    out: dict[str, Any] = {"minutes": minutes, "notes": notes[-4:]}
+    if temp_goal:
+        out["temp_goal"] = temp_goal
+        if long_goal:
+            out["profile_goal"] = long_goal
+    return out
 
 
 def format_session_constraints(constraints: dict[str, Any]) -> str:
     """渲染常驻本场临时约束便签，防止多轮问答后遗忘。"""
     lines: list[str] = []
+    temp_goal = constraints.get("temp_goal")
+    profile_goal = constraints.get("profile_goal")
+    if isinstance(temp_goal, str) and temp_goal.strip():
+        if isinstance(profile_goal, str) and profile_goal.strip() and profile_goal != temp_goal:
+            lines.append(
+                f"- 本场临时训练焦点：{temp_goal}"
+                f"（优先于长期档案「{profile_goal}」，本场后续问答/排课按此口径，禁止未提及时回弹档案默认值）"
+            )
+        else:
+            lines.append(f"- 本场临时训练焦点：{temp_goal}（仅限本场，优先于档案默认）")
     mins = constraints.get("minutes")
     if isinstance(mins, int):
-        lines.append(f"- 本场单次时长上限：{mins} 分钟（请精简动作数与总组数，控制在此时长内）")
+        if mins <= 45:
+            lines.append(f"- 本场单次时长上限：{mins} 分钟（请精简动作数与总组数）")
+        else:
+            lines.append(
+                f"- 本场可用时长约 {mins} 分钟（时间充裕，按正常完整容量安排，无需刻意压缩动作数）"
+            )
     for note in constraints.get("notes") or []:
         lines.append(f"- 本场临时状态/限制：{note}")
     if not lines:
@@ -638,10 +695,22 @@ def build_worker_context(
     draft_items: list[Any] | None,
     long_term_block: str,
     intent_line: str,
+    *,
+    profile_goal: str | None = None,
 ) -> str:
     today_turns, past = split_turns(session, user_text, history)
     parts = [long_term_block.strip()]
-    constraints_block = format_session_constraints(extract_session_constraints(today_turns, user_text))
+    goal = profile_goal
+    if goal is None:
+        from app.tenancy import get_current_profile
+
+        profile = get_current_profile(session)
+        if profile is not None and getattr(profile, "goal", None) is not None:
+            raw = profile.goal
+            goal = str(getattr(raw, "value", raw) or "") or None
+    constraints_block = format_session_constraints(
+        extract_session_constraints(today_turns, user_text, profile_goal=goal)
+    )
     if constraints_block:
         parts.append(constraints_block)
     past_block = format_past(past)
@@ -814,3 +883,90 @@ def mark_card_adopted(
     )
     session.commit()
     return True
+
+
+def _patch_profile_confirm_in_card(card: dict[str, Any], status: str, pending_ids: set[int] | None) -> bool:
+    """若 card 或其 companion_cards 含匹配的 profile_confirm，回写 status。返回是否改过。"""
+    changed = False
+
+    def _match(payload: dict[str, Any]) -> bool:
+        if str(payload.get("card_type") or "") != "profile_confirm":
+            return False
+        if pending_ids is None:
+            return True
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        ids = {int(x) for x in (meta.get("pending_ids") or []) if str(x).isdigit() or isinstance(x, int)}
+        for item in payload.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            im = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+            pid = im.get("pending_id")
+            if pid is not None:
+                try:
+                    ids.add(int(pid))
+                except (TypeError, ValueError):
+                    pass
+        return bool(ids & pending_ids)
+
+    if _match(card):
+        card["status"] = status
+        changed = True
+    meta = dict(card.get("meta") or {})
+    companions = list(meta.get("companion_cards") or [])
+    new_companions: list[Any] = []
+    for raw in companions:
+        if isinstance(raw, dict) and _match(raw):
+            patched = dict(raw)
+            patched["status"] = status
+            new_companions.append(patched)
+            changed = True
+        else:
+            new_companions.append(raw)
+    if changed:
+        meta["companion_cards"] = new_companions
+        card["meta"] = meta
+    return changed
+
+
+def update_profile_confirm_status(
+    session: Session,
+    *,
+    status: str,
+    pending_ids: list[int] | None = None,
+    turn_id: int | None = None,
+    conversation_id: str | None = None,
+) -> int:
+    """将 ChatTurn 里的 profile_confirm 卡状态回写为 confirmed/dismissed（文本兜底与按钮共用）。"""
+    uid = current_user_id()
+    id_set = {int(x) for x in (pending_ids or []) if x is not None}
+    updated = 0
+    rows: list[ChatTurn] = []
+    if turn_id is not None:
+        row = session.get(ChatTurn, turn_id)
+        if row is not None:
+            rows = [row]
+    else:
+        stmt = select(ChatTurn).where(ChatTurn.role == "assistant")
+        if uid is not None:
+            stmt = stmt.where(ChatTurn.user_id == uid)
+        if conversation_id:
+            stmt = stmt.where(ChatTurn.conversation_id == conversation_id)
+        rows = list(session.exec(stmt.order_by(ChatTurn.id.desc()).limit(30)).all())
+
+    for turn in rows:
+        if uid is not None and turn.user_id is not None and turn.user_id != uid:
+            continue
+        parsed = _as_dict(turn.card)
+        if not isinstance(parsed, dict):
+            continue
+        card = dict(parsed)
+        if _patch_profile_confirm_in_card(card, status, id_set or None):
+            turn.card = card
+            flag_modified(turn, "card")
+            session.add(turn)
+            updated += 1
+            if turn_id is not None:
+                break
+    if updated:
+        session.commit()
+    return updated

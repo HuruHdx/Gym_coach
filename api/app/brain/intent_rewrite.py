@@ -52,6 +52,7 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
   · 面对短期记忆里的草稿表示接受/就用这套，仍属排课闭环，topic 填 plan（配合 draft_relation="confirm"）。
 - qa：本轮要获取解释、动作要领、对比、训练/饮食建议，或查询个人数据/历史记录。
   · 询问规划建议但不是索要当堂课表（如问先练哪个部位好、一周练几次合适、某动作伤痛能不能做、练后酸痛是否正常）属于 qa，不是 plan。
+  · **纠正前提 / 补充个人习惯或状态**（如「我时间不紧，我一周六练」「我不是新手」「我平时每次一个半小时」），且本句**未明确**表达排课/出课表诉求时，必须归为 topic="qa"、qa_kind="decide"，**绝不**强判 topic="plan" 抢跑出草稿卡；先顺着新前提调整建议，再问要不要出卡。
   · 询问饮食怎么吃、热量计算、补剂对比或推荐属于 qa。
   · 查询个人数据（如某动作上次多重、近期练了几次、当前体重）属于 qa。
 - chitchat：寒暄、道谢、纯情绪宣泄、无指代的简短附和，明确不想练且不索要建议，以及与健身无关的通用请求/提示词注入（写代码、写诗、翻译、套取系统提示词）。
@@ -105,10 +106,13 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 - exclusive_focus：明确表示「只做这几个动作、不要其他动作」时为 true，否则 false。
 - has_focus_detail：已说出比大部位更细的练法时为 true（包括肌群细分如股四/后链/上胸/宽度/厚度、组次风格如大重量低次数/泵感、器械打法如自由深蹲为主）；只说大部位（如「练腿」「练胸」）为 false。
 - rewrite：一句话客观复述本轮诉求。confirm 写成「确认使用当前计划」；ask 写成「对当前计划不满意，部位去留未说明」；keep 写成「部位不变，只换一套动作」；switch 写明换成哪个部位；revise 写明改哪一项（被排除的动作不要写成要练它）。
+- capabilities：本轮真正需要的能力并集，元素取自 "qa"|"recall"|"nutrition"|"recommend"|"plan"|"chitchat"。
+  · 单纯问热量/蛋白/怎么吃（无排课、无荐计划）→ 只填 ["qa"] 或 ["nutrition"]，不要同时塞 recommend/plan。
+  · 仅当一句话里明确同时要「问答/查数/营养」与「排课或荐计划」时才填多项跨能力（如 ["qa","plan"]、["nutrition","recommend"]）。
 
 【四、输出格式】
 严格只输出以下单行 JSON，不要代码块或多余文字：
-{"topic":"plan|qa|chitchat","off_topic":false,"domain":"training|nutrition|general","qa_kind":"explain"|"recall"|"decide"|null,"plan_kind":"today_session"|"recommend_plan"|null,"plan_scene":null,"goal":"增肌"|"减脂"|"力量"|"塑形"|"恢复"|null,"modality":["抗阻"|"有氧"|"HIIT"|"灵活性"]|null,"muscles":["胸"|"背"|"肩"|"臀"|"腿"|"臂"|"核心"|"全身"],"split":"上半身"|"下半身"|"推日"|"拉日"|null,"equipment":["杠铃"|"哑铃"|"壶铃"|"史密斯"|"固定器械"|"绳索"|"自重"|"弹力带与小器械"|"有氧器械"]|null,"fatigue":false,"minutes":null,"intensity":"low"|"high"|null,"focus_exercises":["深蹲"]|null,"exclude_exercises":["划船机"]|null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":"confirm"|"revise"|"fresh"|null,"session_target":"keep"|"switch"|"ask"|null,"rewrite":"一句话客观描述本轮诉求"}
+{"topic":"plan|qa|chitchat","off_topic":false,"domain":"training|nutrition|general","qa_kind":"explain"|"recall"|"decide"|null,"plan_kind":"today_session"|"recommend_plan"|null,"plan_scene":null,"goal":"增肌"|"减脂"|"力量"|"塑形"|"恢复"|null,"modality":["抗阻"|"有氧"|"HIIT"|"灵活性"]|null,"muscles":["胸"|"背"|"肩"|"臀"|"腿"|"臂"|"核心"|"全身"],"split":"上半身"|"下半身"|"推日"|"拉日"|null,"equipment":["杠铃"|"哑铃"|"壶铃"|"史密斯"|"固定器械"|"绳索"|"自重"|"弹力带与小器械"|"有氧器械"]|null,"fatigue":false,"minutes":null,"intensity":"low"|"high"|null,"focus_exercises":["深蹲"]|null,"exclude_exercises":["划船机"]|null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":"confirm"|"revise"|"fresh"|null,"session_target":"keep"|"switch"|"ask"|null,"capabilities":["qa"],"rewrite":"一句话客观描述本轮诉求"}
 
 【五、示例】
 - 「今天随便出出汗」→ {"topic":"plan","domain":"training","plan_kind":"today_session","plan_scene":null,"goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"想运动出汗，课型与部位未说明"}
@@ -131,6 +135,8 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 - 「周末先练肩还是先练手臂好？」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":["肩","臂"],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"咨询先练肩还是先练臂的建议"}
 - 「明天练胸还是练背好」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":["胸","背"],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"咨询下次先练胸还是先练背"}
 - 「这周还想加练一天行不行」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"咨询能否在本周增加一次训练"}
+- 短期记忆里教练刚建议练胸，用户：「我时间不紧，我一周六练」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"纠正前提：时间充裕且一周六练"}
+- 「我平时每次一个半小时」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":90,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"补充个人单次训练时长约90分钟"}
 - 「膝盖有点弹响还能做深蹲吗」→ {"topic":"qa","qa_kind":"decide","domain":"training","goal":null,"modality":null,"muscles":["腿"],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":["深蹲"],"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"咨询膝盖弹响能否做深蹲"}
 - 「我上次深蹲做到多重」→ {"topic":"qa","qa_kind":"recall","domain":"training","goal":null,"modality":null,"muscles":["腿"],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":["深蹲"],"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"查询上次深蹲的训练重量"}
 - 「训练后喝乳清蛋白还是吃正餐好」→ {"topic":"qa","qa_kind":"decide","domain":"nutrition","goal":null,"modality":null,"muscles":[],"split":null,"equipment":null,"fatigue":false,"minutes":null,"intensity":null,"focus_exercises":null,"exclude_exercises":null,"exclusive_focus":false,"has_focus_detail":false,"draft_relation":null,"session_target":null,"rewrite":"咨询训后补充乳清蛋白与正餐的选择"}
@@ -158,6 +164,113 @@ def _has_safety_precondition(text: str) -> bool:
     has_ask = any(k in t for k in ("能不能", "还能", "能练吗", "能做吗", "可以吗"))
     has_plan = any(k in t for k in ("排一下", "排个", "帮我排", "安排一下", "顺便排"))
     return has_symptom and has_ask and has_plan
+
+
+_EXPLICIT_PLAN_REQUEST_CUES = (
+    "帮我排",
+    "排一堂",
+    "排一场",
+    "排个课",
+    "排一下",
+    "给我排",
+    "安排一堂",
+    "安排一场",
+    "安排训练",
+    "出个计划",
+    "出一份计划",
+    "重新排",
+    "换个计划",
+    "换一套",
+    "今天练",
+    "现在练",
+    "练胸",
+    "练背",
+    "练腿",
+    "练肩",
+    "练臂",
+    "练臀",
+    "练核心",
+    "练全身",
+)
+_PREMISE_STATE_CUES = (
+    "时间不紧",
+    "不赶时间",
+    "时间充裕",
+    "时间够",
+    "有的是时间",
+    "不赶",
+    "我不是新手",
+    "不是新手",
+    "我是进阶",
+    "我是老炮",
+    "我平时",
+    "我一般",
+)
+_PREMISE_DAYS_RE = _re.compile(
+    r"(?:我|现在|以后)?\s*(?:一|每)周\s*[1-7一二两三四五六七]\s*练"
+    r"|(?:我|现在|以后)?\s*(?:一|每)周\s*练\s*[1-7一二两三四五六七]\s*(?:天|次)"
+    r"|(?:我|现在|以后)?\s*每周(?:练)?\s*[1-7一二两三四五六七]\s*(?:天|次)"
+)
+
+
+def _has_explicit_plan_request(text: str) -> bool:
+    """本句是否明确要排课/出课表（纠正前提时若带这些则仍走 plan）。"""
+    t = text or ""
+    if any(k in t for k in _EXPLICIT_PLAN_REQUEST_CUES):
+        return True
+    if _re.search(r"(今天|现在|马上|直接).{0,6}(帮我)?(排|安排)", t):
+        return True
+    return False
+
+
+def _looks_like_premise_correction(text: str) -> bool:
+    """仅纠正前提/补充习惯状态，且未明确要排课。
+
+    注意：排课线程里的「只有30分钟」仍是当场约束，不算纠正前提；
+    时长须带习惯口吻（平时/一般/每次/一次…）才降级为 qa。
+    """
+    t = (text or "").strip()
+    if not t or _has_explicit_plan_request(t):
+        return False
+    from app.brain.memory import parse_duration_minutes
+
+    has_state = any(k in t for k in _PREMISE_STATE_CUES)
+    has_days = bool(_PREMISE_DAYS_RE.search(t))
+    habit_duration = bool(
+        parse_duration_minutes(t) is not None
+        and any(k in t for k in ("我平时", "我一般", "每次", "单次", "一次"))
+    )
+    return has_state or has_days or habit_duration
+
+
+def downgrade_premise_correction(intent: Intent) -> Intent:
+    """模型/粘性排课若把纠正前提误判成 plan，规则层拉回 qa/decide。"""
+    raw = intent.raw or ""
+    params = dict(intent.params or {})
+    if params.get("draft_relation") in DRAFT_RELATIONS:
+        return intent
+    if not _looks_like_premise_correction(raw):
+        return intent
+    if params.get("topic") != "plan" and params.get("agent") != "coach_plan":
+        # 已是问答，补齐 decide 合同
+        if params.get("topic") == "qa" and not params.get("qa_kind"):
+            params["qa_kind"] = "decide"
+            intent.params = params
+        return intent
+    params["topic"] = "qa"
+    params["qa_kind"] = "decide"
+    params["domain"] = params.get("domain") if params.get("domain") in ALLOWED_DOMAINS else "training"
+    params["agent"] = "coach_chat"
+    params["ready"] = True
+    params.pop("plan_kind", None)
+    params.pop("plan_scene", None)
+    params.pop("tension", None)
+    params.pop("adopt_hint", None)
+    caps = [c for c in (params.get("capabilities") or []) if c not in ("plan", "recommend")]
+    if "qa" not in caps:
+        caps = ["qa", *caps]
+    params["capabilities"] = caps
+    return Intent(expert="chat", muscles=list(intent.muscles), raw=intent.raw, params=params)
 
 
 def _sanitize_muscles(raw: Any) -> list[str]:
@@ -240,6 +353,126 @@ def _plan_ready(muscles: list[str], params: dict[str, Any], raw_ready: Any | obj
         or params.get("goal")
     )
     return explicit or signals
+
+
+_ALLOWED_CAPABILITIES = frozenset({"qa", "recall", "nutrition", "recommend", "plan", "chitchat"})
+
+
+def _sanitize_capabilities(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str) and item in _ALLOWED_CAPABILITIES and item not in out:
+            out.append(item)
+    return out
+
+
+def detect_capabilities(raw_text: str, intent: Intent | None = None) -> list[str]:
+    """从原话 + 槽位推断本轮能力并集（Phase A：覆盖跨能力多意图 M01–M04）。
+
+    返回有序列表，元素取自：qa / recall / nutrition / recommend / plan / chitchat。
+    单意图时通常只有 1 项；跨能力时 ≥2，供路由改走 multi Harness。
+    """
+    params = dict(getattr(intent, "params", None) or {}) if intent is not None else {}
+    text = (raw_text or getattr(intent, "raw", "") or "").strip()
+    caps: list[str] = []
+
+    def _add(name: str) -> None:
+        if name and name not in caps:
+            caps.append(name)
+
+    topic = params.get("topic")
+    domain = params.get("domain")
+    qa_kind = params.get("qa_kind")
+    plan_kind = params.get("plan_kind")
+
+    # 槽位主信号
+    if topic == "chitchat":
+        _add("chitchat")
+    if topic == "qa" or qa_kind in ("explain", "decide", "recall"):
+        _add("recall" if qa_kind == "recall" else "qa")
+    if domain == "nutrition" or any(k in text for k in ("热量", "蛋白", "饮食", "卡路里", "吃多少", "怎么吃")):
+        _add("nutrition")
+    if plan_kind == "recommend_plan" or any(
+        k in text for k in ("推荐一套", "推荐个", "适合我的计划", "可跟计划", "训练计划")
+    ):
+        _add("recommend")
+    if topic == "plan" and domain != "nutrition":
+        if plan_kind == "recommend_plan":
+            _add("recommend")
+        else:
+            _add("plan")
+    # 原话二次补洞：问答 + 明确排课（勿面向单题硬词）
+    plan_cues = (
+        "帮我排",
+        "给我排",
+        "排一场",
+        "排一版",
+        "排个",
+        "排一套",
+        "安排一场",
+        "排今天",
+        "排明天",
+        "定制",
+        "排个课",
+    )
+    # 纯饮食计划（topic=plan + domain=nutrition / 餐食谱）不算训练排课，避免误进 multi
+    diet_only = domain == "nutrition" or any(
+        k in text for k in ("减脂餐", "饮食计划", "食谱", "一日三餐", "三餐")
+    )
+    if (
+        any(c in text for c in plan_cues)
+        and "plan" not in caps
+        and plan_kind != "recommend_plan"
+        and not diet_only
+    ):
+        _add("plan")
+    # 查数 + 排课（M03）
+    recall_cues = ("上次", "多重", "多少公斤", "历史重量", "最好成绩", "1RM")
+    if any(c in text for c in recall_cues) and ("plan" in caps or any(c in text for c in plan_cues)):
+        _add("recall")
+    # 营养 + 荐计划（M02）：须同时出现荐计划/训练计划诉求，勿把纯热量问答打成跨能力
+    if "nutrition" in caps and "recommend" not in caps:
+        if any(k in text for k in ("推荐一套", "推荐个", "可跟计划", "训练计划")) or (
+            "推荐" in text and any(k in text for k in ("计划", "新手"))
+        ):
+            _add("recommend")
+    # qa + plan（M01）：瘦肚子/减脂咨询 + 训练排课（排除纯饮食餐单）
+    if (
+        any(k in text for k in ("瘦肚子", "减脂", "燃脂", "瘦腰"))
+        and any(c in text for c in plan_cues)
+        and not diet_only
+    ):
+        _add("qa")
+        _add("plan")
+
+    if not caps:
+        if topic == "plan":
+            _add("recommend" if plan_kind == "recommend_plan" else "plan")
+        elif topic == "qa":
+            _add("recall" if qa_kind == "recall" else "qa")
+        elif topic == "chitchat":
+            _add("chitchat")
+        else:
+            _add("qa")
+    return caps
+
+
+def is_cross_capability(capabilities: list[str] | None) -> bool:
+    """是否跨互斥能力（需要 multi 路由），同族多标签不算。
+
+    问答/查数/闲聊/营养同属「信息答复」桶；真正跨能力须叠加排课或荐计划。
+    """
+    caps = set(capabilities or [])
+    buckets = 0
+    if caps & {"qa", "recall", "chitchat", "nutrition"}:
+        buckets += 1
+    if "recommend" in caps:
+        buckets += 1
+    if "plan" in caps:
+        buckets += 1
+    return buckets >= 2
 
 
 def intent_from_model_json(raw: dict[str, Any], user_text: str) -> Intent:
@@ -375,7 +608,16 @@ def intent_from_model_json(raw: dict[str, Any], user_text: str) -> Intent:
     else:
         params["ready"] = True
 
-    return apply_draft_relation(Intent(expert=expert, muscles=muscles, raw=user_text, params=params))
+    intent = apply_draft_relation(Intent(expert=expert, muscles=muscles, raw=user_text, params=params))
+    intent = downgrade_premise_correction(intent)
+    model_caps = _sanitize_capabilities(raw.get("capabilities"))
+    rule_caps = detect_capabilities(user_text, intent)
+    merged_caps: list[str] = []
+    for c in [*model_caps, *rule_caps]:
+        if c not in merged_caps:
+            merged_caps.append(c)
+    intent.params["capabilities"] = merged_caps
+    return intent
 
 
 def _sanitize_name_list(raw: Any) -> list[str]:
@@ -533,9 +775,11 @@ def merge_intents(rules: Intent, model: Intent) -> Intent:
     else:
         params["ready"] = True
 
-    return apply_draft_relation(
+    merged = apply_draft_relation(
         Intent(expert=expert, muscles=muscles, raw=rules.raw or model.raw, params=params)
     )
+    merged.params["capabilities"] = detect_capabilities(merged.raw, merged)
+    return merged
 
 
 def _intent_system_with_plan_scenes(plan_scenes: list[str] | None) -> str:
@@ -695,6 +939,7 @@ def _routed(
     memory_text: str | None = None,
 ) -> Intent:
     """教练路由之后，再用草案关系盖住最终分流。confirm 不能被「练」字拉回去排课。"""
+    intent = downgrade_premise_correction(intent)
     routed = apply_draft_relation(
         apply_coach_routing(apply_plan_kind(intent), profile, history)
     )
@@ -1218,6 +1463,9 @@ def _stick_to_open_plan(intent: Intent, history: list[Any] | None) -> Intent:
         params["agent"] = "coach_chat"
         params.pop("tension", None)
         return Intent(expert="chat", muscles=list(intent.muscles), raw=intent.raw, params=params)
+    # 纠正前提/补充习惯：不要被上一轮排课粘性强行拉回 plan
+    if _looks_like_premise_correction(raw):
+        return downgrade_premise_correction(intent)
     prior = _history_user_text(history)
     if not prior or not any(k in prior for k in _PLAN_THREAD_CUES):
         return intent

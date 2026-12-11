@@ -128,6 +128,33 @@ expect('shape recommend 路由正常', run(shape, '这句走排课。', {
   search: {called: false, query: null, results: []},
   citations: [], intent: {topic: 'plan', plan_kind: 'recommend_plan'}, model_called: false, suggestions: [],
 }), true);
+expect('shape nutrition 走 LLM 正常', run(shape, '每天控制在 2200 大卡左右。', {
+  route: 'nutrition', branch: 'nutrition',
+  kb: {queried: false, hit: false, top_score: 0, margin: 0, reason: 'not_queried', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [], intent: {topic: 'plan', domain: 'nutrition'}, model_called: true,
+  suggestions: [{label: '排一场减脂课', prompt: '今天帮我排一场减脂课'}],
+}), true);
+expect('shape recommend_goal_miss 走 LLM 正常', run(shape, '可以先从开合跳和波比跳开始。', {
+  route: 'recommend', branch: 'recommend_goal_miss',
+  kb: {queried: false, hit: false, top_score: 0, margin: 0, reason: 'not_queried', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [], intent: {topic: 'plan', plan_kind: 'recommend_plan'}, model_called: true,
+  suggestions: [{label: '排一场燃脂HIIT', prompt: '今天帮我排一场25分钟燃脂HIIT'}],
+}), true);
+expect('shape harness 分支走 LLM 正常', run(shape, '每天做100个卷腹不能局部瘦肚子。', {
+  route: 'chat', branch: 'harness',
+  kb: {queried: false, hit: false, top_score: 0, margin: 0, reason: 'not_queried', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [], intent: {topic: 'qa', qa_kind: 'decide'}, model_called: true,
+  suggestions: [{label: '排一场减脂课', prompt: '今天帮我排一场减脂课'}],
+}), true);
+expect('shape harness 没调模型非法', run(shape, 'x', {
+  route: 'chat', branch: 'harness',
+  kb: {queried: false, hit: false, top_score: 0, margin: 0, reason: 'not_queried', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [], intent: {topic: 'qa', qa_kind: 'decide'}, model_called: false, suggestions: [],
+}), false);
 
 expect('branch kb 期望命中', run(branch, 'x', kbMeta, {branch: 'kb', reason: 'exact_name'}), true);
 expect('branch 实际 knowledge', run(branch, 'x', knowledgeMeta, {branch: 'kb'}), false);

@@ -215,13 +215,18 @@ def test_new_conversation_keeps_old_turns_out_of_short_term():
 
 
 def test_injury_merges_once_and_can_be_removed():
+    """长期/确诊口径才入档；单次「有点紧/酸」不应静默污染 injuries。"""
     session = _db()
-    first = apply_user_memory(session, "最近膝盖疼，练腿注意点")
-    second = apply_user_memory(session, "膝盖还是有点疼")
+    first = apply_user_memory(session, "膝盖旧伤，练腿注意点")
+    second = apply_user_memory(session, "膝盖还是有伤，继续注意")
     profile = session.exec(select(Profile).limit(1)).one()
     assert profile.injuries == ["膝盖"]
     assert "已记上伤痛：膝盖" in first.note
     assert second.note == ""
+    # 单次紧酸不写入长期伤病
+    transient = apply_user_memory(session, "今天右肩有点紧")
+    assert "肩" not in (session.exec(select(Profile).limit(1)).one().injuries or [])
+    assert transient.note == ""
     apply_user_memory(session, "膝盖好了")
     profile = session.exec(select(Profile).limit(1)).one()
     session.close()
@@ -247,20 +252,25 @@ def test_standing_avoid_is_saved():
 
 
 def test_weight_change_asks_then_confirms():
-    """单值不直接覆盖。页面：说「我现在80公斤」，应先问；下一条回「要」才改档案。"""
+    """单值不直接覆盖：先出 PendingMemory/proposals；回「要」才改档案。"""
     session = _db()
     asked = apply_user_memory(session, "我现在80公斤了")
     profile = session.exec(select(Profile).limit(1)).one()
     assert profile.weight_kg == 72
-    assert "要改成 80kg 吗" in asked.note
-    assert session.exec(select(PendingMemory)).first() is not None
+    assert asked.note == ""  # 确认句改由 profile_confirm 卡承接，不再硬拼正文
+    assert len(asked.proposals) == 1
+    assert asked.proposals[0].field == "weight_kg"
+    assert asked.proposals[0].new_value == "80"
+    pending = session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).first()
+    assert pending is not None and pending.status == "pending"
     done = apply_user_memory(session, "要")
     profile = session.exec(select(Profile).limit(1)).one()
     history = session.exec(select(ProfileHistory).where(ProfileHistory.field == "weight_kg")).all()
     session.close()
     assert profile.weight_kg == 80
-    assert "已把体重更新为 80" in done.note
+    assert "已把体重更新为" in done.note
     assert history[-1].new_value == "80"
+    assert done.confirmed_pending_ids
 
 
 def test_weight_change_can_be_dismissed():
@@ -268,19 +278,104 @@ def test_weight_change_can_be_dismissed():
     apply_user_memory(session, "体重改到 80kg")
     effect = apply_user_memory(session, "不用改")
     profile = session.exec(select(Profile).limit(1)).one()
+    dismissed = session.exec(select(PendingMemory).where(PendingMemory.status == "dismissed")).first()
     session.close()
     assert profile.weight_kg == 72
     assert "先不改档案" in effect.note
+    assert dismissed is not None  # 拒绝不硬删，供同场去重
 
 
 def test_goal_word_in_a_workout_request_does_not_overwrite_profile():
     session = _db()
     apply_user_memory(session, "今天做减脂有氧")
     profile = session.exec(select(Profile).limit(1)).one()
-    pending = session.exec(select(PendingMemory)).first()
+    pending = session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).first()
     session.close()
     assert profile.goal == Goal.BULK
     assert pending is None
+
+
+def test_parse_duration_minutes_full_hour_and_bare_half():
+    """「一个半小时」必须是 90，不能被裸「半小时」子串切成 30。"""
+    from app.brain.memory import parse_duration_minutes
+
+    assert parse_duration_minutes("一次一个半小时吧") == 90
+    assert parse_duration_minutes("1个半小时") == 90
+    assert parse_duration_minutes("1.5小时") == 90
+    assert parse_duration_minutes("一个小时") == 60
+    assert parse_duration_minutes("一小时") == 60
+    assert parse_duration_minutes("两小时") == 120
+    assert parse_duration_minutes("两个半小时") == 150
+    assert parse_duration_minutes("2.5小时") == 150
+    assert parse_duration_minutes("半小时") == 30
+    assert parse_duration_minutes("半个小时") == 30
+    assert parse_duration_minutes("只有40分钟") == 40
+    assert parse_duration_minutes("今天练胸") is None
+
+
+def test_session_constraints_clear_short_minutes_when_time_ample():
+    """先前误判的 30 分钟约束，用户说「时间不紧」后应清除；90 分钟文案不要求压缩。"""
+    from app.brain.memory_context import extract_session_constraints, format_session_constraints
+
+    turns = [{"role": "user", "text": "一次一个半小时吧"}]
+    # 若历史曾被错切成半小时，后续「时间不紧」也要清掉
+    wrong_half = extract_session_constraints(
+        [{"role": "user", "text": "半小时吧"}],
+        "我时间不紧",
+    )
+    assert wrong_half.get("minutes") is None
+
+    long_ok = extract_session_constraints(turns, "一次一个半小时吧")
+    assert long_ok.get("minutes") == 90
+    formatted = format_session_constraints(long_ok)
+    assert "本场可用时长约 90 分钟" in formatted
+    assert "无需刻意压缩动作数" in formatted
+    assert "精简动作数" not in formatted
+
+    short = format_session_constraints({"minutes": 30, "notes": []})
+    assert "本场单次时长上限：30 分钟" in short
+    assert "精简动作数" in short
+
+
+def test_days_per_week_chinese_triggers_pending_memory():
+    """「我一周六练」应触发先问后改；「这周练了2次」绝不误触发。"""
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).one()
+    assert profile.days_per_week == 4
+
+    asked = apply_user_memory(session, "我一周六练")
+    pending = session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).first()
+    profile = session.exec(select(Profile).limit(1)).one()
+    assert pending is not None
+    assert pending.field == "days_per_week"
+    assert pending.new_value == "6"
+    assert profile.days_per_week == 4  # 先问后改，尚未落库
+    assert asked.note == ""
+    assert len(asked.proposals) == 1
+    assert asked.proposals[0].new_display == "每周 6 天"
+
+    # 标记 dismissed 后验证单周统计不触发；同场也不再弹 days_per_week
+    pending.status = "dismissed"
+    session.add(pending)
+    session.commit()
+    skipped = apply_user_memory(session, "这周练了2次")
+    assert session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).first() is None
+    assert skipped.proposals == []
+    assert session.exec(select(Profile).limit(1)).one().days_per_week == 4
+
+    # 同场已 dismissed：再说一周六练也不再弹
+    again = apply_user_memory(session, "我现在一周六练")
+    assert again.proposals == []
+
+    # 新会话可再触发（阿拉伯数字口语）
+    from app.brain.memory_context import start_new_conversation
+
+    start_new_conversation(session)
+    asked5 = apply_user_memory(session, "现在每周5练")
+    pending5 = session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).first()
+    session.close()
+    assert pending5 is not None and pending5.new_value == "5"
+    assert asked5.proposals and asked5.proposals[0].new_value == "5"
 
 
 def test_new_or_adopted_draft_expires_prior_cards_and_compacts_prompt():
@@ -359,3 +454,190 @@ def test_new_or_adopted_draft_expires_prior_cards_and_compacts_prompt():
     assert "已采纳《练胸哑铃版》，共 2 个动作" in prompt_after_adopt
     assert "4x10" not in prompt_after_adopt
     assert "上斜哑铃飞鸟" not in prompt_after_adopt
+
+
+def test_pending_memory_user_isolation_and_multi_field_merge():
+    """PendingMemory 按 user_id 隔离；同轮多字段合并为多条 pending + 一张卡。"""
+    from app.brain.memory_write import build_profile_confirm_card
+    from app.tenancy import set_current_user_id
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    session = Session(engine)
+    session.add(Profile(user_id=1, goal=Goal.BULK, weight_kg=70, days_per_week=4, injuries=[]))
+    session.add(Profile(user_id=2, goal=Goal.BULK, weight_kg=80, days_per_week=3, injuries=[]))
+    session.commit()
+
+    set_current_user_id(1)
+    effect = apply_user_memory(session, "可我想减脂啊，我现在一周六练")
+    assert {p.field for p in effect.proposals} == {"goal", "days_per_week"}
+    card = build_profile_confirm_card(effect.proposals)
+    assert card["card_type"] == "profile_confirm"
+    assert card["status"] == "pending"
+    assert len(card["items"]) == 2
+    assert set(card["meta"]["pending_ids"]) == {p.pending_id for p in effect.proposals}
+
+    u1_pending = session.exec(
+        select(PendingMemory).where(PendingMemory.user_id == 1, PendingMemory.status == "pending")
+    ).all()
+    assert len(u1_pending) == 2
+
+    set_current_user_id(2)
+    # 用户2看不到用户1的 pending，确认也不会误改
+    effect2 = apply_user_memory(session, "要")
+    assert effect2.applied == []
+    profile2 = session.exec(select(Profile).where(Profile.user_id == 2)).one()
+    assert profile2.goal == Goal.BULK
+    assert profile2.days_per_week == 3
+
+    set_current_user_id(1)
+    session.close()
+    set_current_user_id(None)
+
+
+def test_natural_goal_and_habit_minutes_trigger_but_temp_minutes_skip():
+    """自然口语可触发长期变更；「今天只有30分钟」不进 session_minutes 档案。"""
+    session = _db()
+    goal_hit = apply_user_memory(session, "可我想减脂啊")
+    assert any(p.field == "goal" and p.new_value == "减脂" for p in goal_hit.proposals)
+
+    # 清 pending 以免挡后续字段
+    for row in session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).all():
+        row.status = "dismissed"
+        session.add(row)
+    session.commit()
+
+    habit = apply_user_memory(session, "平时一次一个半小时")
+    assert any(p.field == "session_minutes" and p.new_value == "90" for p in habit.proposals)
+
+    for row in session.exec(select(PendingMemory).where(PendingMemory.status == "pending")).all():
+        row.status = "dismissed"
+        session.add(row)
+    session.commit()
+
+    temp = apply_user_memory(session, "今天只有30分钟")
+    assert not any(p.field == "session_minutes" for p in temp.proposals)
+    knowledge = apply_user_memory(session, "怎么瘦肚子")
+    assert not any(p.field == "goal" for p in knowledge.proposals)
+    session.close()
+
+
+def test_session_temp_goal_focus_silent_default_and_priority():
+    """本场临时目标：缺省静默；与档案不同才注入，并声明优先于长期档案。"""
+    from app.brain.memory_context import extract_session_constraints, format_session_constraints
+
+    empty = extract_session_constraints([], "今天练胸", profile_goal="增肌")
+    assert "temp_goal" not in empty
+    assert format_session_constraints(empty) == ""
+
+    # 知识泛问不抽临时目标
+    ask = extract_session_constraints([], "怎么瘦肚子比较快", profile_goal="增肌")
+    assert "temp_goal" not in ask
+
+    focused = extract_session_constraints(
+        [{"role": "user", "text": "今天按减脂思路帮我看看饮食和训练"}],
+        "蛋白怎么吃",
+        profile_goal="增肌",
+    )
+    assert focused.get("temp_goal") == "减脂"
+    rendered = format_session_constraints(focused)
+    assert "本场临时训练焦点：减脂" in rendered
+    assert "优先于长期档案「增肌」" in rendered
+    assert "禁止未提及时回弹" in rendered
+
+    # 与档案一致不注入
+    same = extract_session_constraints([], "今天按增肌安排", profile_goal="增肌")
+    assert "temp_goal" not in same
+
+
+def test_memory_confirm_api_updates_profile_and_chat_card():
+    """POST /api/chat/memory-confirm：confirm 写档案+营养联动；dismiss 回写卡片状态。"""
+    from app.brain.memory_context import save_exchange, update_profile_confirm_status
+    from app.brain.memory_write import _apply_pending_rows, _dismiss_pending_rows, build_profile_confirm_card
+    from app.services.nutrition_calc import sync_profile_nutrition_targets
+    from app.tenancy import set_current_user_id
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).one()
+    profile.height_cm = 175
+    profile.gender = "男"
+    profile.birth_date = "1995-01-01"
+    profile.activity_level = "moderate"
+    session.add(profile)
+    session.commit()
+
+    effect = apply_user_memory(session, "可我想减脂啊")
+    assert effect.proposals
+    card = build_profile_confirm_card(effect.proposals)
+    turn_id = save_exchange(
+        session,
+        "可我想减脂啊",
+        [{"kind": "text", "text": "可以按减脂口径聊"}, card],
+    )
+    assert turn_id is not None
+
+    pending_ids = [p.pending_id for p in effect.proposals]
+    rows = [session.get(PendingMemory, pid) for pid in pending_ids]
+    rows = [r for r in rows if r is not None]
+    applied = _apply_pending_rows(session, profile, rows)
+    assert "goal" in applied.applied
+    update_profile_confirm_status(
+        session,
+        status="confirmed",
+        pending_ids=pending_ids,
+        turn_id=turn_id,
+    )
+    session.refresh(profile)
+    assert profile.goal == Goal.CUT
+    # 改 goal 应联动营养目标（有身高体重生日即可算）
+    sync_profile_nutrition_targets(profile)
+    session.add(profile)
+    session.commit()
+    assert profile.calorie_target is not None
+
+    turn = session.get(ChatTurn, turn_id)
+    assert turn is not None and turn.card is not None
+    assert turn.card["status"] == "confirmed"
+
+    # dismiss 路径：新会话再提一周六练后拒绝
+    from app.brain.memory_context import start_new_conversation
+
+    start_new_conversation(session)
+    asked = apply_user_memory(session, "我一周六练")
+    card2 = build_profile_confirm_card(asked.proposals)
+    turn2 = save_exchange(session, "我一周六练", [{"kind": "text", "text": "收到"}, card2])
+    rows2 = [session.get(PendingMemory, p.pending_id) for p in asked.proposals]
+    rows2 = [r for r in rows2 if r is not None]
+    _dismiss_pending_rows(session, rows2)
+    update_profile_confirm_status(
+        session,
+        status="dismissed",
+        pending_ids=[int(r.id) for r in rows2 if r.id],
+        turn_id=turn2,
+    )
+    turn2_row = session.get(ChatTurn, turn2)
+    assert turn2_row is not None and turn2_row.card["status"] == "dismissed"
+    session.close()
+    set_current_user_id(None)
+
+
+def test_text_confirm_syncs_profile_confirm_card_status():
+    """文本「好」消费 PendingMemory 后，应能回写历史 profile_confirm 卡。"""
+    from app.brain.memory_context import save_exchange, update_profile_confirm_status
+    from app.brain.memory_write import build_profile_confirm_card
+
+    session = _db()
+    asked = apply_user_memory(session, "我一周六练")
+    card = build_profile_confirm_card(asked.proposals)
+    turn_id = save_exchange(session, "我一周六练", [{"kind": "text", "text": "先确认下"}, card])
+    done = apply_user_memory(session, "改吧")
+    assert "days_per_week" in done.applied
+    update_profile_confirm_status(
+        session,
+        status="confirmed",
+        pending_ids=done.confirmed_pending_ids,
+        turn_id=turn_id,
+    )
+    turn = session.get(ChatTurn, turn_id)
+    session.close()
+    assert turn is not None and turn.card["status"] == "confirmed"

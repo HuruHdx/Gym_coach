@@ -80,6 +80,26 @@ _NEEDLE_STOP = frozenset(
         "动作",
         "区别",
         "不同",
+        # 通用动词/咨询词：防止「结合→跑跳结合」「参考→…」误命中
+        "结合",
+        "参考",
+        "按照",
+        "根据",
+        "档案",
+        "热量",
+        "蛋白",
+        "每天",
+        "大概",
+        "应该",
+        "多少",
+        "怎么吃",
+        "吃多少",
+        "减脂",
+        "瘦肚子",
+        "燃脂",
+        "计划",
+        "推荐",
+        "安排",
     }
 )
 _REJECT = frozenset({"都不是", "不是这些", "都不是这些"})
@@ -548,12 +568,21 @@ def _english_names(question: str) -> list[str]:
     return [n for n in found if len(n) == longest]
 
 
-def _needle(core: str) -> str:
+def _needle(core: str, *, min_len: int = 3) -> str:
+    """从 core 抽检索针。
+
+    默认最短 3 字，避免「结合」等通用双字动词误命中动作库；
+    对比两侧解析可传 min_len=2，以保留「划船」等动作词家族。
+    """
     best = ""
     n = len(core)
-    for length in range(min(n, 12), 1, -1):
+    if n < min_len:
+        return ""
+    for length in range(min(n, 12), min_len - 1, -1):
         for i in range(0, n - length + 1):
             piece = core[i : i + length]
+            if len(piece) < min_len:
+                continue
             if piece in _NEEDLE_STOP or piece in QA_CANONICAL:
                 continue
             if piece in _substrings and len(piece) > len(best):
@@ -794,7 +823,7 @@ def _resolve_side(part: str) -> tuple[str, list[Doc]]:
     if len(keys) == 1:
         target = normalize_exercise_name(QA_CANONICAL[keys[0]])
         return keys[0], list(_by_norm.get(target) or [])
-    needle = _needle(label)
+    needle = _needle(label, min_len=2)
     if not needle:
         return label, []
     docs = [d for d in _docs if needle in d.norm and looks_like_exercise_name(d.name_zh)]

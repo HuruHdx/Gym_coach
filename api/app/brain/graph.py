@@ -133,13 +133,29 @@ def _step(node: str, started: float, **output: Any) -> dict[str, Any]:
 
 def _pick_route(
     intent: Intent, has_draft: bool
-) -> Literal["clarify", "plan", "chat", "nutrition", "recommend"]:
+) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "multi"]:
     params = intent.params or {}
     topic = params.get("topic")
     domain = params.get("domain")
     # 口头说采纳 / 开始训练：不新开课。真正采纳只在卡片按钮上。
     if params.get("adopt_hint"):
         return "chat"
+    # Phase A：跨能力多意图走统一 Harness（仍守 clarify/安全门禁）
+    from app.brain.intent_rewrite import detect_capabilities, is_cross_capability
+
+    caps = list(params.get("capabilities") or detect_capabilities(intent.raw, intent))
+    params["capabilities"] = caps
+    intent.params["capabilities"] = caps
+    if is_cross_capability(caps) and not params.get("off_topic"):
+        # 伤病安全前置仍先 clarify，不出卡
+        if params.get("safety_precondition") or params.get("safety_clarify"):
+            return "clarify"
+        if "plan" in caps and needs_clarification(intent, has_draft=has_draft) and not (
+            has_draft and is_draft_revision_safe(intent)
+        ):
+            # 信息不足的排课仍 clarify；其余半边问答在澄清后再答
+            return "clarify"
+        return "multi"
     if topic == "plan":
         if domain == "nutrition":
             return "nutrition"
@@ -425,13 +441,135 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     }
 
 
+async def _compose_fat_loss_miss_reply(
+    state: ChatState,
+    intent: Intent,
+) -> dict[str, Any]:
+    """减脂模板无命中：走 recommend Harness（查模板 + 燃脂动作 + 3B 自修），可挂 exercise_ref。"""
+    from app.brain.harness import (
+        HarnessConfig,
+        arbitrate_main_cards,
+        expression_pollution_hits,
+        run_agent_harness,
+        sanitize_coach_text,
+    )
+    from app.brain.knowledge_reply import build_exercise_ref_card
+    from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
+    from app.brain.memory import COACH_PERSONA_GUIDE
+    from app.brain.plan_recommend import FAT_LOSS_MISS_CHIPS, FAT_LOSS_MISS_TEXT
+    from app.brain.tools import build_tool_context
+
+    profile = get_current_profile(_session())
+    ctx = build_tool_context(_session(), intent, profile)
+    question = state.get("user_text") or intent.raw or "推荐减脂计划"
+    system = f"""【减脂荐计划无成套命中】
+{COACH_PERSONA_GUIDE}
+
+【任务】
+1) 先调用 plan_recommend_templates（goal=减脂）确认是否有成套模板；
+2) 若 matched=false：按工具返回的 hint 自主调用 catalog_search_exercises 选 3～4 个新手友好动作——
+   结合画像已有器械（有才参考）与本轮意愿，**不要**锁死只能搜 modality=["有氧","HIIT"]；
+   有抗阻器械且用户未明说只要纯有氧/HIIT 时，优先大肌群力量保肌动作，可附带少量有氧/HIIT；
+   仅自重/居家或明确只要有氧/HIIT 时再偏有氧/HIIT。limit=8，**不要**传 muscles=["全身"]；
+3) 用真人私教口吻接住诉求，点明减脂核心是饮食热量缺口+蛋白、训练保肌与消耗（挑 2～3 重点）；
+4) 自然邀请当场定制今日减脂课。
+严禁说「模板库暂无」「硬塞给你」等内部话。直接中文回复，不要只回 JSON。
+"""
+    model_called = False
+    text = ""
+    blocks: list[dict[str, Any]] = []
+    names: list[str] = []
+    harness_meta: dict[str, Any] = {}
+    llm = get_llm()
+    if llm is not None and supports_tool_loop(llm):
+        res = await run_agent_harness(
+            llm,
+            f"【用户问题】\n{question}",
+            ctx,
+            HarnessConfig(
+                scene="recommend",
+                system_prompt=system,
+                temperature=TEMPERATURE_COPY,
+                max_steps=4,
+                timeout_sec=30.0,
+                max_tokens=8_000,
+                finish_tools=frozenset(),
+                check_expression=True,
+            ),
+        )
+        model_called = res.llm_calls > 0 or bool(res.steps)
+        harness_meta = dict(ctx.harness_meta or {})
+        text = (res.text or "").strip()
+        for art in res.artifacts:
+            if isinstance(art, dict):
+                blocks.append(art)
+        for art in blocks:
+            if art.get("card_type") == "exercise_ref":
+                for it in art.get("items") or []:
+                    title = str((it or {}).get("title") or "").strip()
+                    if title and title not in names:
+                        names.append(title)
+
+    if not text:
+        text = FAT_LOSS_MISS_TEXT
+    if expression_pollution_hits(text):
+        text = sanitize_coach_text(text)
+
+    # 无 artifact 时补搜一次，挂带真实 exercise_id 的动作卡（禁止 id: null）
+    has_ex_card = any(b.get("card_type") == "exercise_ref" for b in blocks if isinstance(b, dict))
+    if not has_ex_card:
+        from app.brain.tools import execute_tool
+
+        search_res = execute_tool(
+            "catalog_search_exercises",
+            {"modality": ["有氧", "HIIT"], "limit": 8},
+            ctx,
+        )
+        hits: list[dict[str, Any]] = []
+        for c in (search_res.get("candidates") or [])[:4]:
+            if not isinstance(c, dict) or not c.get("name") or not c.get("id"):
+                continue
+            hits.append({"name": str(c["name"]), "id": str(c["id"])})
+            if str(c["name"]) not in names:
+                names.append(str(c["name"]))
+        if hits:
+            card = build_exercise_ref_card(
+                _session(),
+                {"kb": {"hits": hits, "near_miss": []}},
+                intent,
+                limit=4,
+                allow_inline_video=False,
+            )
+            if card:
+                blocks.append(card)
+        elif names:
+            text = text.rstrip() + "\n\n可以先试试：" + "、".join(f"**{n}**" for n in names[:4]) + "。"
+
+    out_blocks: list[dict[str, Any]] = [{"kind": "text", "text": text}, *blocks]
+    out_blocks = arbitrate_main_cards(out_blocks)
+    return {
+        "blocks": out_blocks,
+        "suggestions": list(FAT_LOSS_MISS_CHIPS),
+        "grounding": {
+            "branch": "recommend_goal_miss",
+            "goal": "减脂",
+            "model_called": model_called,
+            "answer": text,
+            "fat_burn_exercises": names[:4],
+            "harness": harness_meta or None,
+        },
+        "model_called": model_called,
+    }
+
+
 async def recommend_plans_node(state: ChatState) -> dict[str, Any]:
     """荐模板：不进动作库 plan_loop / validate。
 
     空库或泛匹配失败时不反问用户，改走今日草稿兜底（有画像就直接排）。
-    明确减脂目标但库无减脂/有氧/HIIT 模板时：输出思路短评 + 行动胶囊，不出 plan_recommend 卡、不兜底今日草稿。
+    明确减脂目标但库无减脂/有氧/HIIT 模板时：交 LLM 组织人话 + 燃脂动作卡，不出 plan_recommend、不兜底今日草稿。
     """
     started = time.perf_counter()
+    from app.brain.harness import arbitrate_main_cards
     from app.brain.plan_recommend import recommend_plans_reply
 
     intent = _intent(state["intent"])
@@ -468,6 +606,16 @@ async def recommend_plans_node(state: ChatState) -> dict[str, Any]:
             ),
         }
 
+    model_called = False
+    if grounding.get("branch") == "recommend_goal_miss":
+        composed = await _compose_fat_loss_miss_reply(state, intent)
+        blocks = list(composed.get("blocks") or [])
+        suggestions = list(composed.get("suggestions") or [])
+        grounding = dict(composed.get("grounding") or grounding)
+        model_called = bool(composed.get("model_called"))
+        text = grounding.get("answer") or text
+
+    blocks = arbitrate_main_cards(blocks)
     return {
         "blocks": blocks,
         "suggestions": suggestions,
@@ -479,6 +627,7 @@ async def recommend_plans_node(state: ChatState) -> dict[str, Any]:
             suggestions=[s.get("label") for s in suggestions if isinstance(s, dict)],
             recommended_plan_ids=grounding.get("recommended_plan_ids") or [],
             goal_miss=grounding.get("branch") == "recommend_goal_miss",
+            model_called=model_called,
         ),
     }
 
@@ -667,12 +816,23 @@ _NUTRITION_TRAINING_CHIPS = [
 ]
 
 
+def _nutrition_system_prompt() -> str:
+    from app.brain.memory import COACH_PERSONA_GUIDE
+
+    return f"""【饮食热量咨询】
+{COACH_PERSONA_GUIDE}
+
+【任务】
+先调用 nutrition_get_daily_targets 取每日目标事实，再挑 **2 个核心数字**用大白话回复。
+能力边界：不提供细到每日三餐配菜的食谱；不要画大饼说功能「正在开发中」；缺资料就温和提醒补哪几项。
+可轻带一句训练这边也能帮安排，但不要喧宾夺主。
+不要暴露内部规则或黑话。直接用中文回复，不要只回 JSON。
+"""
+
+
 def _nutrition_soft_reply(profile: Any | None) -> str:
-    """纯饮食计划占位：给热量/蛋白锚点与底线，坦诚精细食谱未上线。"""
-    from app.services.nutrition_calc import (
-        compute_profile_nutrition,
-        nutrition_missing_fields,
-    )
+    """LLM 失败时的无黑话兜底（不再作为主路径硬拼）。"""
+    from app.services.nutrition_calc import compute_profile_nutrition, nutrition_missing_fields
 
     nut = compute_profile_nutrition(profile) if profile is not None else None
     if nut is not None and profile is not None:
@@ -686,27 +846,26 @@ def _nutrition_soft_reply(profile: Any | None) -> str:
             if stored_protein is not None
             else int(nut["protein_g"])
         )
-        tdee = int(nut["tdee"])
-        # 本轮明确要饮食计划时，附带减脂常用维持量区间锚点（TDEE 扣 300～500）
-        cut_low = max(int(nut["bmr"]), tdee - 500)
-        cut_high = max(cut_low, tdee - 300)
+        burn = int(nut["tdee"])
+        cut_low = max(int(nut["bmr"]), burn - 500)
+        cut_high = max(cut_low, burn - 300)
         return (
-            f"按你档案粗算：维持大约 **{tdee}kcal/天**；"
-            f"减脂可先看 **{cut_low}～{cut_high}kcal** 这一档，"
-            f"当前档案目标参考约 **{target_kcal}kcal**、蛋白约 **{protein_g}g**。\n\n"
-            "先守两条实用底线就够用：\n"
-            "1. 相对维持量温和缺口约 **300～500kcal**，别长期压太狠\n"
-            "2. 蛋白尽量吃到约 **1.6～1.8g/kg**\n\n"
-            "精细三餐食谱和饮食打卡还在开发中；训练这边我现在就能帮你安排。"
+            f"按你的身体情况看，每天大概总消耗约 **{burn} 大卡**；"
+            f"减脂可以先盯 **{cut_low}～{cut_high} 大卡** 这一档，"
+            f"蛋白目标大约 **{protein_g} 克**（目前建议热量约 {target_kcal} 大卡）。\n\n"
+            "先守两条就够用：温和缺口约 **300～500 大卡**，蛋白大约每公斤体重 **1.6～1.8 克**。"
+            "想动起来的话，训练这边我也能马上帮你安排。"
         )
     missing = nutrition_missing_fields(profile)
-    miss_text = "、".join(missing) if missing else "性别、出生日期、身高、体重"
+    if len(missing) >= 2:
+        miss_text = "、".join(missing[:-1]) + "和" + missing[-1]
+    else:
+        miss_text = "、".join(missing) if missing else "性别、出生日期、身高、体重"
     return (
-        "精细三餐食谱还没上线，不过减脂饮食可以先守两条底线：\n"
-        "1. 相对维持量温和缺口约 **300～500kcal**\n"
-        "2. 蛋白大约 **1.6～1.8g/kg** 体重\n\n"
-        f"去档案补齐 **{miss_text}**，我就能按你的情况算出更准的每日热量和蛋白目标。"
-        "训练这边我现在就能帮你安排。"
+        f"这会儿还缺 **{miss_text}**，精确数字先不算死。"
+        "减脂饮食可以先守两条：温和缺口约 **300～500 大卡**，"
+        "蛋白大约每公斤体重 **1.6～1.8 克**。"
+        "资料补齐后我再给你更准的每日目标；训练这边我现在就能帮你安排。"
     )
 
 
@@ -760,31 +919,75 @@ def _answer_from_records(hits: list[dict[str, Any]]) -> str:
     return "".join(parts)
 
 
+def _should_bypass_ask_short_circuit(intent: Any, question: str) -> bool:
+    """decide / nutrition / 减脂泛咨询：禁止动作库模糊检索短路进 branch=ask。"""
+    params = getattr(intent, "params", None) or {}
+    qa_kind = str(params.get("qa_kind") or "").strip()
+    domain = str(params.get("domain") or "").strip()
+    if qa_kind in ("decide", "recall"):
+        return True
+    if domain == "nutrition":
+        return True
+    text = question or ""
+    if any(k in text for k in ("减脂", "瘦肚子", "瘦腰", "燃脂", "瘦身", "热量", "蛋白", "吃多少")):
+        return True
+    return False
+
+
+def _ask_to_llm_grounding(decided: Any) -> Any:
+    """把 ask 短路改成把候选列表交给模型，由模型决定是否自然追问。"""
+    from app.brain.knowledge import Grounding
+
+    labels = [str(h.get("name") or "") for h in (decided.hits or []) if h.get("name")]
+    near = [str(h.get("name") or "") for h in (decided.near_miss or []) if h.get("name")]
+    names = list(dict.fromkeys([*labels, *near]))[:6]
+    passage_bits = [
+        "检索到多个近似动作候选，仅供参考；请用真人私教口吻回答用户原问题。",
+        "若确实分不清用户指哪一个，再用口语自然追问，不要说『库里有几种』或抛固定反问模板。",
+    ]
+    if names:
+        passage_bits.append("候选：" + "、".join(names))
+    return Grounding(
+        branch="knowledge",
+        reason="ask_deferred_to_llm",
+        queried=True,
+        hit=False,
+        top_score=float(getattr(decided, "top_score", 0.0) or 0.0),
+        margin=float(getattr(decided, "margin", 0.0) or 0.0),
+        hits=list(getattr(decided, "hits", None) or []),
+        near_miss=list(getattr(decided, "near_miss", None) or []),
+        suggestions=[],
+        passage="\n".join(passage_bits),
+    )
+
+
 async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     """chat 路由上的知识库 / 反问 / 搜索判定。排课和营养不进这里。"""
     started = time.perf_counter()
     from app.brain.knowledge import Grounding, ground_question
 
     intent = _intent(state.get("intent") or {})
+    question = state.get("user_text") or ""
     if intent.params.get("adopt_hint"):
         decided = Grounding(branch="adopt", reason="not_queried", queried=False, hit=False)
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话
         decided = Grounding(branch="llm", reason="chitchat", queried=False, hit=False)
     elif (
-        _is_memory_question(state.get("user_text") or "")
-        and not _is_progress_question(state.get("user_text") or "")
-        and not _has_followup_question(state.get("user_text") or "")
+        _is_memory_question(question)
+        and not _is_progress_question(question)
+        and not _has_followup_question(question)
     ):
         decided = Grounding(branch="memory", reason="not_queried", queried=False, hit=False)
-    elif _is_memory_question(state.get("user_text") or "") and _has_followup_question(
-        state.get("user_text") or ""
-    ):
+    elif _is_memory_question(question) and _has_followup_question(question):
         # 查数/档案 + 追问建议（如「上次卧推多重，下次怎么调」「体重多少，适合练深蹲吗」）：
         # 走 knowledge 分支交模型把数字和建议一起答全，避免 ask 消歧或 memory 截断
         decided = Grounding(branch="knowledge", reason="memory_followup", queried=True, hit=False)
     else:
-        decided = ground_question(state.get("user_text") or "", state.get("history"))
+        decided = ground_question(question, state.get("history"))
+        # Phase A：decide/nutrition/减脂泛咨询不再被 ask 硬截胡，交 LLM 组织人话
+        if decided.branch == "ask" and _should_bypass_ask_short_circuit(intent, question):
+            decided = _ask_to_llm_grounding(decided)
         mode = state.get("search_mode") or "off"
         if decided.branch == "search" and mode != "off":
             decided.search_called = True
@@ -929,16 +1132,68 @@ async def chat_reply_node(state: ChatState) -> dict[str, Any]:
 
 
 async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
+    """饮食软兜底：统一走 nutrition Harness（工具取数 + 3B 表达自修 + Trace）。"""
     started = time.perf_counter()
+    from app.brain.harness import (
+        HarnessConfig,
+        expression_pollution_hits,
+        run_agent_harness,
+        sanitize_coach_text,
+    )
+    from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
+    from app.brain.tools import build_tool_context
+
     profile = get_current_profile(_session())
-    text = _nutrition_soft_reply(profile)
+    intent = _intent(state.get("intent") or {})
+    ctx = build_tool_context(_session(), intent, profile)
     chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
+    question = state.get("user_text") or intent.raw or "帮我看看每天该吃多少"
+    model_called = False
+    text = ""
+    harness_meta: dict[str, Any] = {}
+    llm = get_llm()
+    if llm is not None and supports_tool_loop(llm):
+        res = await run_agent_harness(
+            llm,
+            f"【用户问题】\n{question}\n\n请先查每日目标，再挑 2 个核心数字用真人私教口吻简短回复。",
+            ctx,
+            HarnessConfig(
+                scene="nutrition",
+                system_prompt=_nutrition_system_prompt(),
+                temperature=TEMPERATURE_COPY,
+                max_steps=3,
+                timeout_sec=25.0,
+                max_tokens=6_000,
+                finish_tools=frozenset(),
+                check_expression=True,
+            ),
+        )
+        model_called = res.llm_calls > 0 or bool(res.steps)
+        harness_meta = dict(ctx.harness_meta or {})
+        text = (res.text or "").strip()
+    if not text:
+        text = _nutrition_soft_reply(profile)
+    if expression_pollution_hits(text):
+        text = sanitize_coach_text(text)
     blocks = [{"kind": "text", "text": text}]
     return {
         "blocks": blocks,
         "suggestions": chips,
-        "grounding": {"branch": "nutrition", "suggestions": chips},
-        **_step("nutrition_reply", started, text=text),
+        "grounding": {
+            "branch": "nutrition",
+            "suggestions": chips,
+            "model_called": model_called,
+            "answer": text,
+            "harness": harness_meta or None,
+        },
+        "parse_ok": True,
+        **_step(
+            "nutrition_reply",
+            started,
+            text=text[:80],
+            model_called=model_called,
+            harness=harness_meta or None,
+        ),
     }
 
 
@@ -1088,14 +1343,207 @@ def _after_ground(state: ChatState) -> Literal["chat_reply", "knowledge_reply"]:
 
 def _route(
     state: ChatState,
-) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "analysis", "eval_shortcut", "intent_only"]:
+) -> Literal[
+    "clarify",
+    "plan",
+    "chat",
+    "nutrition",
+    "recommend",
+    "analysis",
+    "multi",
+    "eval_shortcut",
+    "intent_only",
+]:
     if state.get("intent_only"):
         return "intent_only"
     route = state.get("route") or "plan"
     # 多轮评测显式 short_circuit 才回固定说明；单轮评测保持真实排课。
-    if state.get("shortcut") and route in ("plan", "clarify", "nutrition", "recommend"):
+    if state.get("shortcut") and route in ("plan", "clarify", "nutrition", "recommend", "multi"):
         return "eval_shortcut"
-    return route
+    return route  # type: ignore[return-value]
+
+
+def _route_from_multi_blocks(blocks: list[dict[str, Any]]) -> Literal["plan", "recommend", "chat"]:
+    """对外 route 按主产物归一化，禁止 route=multi 破坏 shape.js 契约。"""
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        ctype = str(block.get("card_type") or "")
+        if ctype == "training_draft":
+            return "plan"
+        if ctype == "plan_recommend":
+            return "recommend"
+    return "chat"
+
+
+async def multi_reply_node(state: ChatState) -> dict[str, Any]:
+    """跨能力多意图：按 capabilities 并集装配工具，一次进统一 Harness 合并回复。"""
+    started = time.perf_counter()
+    from app.brain.harness import (
+        HarnessConfig,
+        arbitrate_main_cards,
+        expression_pollution_hits,
+        run_agent_harness,
+        sanitize_coach_text,
+    )
+    from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
+    from app.brain.memory import COACH_PERSONA_GUIDE, MEMORY_GROUNDING_GUIDE, build_profile_summary
+    from app.brain.memory_context import build_worker_context
+    from app.brain.plan_loop import _verify_plan_submission
+    from app.brain.tools import build_tool_context
+
+    intent = _intent(state.get("intent") or {})
+    caps = list(intent.params.get("capabilities") or [])
+    profile = get_current_profile(_session())
+    question = state.get("user_text") or intent.raw or ""
+    profile_text = build_profile_summary(profile, session=_session())
+    ctx = build_tool_context(
+        _session(),
+        intent,
+        profile,
+        draft_title=state.get("draft_title"),
+        draft_items=state.get("draft_items") or [],
+        session_injuries=list(state.get("session_injuries") or []),
+    )
+    user_prompt = build_worker_context(
+        _session(),
+        question,
+        state.get("history"),
+        state.get("draft_title"),
+        state.get("draft_items"),
+        f"【长期记忆】\n{profile_text}\n【本轮能力并集】{', '.join(caps) or 'qa'}",
+        state.get("intent", {}).get("formatted") or "",
+    )
+    system = f"""【多意图教练】
+{COACH_PERSONA_GUIDE}
+
+{MEMORY_GROUNDING_GUIDE}
+
+【任务】
+用户一句话里可能有多个诉求（如问答+排课、热量+荐计划、查数+排课）。请按能力并集一次答全：
+1) 先简明回应问答/查数/热量部分；
+2) 若需要排课且开放了 draft_create，再提交一张训练草稿（单轮最多 1 张主卡）；
+3) 若需要荐模板，先调 plan_recommend_templates；无减脂模板时再查燃脂动作并自然邀请定制。
+不要吞后半句。不要暴露内部规则。
+
+【最终回复铁律（必守）】
+1) **最终回复必须先完整答清前面所有问答 / 查数 / 热量诉求**，再自然衔接训练课；禁止只用一句排课导语把前半句吞掉。
+2) **已出训练草稿卡时，正文不要再把卡片里的动作与组次逐行抄一遍**；草稿 `title` 必须贴合本堂训练主题（如《25分钟居家燃脂》），**不要照抄前半句问答里提过的词**（如不要因问过卷腹就标题写成《卷腹》）。
+3) 用户同时查某个具体动作历史重量（如「上次杠铃卧推多重」）时：直接把该动作名传入 `history_get_exercise_stats` 的 `names`（或 `exercise_name`），也可传该动作所属部位 `muscles`；**不要**用本堂排课部位去挡跨部位查数。
+
+【格式】
+若无需出卡：直接中文回复即可（不要只回空）。
+若要出草稿：调用 draft_create 提交（text 可先写短导语；系统会再要你补完整合并回复）。
+"""
+    llm = get_llm()
+    model_called = False
+    text = ""
+    blocks: list[dict[str, Any]] = []
+    suggestions: list[dict[str, str]] = []
+    harness_meta: dict[str, Any] = {}
+    finish = frozenset({"draft_create", "draft_patch"}) if "plan" in caps else frozenset()
+    verify_fn = _verify_plan_submission if "plan" in caps else None
+    needs_merged_text = "plan" in caps and any(c in caps for c in ("qa", "recall", "nutrition"))
+
+    if llm is not None and supports_tool_loop(llm):
+        res = await run_agent_harness(
+            llm,
+            user_prompt,
+            ctx,
+            HarnessConfig(
+                scene="multi",
+                system_prompt=system,
+                temperature=TEMPERATURE_COPY,
+                max_steps=6 if needs_merged_text else 5,
+                timeout_sec=40.0,
+                max_tokens=16_000,
+                finish_tools=finish,
+                verify_submission=verify_fn,
+                check_expression=True,
+                continue_for_text_after_finish=needs_merged_text,
+                min_finish_text_len=80,
+            ),
+        )
+        model_called = res.llm_calls > 0 or bool(res.steps)
+        harness_meta = dict(ctx.harness_meta or {})
+        if res.ok and res.submission:
+            plan = res.submission
+            # 与主排课路径一致：交卷后走卡片规范化/伤病校验，禁止裸卡出站
+            validated = validate_and_build_blocks(
+                plan,
+                list(ctx.injuries),
+                allow=list(ctx.allow_exercises) or None,
+            )
+            validated = [_normalize_card_title(b) for b in validated]
+            validated = [_select_all_items(b) for b in validated]
+            dumped = [b.model_dump(mode="json") for b in validated]
+            for block in dumped:
+                if block.get("kind") == "card" or block.get("card_type"):
+                    blocks.append(block)
+            # 优先用 text-pass 合并正文；勿把短 draft 导语当最终回复
+            if (res.text or "").strip():
+                text = res.text.strip()
+            else:
+                for block in dumped:
+                    if block.get("kind") == "text" and block.get("text") and not text:
+                        text = str(block["text"]).strip()
+                if not text:
+                    text = str(plan.get("text") or "").strip()
+            for art in res.artifacts:
+                if isinstance(art, dict) and art.get("card_type") != "training_draft":
+                    blocks.append(art)
+        elif res.ok and res.text:
+            text = res.text.strip()
+        if res.artifacts and not blocks:
+            blocks.extend([a for a in res.artifacts if isinstance(a, dict)])
+
+    if not text and llm is not None:
+        try:
+            raw = await llm.complete_json(
+                system,
+                user_prompt + "\n\n请直接用中文完整回答用户这句话里的所有诉求。",
+                temperature=TEMPERATURE_COPY,
+                max_tokens=400,
+            )
+            text = str(raw.get("text") or "").strip()
+            model_called = True
+        except Exception:  # noqa: BLE001
+            text = ""
+    if not text:
+        text = "这句里好几件事，我先帮你抓重点：你更想先听建议，还是直接排今天的课？"
+        suggestions = [
+            {"label": "先听建议", "prompt": "先给我建议，先不排课"},
+            {"label": "直接排课", "prompt": "按我刚才说的直接帮我排一场"},
+        ]
+    if expression_pollution_hits(text):
+        text = sanitize_coach_text(text)
+    if text:
+        blocks = [{"kind": "text", "text": text}, *blocks]
+    blocks = arbitrate_main_cards(blocks)
+    out_route = _route_from_multi_blocks(blocks)
+    return {
+        "blocks": blocks,
+        "suggestions": suggestions,
+        "route": out_route,
+        "grounding": {
+            "branch": "harness",
+            "model_called": model_called,
+            "capabilities": caps,
+            "answer": text,
+            "tool_calls": list(ctx.tool_trace),
+        },
+        "parse_ok": True,
+        "prompt_user": user_prompt,
+        **_step(
+            "multi_reply",
+            started,
+            text=text[:80],
+            model_called=model_called,
+            capabilities=caps,
+            route=out_route,
+            harness=harness_meta or None,
+        ),
+    }
 
 
 async def analysis_reply_node(state: ChatState) -> dict[str, Any]:
@@ -1175,6 +1623,7 @@ def build_chat_graph():
     graph.add_node("nutrition_reply", nutrition_reply_node)
     graph.add_node("recommend_plans", recommend_plans_node)
     graph.add_node("analysis_reply", analysis_reply_node)
+    graph.add_node("multi_reply", multi_reply_node)
     graph.set_entry_point("rewrite_intent")
     graph.add_conditional_edges(
         "rewrite_intent",
@@ -1186,6 +1635,7 @@ def build_chat_graph():
             "nutrition": "nutrition_reply",
             "recommend": "recommend_plans",
             "analysis": "analysis_reply",
+            "multi": "multi_reply",
             "eval_shortcut": "eval_shortcut",
             "intent_only": "intent_only",
         },
@@ -1202,6 +1652,7 @@ def build_chat_graph():
     graph.add_edge("knowledge_reply", END)
     graph.add_edge("nutrition_reply", END)
     graph.add_edge("analysis_reply", END)
+    graph.add_edge("multi_reply", END)
     graph.add_conditional_edges(
         "recommend_plans",
         _after_recommend,

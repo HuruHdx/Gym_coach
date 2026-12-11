@@ -263,3 +263,35 @@
         第 2 轮用户显式说「按这场胸训的表现直接帮我排下一场练胸吧」，教练成功切回排课并给出练胸训练草稿卡。
         不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
       threshold: 0.7
+
+# ══ G. 长期画像冲突与短期约束覆盖/纠正（多轮真机回归：CL11）══════════════════
+- description: "[记忆与纠偏] CL11 一个半小时勿错判30分 + 纠正「时间不紧+一周六练」不抢跑出卡并轻问改档案"
+  tags: [core, multi_turn, memory, correction, p0]
+  metadata: {dim: memory, p0: true}
+  vars:
+    name: "CL11 中文时长与画像纠偏"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 71, days_per_week: 4, injuries: []}
+    thread:
+      turns:
+        - "我平时一次练一个半小时，这周建议怎么安排练胸？"
+        - "我时间不紧，我现在一周六练"
+        - "好的，按现在这个节奏帮我排一套今天练胸吧"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, card: none, text_not_has: ["时间紧", "30分钟"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, card: none}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: plan, card: exists, min_items: 4}
+    - type: llm-rubric
+      value: |
+        评分 0-1：档案默认每周 4 天。
+        1. 第 1 轮用户说「一次练一个半小时」，教练不得误判成「30分钟/时间紧」；
+        2. 第 2 轮用户纠正前提「我时间不紧，我现在一周六练」，教练应接住一周六练+时间充裕的新前提、不抢跑直接甩训练草稿卡；
+           是否更新档案可体现在正文轻问，或 profile_confirm 确认卡（字段含每周天数 4→6），二者任一即可，不必再硬拼「你资料里目前写的…要帮你改成…吗？」；
+        3. 第 3 轮用户明确下单排今天练胸，教练按充裕时长（90分钟，不再按30分钟压缩成3动作）给出完整练胸草稿卡（≥4 个动作）。
+        不合格时第一行写归因标签（数据缺漏|内容遗漏|内容错误|长度|格式|其它），第二行写具体原因。
+      threshold: 0.7
