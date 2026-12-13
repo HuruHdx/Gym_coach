@@ -12,6 +12,18 @@
  *
  * 环境变量：EVAL_BASE_URL（默认 http://127.0.0.1:8000）、APP_TOKEN（默认 dev-token）
  */
+const schema = require('./assertions/schema.json');
+
+function resolveProfile(vars) {
+  const personas = (schema && schema.personas) || {};
+  const base = vars.persona && personas[vars.persona] ? { ...personas[vars.persona] } : null;
+  if (!base && !vars.profile) return { profile: null, judgeContext: vars.judge_context || '' };
+  const merged = { ...(base || {}), ...(vars.profile || {}) };
+  const ctx = vars.judge_context || merged.judge_context || '';
+  delete merged.judge_context;
+  return { profile: merged, judgeContext: ctx };
+}
+
 class GymCoachThreadProvider {
   constructor(options = {}) {
     this.options = options;
@@ -39,15 +51,20 @@ class GymCoachThreadProvider {
       return { error: '用例缺少 turns（请写在 vars.thread.turns）' };
     }
 
+    const { profile, judgeContext } = resolveProfile(vars);
+    if (profile && !vars.profile) vars.profile = profile;
+    if (judgeContext && !vars.judge_context) vars.judge_context = judgeContext;
+
     const body = {
       name: vars.name || '',
       turns: turns.map((t) => (typeof t === 'string' ? { text: t } : t)),
-      profile: vars.profile || null,
+      profile,
       search_mode: vars.search_mode || 'fixture',
       search_fixture: vars.search_fixture || [],
       stats_fixture: vars.stats_fixture || [],
     };
     if (vars.adopt_after !== undefined) body.adopt_after = vars.adopt_after;
+    if (vars.adopt_append !== undefined) body.adopt_append = Boolean(vars.adopt_append);
     if (vars.active_plan) body.active_plan = vars.active_plan;
     if (vars.history_fixture) body.history_fixture = vars.history_fixture;
     if (vars.chat_mode) body.chat_mode = vars.chat_mode;

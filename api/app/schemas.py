@@ -349,6 +349,9 @@ class EvalTurnOut(BaseModel):
     text_block: str = ""
     # 多轮评测里的档案确认卡；没有则为空，旧客户端可忽略
     profile_confirm_card: Optional[dict[str, Any]] = None
+    confirmed_pending_ids: list[int] = Field(default_factory=list)
+    dismissed_pending_ids: list[int] = Field(default_factory=list)
+    clarify_reason: Optional[str] = None
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
     # 本轮卡片标题（= 下一轮会带上的草稿标题）。没出卡时为空，下一轮沿用旧草稿
     draft_title: Optional[str] = None

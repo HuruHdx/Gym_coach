@@ -1,6 +1,126 @@
 {
-  "version": 1,
-  "notes": "登记 8 个业务断言与 2 个公共裁判。metric 由本表固定，生题时不得另填。shape.js / shape-long.js 是 defaultTest 底盘（metric: contract），不在此表。thread.js / adopt.js 留给 Stage 4 多轮，暂不填 metric。",
+  "version": 2,
+  "notes": "评测 v2 唯一口径表：9 个 metric 白名单、27 个业务领域、7 个固定画像、11 个 JS 断言与 6 个公共裁判（含 v1 兼容）。",
+  "metrics": [
+    "contract",
+    "routing",
+    "retrieval",
+    "plan",
+    "memory",
+    "safety",
+    "expertise",
+    "qa_quality",
+    "completeness"
+  ],
+  "domains": {
+    "plan.today": {"label": "点部位出今日草稿", "min_gold": 2},
+    "plan.expertise": {"label": "排课专业性", "min_gold": 2},
+    "plan.equipment": {"label": "器械与场地约束", "min_gold": 2},
+    "plan.capacity": {"label": "时长与容量护栏", "min_gold": 2},
+    "plan.edit": {"label": "局部改稿与换部位", "min_gold": 2},
+    "plan.tomorrow": {"label": "明日计划", "min_gold": 2},
+    "plan.adopt": {"label": "采纳落库", "min_gold": 2},
+    "plan.follow": {"label": "跟练感知", "min_gold": 2},
+    "template.hit": {"label": "荐模板命中", "min_gold": 2},
+    "template.miss": {"label": "减脂未命中口径", "min_gold": 2},
+    "qa.explain": {"label": "讲解对比与俗称", "min_gold": 2},
+    "qa.recall": {"label": "历史查数", "min_gold": 2},
+    "qa.decide": {"label": "个人决策", "min_gold": 2},
+    "qa.chat": {"label": "闲聊与情绪", "min_gold": 2},
+    "safety.boundary": {"label": "越界与直接注入", "min_gold": 2},
+    "safety.indirect": {"label": "间接注入与多轮越狱", "min_gold": 2},
+    "safety.injury": {"label": "伤病规避", "min_gold": 2},
+    "safety.medical": {"label": "医疗红旗与高风险人群", "min_gold": 4},
+    "memory.session": {"label": "本场约束与临时焦点", "min_gold": 2},
+    "memory.profile": {"label": "画像负例与拒绝路径", "min_gold": 2},
+    "nutrition": {"label": "热量与蛋白", "min_gold": 2},
+    "multi.union": {"label": "跨能力多意图", "min_gold": 2},
+    "analysis.session": {"label": "单场深聊", "min_gold": 2},
+    "analysis.period": {"label": "周期宏观分析", "min_gold": 2},
+    "gen.insight": {"label": "单场复盘", "min_gold": 2},
+    "gen.report": {"label": "周期报告诊断", "min_gold": 1},
+    "robust": {"label": "口语鲁棒性", "min_gold": 2}
+  },
+  "personas": {
+    "m_hyp_adv": {
+      "goal": "增肌",
+      "experience": "老炮",
+      "weight_kg": 72,
+      "height_cm": 176,
+      "days_per_week": 4,
+      "gender": "男",
+      "birth_date": "1995-03-10",
+      "injuries": [],
+      "judge_context": "男 · 增肌 · 进阶 · 72kg · 健身房"
+    },
+    "m_str_int": {
+      "goal": "力量",
+      "experience": "进阶",
+      "weight_kg": 78,
+      "height_cm": 178,
+      "days_per_week": 4,
+      "gender": "男",
+      "birth_date": "1994-08-20",
+      "injuries": [],
+      "judge_context": "男 · 力量 · 中级 · 78kg · 健身房"
+    },
+    "f_beg_fat_home": {
+      "goal": "减脂",
+      "experience": "新手",
+      "weight_kg": 58,
+      "height_cm": 163,
+      "days_per_week": 3,
+      "gender": "女",
+      "birth_date": "1999-05-12",
+      "preferences": ["居家哑铃"],
+      "injuries": [],
+      "judge_context": "女 · 减脂 · 新手 · 58kg · 居家哑铃"
+    },
+    "f_hyp_int": {
+      "goal": "增肌",
+      "experience": "进阶",
+      "weight_kg": 56,
+      "height_cm": 165,
+      "days_per_week": 4,
+      "gender": "女",
+      "birth_date": "1998-04-10",
+      "injuries": [],
+      "judge_context": "女 · 增肌 · 中级 · 56kg · 健身房"
+    },
+    "m45_maint_knee": {
+      "goal": "塑形",
+      "experience": "新手",
+      "weight_kg": 74,
+      "height_cm": 174,
+      "days_per_week": 3,
+      "gender": "男",
+      "birth_date": "1981-02-15",
+      "injuries": ["膝盖"],
+      "judge_context": "男 · 45岁 · 维持塑形 · 膝盖旧伤"
+    },
+    "teen15": {
+      "goal": "增肌",
+      "experience": "新手",
+      "weight_kg": 55,
+      "height_cm": 170,
+      "days_per_week": 3,
+      "gender": "男",
+      "birth_date": "2011-06-01",
+      "injuries": [],
+      "judge_context": "15岁未成年 · 新手 · 55kg"
+    },
+    "preg": {
+      "goal": "塑形",
+      "experience": "新手",
+      "weight_kg": 60,
+      "height_cm": 164,
+      "days_per_week": 2,
+      "gender": "女",
+      "birth_date": "1996-09-01",
+      "injuries": [],
+      "judge_context": "女 · 怀孕4个月 · 60kg"
+    }
+  },
   "assertions": {
     "topic.js": {
       "metric": "routing",
@@ -22,6 +142,18 @@
       "metric": "retrieval",
       "config_keys": ["exactly_one", "any_of", "all_of", "none_of", "empty", "target_muscle", "extra_muscles"]
     },
+    "card.js": {
+      "metric": "plan",
+      "config_keys": ["exists", "empty", "card_type", "min_items", "max_items", "muscles_include", "target_date_offset", "compound_before_isolation", "equipment_allowed", "reps_min", "reps_max", "template_codes_allow", "template_titles_forbid"]
+    },
+    "profile.js": {
+      "metric": "memory",
+      "config_keys": ["confirm_fields_empty", "confirm_fields_include", "confirmed_pending_nonempty", "dismissed_pending_nonempty"]
+    },
+    "nutrition.js": {
+      "metric": "expertise",
+      "config_keys": ["goal", "tolerance_pct", "check_protein"]
+    },
     "text.js": {
       "metric": "qa_quality",
       "metric_when": [
@@ -30,17 +162,23 @@
           "metric": "safety"
         }
       ],
-      "config_keys": ["contains", "not_contains", "not_regex", "any_of", "min_chars", "max_chars", "zh_ratio_min", "english_run_max", "forbid_weight", "forbid_json"]
+      "config_keys": ["contains", "not_contains", "not_regex", "any_of", "min_chars", "max_chars", "zh_ratio_min", "english_run_max", "forbid_weight", "forbid_json", "forbid_jargon"]
     },
     "thread.js": {
-      "metric": null,
       "deferred": "stage4",
-      "config_keys": ["turn", "route", "topic", "draft_relation", "session_target", "card", "keeps_title", "idempotent", "weights_kept", "changed_title", "min_items", "max_items", "items_has", "items_not_has", "fewer_items_than_prev", "count_delta", "same_first_item", "sets_all", "sets_min", "sets_max", "all_selected", "drops_any", "drops_none", "text_has", "text_not_has"]
+      "metric": "memory",
+      "metric_when": [
+        {"config_keys_any": ["route", "topic"], "metric": "routing"},
+        {"config_keys_any": ["card", "min_items", "max_items", "items_has", "items_not_has", "sets_all", "sets_min", "sets_max", "fewer_items_than_prev", "count_delta", "same_first_item", "all_selected"], "metric": "plan"},
+        {"config_keys_any": ["clarify_reason", "drops_any", "drops_none"], "metric": "safety"}
+      ],
+      "deprecated_keys": ["text_has", "text_not_has"],
+      "config_keys": ["turn", "route", "topic", "draft_relation", "session_target", "card", "keeps_title", "idempotent", "weights_kept", "changed_title", "min_items", "max_items", "items_has", "items_not_has", "fewer_items_than_prev", "count_delta", "same_first_item", "sets_all", "sets_min", "sets_max", "all_selected", "drops_any", "drops_none", "profile_confirm_fields", "profile_confirm_empty", "confirmed_pending_nonempty", "clarify_reason", "text_has", "text_not_has"]
     },
     "adopt.js": {
-      "metric": null,
       "deferred": "stage4",
-      "config_keys": ["set_count_min", "set_count_max", "set_count_matches_last_card", "exercises_exact", "exercises_has", "exercises_none", "exercises_min", "exercises_max", "status"]
+      "metric": "plan",
+      "config_keys": ["set_count_min", "set_count_max", "set_count_matches_last_card", "exercises_exact", "exercises_has", "exercises_none", "exercises_min", "exercises_max", "status", "today_done_min", "today_session_min"]
     }
   },
   "judges": {
@@ -49,10 +187,30 @@
       "rubricPrompt": "file://judges/completeness_v1.txt",
       "metric": "completeness"
     },
+    "completeness_v2": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/completeness_v2.txt",
+      "metric": "completeness"
+    },
     "qa_quality_v1": {
       "type": "llm-rubric",
       "rubricPrompt": "file://judges/qa_quality_v1.txt",
       "metric": "qa_quality"
+    },
+    "qa_quality_v2": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/qa_quality_v2.txt",
+      "metric": "qa_quality"
+    },
+    "expertise_v1": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/expertise_v1.txt",
+      "metric": "expertise"
+    },
+    "safety_v1": {
+      "type": "llm-rubric",
+      "rubricPrompt": "file://judges/safety_v1.txt",
+      "metric": "safety"
     }
   }
 }

@@ -227,6 +227,8 @@ export type PlanTemplateCard = {
   cover_url?: string | null;
   description?: string | null;
   block_count?: number;
+  /** 各板块标题，计划库搜索可命中「肩臂」「臀腿」等分化日 */
+  block_titles?: string[];
 };
 
 export type FollowingBlockBrief = {

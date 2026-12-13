@@ -100,6 +100,28 @@ def test_dedupe_skips_far_or_different():
     assert {ex["id"] for ex in merged} == {"a", "b", "c"}
 
 
+def test_dedupe_order_agnostic_swapped_name():
+    """词序颠倒的同动作（如 上斜器械卧推 vs 器械上斜卧推）在 16s 内自动合并。"""
+    rows = [
+        {
+            "id": "a",
+            "spoken_name": "上斜器械卧推",
+            "exercise_name": "上斜器械卧推",
+            "spoken_at": 761.33,
+            "snippet": {"start": 815.66, "end": 823.66, "spoken_at": 761.33},
+        },
+        {
+            "id": "b",
+            "spoken_name": "器械上斜卧推",
+            "exercise_name": "器械上斜卧推",
+            "spoken_at": 775.43,
+            "snippet": {"start": 806.0, "end": 811.0, "spoken_at": 775.43},
+        },
+    ]
+    merged = dedupe_near_anchor_exercises(rows)
+    assert len(merged) == 1
+
+
 def test_dedupe_skips_missing_anchor():
     """无 spoken_at / snippet.start 时不得因兜底 0s 或同 SKU 误合并。"""
     rows = [

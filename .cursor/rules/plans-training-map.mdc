@@ -18,5 +18,5 @@ globs:
 - 同页 §8 耦合表（exercise_name、plan_*、adopt、active_plan 等）
 - 配课/换动作遵守 §6.1：**只信结构化字段，禁止动作名写死**
 
-H5 大改对照 `docs/13-H5页面优化-逐页工单.md` 与 `docs/design/`。  
+H5 改版与多端推进对照 `docs/23-多端App化与API独立及视频分析演进方案.md`。  
 契约或字段有变 → **同一回合更新项目地图**。

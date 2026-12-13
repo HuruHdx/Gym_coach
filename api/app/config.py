@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o-mini"
+    # 多模型分级路由（可选）：问答/闲聊/复盘走表达更自然的模型（如豆包 2.x）；留空则与主模型共用
+    llm_chat_api_key: str = ""
+    llm_chat_base_url: str = ""
+    llm_chat_model: str = ""
+    # 异构评测裁判（可选）：进程内试跑与后台跑分用不同家族模型（如千问 qwen3.7-plus）；留空则回落主模型
+    eval_judge_api_key: str = ""
+    eval_judge_base_url: str = "https://maas.qianwenaiapi.com/compatible-mode/v1"
+    eval_judge_model: str = "qwen3.7-plus"
     # 意图改写：暂与主模型共用；换独立小模型时改 intent_rewrite_provider / 后续扩展字段即可
     intent_rewrite_mode: str = "llm"  # rules | llm | hybrid（暂默认纯模型，避开规则误命中）
     intent_rewrite_provider: str = "same"  # same | off（后续可加独立 openai_compatible）

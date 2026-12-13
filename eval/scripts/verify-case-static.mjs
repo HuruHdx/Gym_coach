@@ -67,14 +67,51 @@ try {
 }
 
 const body = input.eval_body;
-if (!body || typeof body !== 'object' || Array.isArray(body)) failInput('eval_body 必须是对象');
+const threadResult = input.thread_result;
+if ((!body || typeof body !== 'object' || Array.isArray(body)) && (!threadResult || typeof threadResult !== 'object')) {
+  failInput('eval_body 或 thread_result 必须是对象');
+}
 if (!Array.isArray(input.assertions) || !input.assertions.length) failInput('assertions 必须是非空数组');
 
-const assembled = toResult(body, {
-  mode: input.mode || body.mode || null,
-  searchMode: input.search_mode || body.search_mode || 'fixture',
-  question: input.question || body.question || '',
-});
+let judgeViewFn = null;
+try {
+  judgeViewFn = require(path.join(evalRoot, 'transforms', 'judge_view.js'));
+} catch {
+  judgeViewFn = null;
+}
+
+let assembled;
+if (threadResult && typeof threadResult === 'object') {
+  const turns = Array.isArray(threadResult.turns) ? threadResult.turns : [];
+  const lastTurn = turns[turns.length - 1] || {};
+  const lines = turns.map((t, idx) => `第${idx + 1}轮 用户：${t.user || ''}\n教练：${t.answer || ''}`);
+  assembled = {
+    output: lines.join('\n\n') || String(lastTurn.answer || ''),
+    metadata: {
+      turns,
+      adopted: threadResult.adopted || null,
+      profile: (input.vars && input.vars.profile) || null,
+    },
+  };
+} else {
+  assembled = toResult(body, {
+    mode: input.mode || body.mode || null,
+    searchMode: input.search_mode || body.search_mode || 'fixture',
+    question: input.question || body.question || '',
+  });
+}
+
+let judgeOutput = assembled.output;
+if (typeof judgeViewFn === 'function') {
+  try {
+    judgeOutput = String(judgeViewFn(assembled.output, {
+      vars: input.vars || {},
+      metadata: assembled.metadata,
+    }) || assembled.output);
+  } catch {
+    judgeOutput = assembled.output;
+  }
+}
 
 const results = [];
 for (let index = 0; index < input.assertions.length; index += 1) {
@@ -85,7 +122,7 @@ for (let index = 0; index < input.assertions.length; index += 1) {
       config: assertion.config || {},
       metadata: assembled.metadata,
       vars: input.vars || {},
-      prompt: input.question || body.question || '',
+      prompt: input.question || (body && body.question) || '',
     };
     const graded = normalize(await fn(assembled.output, context));
     results.push({
@@ -113,6 +150,7 @@ for (let index = 0; index < input.assertions.length; index += 1) {
 const payload = {
   pass: results.every((row) => row.pass),
   output: assembled.output,
+  judge_output: judgeOutput,
   results,
 };
 process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);

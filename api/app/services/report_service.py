@@ -131,7 +131,10 @@ async def _generate_ai_summary(
         pr_count=int(stats.get("pr_count") or 0),
         pulse=pulse,
     )
-    llm = get_llm()
+    try:
+        llm = get_llm("chat")  # type: ignore[call-arg]
+    except TypeError:
+        llm = get_llm()
     if llm is None:
         return fallback
 

@@ -171,6 +171,12 @@ expect('adopt 删掉的动作不该落库', runAdopt(M([CHEST], ADOPTED), { exer
 expect('adopt 删掉的动作还在库里', runAdopt(M([CHEST], { ...ADOPTED, exercises: ['引体向上', '高位下拉'] }), { exercises_none: ['引体'] }), false);
 expect('adopt 动作数下限', runAdopt(M([CHEST], { ...ADOPTED, exercises: ['哑铃卧推'] }), { exercises_min: 2 }), false);
 expect('adopt 没有 adopted', runAdopt(M([CHEST], null), { status: 'active' }), false);
+expect('adopt append_today 保留已完成场次', runAdopt(M([CHEST], { ...ADOPTED, today_done_count: 1, today_session_count: 2 }), { status: 'active', today_done_min: 1, today_session_min: 2 }), true);
+expect('adopt append_today 冲掉已完成场次拦截', runAdopt(M([CHEST], { ...ADOPTED, today_done_count: 0, today_session_count: 1 }), { status: 'active', today_done_min: 1 }), false);
+
+expect('thread clarify_reason safety 通过', runThread(M([T({ route: 'clarify', card_title: null, card_items: [], card_items_meta: [], card_item_count: 0, selected_count: 0, clarify_reason: 'safety' })]), { route: 'clarify', clarify_reason: 'safety' }), true);
+expect('thread profile_confirm_empty 拦截', runThread(M([T({ profile_confirm_card: { items: [{ meta: { field: 'goal' } }] } })]), { profile_confirm_empty: true }), false);
+expect('thread confirmed_pending_nonempty 通过', runThread(M([T({ confirmed_pending_ids: [12] })]), { confirmed_pending_nonempty: true }), true);
 
 // ---------- shape-long.js ----------
 expect('shape 正常', runShape(M([CHEST, CHAT])), true);

@@ -181,9 +181,17 @@ def normalize_basis(raw: Any) -> list[str]:
     return out
 
 
+def _chat_llm() -> LLMClient:
+    """Resolve chat-role LLM while staying compatible with 0-arg test monkeypatches."""
+    try:
+        return get_llm("chat")  # type: ignore[call-arg]
+    except TypeError:
+        return get_llm()
+
+
 async def _complete_decision(prompt: str, *, profile_present: bool) -> tuple[str, dict[str, Any]]:
     """档案在时 basis 不能空。空了重试一次，检查的是字段名。"""
-    llm = get_llm()
+    llm = _chat_llm()
     raw = await llm.complete_json(DECIDE_SYSTEM, prompt, temperature=TEMPERATURE_COPY)
     basis = normalize_basis(raw.get("basis"))
     text = str(raw.get("text") or "").strip()
@@ -600,7 +608,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         parse_ok = True
         error: str | None = None
         try:
-            raw = await get_llm().complete_json(
+            raw = await _chat_llm().complete_json(
                 sys_prompt,
                 prompt,
                 temperature=TEMPERATURE_COPY,
@@ -711,7 +719,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     parse_ok = True
     error = None
     try:
-        raw = await get_llm().complete_json(KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY)
+        raw = await _chat_llm().complete_json(KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY)
         text = str(raw.get("text") or "").strip() or "可以说具体一点，我按这个动作给你讲。"
     except Exception as exc:  # noqa: BLE001
         parse_ok = False

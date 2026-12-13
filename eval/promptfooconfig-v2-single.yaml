@@ -1,0 +1,30 @@
+# GymCoach v2 · 全量单轮评测入口（支持 --filter-metadata tier=gold 跑冒烟）
+#
+#   cd eval && $env:PROMPTFOO_CONFIG_DIR="$PWD\.pf"
+#   npx promptfoo eval -c promptfooconfig-v2-single.yaml --filter-metadata tier=gold --no-cache -o out/v2-single-gold.json
+
+description: "gym-coach · v2 全量单轮评测（核心 + 减脂 + 多意图 + v2 Gold）"
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - file://provider.js
+
+extensions:
+  - file://extensions/report_hook.js:extensionHook
+
+defaultTest:
+  transform: file://transforms/judge_view.js
+  assert:
+    - type: javascript
+      value: file://assertions/shape.js
+      metric: contract
+  options:
+    provider: file://judges/qwen_judge.js
+
+tests:
+  - file://cases-core.yaml
+  - file://cases-fat-loss-regression.yaml
+  - file://cases-multi-intent.yaml
+  - file://cases-v2-single.yaml

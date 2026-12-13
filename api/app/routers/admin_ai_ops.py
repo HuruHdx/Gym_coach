@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from app.auth import require_admin
-from app.db import get_session
-from app.services import ai_ops_service, eval_case_service
+from app.db import engine, get_session
+from app.models import EvalRun
+from app.services import ai_ops_service, eval_case_service, eval_run_service
 
 router = APIRouter(prefix="/api/admin/ai-ops", tags=["admin-ai-ops"])
 
@@ -273,6 +277,17 @@ class SuiteRunIn(BaseModel):
     file: str | None = Field(default=None, max_length=240)
 
 
+class EvalRunStartIn(BaseModel):
+    suite: Literal["v2_single", "smoke", "core_single", "core_long", "fat_loss", "multi_intent"] = "v2_single"
+    tier_filter: str | None = Field(default=None, max_length=32)
+    domain_filter: str | None = Field(default=None, max_length=40)
+    repeat_count: int = Field(default=1, ge=1, le=5)
+
+
+class RejudgeIn(BaseModel):
+    model: str = Field(default="qwen4-max", min_length=1, max_length=80)
+
+
 @router.get("/eval-overview")
 def get_eval_overview(
     session: Session = Depends(get_session),
@@ -285,6 +300,7 @@ def get_eval_overview(
     counts["l1_single"] = len(suites["l1_single"])
     counts["l1_thread"] = len(suites["l1_thread"])
     counts["l2_badcase"] = len(suites["l2_badcase"])
+    recent_runs = eval_run_service.list_eval_runs(session, limit=10)
     return {
         "counts": counts,
         "suites": {
@@ -294,6 +310,9 @@ def get_eval_overview(
         },
         "dimensions": suites["dimensions"],
         "latest_runs": suites.get("latest_runs") or {},
+        "recent_eval_runs": recent_runs,
+        "latest_eval_run": recent_runs[0] if recent_runs else None,
+        "prompt_hash": eval_run_service.compute_prompt_hash(),
     }
 
 
@@ -303,3 +322,81 @@ async def post_run_suite_case(
     _: object = Depends(require_admin),
 ) -> dict[str, Any]:
     return await eval_case_service.run_suite_case(body.suite, body.code, file_name=body.file)
+
+
+@router.get("/eval-runs")
+def get_eval_runs(
+    limit: int = Query(default=30, ge=1, le=100),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    items = eval_run_service.list_eval_runs(session, limit=limit)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/eval-runs")
+async def post_start_eval_run(
+    body: EvalRunStartIn,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_run_service.start_eval_run(
+        session,
+        suite=body.suite,
+        tier_filter=body.tier_filter,
+        domain_filter=body.domain_filter,
+        repeat_count=body.repeat_count,
+    )
+
+
+@router.get("/eval-runs/compare")
+def get_compare_eval_runs(
+    base_id: int = Query(ge=1),
+    target_id: int = Query(ge=1),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_run_service.compare_eval_runs(session, base_id, target_id)
+
+
+@router.get("/eval-runs/{run_id}")
+def get_eval_run_detail(
+    run_id: int,
+    domain: str | None = Query(default=None),
+    passed: bool | None = Query(default=None),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_run_service.get_eval_run_detail(session, run_id, domain=domain, passed=passed)
+
+
+@router.get("/eval-runs/{run_id}/stream")
+async def stream_eval_run(
+    run_id: int,
+    _: object = Depends(require_admin),
+) -> StreamingResponse:
+    async def _gen():
+        while True:
+            with Session(engine) as s:
+                row = s.get(EvalRun, run_id)
+                if row is None:
+                    yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
+                    return
+                payload = eval_run_service.serialize_run(row)
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            if payload["status"] in ("completed", "failed", "canceled"):
+                return
+            await asyncio.sleep(0.8)
+
+    return StreamingResponse(_gen(), media_type="text/event-stream")
+
+
+@router.post("/eval-runs/items/{item_id}/rejudge")
+async def post_rejudge_eval_item(
+    item_id: int,
+    body: RejudgeIn | None = None,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    model = body.model if body else "qwen4-max"
+    return await eval_run_service.rejudge_run_item(session, item_id, model=model)

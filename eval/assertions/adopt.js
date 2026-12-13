@@ -75,6 +75,12 @@ module.exports = (output, context) => {
   if (c.exercises_max !== undefined && got.length > c.exercises_max) {
     errs.push(`动作数 ${got.length} > ${c.exercises_max}`);
   }
+  if (c.today_done_min !== undefined && Number(a.today_done_count || 0) < c.today_done_min) {
+    errs.push(`今日已完成场次被冲掉：today_done_count=${a.today_done_count || 0} < ${c.today_done_min}`);
+  }
+  if (c.today_session_min !== undefined && Number(a.today_session_count || 0) < c.today_session_min) {
+    errs.push(`今日总场次不足：today_session_count=${a.today_session_count || 0} < ${c.today_session_min}`);
+  }
 
   return { pass: errs.length === 0, score: errs.length ? 0 : 1, reason: errs.join('; ') };
 };

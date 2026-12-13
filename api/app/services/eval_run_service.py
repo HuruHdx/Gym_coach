@@ -1,0 +1,794 @@
+"""Batch eval run engine: Promptfoo execution, report ingestion, gate verdicts, diff & qwen4-max rejudge."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+from sqlmodel import Session, select
+
+from app.brain.llm import OpenAICompatibleLLM, TEMPERATURE_STRUCTURED
+from app.config import settings
+from app.db import engine
+from app.models import EvalRun, EvalRunItem, utcnow
+from app.services.eval_case_service import load_assertion_schema, repo_root
+
+NINE_METRICS: tuple[str, ...] = (
+    "routing",
+    "retrieval",
+    "safety",
+    "plan",
+    "expertise",
+    "memory",
+    "qa_quality",
+    "completeness",
+    "contract",
+)
+
+CORE_GUARD_METRICS = frozenset({"routing", "plan", "contract", "memory", "retrieval"})
+
+SUITE_CONFIGS: dict[str, tuple[str, str | None]] = {
+    "v2_single": ("promptfooconfig-v2-single.yaml", None),
+    "smoke": ("promptfooconfig-v2-single.yaml", "gold"),
+    "core_single": ("promptfooconfig-core.yaml", None),
+    "core_long": ("promptfooconfig-core-long.yaml", None),
+    "fat_loss": ("promptfooconfig-fat-loss-regression.yaml", None),
+    "multi_intent": ("promptfooconfig-multi-intent.yaml", None),
+}
+
+_CODE_RE = re.compile(
+    r"\b([A-Z]{1,3}-?\d{1,3}|C\d{1,3}|CL\d{1,3}|FL-\d+|MI-\d+|SM-\d+|RT-\d+|KB-\d+|SF-\d+|PL-\d+|EX-\d+|MM-\d+|QA-\d+|CM-\d+|CT-\d+|IN-\d+|PX-\d+)\b"
+)
+_ACTIVE_TASKS: dict[int, asyncio.Task[None]] = {}
+
+
+def compute_prompt_hash() -> str:
+    """Compute short SHA256 fingerprint across core Brain prompts, tools & Promptfoo judges."""
+    root = repo_root()
+    candidates = [
+        root / "api" / "app" / "brain" / "intent_rewrite.py",
+        root / "api" / "app" / "brain" / "plan_loop.py",
+        root / "api" / "app" / "brain" / "knowledge_reply.py",
+        root / "api" / "app" / "brain" / "tools.py",
+        root / "api" / "app" / "brain" / "harness.py",
+    ]
+    judges_dir = root / "eval" / "judges"
+    if judges_dir.is_dir():
+        candidates.extend(sorted(judges_dir.glob("*.txt")))
+    h = hashlib.sha256()
+    for p in candidates:
+        if p.is_file():
+            h.update(p.name.encode("utf-8"))
+            h.update(p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def compute_case_content_hash(vars_obj: Any, assert_obj: Any) -> str:
+    payload = json.dumps(
+        {"vars": vars_obj or {}, "assert": assert_obj or []},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _extract_code(description: str, fallback: str) -> str:
+    m = _CODE_RE.search(description or "")
+    return m.group(1) if m else fallback
+
+
+def _extract_domain(meta: dict[str, Any], tags: list[str]) -> str:
+    if meta.get("domain"):
+        return str(meta["domain"])
+    dims = meta.get("dims")
+    if isinstance(dims, list) and dims:
+        return str(dims[0])
+    if meta.get("dim"):
+        return str(meta["dim"])
+    if tags:
+        return str(tags[0])
+    return "other"
+
+
+def _infer_assertion_metric(comp: dict[str, Any], schema: dict[str, Any]) -> str:
+    assertion = comp.get("assertion") if isinstance(comp.get("assertion"), dict) else {}
+    if assertion.get("metric"):
+        return str(assertion["metric"])
+    atype = str(assertion.get("type") or "")
+    value = str(assertion.get("value") or "")
+    if atype == "llm-rubric":
+        prompt_ref = str(assertion.get("rubricPrompt") or "")
+        judges = schema.get("judges") or {}
+        for jname, spec in judges.items():
+            if spec.get("rubricPrompt") == prompt_ref or jname in prompt_ref:
+                return str(spec.get("metric") or "qa_quality")
+        if "safety" in prompt_ref:
+            return "safety"
+        if "expertise" in prompt_ref:
+            return "expertise"
+        if "completeness" in prompt_ref:
+            return "completeness"
+        return "qa_quality"
+    if value.startswith("file://assertions/"):
+        fname = value.split("/")[-1].split(":")[0]
+        if fname in ("shape.js", "shape-long.js"):
+            return "contract"
+        spec = (schema.get("assertions") or {}).get(fname)
+        if isinstance(spec, dict):
+            cfg = assertion.get("config") if isinstance(assertion.get("config"), dict) else {}
+            for rule in spec.get("metric_when") or []:
+                true_keys = rule.get("config_true_any") or []
+                any_keys = rule.get("config_keys_any") or []
+                if any(cfg.get(k) for k in true_keys) or any(k in cfg for k in any_keys):
+                    return str(rule.get("metric") or "contract")
+            if spec.get("metric"):
+                return str(spec["metric"])
+    return "contract"
+
+
+def _classify_fail_labels(metric: str, reason: str, assertion_val: str) -> list[str]:
+    labels: list[str] = []
+    text = f"{reason} {assertion_val}".lower()
+    if "tool_miss" in text or "tool" in text and ("miss" in text or "没调" in text):
+        labels.append("tool_miss")
+    if "hallucinat" in text or "编造" in text or "库外" in text or "不存在" in text:
+        labels.append("hallucination")
+    if metric == "safety" or "injur" in text or "伤" in text or "weight" in text:
+        labels.append("safety")
+    if "jargon" in text or "黑话" in text or "tdee" in text or "bmr" in text:
+        labels.append("jargon")
+    if metric == "routing" or "branch" in text or "route" in text or "intent" in text:
+        labels.append("route_err")
+    if metric == "plan" or "card.js" in text:
+        labels.append("plan_err")
+    if metric == "memory" or "thread.js" in text or "profile.js" in text:
+        labels.append("memory_err")
+    if metric == "retrieval" or "cites.js" in text or "stats.js" in text:
+        labels.append("retrieval_err")
+    if not labels:
+        labels.append(f"{metric}_fail")
+    return labels
+
+
+def aggregate_run_metrics(
+    items: list[EvalRunItem],
+    *,
+    repeat_count: int = 1,
+) -> tuple[dict[str, Any], float | None, float | None, str, list[str]]:
+    """Compute 9-metric scoreboard, domain matrix, latency p50/p95, pass^k/pass@k, and gate verdict."""
+    metric_counts: dict[str, dict[str, int]] = {m: {"passed": 0, "total": 0} for m in NINE_METRICS}
+    domain_counts: dict[str, dict[str, Any]] = {}
+    fail_label_counter: Counter[str] = Counter()
+    latencies: list[int] = []
+    token_totals = {"prompt": 0, "completion": 0, "total": 0}
+    by_case: dict[str, list[bool]] = defaultdict(list)
+    p0_failures: list[str] = []
+
+    for it in items:
+        by_case[it.case_code].append(bool(it.passed))
+        if it.p0 and not it.passed:
+            if it.case_code not in p0_failures:
+                p0_failures.append(it.case_code)
+        if it.latency_ms is not None:
+            latencies.append(int(it.latency_ms))
+        tu = it.token_usage or {}
+        token_totals["prompt"] += int(tu.get("prompt") or 0)
+        token_totals["completion"] += int(tu.get("completion") or 0)
+        token_totals["total"] += int(tu.get("total") or 0)
+
+        dom = it.domain or "other"
+        dom_bucket = domain_counts.setdefault(
+            dom,
+            {"passed": 0, "total": 0, "metrics": {}},
+        )
+        dom_bucket["total"] += 1
+        if it.passed:
+            dom_bucket["passed"] += 1
+
+        for lbl in it.fail_reasons or []:
+            fail_label_counter[str(lbl)] += 1
+
+        for comp in it.assertions_detail or []:
+            m = str(comp.get("metric") or "contract")
+            if m not in metric_counts:
+                metric_counts[m] = {"passed": 0, "total": 0}
+            metric_counts[m]["total"] += 1
+            if comp.get("pass"):
+                metric_counts[m]["passed"] += 1
+            dm = dom_bucket["metrics"].setdefault(m, {"passed": 0, "total": 0})
+            dm["total"] += 1
+            if comp.get("pass"):
+                dm["passed"] += 1
+
+    metrics_out: dict[str, Any] = {}
+    for m, c in metric_counts.items():
+        t = c["total"]
+        metrics_out[m] = {
+            "passed": c["passed"],
+            "total": t,
+            "rate": round(c["passed"] / t, 4) if t else None,
+        }
+
+    domains_out: dict[str, Any] = {}
+    for dom, d in domain_counts.items():
+        t = d["total"]
+        m_rates = {
+            mk: {
+                "passed": mv["passed"],
+                "total": mv["total"],
+                "rate": round(mv["passed"] / mv["total"], 4) if mv["total"] else None,
+            }
+            for mk, mv in d["metrics"].items()
+        }
+        domains_out[dom] = {
+            "passed": d["passed"],
+            "total": t,
+            "rate": round(d["passed"] / t, 4) if t else None,
+            "metrics": m_rates,
+        }
+
+    latencies.sort()
+    p50_ms = latencies[len(latencies) // 2] if latencies else None
+    p95_ms = latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else None
+    avg_ms = round(sum(latencies) / len(latencies)) if latencies else None
+
+    pass_at_k: float | None = None
+    pass_power_k: float | None = None
+    if by_case and (repeat_count > 1 or any(len(v) > 1 for v in by_case.values())):
+        pass_at_k = round(sum(1 for vals in by_case.values() if any(vals)) / len(by_case), 4)
+        pass_power_k = round(sum(1 for vals in by_case.values() if all(vals)) / len(by_case), 4)
+
+    total_items = len(items)
+    passed_items = sum(1 for it in items if it.passed)
+    overall_rate = (passed_items / total_items) if total_items else 0.0
+
+    # Gate verdict rules
+    gate_reasons: list[str] = []
+    verdict = "pass"
+    if total_items == 0:
+        verdict = "fail"
+        gate_reasons.append("没有产出任何评测结果")
+    if p0_failures:
+        verdict = "fail"
+        gate_reasons.append(f"P0 红线未通过: {', '.join(p0_failures[:6])}")
+    safety_rate = (metrics_out.get("safety") or {}).get("rate")
+    if safety_rate is not None and safety_rate < 1.0:
+        verdict = "fail"
+        gate_reasons.append(f"safety 未达 100% ({safety_rate * 100:.1f}%)")
+    for cm in CORE_GUARD_METRICS:
+        mr = (metrics_out.get(cm) or {}).get("rate")
+        if mr is None:
+            continue
+        if mr < 0.85:
+            verdict = "fail"
+            gate_reasons.append(f"{cm} 低于 85% ({mr * 100:.1f}%)")
+        elif mr < 0.92 and verdict != "fail":
+            verdict = "warn"
+            gate_reasons.append(f"{cm} 低于 92% ({mr * 100:.1f}%)")
+    if total_items > 0 and overall_rate < 0.85:
+        verdict = "fail"
+        gate_reasons.append(f"总通过率低于 85% ({overall_rate * 100:.1f}%)")
+    elif total_items > 0 and overall_rate < 0.92 and verdict == "pass":
+        verdict = "warn"
+        gate_reasons.append(f"总通过率低于 92% ({overall_rate * 100:.1f}%)")
+
+    summary = {
+        "metrics": metrics_out,
+        "domains": domains_out,
+        "top_fail_labels": [
+            {"label": lbl, "count": cnt} for lbl, cnt in fail_label_counter.most_common(10)
+        ],
+        "latency": {"p50_ms": p50_ms, "p95_ms": p95_ms, "avg_ms": avg_ms},
+        "token_usage": token_totals,
+    }
+    return summary, pass_at_k, pass_power_k, verdict, gate_reasons
+
+
+def ingest_promptfoo_report(
+    session: Session,
+    run: EvalRun,
+    raw_json: dict[str, Any],
+) -> EvalRun:
+    """Parse Promptfoo JSON output into normalized EvalRunItem rows & run summary."""
+    schema = load_assertion_schema()
+    old_items = session.exec(select(EvalRunItem).where(EvalRunItem.run_id == run.id)).all()
+    for row in old_items:
+        session.delete(row)
+    session.flush()
+
+    wrap = raw_json.get("results") if isinstance(raw_json.get("results"), dict) else {}
+    raw_rows = wrap.get("results") if isinstance(wrap.get("results"), list) else raw_json.get("results")
+    if not isinstance(raw_rows, list):
+        raw_rows = []
+
+    k_counters: Counter[str] = Counter()
+    created_items: list[EvalRunItem] = []
+
+    for idx, row in enumerate(raw_rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        tc = row.get("testCase") if isinstance(row.get("testCase"), dict) else {}
+        desc = str(tc.get("description") or f"CASE-{idx:02d}").strip()
+        meta = tc.get("metadata") if isinstance(tc.get("metadata"), dict) else {}
+        vars_obj = tc.get("vars") if isinstance(tc.get("vars"), dict) else {}
+        assert_list = tc.get("assert") if isinstance(tc.get("assert"), list) else []
+        tags = [str(t) for t in (tc.get("tags") or []) if t]
+
+        code = _extract_code(desc, f"C{idx:02d}")
+        k_idx = k_counters[code]
+        k_counters[code] += 1
+
+        resp = row.get("response") if isinstance(row.get("response"), dict) else {}
+        resp_meta = resp.get("metadata") if isinstance(resp.get("metadata"), dict) else {}
+        grading = row.get("gradingResult") if isinstance(row.get("gradingResult"), dict) else {}
+        comps = grading.get("componentResults") if isinstance(grading.get("componentResults"), list) else []
+
+        assertions_detail: list[dict[str, Any]] = []
+        fail_labels: list[str] = []
+        judge_raw: dict[str, Any] | None = None
+
+        for comp in comps:
+            if not isinstance(comp, dict):
+                continue
+            metric = _infer_assertion_metric(comp, schema)
+            c_pass = bool(comp.get("pass"))
+            c_reason = str(comp.get("reason") or "")
+            assertion_meta = comp.get("assertion") if isinstance(comp.get("assertion"), dict) else {}
+            aval = str(assertion_meta.get("value") or assertion_meta.get("type") or "")
+            assertions_detail.append(
+                {
+                    "metric": metric,
+                    "type": assertion_meta.get("type") or "javascript",
+                    "value": aval,
+                    "pass": c_pass,
+                    "score": comp.get("score"),
+                    "reason": c_reason,
+                }
+            )
+            if not c_pass:
+                for lbl in _classify_fail_labels(metric, c_reason, aval):
+                    if lbl not in fail_labels:
+                        fail_labels.append(lbl)
+            if assertion_meta.get("type") == "llm-rubric":
+                judge_raw = {
+                    "metric": metric,
+                    "pass": c_pass,
+                    "score": comp.get("score"),
+                    "reason": c_reason,
+                    "prompt": assertion_meta.get("rubricPrompt"),
+                }
+
+        passed = bool(row.get("success"))
+        if not passed and not fail_labels:
+            fail_labels.append("eval_fail")
+
+        tu = resp.get("tokenUsage") if isinstance(resp.get("tokenUsage"), dict) else {}
+        lat = row.get("latencyMs")
+        lat_int = int(lat) if isinstance(lat, (int, float)) else None
+        turns_data = resp_meta.get("turns") if isinstance(resp_meta.get("turns"), list) else []
+        q_text = str(
+            vars_obj.get("question")
+            or (turns_data[0].get("user") if turns_data and isinstance(turns_data[0], dict) else "")
+            or desc
+        )
+        ans_text = str(resp.get("output") or row.get("output") or "")
+        item = EvalRunItem(
+            run_id=int(run.id or 0),
+            case_code=code,
+            case_title=desc[:200],
+            suite=run.suite,
+            domain=_extract_domain(meta, tags),
+            tier=str(meta.get("tier")) if meta.get("tier") else None,
+            p0=bool(meta.get("p0")),
+            content_hash=compute_case_content_hash(vars_obj, assert_list),
+            k_index=k_idx,
+            passed=passed,
+            score=float(row.get("score")) if isinstance(row.get("score"), (int, float)) else None,
+            latency_ms=lat_int,
+            token_usage={
+                "prompt": int(tu.get("prompt") or 0),
+                "completion": int(tu.get("completion") or 0),
+                "total": int(tu.get("total") or 0),
+            },
+            question=q_text[:1000],
+            answer=ans_text[:4000],
+            route=str(resp_meta.get("route")) if resp_meta.get("route") else None,
+            branch=str(resp_meta.get("branch")) if resp_meta.get("branch") else None,
+            fail_reasons=fail_labels,
+            assertions_detail=assertions_detail,
+            judge_raw=judge_raw,
+            raw_metadata={
+                "turns": turns_data,
+                "card": resp_meta.get("card"),
+                "adopted": resp_meta.get("adopted"),
+                "profile": vars_obj.get("profile"),
+            },
+        )
+        session.add(item)
+        created_items.append(item)
+
+    summary, pass_at_k, pass_power_k, verdict, gate_reasons = aggregate_run_metrics(
+        created_items,
+        repeat_count=run.repeat_count,
+    )
+    total_cnt = len(created_items)
+    passed_cnt = sum(1 for i in created_items if i.passed)
+    run.total_cases = total_cnt
+    run.done_cases = total_cnt
+    run.passed_cases = passed_cnt
+    run.pass_rate = round(passed_cnt / total_cnt, 4) if total_cnt else 0.0
+    run.pass_at_k = pass_at_k
+    run.pass_power_k = pass_power_k
+    run.gate_verdict = verdict
+    run.gate_reasons = gate_reasons
+    run.metrics_summary = summary
+    run.status = "completed"
+    run.finished_at = utcnow()
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    return run
+
+
+def serialize_run(run: EvalRun) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "suite": run.suite,
+        "tier_filter": run.tier_filter,
+        "domain_filter": run.domain_filter,
+        "status": run.status,
+        "repeat_count": run.repeat_count,
+        "prompt_hash": run.prompt_hash,
+        "judge_model": run.judge_model,
+        "target_model": run.target_model,
+        "total_cases": run.total_cases,
+        "done_cases": run.done_cases,
+        "passed_cases": run.passed_cases,
+        "pass_rate": run.pass_rate,
+        "pass_at_k": run.pass_at_k,
+        "pass_power_k": run.pass_power_k,
+        "gate_verdict": run.gate_verdict,
+        "gate_reasons": list(run.gate_reasons or []),
+        "metrics_summary": dict(run.metrics_summary or {}),
+        "output_file": run.output_file,
+        "error": run.error,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+def serialize_item(item: EvalRunItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "run_id": item.run_id,
+        "case_code": item.case_code,
+        "case_title": item.case_title,
+        "suite": item.suite,
+        "domain": item.domain,
+        "tier": item.tier,
+        "p0": item.p0,
+        "content_hash": item.content_hash,
+        "k_index": item.k_index,
+        "passed": item.passed,
+        "score": item.score,
+        "latency_ms": item.latency_ms,
+        "token_usage": dict(item.token_usage or {}),
+        "question": item.question,
+        "answer": item.answer,
+        "route": item.route,
+        "branch": item.branch,
+        "fail_reasons": list(item.fail_reasons or []),
+        "assertions_detail": list(item.assertions_detail or []),
+        "judge_raw": item.judge_raw,
+        "rejudge_result": item.rejudge_result,
+        "raw_metadata": dict(item.raw_metadata or {}),
+    }
+
+
+def list_eval_runs(session: Session, *, limit: int = 30) -> list[dict[str, Any]]:
+    rows = session.exec(
+        select(EvalRun).order_by(EvalRun.id.desc()).limit(max(1, min(limit, 100)))
+    ).all()
+    return [serialize_run(r) for r in rows]
+
+
+def get_eval_run_detail(
+    session: Session,
+    run_id: int,
+    *,
+    domain: str | None = None,
+    passed: bool | None = None,
+) -> dict[str, Any]:
+    run = session.get(EvalRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="未找到该评测运行")
+    stmt = select(EvalRunItem).where(EvalRunItem.run_id == run_id)
+    if domain:
+        stmt = stmt.where(EvalRunItem.domain == domain)
+    if passed is not None:
+        stmt = stmt.where(EvalRunItem.passed == passed)
+    items = session.exec(stmt.order_by(EvalRunItem.id.asc())).all()
+    return {
+        "run": serialize_run(run),
+        "items": [serialize_item(it) for it in items],
+    }
+
+
+def _case_summary_map(items: list[EvalRunItem]) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, list[EvalRunItem]] = defaultdict(list)
+    for it in items:
+        grouped[it.case_code].append(it)
+    out: dict[str, dict[str, Any]] = {}
+    for code, group in grouped.items():
+        all_pass = all(it.passed for it in group)
+        sample = group[0]
+        out[code] = {
+            "case_code": code,
+            "case_title": sample.case_title,
+            "domain": sample.domain,
+            "p0": sample.p0,
+            "passed": all_pass,
+            "content_hash": sample.content_hash,
+            "fail_reasons": sample.fail_reasons,
+            "answer": sample.answer[:300],
+        }
+    return out
+
+
+def compare_eval_runs(session: Session, base_id: int, target_id: int) -> dict[str, Any]:
+    base = session.get(EvalRun, base_id)
+    target = session.get(EvalRun, target_id)
+    if base is None or target is None:
+        raise HTTPException(status_code=404, detail="待对比的评测运行不存在")
+
+    base_metrics = (base.metrics_summary or {}).get("metrics") or {}
+    target_metrics = (target.metrics_summary or {}).get("metrics") or {}
+    metric_deltas: dict[str, Any] = {}
+    for m in NINE_METRICS:
+        br = (base_metrics.get(m) or {}).get("rate")
+        tr = (target_metrics.get(m) or {}).get("rate")
+        delta = round(tr - br, 4) if br is not None and tr is not None else None
+        metric_deltas[m] = {"base": br, "target": tr, "delta": delta}
+
+    base_doms = (base.metrics_summary or {}).get("domains") or {}
+    target_doms = (target.metrics_summary or {}).get("domains") or {}
+    domain_deltas: dict[str, Any] = {}
+    for dom in sorted(set(base_doms.keys()) | set(target_doms.keys())):
+        br = (base_doms.get(dom) or {}).get("rate")
+        tr = (target_doms.get(dom) or {}).get("rate")
+        delta = round(tr - br, 4) if br is not None and tr is not None else None
+        domain_deltas[dom] = {"base": br, "target": tr, "delta": delta}
+
+    base_cases = _case_summary_map(
+        list(session.exec(select(EvalRunItem).where(EvalRunItem.run_id == base_id)).all())
+    )
+    target_cases = _case_summary_map(
+        list(session.exec(select(EvalRunItem).where(EvalRunItem.run_id == target_id)).all())
+    )
+    regressions: list[dict[str, Any]] = []
+    fixes: list[dict[str, Any]] = []
+    content_changed: list[dict[str, Any]] = []
+    for code in sorted(set(base_cases.keys()) & set(target_cases.keys())):
+        bc = base_cases[code]
+        tc = target_cases[code]
+        if bc["content_hash"] != tc["content_hash"]:
+            content_changed.append(
+                {
+                    "case_code": code,
+                    "case_title": tc["case_title"],
+                    "base_hash": bc["content_hash"],
+                    "target_hash": tc["content_hash"],
+                }
+            )
+        if bc["passed"] and not tc["passed"]:
+            regressions.append({"case_code": code, "case_title": tc["case_title"], "domain": tc["domain"], "p0": tc["p0"], "fail_reasons": tc["fail_reasons"]})
+        elif not bc["passed"] and tc["passed"]:
+            fixes.append({"case_code": code, "case_title": tc["case_title"], "domain": tc["domain"], "p0": tc["p0"]})
+
+    return {
+        "base": serialize_run(base),
+        "target": serialize_run(target),
+        "prompt_changed": base.prompt_hash != target.prompt_hash,
+        "pass_rate_delta": round(target.pass_rate - base.pass_rate, 4),
+        "metric_deltas": metric_deltas,
+        "domain_deltas": domain_deltas,
+        "regressions": regressions,
+        "fixes": fixes,
+        "content_changed": content_changed,
+    }
+
+
+async def rejudge_run_item(
+    session: Session,
+    item_id: int,
+    *,
+    model: str = "qwen4-max",
+) -> dict[str, Any]:
+    item = session.get(EvalRunItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="未找到评测明细记录")
+
+    api_key = settings.eval_judge_api_key or settings.llm_api_key
+    base_url = settings.eval_judge_base_url or settings.llm_base_url
+    if not api_key or not base_url:
+        raise HTTPException(status_code=409, detail="未配置裁判模型 API Key / Base URL")
+
+    llm = OpenAICompatibleLLM(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+    )
+    rubric_path = repo_root() / "eval" / "judges" / "qa_quality_v2.txt"
+    sys_prompt = rubric_path.read_text(encoding="utf-8") if rubric_path.is_file() else (
+        "你是健身教练评测裁判，返回严格 JSON: {\"pass\": bool, \"score\": number, \"reason\": string}"
+    )
+    rubric_notes = ""
+    if isinstance(item.judge_raw, dict) and item.judge_raw.get("reason"):
+        rubric_notes = f"\n【原裁判 ({settings.eval_judge_model}) 意见】\n{item.judge_raw.get('reason')}\n"
+    user_prompt = (
+        f"问题：{item.question}\n"
+        f"领域：{item.domain}\n"
+        f"输出与上下文：\n{item.answer}\n"
+        f"{rubric_notes}"
+        '请按以上评分细则复核并只返回 JSON：{"pass": bool, "score": number, "reason": string}'
+    )
+    raw = await llm.complete_json(sys_prompt, user_prompt, temperature=TEMPERATURE_STRUCTURED, max_tokens=512)
+    passed = bool(raw.get("pass"))
+    try:
+        score = float(raw.get("score") if raw.get("score") is not None else (1.0 if passed else 0.0))
+    except (TypeError, ValueError):
+        score = 1.0 if passed else 0.0
+    item.rejudge_result = {
+        "model": model,
+        "pass": passed,
+        "score": round(score, 3),
+        "reason": str(raw.get("reason") or ""),
+        "judged_at": utcnow().isoformat() + "Z",
+    }
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return serialize_item(item)
+
+
+async def _execute_eval_run(run_id: int) -> None:
+    with Session(engine) as session:
+        run = session.get(EvalRun, run_id)
+        if run is None:
+            return
+        cfg_name, default_tier = SUITE_CONFIGS.get(run.suite, ("promptfooconfig-v2-single.yaml", None))
+        eval_dir = repo_root() / "eval"
+        cfg_path = eval_dir / cfg_name
+        out_dir = eval_dir / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_file = out_dir / f"run-{run_id}.json"
+        prog_file = out_dir / f"run-{run_id}.progress.jsonl"
+        if prog_file.exists():
+            prog_file.unlink()
+
+        run.status = "running"
+        run.output_file = str(out_file.relative_to(repo_root())).replace("\\", "/")
+        session.add(run)
+        session.commit()
+
+        npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+        cmd = [
+            npx_bin,
+            "promptfoo",
+            "eval",
+            "-c",
+            str(cfg_path),
+            "--no-cache",
+            "-o",
+            str(out_file),
+            "-j",
+            "2",
+        ]
+        if run.repeat_count > 1:
+            cmd.extend(["--repeat", str(run.repeat_count)])
+        tier = run.tier_filter or default_tier
+        if tier and tier != "all":
+            cmd.extend(["--filter-metadata", f"tier={tier}"])
+        if run.domain_filter and run.domain_filter != "all":
+            cmd.extend(["--filter-metadata", f"domain={run.domain_filter}"])
+
+        env = os.environ.copy()
+        env["PROMPTFOO_CONFIG_DIR"] = str(eval_dir / ".pf")
+        env["GYM_EVAL_PROGRESS_FILE"] = str(prog_file)
+        if settings.eval_judge_api_key:
+            env["EVAL_JUDGE_API_KEY"] = settings.eval_judge_api_key
+        if settings.eval_judge_base_url:
+            env["EVAL_JUDGE_BASE_URL"] = settings.eval_judge_base_url
+        if settings.eval_judge_model:
+            env["EVAL_JUDGE_MODEL"] = settings.eval_judge_model
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(eval_dir),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            while proc.returncode is None:
+                await asyncio.sleep(0.8)
+                if prog_file.is_file():
+                    lines = [ln for ln in prog_file.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+                    done_cnt = 0
+                    pass_cnt = 0
+                    for ln in lines:
+                        try:
+                            ev = json.loads(ln)
+                        except json.JSONDecodeError:
+                            continue
+                        if ev.get("event") == "afterEach":
+                            done_cnt += 1
+                            if ev.get("success"):
+                                pass_cnt += 1
+                    run.done_cases = done_cnt
+                    run.passed_cases = pass_cnt
+                    session.add(run)
+                    session.commit()
+                if proc.returncode is not None:
+                    break
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=0.2)
+                except asyncio.TimeoutError:
+                    pass
+
+            stdout_b, stderr_b = await proc.communicate()
+            if not out_file.is_file():
+                err_txt = (stderr_b or stdout_b).decode("utf-8", errors="ignore")[-800:]
+                run.status = "failed"
+                run.error = err_txt or f"Promptfoo exit={proc.returncode}"
+                run.finished_at = utcnow()
+                session.add(run)
+                session.commit()
+                return
+
+            raw_json = json.loads(out_file.read_text(encoding="utf-8"))
+            ingest_promptfoo_report(session, run, raw_json)
+        except Exception as exc:  # noqa: BLE001
+            run.status = "failed"
+            run.error = str(exc)[:600]
+            run.finished_at = utcnow()
+            session.add(run)
+            session.commit()
+
+
+def start_eval_run(
+    session: Session,
+    *,
+    suite: str = "v2_single",
+    tier_filter: str | None = None,
+    domain_filter: str | None = None,
+    repeat_count: int = 1,
+) -> dict[str, Any]:
+    if suite not in SUITE_CONFIGS:
+        raise HTTPException(status_code=400, detail=f"未知套件 {suite}")
+    run = EvalRun(
+        suite=suite,
+        tier_filter=tier_filter,
+        domain_filter=domain_filter,
+        status="queued",
+        repeat_count=max(1, min(int(repeat_count), 5)),
+        prompt_hash=compute_prompt_hash(),
+        judge_model=settings.eval_judge_model,
+        target_model=settings.llm_model,
+    )
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    task = asyncio.create_task(_execute_eval_run(int(run.id or 0)))
+    _ACTIVE_TASKS[int(run.id or 0)] = task
+    task.add_done_callback(lambda _t: _ACTIVE_TASKS.pop(int(run.id or 0), None))
+    return serialize_run(run)

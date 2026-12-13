@@ -38,6 +38,7 @@ export function PlansPage() {
         plan.badge_label,
         plan.scene_tag,
         ...(plan.muscle_tags || []),
+        ...(plan.block_titles || []),
       ]
         .filter(Boolean)
         .join(" ")

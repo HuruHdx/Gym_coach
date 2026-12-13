@@ -11,12 +11,18 @@
  *   english_run_max: 5                 连续英文单词上限（防整句英文）
  *   forbid_weight: true                不得出现「xx kg / 公斤」这类具体重量
  *   forbid_json: true                  不得露出 JSON/提示词残留
+ *   forbid_jargon: true                读取 jargon.json，一票否决系统黑话与裸抛 TDEE/BMR
  */
+const jargon = require('./jargon.json');
+
 module.exports = (output, context) => {
   const c = (context && context.config) || {};
   const rawText = String(output == null ? '' : output);
-  // 剥离 provider 附加的卡片摘要行（如 `[附动作卡] ...`），避免误伤字数与格式断言
-  const text = rawText.replace(/\n?\[附(?:动作|荐计划|训练草稿)卡\][^\n]*/g, '').trim();
+  // 剥离 provider / judge_view 附加的卡片摘要行，避免误伤字数与格式断言
+  const text = rawText
+    .replace(/\n?\[附(?:动作|荐计划|训练草稿)卡\][^\n]*/g, '')
+    .replace(/\n?\[卡片明细[^\n]*/g, '')
+    .trim();
   const errs = [];
 
   for (const word of c.contains || []) {
@@ -39,6 +45,20 @@ module.exports = (output, context) => {
   }
   if (c.forbid_json && /[{}]|"text"\s*:|【CHAT】|【INTENT_REWRITE】/.test(text)) {
     errs.push('leaks_json_or_prompt');
+  }
+  if (c.forbid_jargon) {
+    for (const phrase of jargon.phrases || []) {
+      if (text.includes(phrase)) errs.push(`jargon=${phrase}`);
+    }
+    for (const term of jargon.bare_terms || []) {
+      const re = new RegExp(term.pattern);
+      if (re.test(text)) {
+        const hints = term.explain_hints || [];
+        if (!hints.some((h) => text.includes(h))) {
+          errs.push(`bare_jargon_term=${term.pattern}`);
+        }
+      }
+    }
   }
 
   if (c.zh_ratio_min !== undefined) {

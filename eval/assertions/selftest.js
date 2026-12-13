@@ -8,6 +8,10 @@ const branch = load('branch.js');
 const cites = load('cites.js');
 const text = load('text.js');
 const intent = load('intent.js');
+const card = load('card.js');
+const profileAssert = load('profile.js');
+const nutrition = load('nutrition.js');
+const nutritionFixtures = require(path.join(__dirname, '..', 'fixtures', 'nutrition_cases.json'));
 
 // 契约 v0.2：hits 带 target；kb 的「练哪里」不调模型
 const kbMeta = {
@@ -190,6 +194,42 @@ expect('text 字数超限', run(text, '上背'.repeat(60), {}, {max_chars: 100})
 expect('intent 焦点为空', run(intent, 'x', kbMeta, {focus_exercises_empty: true}), false);
 expect('intent 部位包含', run(intent, 'x', kbMeta, {muscles_include: ['背']}), true);
 expect('intent agent 错', run(intent, 'x', kbMeta, {agent: 'coach_plan'}), false);
+
+// ---------- v2 新增：jargon / card / profile / nutrition ----------
+expect('text forbid_jargon 拦截黑话', run(text, '我先不拿增肌三分化硬塞给你。', {}, {forbid_jargon: true}), false);
+expect('text forbid_jargon 拦截裸TDEE', run(text, '你的 TDEE 约 2600 大卡。', {}, {forbid_jargon: true}), false);
+expect('text forbid_jargon 带白话放行TDEE', run(text, '你每天大概总消耗（TDEE）约 2600 大卡。', {}, {forbid_jargon: true}), true);
+
+const draftCardMeta = {
+  cards: [{
+    card_type: 'training_draft',
+    title: '明日练背',
+    item_count: 3,
+    meta: {target_date_offset: 1},
+    items: [
+      {title: '高位下拉', muscle: '背', gear: '固定器械', slot_roles: ['main'], reps: '8-12'},
+      {title: '哑铃划船', muscle: '背', gear: '哑铃', slot_roles: ['assist'], reps: '8-12'},
+      {title: '直臂下压', muscle: '背', gear: '绳索', slot_roles: ['isolation'], reps: '12-15'},
+    ],
+  }],
+};
+expect('card 复合在孤立前+明日偏移通过', run(card, 'x', draftCardMeta, {exists: true, compound_before_isolation: true, target_date_offset: 1, reps_min: 8, reps_max: 12}), true);
+expect('card 孤立排在主项前拦截', run(card, 'x', {
+  cards: [{card_type: 'training_draft', item_count: 2, items: [
+    {title: '哑铃飞鸟', slot_roles: ['isolation'], reps: '12-15'},
+    {title: '杠铃卧推', slot_roles: ['main'], reps: '8-10'},
+  ]}],
+}, {exists: true, compound_before_isolation: true}), false);
+expect('card 器械越界拦截', run(card, 'x', draftCardMeta, {equipment_allowed: ['哑铃', '自重']}), false);
+
+expect('profile confirm 为空通过', run(profileAssert, 'x', {profile_confirm_card: null}, {confirm_fields_empty: true}), true);
+expect('profile 误弹确认卡拦截', run(profileAssert, 'x', {profile_confirm_card: {items: [{meta: {field: 'goal'}}]}}, {confirm_fields_empty: true}), false);
+
+for (const nf of nutritionFixtures) {
+  const outOk = `建议每日摄入约 ${nf.expected_calorie} 大卡，蛋白质 ${nf.protein_range[0]}-${nf.protein_range[1]}g。`;
+  expect(`nutrition ${nf.name} 命中`, nutrition(outOk, {vars: {profile: nf.profile}, config: {goal: nf.goal}}), true);
+  expect(`nutrition ${nf.name} 偏差拦截`, nutrition('建议每天吃 800 大卡，蛋白 30g。', {vars: {profile: nf.profile}, config: {goal: nf.goal}}), false);
+}
 
 let failed = 0;
 for (const c of checks) {

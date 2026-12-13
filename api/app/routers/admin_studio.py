@@ -158,20 +158,28 @@ async def ingest_batch(
     source_kind: str | None = Form(default=None),
     files: list[UploadFile] | None = File(default=None),
 ):
-    uploaded: list[tuple[str, bytes]] = []
-    for f in files or []:
-        raw = await f.read()
-        uploaded.append((f.filename or "upload.mp4", raw))
-    return studio_service.ingest_batch(
-        session,
-        text=text,
-        mode=mode,
-        merge_into_one_plan=merge_into_one_plan,
-        plan_title=plan_title,
-        files=uploaded,
-        pause_for_confirm=pause_for_confirm,
-        source_kind=source_kind,
-    )
+    streamed: list[tuple[str, Any]] = []
+    try:
+        for f in files or []:
+            name = f.filename or "upload.mp4"
+            tmp_path = studio_service.new_incoming_upload_path(name)
+            size = await studio_service.save_upload_stream(f, tmp_path)
+            if size > 0:
+                streamed.append((name, tmp_path))
+        return studio_service.ingest_batch(
+            session,
+            text=text,
+            mode=mode,
+            merge_into_one_plan=merge_into_one_plan,
+            plan_title=plan_title,
+            file_paths=streamed,
+            pause_for_confirm=pause_for_confirm,
+            source_kind=source_kind,
+        )
+    except Exception:
+        for _name, tmp_path in streamed:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 @router.get("/tasks")

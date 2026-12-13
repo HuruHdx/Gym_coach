@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -416,6 +417,37 @@ def get_task(session: Session, task_id: int) -> dict[str, Any]:
     return _task_out(task, session)
 
 
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+def new_incoming_upload_path(filename: str) -> Path:
+    """为流式上传分配临时落地路径（同盘 move 到任务目录，零二次拷贝）。"""
+    incoming = _STUDIO_ROOT / "_incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(filename or "upload.mp4").name
+    return incoming / f"{uuid.uuid4().hex[:12]}_{safe_name}"
+
+
+async def save_upload_stream(upload_file: UploadFile, dest: Path, chunk_size: int = _UPLOAD_CHUNK_BYTES) -> int:
+    """分块流式写盘，避免大视频一次性 read() 吃爆内存与事件循环。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    total = 0
+    try:
+        with dest.open("wb") as fh:
+            while True:
+                chunk = await upload_file.read(chunk_size)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                total += len(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    if total == 0:
+        dest.unlink(missing_ok=True)
+    return total
+
+
 def ingest_batch(
     session: Session,
     *,
@@ -424,6 +456,7 @@ def ingest_batch(
     merge_into_one_plan: bool = False,
     plan_title: str | None = None,
     files: list[tuple[str, bytes]] | None = None,
+    file_paths: list[tuple[str, Path]] | None = None,
     pause_for_confirm: bool = False,
     source_kind: str | None = None,
 ) -> dict[str, Any]:
@@ -433,10 +466,12 @@ def ingest_batch(
 
     urls = extract_urls(text or "")
     uploads = files or []
-    if not urls and not uploads:
+    stream_uploads = file_paths or []
+    if not urls and not uploads and not stream_uploads:
         raise HTTPException(status_code=400, detail="请粘贴分享口令/链接，或上传本地视频")
 
-    batch_id = uuid.uuid4().hex[:16] if (mode == "plan_merge" and (len(urls) + len(uploads)) > 1) else None
+    total_uploads = len(uploads) + len(stream_uploads)
+    batch_id = uuid.uuid4().hex[:16] if (mode == "plan_merge" and (len(urls) + total_uploads) > 1) else None
     title = (plan_title or "").strip() or None
     created: list[StudioTask] = []
     order = 0
@@ -495,6 +530,37 @@ def ingest_batch(
         created.append(task)
         order += 1
 
+    for filename, tmp_path in stream_uploads:
+        if not tmp_path.exists() or tmp_path.stat().st_size == 0:
+            tmp_path.unlink(missing_ok=True)
+            continue
+        draft0 = {}
+        if title:
+            draft0["plan_title"] = title
+        if pause_for_confirm:
+            draft0["pause_for_confirm"] = True
+        task = StudioTask(
+            batch_id=batch_id,
+            batch_order=order,
+            source_type="upload",
+            source_text=filename,
+            source_url=None,
+            mode=mode,
+            status="queued",
+            progress=5,
+            draft_json=draft0,
+            review_state="needs_review",
+        )
+        session.add(task)
+        session.flush()
+        assert task.id is not None
+        safe_name = Path(filename or "upload.mp4").name
+        dest = _task_dir(task.id) / safe_name
+        shutil.move(str(tmp_path), str(dest))
+        task.stored_path = f"/static/studio/{task.id}/{safe_name}"
+        created.append(task)
+        order += 1
+
     session.commit()
     for t in created:
         session.refresh(t)
@@ -507,11 +573,11 @@ async def upload_fallback(session: Session, task_id: int, file: UploadFile) -> d
     task = session.get(StudioTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    raw = await file.read()
-    if not raw:
+    safe_name = Path(file.filename or "fallback.mp4").name
+    dest = _task_dir(task_id) / safe_name
+    total = await save_upload_stream(file, dest)
+    if total == 0:
         raise HTTPException(status_code=400, detail="空文件")
-    dest = _task_dir(task_id) / (file.filename or "fallback.mp4")
-    dest.write_bytes(raw)
     _touch(
         task,
         stored_path=f"/static/studio/{task_id}/{dest.name}",
@@ -843,8 +909,8 @@ def attach_highlight_now(
     dur = float(end) - float(start)
     if dur < 5:
         raise HTTPException(status_code=400, detail="教学视频选区请至少 5 秒")
-    if dur > 180:
-        raise HTTPException(status_code=400, detail="教学视频选区请控制在 180 秒内")
+    if dur > 600:
+        raise HTTPException(status_code=400, detail="教学视频选区请控制在 600 秒（10 分钟）内")
     if not ffmpeg_available():
         raise HTTPException(status_code=400, detail="本机没有 ffmpeg，无法切片")
 
@@ -1058,13 +1124,15 @@ def _pipeline_still_current(session: Session, task_id: int, run_id: int) -> bool
     return bool(task) and _pipeline_run_of(task) == run_id
 
 
+_PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio-pipeline")
+
+
 def _spawn_pipeline(task_id: int) -> None:
     from app.db import engine
 
     with Session(engine) as session:
         run_id = _bump_pipeline_run(session, task_id)
-    t = threading.Thread(target=_run_pipeline_safe, args=(task_id, run_id), daemon=True)
-    t.start()
+    _PIPELINE_EXECUTOR.submit(_run_pipeline_safe, task_id, run_id)
 
 
 def _run_pipeline_safe(task_id: int, run_id: int = 0) -> None:
@@ -1905,7 +1973,7 @@ def _transcribe(video: Path, on_progress: Any = None) -> dict[str, Any]:
     texts: list[str] = []
     last_emit = 0.0
     try:
-        # 跟练片多为干净口播：用更高 beam，优先把字听准；不再为了速度压成 beam=1/base
+        # 跟练片多为干净口播：用更高 beam，优先把字听准；关闭前句强依赖 + 启用温度回退防长视频复读机死循环
         segs, info = model.transcribe(
             str(audio_path),
             language="zh",
@@ -1914,8 +1982,10 @@ def _transcribe(video: Path, on_progress: Any = None) -> dict[str, Any]:
             beam_size=5,
             best_of=5,
             patience=1.0,
-            temperature=0.0,
-            condition_on_previous_text=True,
+            temperature=(0.0, 0.2, 0.4, 0.6),
+            compression_ratio_threshold=2.2,
+            hallucination_silence_threshold=2.0,
+            condition_on_previous_text=False,
             initial_prompt=(
                 "以下是简体中文健身房跟练口播，无背景音乐。"
                 "教练会说热身、跪姿、站姿、坐姿、肘屈伸、臂屈伸、深蹲、硬拉、卧推、划船、下拉、推举、弯举、组、次。"
@@ -2030,6 +2100,8 @@ _STUDIO_PARSE_SYSTEM = """你是健身房跟练视频拆课助手。根据带全
 4. role：main / assist / isolation / warmup。
 5. evidence_seg = 支撑该动作的字幕句全局序号；evidence_text = 该句原文（或紧邻一句）。
    spoken_at 取该句开始秒数。禁止用片头报菜单时间；同名多次出现时取正式教学那一次。
+   teach_start_seg = 该动作真正开始引入/转场的字幕句全局序号（无转场可等于 evidence_seg）。
+   teach_end_seg = 该动作讲解与示范结束的最后一句全局序号（必须停在下一个动作引入句、换器械过场闲聊或片尾总结之前；不确定可省略）。
 6. cues / mistakes 各 0～3 条，必须来自字幕要领/易错，并带 source_at；没有就空数组，禁止编造。
 7. tempo / intensity 有则摘一句，无则空字符串。
 8. 组次未提及时 target_sets/target_reps 置 null；热身不要瞎填组次。
@@ -2037,6 +2109,7 @@ _STUDIO_PARSE_SYSTEM = """你是健身房跟练视频拆课助手。根据带全
    - ❌ 错误：一条练手臂视频拆成「热身」「臂」「背」3 个 block。
    - ✅ 正确：只输出 1 个 block（block_title="手臂训练", target_muscle="臂"），热身动作放开头标 scene="warmup", role="warmup"。
 10. block.target_muscle 填本场训练的主题部位（多数正式动作所属部位），不被热身或单个协同动作带偏；注意区分常见易混部位：绳索直臂下压/三头下压归「臂」，直臂下拉/高位下拉归「背」，推肩/推举归「肩」不归「胸」。
+11. 同一动作讲解目标肌群、发力感或呼吸要领的句子，属于当前动作，**禁止**另起一条新动作（例如刚说完「上斜器械卧推」，紧接着说「主要练中上胸」不是新动作，应忽略或归入前一个动作的 cues）。
 
 只输出 JSON：
 {
@@ -2055,6 +2128,8 @@ _STUDIO_PARSE_SYSTEM = """你是健身房跟练视频拆课助手。根据带全
           "target_reps": "8-10",
           "spoken_at": 72.5,
           "evidence_seg": 42,
+          "teach_start_seg": 40,
+          "teach_end_seg": 88,
           "evidence_text": "下一个动作高位下拉，四组八到十次",
           "cues": [{"text":"肘往髋走","source_at":80}],
           "mistakes": [{"text":"别借力后仰","source_at":85}],
@@ -2176,6 +2251,15 @@ def _names_mutually_contain(a: str, b: str) -> bool:
     return na in nb or nb in na
 
 
+def _names_order_agnostic_overlap(a: str, b: str) -> float:
+    na = _normalize_name_for_contain(a)
+    nb = _normalize_name_for_contain(b)
+    if len(na) < 4 or len(nb) < 4:
+        return 0.0
+    sa, sb = set(na), set(nb)
+    return len(sa & sb) / max(1, len(sa | sb))
+
+
 def _draft_row_anchor_sec(ex: dict[str, Any]) -> float | None:
     """取动作锚点秒数；无 spoken_at / snippet.start 时返回 None（勿兜底 0）。"""
     snip = ex.get("snippet") if isinstance(ex.get("snippet"), dict) else {}
@@ -2278,13 +2362,19 @@ def _should_merge_near_anchor(a: dict[str, Any], b: dict[str, Any]) -> bool:
     # 任一方无时间戳：禁止近锚点合并（避免无锚点被当成 0s 误并）
     if ta is None or tb is None:
         return False
-    if abs(ta - tb) > _NEAR_ANCHOR_DEDUP_SEC:
+    dt = abs(ta - tb)
+    if dt > 16.0:
         return False
     eid_a = str(a.get("exercise_id") or "").strip()
     eid_b = str(b.get("exercise_id") or "").strip()
-    if eid_a and eid_b and eid_a == eid_b:
+    if dt <= _NEAR_ANCHOR_DEDUP_SEC and eid_a and eid_b and eid_a == eid_b:
         return True
-    return _names_mutually_contain(_draft_row_display_name(a), _draft_row_display_name(b))
+    name_a = _draft_row_display_name(a)
+    name_b = _draft_row_display_name(b)
+    if dt <= _NEAR_ANCHOR_DEDUP_SEC and _names_mutually_contain(name_a, name_b):
+        return True
+    # 词序颠倒（如「上斜器械卧推」vs「器械上斜卧推」）：16s 内高字符重合自动合并
+    return _names_order_agnostic_overlap(name_a, name_b) >= 0.85
 
 
 def dedupe_near_anchor_exercises(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2322,6 +2412,121 @@ def _is_multi_day_split(blocks: list[dict[str, Any]]) -> bool:
         return False
     hits = sum(1 for t in titled if any(m in t for m in split_markers))
     return hits >= 2
+
+
+_WARMUP_BLOCK_TITLES = frozenset({"热身", "热身激活", "激活"})
+
+
+def _studio_block_title(block: dict[str, Any]) -> str:
+    return str(block.get("title") or block.get("block_title") or "").strip()
+
+
+def _iter_labels(raw: Any):
+    if raw is None:
+        return
+    if isinstance(raw, str):
+        text = raw.strip()
+        if text:
+            yield text
+        return
+    if isinstance(raw, (bytes, bytearray)):
+        return
+    for item in raw:
+        text = str(item or "").strip()
+        if text:
+            yield text
+
+
+def _union_keep_order(*groups: Any) -> list[str]:
+    """去重并集，保留先出现的顺序。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        for text in _iter_labels(group):
+            if text in seen:
+                continue
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _is_pure_warmup_studio_block(block: dict[str, Any]) -> bool:
+    """纯热身块：标题是热身/热身激活/激活，或块内动作全部 role=warmup。"""
+    if _studio_block_title(block) in _WARMUP_BLOCK_TITLES:
+        return True
+    exercises = [ex for ex in (block.get("exercises") or []) if isinstance(ex, dict)]
+    if not exercises:
+        return False
+    return all(str(ex.get("role") or "") == "warmup" for ex in exercises)
+
+
+def _collapse_origin_blocks(
+    block_sources: list[tuple[StudioTask, dict[str, Any]]],
+) -> list[tuple[StudioTask, dict[str, Any]]]:
+    """同一来源任务若不是明确多日分化、且含纯热身块，收成 1 个板块（热身在前）。"""
+    grouped: list[tuple[StudioTask, list[dict[str, Any]]]] = []
+    index_by_key: dict[int, int] = {}
+    for origin, block in block_sources:
+        if not isinstance(block, dict):
+            continue
+        key = int(origin.id) if origin.id is not None else id(origin)
+        slot = index_by_key.get(key)
+        if slot is None:
+            index_by_key[key] = len(grouped)
+            grouped.append((origin, [block]))
+        else:
+            grouped[slot][1].append(block)
+
+    collapsed: list[tuple[StudioTask, dict[str, Any]]] = []
+    for origin, blocks in grouped:
+        if len(blocks) <= 1:
+            collapsed.extend((origin, block) for block in blocks)
+            continue
+        split_view = [
+            {
+                "block_title": _studio_block_title(block),
+                "exercises": block.get("exercises") or [],
+            }
+            for block in blocks
+        ]
+        if _is_multi_day_split(split_view) or not any(
+            _is_pure_warmup_studio_block(block) for block in blocks
+        ):
+            collapsed.extend((origin, block) for block in blocks)
+            continue
+        warm_blocks = [block for block in blocks if _is_pure_warmup_studio_block(block)]
+        warm_ids = {id(block) for block in warm_blocks}
+        formal_blocks = [block for block in blocks if id(block) not in warm_ids]
+        title_src = next(
+            (
+                block
+                for block in formal_blocks
+                if _studio_block_title(block)
+                and _studio_block_title(block) not in _WARMUP_BLOCK_TITLES
+            ),
+            formal_blocks[0] if formal_blocks else blocks[0],
+        )
+        ordered = warm_blocks + formal_blocks
+        exercises: list[dict[str, Any]] = []
+        for block in ordered:
+            for ex in block.get("exercises") or []:
+                if isinstance(ex, dict):
+                    exercises.append(ex)
+        warm_ex = [ex for ex in exercises if str(ex.get("role") or "") == "warmup"]
+        rest_ex = [ex for ex in exercises if str(ex.get("role") or "") != "warmup"]
+        cover = ""
+        for block in formal_blocks + warm_blocks:
+            cover = str(block.get("cover_url") or "").strip()
+            if cover:
+                break
+        merged = dict(title_src)
+        merged["title"] = _studio_block_title(title_src) or "训练"
+        merged["muscles"] = _union_keep_order(*(block.get("muscles") or [] for block in blocks))
+        merged["exercises"] = warm_ex + rest_ex
+        if cover:
+            merged["cover_url"] = cover
+        collapsed.append((origin, merged))
+    return collapsed
 
 
 def _dominant_muscle(exs: list[dict[str, Any]]) -> str:
@@ -2556,6 +2761,7 @@ def _build_draft(
         exs = dedupe_near_anchor_exercises(list(block.get("exercises") or []))
         block["exercises"] = exs
         exercise_rows.extend(exs)
+    _fill_default_highlight_snippets(exercise_rows, task)
     _finalize_exercise_traffic(exercise_rows)
     kept_title = None
     kept_scene = None
@@ -2688,6 +2894,25 @@ def _parse_and_score(
         row["scene"] = scene
         if evidence:
             row["evidence"] = evidence
+        hl_start = round(max(0.0, spoken_at - 0.2), 2)
+        teach_start_seg = item.get("teach_start_seg")
+        if isinstance(teach_start_seg, str) and teach_start_seg.strip().isdigit():
+            teach_start_seg = int(teach_start_seg.strip())
+        if isinstance(teach_start_seg, int) and 0 <= teach_start_seg < len(segments):
+            t_start = float(segments[teach_start_seg].get("start") or spoken_at)
+            if t_start <= spoken_at + 1.0 and (spoken_at - t_start) <= 45.0:
+                row["teach_start_at"] = round(t_start, 2)
+                hl_start = round(max(0.0, t_start - 0.2), 2)
+        teach_end_seg = item.get("teach_end_seg")
+        if isinstance(teach_end_seg, str) and teach_end_seg.strip().isdigit():
+            teach_end_seg = int(teach_end_seg.strip())
+        if isinstance(teach_end_seg, int) and 0 <= teach_end_seg < len(segments):
+            end_sec = float(segments[teach_end_seg].get("end") or segments[teach_end_seg].get("start") or 0)
+            if end_sec >= hl_start + 5.0:
+                row["highlight_snippet"] = {
+                    "start": hl_start,
+                    "end": round(min(end_sec, hl_start + 600.0), 2),
+                }
         muscle = str(item.get("target_muscle") or "").strip()
         if muscle in _KNOWN_MUSCLES:
             row["target_muscle"] = muscle
@@ -3065,6 +3290,61 @@ def _keep_snippets_on_own_action(rows: list[dict[str, Any]]) -> None:
                 "end": float(row["snippet"]["end"]),
             }
             row["evidence"] = evidence
+
+
+def _row_chapter_start_sec(row: dict[str, Any]) -> float | None:
+    if row.get("teach_start_at") is not None:
+        try:
+            return float(row["teach_start_at"])
+        except (TypeError, ValueError):
+            pass
+    return _draft_row_anchor_sec(row)
+
+
+def _fill_default_highlight_snippets(rows: list[dict[str, Any]], task: StudioTask) -> None:
+    """估算缺省讲解区间，并执行通用不越界不变量（绝不跨入下一动作起点）。"""
+    segs = list((task.transcript_json or {}).get("segments") or []) if isinstance(task.transcript_json, dict) else []
+    tail_end = float(segs[-1].get("end") or segs[-1].get("start") or 0) if segs else 0.0
+    anchored = [(i, _row_chapter_start_sec(r)) for i, r in enumerate(rows)]
+    anchored = [(i, t) for i, t in anchored if t is not None]
+    anchored.sort(key=lambda x: float(x[1]))
+    next_start_by_idx: dict[int, float] = {}
+    for pos, (row_idx, cur_at) in enumerate(anchored):
+        nxt_at: float | None = None
+        for _, cand in anchored[pos + 1 :]:
+            if float(cand) > float(cur_at) + 5.0:
+                nxt_at = float(cand)
+                break
+        if nxt_at is not None:
+            next_start_by_idx[row_idx] = nxt_at
+    for i, row in enumerate(rows):
+        nxt = next_start_by_idx.get(i)
+        hs = row.get("highlight_snippet") if isinstance(row.get("highlight_snippet"), dict) else None
+        if hs and hs.get("start") is not None and hs.get("end") is not None:
+            try:
+                hs_start = float(hs["start"])
+                hs_end = float(hs["end"])
+            except (TypeError, ValueError):
+                hs = None
+            else:
+                if nxt is not None:
+                    hs_end = min(hs_end, round(max(hs_start + 5.0, nxt - 0.5), 2))
+                hs_end = round(min(hs_end, hs_start + 600.0), 2)
+                row["highlight_snippet"] = {"start": round(hs_start, 2), "end": hs_end}
+                continue
+        at = _row_chapter_start_sec(row)
+        if at is None:
+            continue
+        start = round(max(0.0, float(at) - 0.2), 2)
+        if nxt is not None:
+            end = max(start + 5.0, nxt - 0.5)
+        elif tail_end > start + 5.0:
+            end = tail_end
+        else:
+            end = start + 120.0
+        end = round(min(end, start + 600.0), 2)
+        if end - start >= 5.0:
+            row["highlight_snippet"] = {"start": start, "end": end}
 
 
 def _mark_overlap_suspects(rows: list[dict[str, Any]]) -> None:
@@ -4474,6 +4754,7 @@ def _apply_vlm_to_draft(
             ex["snippet"] = snippet
             if cover is not None:
                 ex["cover_sec"] = round(cover, 3)
+        _mark_overlap_suspects(block_rows)
     return counts
 
 
@@ -4753,12 +5034,18 @@ def confirm_plan(
     if not block_sources:
         raise HTTPException(status_code=400, detail="没有可发布的板块")
 
+    # 老草稿常把纯热身拆成独立块；非明确多日分化时收成 1 个板块再落库
+    block_sources = _collapse_origin_blocks(block_sources)
+    if not block_sources:
+        raise HTTPException(status_code=400, detail="没有可发布的板块")
+
     title = str(data.get("plan_title") or "工坊计划").strip()
     if merge_ids and not title:
         raise HTTPException(status_code=400, detail="多条合成请填写新计划名")
     scene_tag = data.get("scene_tag")
     cover_url = (str(data.get("cover_url") or "").strip() or None)
 
+    append_follow_days = False
     if append_to_plan_id:
         tpl = session.get(PlanTemplate, append_to_plan_id)
         if not tpl:
@@ -4767,10 +5054,12 @@ def confirm_plan(
         if cover_url and not tpl.cover_url:
             tpl.cover_url = cover_url
             session.add(tpl)
-        max_order = session.exec(
+        existing_blocks = session.exec(
             select(PlanBlock).where(PlanBlock.template_id == plan_id)
         ).all()
-        base_order = max((b.order_index for b in max_order), default=-1) + 1
+        base_order = max((b.order_index for b in existing_blocks), default=-1) + 1
+        # 仅当每周天数本来就等于板块数时才跟涨，避免盖掉人工设置
+        append_follow_days = int(tpl.days_per_week or 0) == len(existing_blocks)
     else:
         plan_id = f"studio-{uuid.uuid4().hex[:10]}"
         now = utcnow()
@@ -4880,11 +5169,15 @@ def confirm_plan(
             tpl.updated_at = utcnow()
             if publish:
                 tpl.is_published = True
-            # 并入后刷新一周练几天
-            all_blocks = session.exec(
-                select(PlanBlock).where(PlanBlock.template_id == plan_id)
-            ).all()
-            tpl.days_per_week = max(1, len(all_blocks))
+            tpl.muscle_tags = _union_keep_order(
+                list(tpl.muscle_tags or []),
+                *(b.get("muscles") or [] for _, b in block_sources),
+            )
+            if append_follow_days:
+                all_blocks = session.exec(
+                    select(PlanBlock).where(PlanBlock.template_id == plan_id)
+                ).all()
+                tpl.days_per_week = max(1, len(all_blocks))
             session.add(tpl)
 
     # 主任务草稿保持本条内容（合成时不把其它天的板块盖进来）

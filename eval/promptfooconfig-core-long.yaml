@@ -16,7 +16,8 @@ defaultTest:
   assert:
     - type: javascript
       value: file://assertions/shape-long.js
+      metric: contract
   options:
-    provider: "deepseek:deepseek-chat"
+    provider: file://judges/qwen_judge.js
 
 tests: file://cases-core-long.yaml

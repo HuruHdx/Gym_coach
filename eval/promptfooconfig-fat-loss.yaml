@@ -12,10 +12,12 @@ providers:
   - file://provider.js
 
 defaultTest:
+  transform: file://transforms/judge_view.js
   assert:
     - type: javascript
       value: file://assertions/shape.js
+      metric: contract
   options:
-    provider: "deepseek:deepseek-chat"
+    provider: file://judges/qwen_judge.js
 
 tests: file://cases-fat-loss-regression.yaml

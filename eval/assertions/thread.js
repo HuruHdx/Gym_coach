@@ -25,7 +25,10 @@
  *   drops_any    卡片 meta.dropped 至少含一个指定动作（伤痛规避）
  *   drops_none   卡片 meta.dropped 不含这些动作
  *   profile_confirm_fields  本轮 profile_confirm 卡必须包含的档案字段（如 ["goal", "days_per_week"]）
- *   text_has / text_not_has  文案包含 / 不含
+ *   profile_confirm_empty   本轮不得弹出 profile_confirm 卡
+ *   confirmed_pending_nonempty 本轮必须消费确认 pending
+ *   clarify_reason          期望 clarify_reason（如 "safety"）
+ *   text_has / text_not_has 文案包含 / 不含（已标记弃用，尽量改用结构化字段）
  */
 module.exports = (output, context) => {
   const c = (context && context.config) || {};
@@ -228,6 +231,24 @@ module.exports = (output, context) => {
     if (miss.length) {
       errs.push(`${tag} profile_confirm 缺字段：${miss.join('|')}（实际 [${gotFields.join(',')}]）`);
     }
+  }
+  if (c.profile_confirm_empty) {
+    const confirm = t.profile_confirm_card;
+    const gotFields = Array.isArray(confirm && confirm.items)
+      ? confirm.items.map((it) => String(((it && it.meta) || {}).field || '')).filter(Boolean)
+      : [];
+    if (gotFields.length) {
+      errs.push(`${tag} 不该弹 profile_confirm，实际 [${gotFields.join(',')}]`);
+    }
+  }
+  if (c.confirmed_pending_nonempty) {
+    const confirmed = Array.isArray(t.confirmed_pending_ids) ? t.confirmed_pending_ids : [];
+    if (!confirmed.length) {
+      errs.push(`${tag} confirmed_pending_ids 为空`);
+    }
+  }
+  if (c.clarify_reason !== undefined && t.clarify_reason !== c.clarify_reason) {
+    errs.push(`${tag} clarify_reason=${t.clarify_reason} want=${c.clarify_reason}`);
   }
 
   const text = t.text_block || '';

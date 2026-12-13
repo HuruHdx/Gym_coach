@@ -509,3 +509,63 @@ class StudioTask(SQLModel, table=True):
     error: Optional[str] = None
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class EvalRun(SQLModel, table=True):
+    """评测批次主记录（Promptfoo 批量运行 / 门禁 / 9 维成绩单汇总）。"""
+
+    __tablename__ = "eval_runs"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    suite: str = Field(default="v2_single", index=True, max_length=40)
+    tier_filter: Optional[str] = Field(default=None, max_length=32)
+    domain_filter: Optional[str] = Field(default=None, max_length=40)
+    status: str = Field(default="queued", index=True, max_length=24)  # queued|running|completed|failed|canceled
+    repeat_count: int = Field(default=1, ge=1, le=5)
+    prompt_hash: str = Field(default="", max_length=32)
+    judge_model: str = Field(default="", max_length=80)
+    target_model: str = Field(default="", max_length=80)
+    total_cases: int = Field(default=0)
+    done_cases: int = Field(default=0)
+    passed_cases: int = Field(default=0)
+    pass_rate: float = Field(default=0.0)
+    pass_at_k: Optional[float] = None
+    pass_power_k: Optional[float] = None
+    gate_verdict: str = Field(default="pending", max_length=16)  # pending|pass|warn|fail
+    gate_reasons: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    metrics_summary: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    output_file: Optional[str] = Field(default=None, max_length=300)
+    error: Optional[str] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    finished_at: Optional[NaiveDatetime] = None
+
+
+class EvalRunItem(SQLModel, table=True):
+    """单条评测运行明细（支持 repeat_count > 1 的 k 次采样与复判记录）。"""
+
+    __tablename__ = "eval_run_items"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    run_id: int = Field(index=True, foreign_key="eval_runs.id")
+    case_code: str = Field(index=True, max_length=80)
+    case_title: str = Field(default="", max_length=200)
+    suite: str = Field(default="", max_length=40)
+    domain: str = Field(default="other", index=True, max_length=40)
+    tier: Optional[str] = Field(default=None, max_length=32)
+    p0: bool = Field(default=False)
+    content_hash: str = Field(default="", max_length=32)
+    k_index: int = Field(default=0)
+    passed: bool = Field(default=False)
+    score: Optional[float] = None
+    latency_ms: Optional[int] = None
+    token_usage: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    question: str = Field(default="")
+    answer: str = Field(default="")
+    route: Optional[str] = Field(default=None, max_length=32)
+    branch: Optional[str] = Field(default=None, max_length=32)
+    fail_reasons: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    assertions_detail: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    judge_raw: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    rejudge_result: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    raw_metadata: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: NaiveDatetime = Field(default_factory=utcnow)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, func, select
@@ -459,6 +461,10 @@ def list_plans(
     q: str | None = Query(default=None),
     type: str | None = Query(default=None, description="framework | fixed"),
     published: bool | None = Query(default=None),
+    scene_tag: str | None = Query(default=None, description="按分类 scene_tag 精确筛选"),
+    split_kind: Literal["single", "multi"] | None = Query(
+        default=None, description="single=单日专项(1块) multi=多日分化(>1块)"
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=30, ge=1, le=100),
 ):
@@ -467,6 +473,8 @@ def list_plans(
         q=q,
         template_type=type,
         published=published,
+        scene_tag=scene_tag,
+        split_kind=split_kind,
         page=page,
         page_size=page_size,
     )

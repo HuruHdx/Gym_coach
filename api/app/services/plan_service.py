@@ -198,6 +198,7 @@ def list_published_plans(
         ).all()
         card = _template_card(session, tpl, block_count=len(blocks))
         card["block_count"] = len(blocks)
+        card["block_titles"] = [b.title for b in blocks]
         if scene_tag and scene_tag != "全部":
             if card.get("scene_tag") != scene_tag:
                 continue
@@ -648,6 +649,8 @@ def expand_plan_block(session: Session, plan_id: str, block_id: int) -> dict[str
             .order_by(col(PlanExercise.order_index), col(PlanExercise.id))
         ).all()
     )
+    # 历史 order_index 乱了也保证采纳时热身在前
+    rows.sort(key=lambda r: (0 if r.role == "warmup" else 1, r.order_index, r.id or 0))
     if not rows:
         raise HTTPException(status_code=400, detail="该板块还没有动作行")
 

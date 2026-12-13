@@ -539,11 +539,27 @@ class MockLLM(LLMClient):
 class OpenAICompatibleLLM(LLMClient):
     _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        self._api_key = api_key if api_key is not None else settings.llm_api_key
+        self._base_url = base_url if base_url is not None else settings.llm_base_url
+        self._model = model if model is not None else settings.llm_model
+
     def _headers(self) -> dict[str, str]:
         return {
-            "Authorization": f"Bearer {settings.llm_api_key}",
+            "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
+
+    def _disable_thinking_params(self) -> dict[str, Any]:
+        if (self._model or "").lower().startswith("qwen"):
+            return {"enable_thinking": False}
+        return {"thinking": {"type": "disabled"}}
 
     async def _post_with_retry(
         self,
@@ -553,13 +569,16 @@ class OpenAICompatibleLLM(LLMClient):
     ) -> dict[str, Any]:
         """POST /chat/completions with bounded backoff on transient errors."""
         last_exc: Exception | None = None
-        async with httpx.AsyncClient(base_url=settings.llm_base_url, timeout=90) as client:
+        async with httpx.AsyncClient(base_url=self._base_url, timeout=90) as client:
             for attempt in range(max_retries + 1):
                 payload = dict(body)
                 try:
                     resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
-                    if resp.status_code == 400 and ("thinking" in payload or "response_format" in payload):
+                    if resp.status_code == 400 and (
+                        "thinking" in payload or "enable_thinking" in payload or "response_format" in payload
+                    ):
                         payload.pop("thinking", None)
+                        payload.pop("enable_thinking", None)
                         payload.pop("response_format", None)
                         resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
                     if resp.status_code in self._RETRYABLE_STATUS and attempt < max_retries:
@@ -589,22 +608,21 @@ class OpenAICompatibleLLM(LLMClient):
     ) -> dict[str, Any]:
         from app.brain.observability import observe_generation
 
-        # DeepSeek Flash: disable thinking for faster structured JSON
         body: dict[str, Any] = {
-            "model": settings.llm_model,
+            "model": self._model,
             "temperature": temperature,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "thinking": {"type": "disabled"},
+            **self._disable_thinking_params(),
         }
         if max_tokens is not None and max_tokens > 0:
             body["max_tokens"] = int(max_tokens)
         with observe_generation(
             name="llm.complete_json",
-            model=settings.llm_model,
+            model=self._model,
             input={"system": system[:2000], "user": user[:4000]},
             model_parameters={"temperature": temperature, "max_tokens": max_tokens},
         ) as gen:
@@ -642,10 +660,10 @@ class OpenAICompatibleLLM(LLMClient):
         from app.brain.observability import observe_generation
 
         body: dict[str, Any] = {
-            "model": settings.llm_model,
+            "model": self._model,
             "temperature": temperature,
             "messages": messages,
-            "thinking": {"type": "disabled"},
+            **self._disable_thinking_params(),
         }
         if tools:
             body["tools"] = tools
@@ -657,7 +675,7 @@ class OpenAICompatibleLLM(LLMClient):
         ]
         with observe_generation(
             name="llm.chat_turn",
-            model=settings.llm_model,
+            model=self._model,
             input={"messages": messages[-8:], "tools": tool_names},
             model_parameters={"temperature": temperature},
         ) as gen:
@@ -693,7 +711,21 @@ def supports_tool_loop(llm: LLMClient | None) -> bool:
     return callable(meth) and meth is not LLMClient.chat_turn
 
 
-def get_llm() -> LLMClient:
-    if settings.llm_provider == "openai_compatible" and settings.llm_api_key:
+def get_llm(role: str = "default") -> LLMClient:
+    """按场景返回模型客户端：default/plan 走主模型；chat 可走豆包等表达模型；judge 走异构裁判模型。"""
+    if settings.llm_provider != "openai_compatible":
+        return MockLLM()
+    if role == "chat" and settings.llm_chat_model:
+        key = settings.llm_chat_api_key or settings.llm_api_key
+        base_url = settings.llm_chat_base_url or settings.llm_base_url
+        if key:
+            return OpenAICompatibleLLM(api_key=key, base_url=base_url, model=settings.llm_chat_model)
+    if role == "judge" and settings.eval_judge_model and settings.eval_judge_api_key:
+        return OpenAICompatibleLLM(
+            api_key=settings.eval_judge_api_key,
+            base_url=settings.eval_judge_base_url or settings.llm_base_url,
+            model=settings.eval_judge_model,
+        )
+    if settings.llm_api_key:
         return OpenAICompatibleLLM()
     return MockLLM()

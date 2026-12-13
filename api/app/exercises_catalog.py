@@ -135,6 +135,7 @@ class ExerciseDetail(TypedDict):
 
 _lock = threading.Lock()
 _loaded = False
+_load_db_enabled: bool = True
 _rows: list[ExerciseDetail] = []
 _by_name: dict[str, ExerciseDetail] = {}
 _match_needles: list[tuple[str, str]] = []
@@ -229,7 +230,7 @@ def _load_db_exercises() -> tuple[dict[str, ExerciseDetail], set[str]]:
     """Load DB exercises to overlay onto JSON catalog (live admin edits)."""
     import sys
 
-    if "app.db" not in sys.modules:
+    if not _load_db_enabled or "app.db" not in sys.modules:
         return {}, set()
     try:
         from sqlalchemy import inspect

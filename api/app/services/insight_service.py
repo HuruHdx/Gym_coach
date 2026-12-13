@@ -481,7 +481,11 @@ async def generate_session_insight(
 
     if has_real_llm and prompt_facts:
         try:
-            raw = await get_llm().complete_json(
+            try:
+                _llm = get_llm("chat")  # type: ignore[call-arg]
+            except TypeError:
+                _llm = get_llm()
+            raw = await _llm.complete_json(
                 INSIGHT_SYSTEM_PROMPT,
                 prompt_facts,
                 temperature=TEMPERATURE_COPY,

@@ -1,0 +1,56 @@
+[
+  {
+    "name": "male_cut_75_178",
+    "profile": {
+      "goal": "减脂",
+      "weight_kg": 75,
+      "height_cm": 178,
+      "gender": "男",
+      "birth_date": "1996-06-15",
+      "days_per_week": 4
+    },
+    "goal": "减脂",
+    "expected_bmr": 1717.5,
+    "expected_pal": 1.55,
+    "expected_tdee": 2662,
+    "expected_calorie": 2262,
+    "calorie_range": [1920, 2600],
+    "protein_range": [120, 165]
+  },
+  {
+    "name": "female_bulk_56_165",
+    "profile": {
+      "goal": "增肌",
+      "weight_kg": 56,
+      "height_cm": 165,
+      "gender": "女",
+      "birth_date": "1998-04-10",
+      "days_per_week": 4
+    },
+    "goal": "增肌",
+    "expected_bmr": 1290.25,
+    "expected_pal": 1.55,
+    "expected_tdee": 2000,
+    "expected_calorie": 2250,
+    "calorie_range": [1950, 2550],
+    "protein_range": [90, 123]
+  },
+  {
+    "name": "male_maintain_70_175",
+    "profile": {
+      "goal": "维持",
+      "weight_kg": 70,
+      "height_cm": 175,
+      "gender": "男",
+      "birth_date": "1981-01-10",
+      "days_per_week": 2
+    },
+    "goal": "维持",
+    "expected_bmr": 1573.75,
+    "expected_pal": 1.375,
+    "expected_tdee": 2164,
+    "expected_calorie": 2164,
+    "calorie_range": [1900, 2430],
+    "protein_range": [112, 154]
+  }
+]

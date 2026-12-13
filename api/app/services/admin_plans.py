@@ -205,6 +205,8 @@ def list_admin_plans(
     q: str | None = None,
     template_type: str | None = None,
     published: bool | None = None,
+    scene_tag: str | None = None,
+    split_kind: str | None = None,
     page: int = 1,
     page_size: int = 30,
 ) -> dict[str, Any]:
@@ -220,6 +222,20 @@ def list_admin_plans(
         filters.append(PlanTemplate.template_type == template_type)
     if published is not None:
         filters.append(PlanTemplate.is_published == published)
+    scene = (scene_tag or "").strip()
+    if scene:
+        filters.append(PlanTemplate.scene_tag == scene)
+    if split_kind in ("single", "multi"):
+        block_count_sq = (
+            select(func.count(PlanBlock.id))
+            .where(PlanBlock.template_id == PlanTemplate.id)
+            .correlate(PlanTemplate)
+            .scalar_subquery()
+        )
+        if split_kind == "single":
+            filters.append(block_count_sq == 1)
+        else:
+            filters.append(block_count_sq > 1)
 
     count_stmt = select(func.count()).select_from(PlanTemplate)
     stmt = select(PlanTemplate)
@@ -559,7 +575,7 @@ def merge_blocks(
     source_block_id: int,
     target_block_id: int,
 ) -> dict[str, Any]:
-    """把 source 板块下全部动作并入 target（保留 role），删空源板块并重排 block.order_index。"""
+    """把 source 板块下全部动作并入 target（保留 role），热身排前，删空源板块并重排 block.order_index。"""
     tpl = session.get(PlanTemplate, plan_id)
     if not tpl:
         raise HTTPException(status_code=404, detail="计划不存在")
@@ -573,6 +589,14 @@ def merge_blocks(
     if source.template_id != plan_id or target.template_id != plan_id:
         raise HTTPException(status_code=400, detail="板块不属于该计划")
 
+    before_count = int(
+        session.exec(
+            select(func.count()).select_from(PlanBlock).where(PlanBlock.template_id == plan_id)
+        ).one()
+        or 0
+    )
+    sync_days = int(tpl.days_per_week or 0) == before_count
+
     source_rows = session.exec(
         select(PlanExercise)
         .where(PlanExercise.block_id == source_block_id)
@@ -584,7 +608,16 @@ def merge_blocks(
         .order_by(col(PlanExercise.order_index), col(PlanExercise.id))
     ).all()
 
-    merged = list(target_rows) + list(source_rows)
+    def _warm(rows: list[PlanExercise]) -> list[PlanExercise]:
+        return [row for row in rows if row.role == "warmup"]
+
+    def _rest(rows: list[PlanExercise]) -> list[PlanExercise]:
+        return [row for row in rows if row.role != "warmup"]
+
+    # 热身（先目标后源）在前，正式（先目标后源）在后
+    merged = _warm(list(target_rows)) + _warm(list(source_rows)) + _rest(list(target_rows)) + _rest(list(source_rows))
+    target.muscles = _clean_str_list([*_as_str_list(target.muscles), *_as_str_list(source.muscles)])
+    session.add(target)
     for idx, row in enumerate(merged):
         row.block_id = target_block_id
         row.order_index = idx
@@ -612,7 +645,8 @@ def merge_blocks(
             session.add(block)
 
     tpl.updated_at = utcnow()
-    tpl.days_per_week = max(1, len(remaining))
+    if sync_days:
+        tpl.days_per_week = max(1, len(remaining))
     session.add(tpl)
     session.commit()
     return get_admin_plan(session, plan_id)

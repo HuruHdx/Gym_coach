@@ -826,8 +826,8 @@
         <p>新增 <code>cases-multi-intent.yaml</code>（M01 问答+排课、M02 热量+减脂、M03 跨部位查数+排课全通）+ 真机多轮 <code>CL11</code> + 真超时降级单测。</p>
       </div>
       <div class="card">
-        <div class="card-top"><h3>堵漏 3：表达污染一票否决</h3><span class="tag t-done">已入公共裁判</span></div>
-        <p>已将「裸抛 <code>TDEE/BMR</code> 无解释」「暴露模板库暂无/不硬塞三分化」「系统黑话」写入公共裁判 <code>qa_quality_v1.txt</code> 与 3B 线上轻检。</p>
+        <div class="card-top"><h3>堵漏 3：表达污染一票否决 &amp; v2 评测引擎</h3><span class="tag t-done">已上线运行</span></div>
+        <p>已将去黑话（<code>jargon.json</code>）与 9 维质量指标写入公共裁判（Qwen 异构 <code>qwen3.7-plus</code> + <code>judge_view.js</code>）及 L0 表驱动单测 47 项；Admin <code>/eval</code> 成绩单大盘、SSE 批量跑分、k 次采样、<code>qwen4-max</code> 单条复判与运行对比全上线。</p>
       </div>
     </div>
 
@@ -837,7 +837,7 @@
         1. 语义净化 + <code>COACH_PERSONA_GUIDE</code>；<br/>
         2. 9 工具注册表 + 拆 3 处硬拦截全进 Harness；<br/>
         3. 独立 Session 只读并行 + 真超时降级 + 3B 自修 + 合并正文 + 主卡仲裁；<br/>
-        4. 减脂 <strong>6/6</strong>、多意图 <strong>M01–M03 全通</strong>、真机时长/周练/纠偏三连修完成（新会话补跑 L1 18+12 全量回归）。
+        4. 减脂 <strong>6/6</strong>、多意图 <strong>M01–M03 全通</strong>、评测体系 v2（L0 表驱动 47 项 + L1 67 题 + Qwen 异构裁判 + Admin <code>/eval</code> 成绩单/详情/对比）全部落地。
       </div>
       <div class="evo-card active">
         <h4><span>Phase B · 撤掉六选一硬路由</span><span class="tag t-now">下一阶段</span></h4>

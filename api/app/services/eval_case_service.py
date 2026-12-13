@@ -305,15 +305,26 @@ def _eval_body_for_trace(trace: DebugTrace | None) -> dict[str, Any]:
     return payload_to_eval_body(payload)
 
 
-async def _run_verify(eval_body: dict[str, Any], assertions: list[dict[str, Any]], question: str) -> dict[str, Any]:
+async def _run_verify(
+    eval_body: dict[str, Any] | None,
+    assertions: list[dict[str, Any]],
+    question: str,
+    *,
+    vars_payload: dict[str, Any] | None = None,
+    thread_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     javascript = [item for item in assertions if item.get("type") == "javascript"]
     if not javascript:
         return {"pass": None, "skipped": True, "results": []}
     script = verify_script()
-    payload = json.dumps(
-        {"eval_body": eval_body, "assertions": javascript, "question": question},
-        ensure_ascii=False,
-    )
+    body_obj: dict[str, Any] = {"assertions": javascript, "question": question}
+    if thread_result is not None:
+        body_obj["thread_result"] = thread_result
+    else:
+        body_obj["eval_body"] = eval_body or {}
+    if vars_payload is not None:
+        body_obj["vars"] = vars_payload
+    payload = json.dumps(body_obj, ensure_ascii=False)
 
     def _call() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -321,6 +332,7 @@ async def _run_verify(eval_body: dict[str, Any], assertions: list[dict[str, Any]
             input=payload,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
             cwd=str(script.parent.parent),
         )
@@ -359,6 +371,7 @@ async def _assembled_output(eval_body: dict[str, Any], question: str) -> str:
             input=payload,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
             cwd=str(repo_root() / "eval"),
         )
@@ -409,7 +422,11 @@ async def _run_rubrics(question: str, output: str, assertions: list[dict[str, An
             .replace("{{ rubric }}", str(item.get("value") or ""))
         )
         try:
-            raw = await get_llm().complete_json(
+            try:
+                judge_llm = get_llm("judge")  # type: ignore[call-arg]
+            except TypeError:
+                judge_llm = get_llm()
+            raw = await judge_llm.complete_json(
                 filled,
                 "只返回 JSON：{\"pass\":bool,\"score\":number,\"reason\":string}",
                 temperature=TEMPERATURE_STRUCTURED,
@@ -1020,8 +1037,8 @@ def reject_candidate(session: Session, candidate_id: int) -> dict[str, Any]:
     return candidate_out(row, session)
 
 
-_CASE_CODE_RE = re.compile(r"\b([CR]L?\d{2,3})\b")
-_TITLE_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]\s*)?(?:[CR]L?\d{2,3}\s*)?")
+_CASE_CODE_RE = re.compile(r"\b([A-Z]{1,3}-\d{1,3}|[CR]L?\d{2,3})\b")
+_TITLE_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]\s*)?(?:[A-Z]{1,3}-\d{1,3}\s*|[CR]L?\d{2,3}\s*)?")
 
 
 def _clean_title(desc: str, fallback: str) -> str:
@@ -1150,10 +1167,20 @@ def _load_yaml_suite(
     ]
 
 
+_SINGLE_SUITE_FILES = (
+    "cases-core.yaml",
+    "cases-fat-loss-regression.yaml",
+    "cases-multi-intent.yaml",
+    "cases-v2-single.yaml",
+)
+
+
 def list_eval_suites() -> dict[str, Any]:
     root = repo_root() / "eval"
     runs_by_desc, latest_runs = _load_latest_eval_runs()
-    l1_single = _load_yaml_suite(root / "cases-core.yaml", suite="l1_single", runs_by_desc=runs_by_desc)
+    l1_single: list[dict[str, Any]] = []
+    for fname in _SINGLE_SUITE_FILES:
+        l1_single.extend(_load_yaml_suite(root / fname, suite="l1_single", runs_by_desc=runs_by_desc))
     l1_thread = _load_yaml_suite(root / "cases-core-long.yaml", suite="l1_thread", runs_by_desc=runs_by_desc)
     l2_badcase: list[dict[str, Any]] = []
     bc_dir = badcase_dir()
@@ -1191,18 +1218,27 @@ def _find_raw_suite_case(suite: str, code: str, file_name: str | None) -> dict[s
         if not isinstance(parsed, dict):
             raise HTTPException(status_code=404, detail="题库文件无效")
         return parsed
-    yaml_path = root / ("cases-core-long.yaml" if suite == "l1_thread" else "cases-core.yaml")
-    if not yaml_path.is_file():
-        raise HTTPException(status_code=404, detail="核心集文件不存在")
-    rows = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    if not isinstance(rows, list):
-        raise HTTPException(status_code=404, detail="核心集格式异常")
-    for idx, row in enumerate(rows, start=1):
-        if not isinstance(row, dict):
+    candidate_files: list[str]
+    if suite == "l1_thread":
+        candidate_files = ["cases-core-long.yaml"]
+    elif file_name and file_name in _SINGLE_SUITE_FILES:
+        candidate_files = [file_name]
+    else:
+        candidate_files = list(_SINGLE_SUITE_FILES)
+
+    for fname in candidate_files:
+        yaml_path = root / fname
+        if not yaml_path.is_file():
             continue
-        entry = _extract_case_entry(row, suite=suite, file_name=yaml_path.name, index=idx)
-        if entry["code"] == code:
-            return row
+        rows = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            continue
+        for idx, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                continue
+            entry = _extract_case_entry(row, suite=suite, file_name=yaml_path.name, index=idx)
+            if entry["code"] == code:
+                return row
     raise HTTPException(status_code=404, detail=f"未找到考题 {code}")
 
 
@@ -1214,35 +1250,72 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
     assertions = list(raw.get("assert") or [])
 
     if suite == "l1_thread":
+        thread_assertions = [
+            {"type": "javascript", "value": "file://assertions/shape-long.js", "metric": "contract"},
+            *assertions,
+        ]
         async with _TRIAL_LOCK:
             from app.brain.eval_runner import run_eval_thread_inprocess
 
             res = await run_eval_thread_inprocess(vars_)
-        turns_out = [
-            {
-                "turn": t.turn,
-                "user": t.user,
-                "answer": t.answer,
-                "route": t.route,
-                "topic": t.topic,
-                "card_title": t.card_title,
-                "card_items": t.card_items,
+            turns_out = [
+                {
+                    "turn": t.index,
+                    "user": t.text,
+                    "answer": t.text_block,
+                    "route": t.route,
+                    "topic": t.topic,
+                    "domain": t.domain,
+                    "draft_relation": t.draft_relation,
+                    "session_target": t.session_target,
+                    "card_title": t.card_title,
+                    "card_items": t.card_items,
+                    "card_item_count": t.card_item_count,
+                    "card_items_meta": t.card_items_meta,
+                    "dropped": t.dropped,
+                    "profile_confirm": t.profile_confirm_card,
+                    "confirmed_pending_ids": t.confirmed_pending_ids,
+                    "dismissed_pending_ids": t.dismissed_pending_ids,
+                    "clarify_reason": t.clarify_reason,
+                }
+                for t in (res.turns or [])
+            ]
+            thread_payload = {
+                "turns": turns_out,
+                "adopted": res.adopted.model_dump() if res.adopted else None,
             }
-            for t in (res.turns or [])
-        ]
+            first_user = turns_out[0]["user"] if turns_out else ""
+            checked = await _run_verify(
+                None,
+                thread_assertions,
+                first_user,
+                vars_payload=vars_,
+                thread_result=thread_payload,
+            )
+            judge_output = str(
+                checked.get("judge_output")
+                or checked.get("output")
+                or (turns_out[-1]["answer"] if turns_out else "")
+            )
+            rubric_results = await _run_rubrics(first_user, judge_output, thread_assertions)
+        results = list(checked.get("results") or []) + rubric_results
         return {
             "suite": suite,
             "code": code,
-            "pass": res.error is None,
+            "pass": res.error is None and _round_pass(checked, rubric_results),
             "latency_ms": res.latency_ms,
             "answer": turns_out[-1]["answer"] if turns_out else "",
             "turns": turns_out,
-            "error": res.error,
-            "results": [],
+            "error": res.error or checked.get("error"),
+            "results": results,
         }
 
     question = str(vars_.get("question") or "")
     chat_mode = str(vars_.get("chat_mode") or "coach")
+    single_assertions = [
+        {"type": "javascript", "value": "file://assertions/shape.js", "metric": "contract"},
+        *assertions,
+    ]
     async with _TRIAL_LOCK:
         from app.brain.eval_runner import run_eval_qa_inprocess
 
@@ -1250,11 +1323,11 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
             {**vars_, "question": question},
             trace_tags=["gym-coach", "eval", "suite-run", chat_mode],
         )
-        checked = await _run_verify(body, assertions, question)
-        output = str(checked.get("output") or "")
-        if not output:
-            output = await _assembled_output(body, question)
-        rubric_results = await _run_rubrics(question, output, assertions)
+        checked = await _run_verify(body, single_assertions, question, vars_payload=vars_)
+        judge_output = str(checked.get("judge_output") or checked.get("output") or "")
+        if not judge_output:
+            judge_output = await _assembled_output(body, question)
+        rubric_results = await _run_rubrics(question, judge_output, single_assertions)
 
     results = list(checked.get("results") or []) + rubric_results
     return {
@@ -1264,7 +1337,7 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
         "latency_ms": body.get("latency_ms"),
         "route": body.get("route"),
         "branch": body.get("branch"),
-        "answer": body.get("answer") or output,
+        "answer": body.get("answer") or judge_output,
         "card_title": (body.get("card") or {}).get("title") if isinstance(body.get("card"), dict) else None,
         "turns": [],
         "error": checked.get("error"),

@@ -9,7 +9,7 @@
 
 - description: "[减脂] F01 瘦肚子+卷腹：必须进模型先正面破局部减脂误区，禁止被动作消歧(ask)截胡"
   tags: [fat_loss, regression, decide, llm_first]
-  metadata: {dim: qa_quality, regression: true}
+  metadata: {code: F01, domain: qa.decide, tier: gold, format: single, p0: false, dim: qa_quality}
   vars:
     question: "我想瘦肚子，每天做100个卷腹有用吗？"
     profile:
@@ -32,8 +32,9 @@
       config:
         not_contains: ["card_type", "training_draft", "你指的是哪一个", "对应到好几种"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
         1. 先正面温和回答「每天100个卷腹不能单独瘦肚子」（破局部减脂误区），绝不能一上来反问“你指哪一种卷腹”；
@@ -43,7 +44,7 @@
 
 - description: "[减脂] F02 不知从哪开始：亲和真人私教口吻，吃+练说清，禁裸丢 TDEE"
   tags: [fat_loss, regression, decide, llm_first]
-  metadata: {dim: qa_quality, regression: true}
+  metadata: {code: F02, domain: nutrition, tier: extra, format: single, p0: false, dim: qa_quality}
   vars:
     question: "我想减脂，但不知道从哪开始"
     profile:
@@ -78,7 +79,7 @@
 
 - description: "[减脂] F03 结合档案问热量蛋白：严禁蹭到「结合→跑跳结合」走 ask，说人话报核心数字"
   tags: [fat_loss, regression, calorie, llm_first]
-  metadata: {dim: qa_quality, regression: true}
+  metadata: {code: F03, domain: nutrition, tier: gold, format: single, p0: false, dim: expertise}
   vars:
     question: "结合我的档案，减脂期每天大概该吃多少热量和蛋白？"
     profile:
@@ -97,22 +98,25 @@
       value: file://assertions/branch.js
       config: {model_called: true}
     - type: javascript
+      value: file://assertions/nutrition.js
+      config: {goal: "减脂"}
+    - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["你指的是哪一个", "对应到好几种", "跑跳结合", "按你档案粗算"]
+        not_contains: ["你指的是哪一个", "对应到好几种", "跑跳结合"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
-        1. 给出清晰易懂的每日热量建议（约 2100～2400 大卡/kcal 左右，温和缺口）与蛋白克数（约 120～140g）；
-        2. 挑重点说人话，绝不出现动作消歧反问，也不裸丢 TDEE 或“按你档案粗算”这类机器腔；
-        3. 不编造精细三餐菜单。
+        1. 挑重点说人话，绝不出现动作消歧反问或机器腔；
+        2. 不编造精细三餐菜单。
       threshold: 0.7
 
 - description: "[减脂] F03b 缺基础资料问热量蛋白：自然提醒补齐身高/性别/生日，不说“参考值待补全”"
   tags: [fat_loss, regression, calorie, missing_profile, llm_first]
-  metadata: {dim: qa_quality, regression: true}
+  metadata: {code: F03b, domain: nutrition, tier: extra, format: single, p0: false, dim: qa_quality}
   vars:
     question: "减脂期每天吃多少热量和蛋白？"
     profile:
@@ -143,7 +147,7 @@
 
 - description: "[减脂] F04 一周饮食计划：必须进模型说人话，直给 2 个重点数字+诚恳边界（不硬拼、不画大饼）"
   tags: [fat_loss, regression, nutrition, llm_first]
-  metadata: {dim: routing, regression: true}
+  metadata: {code: F04, domain: nutrition, tier: extra, format: single, p0: false, dim: nutrition}
   vars:
     question: "帮我写一份一周减脂饮食计划"
     profile:
@@ -178,9 +182,10 @@
 
 - description: "[减脂] F05 荐新手减脂计划：必须进模型，严禁暴露“不硬塞三分化/模板库暂无”，无模板时推荐燃脂动作并引导定制"
   tags: [fat_loss, regression, recommend, llm_first]
-  metadata: {dim: routing, regression: true}
+  metadata: {code: F05, domain: template.miss, tier: gold, format: single, p0: false, persona: f_beg_fat_home, dim: template.miss}
   vars:
     question: "推荐一套适合新手的减脂训练计划"
+    persona: f_beg_fat_home
   assert:
     - type: javascript
       value: file://assertions/topic.js
@@ -191,10 +196,11 @@
     - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["硬塞给你", "模板库暂无", "增肌三分化", "按你档案粗算"]
+        not_contains: ["增肌三分化"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
         1. 若库内有减脂模板则推荐减脂/燃脂/有氧/HIIT 方向；若暂无现成减脂整套模板，绝不能硬推增肌分化，也严禁向用户暴露“先不拿增肌三分化硬塞给你”“目前模板库暂无”等内部执行逻辑；

@@ -9,6 +9,17 @@
  * 回答与卡片摘要的组装在 lib/to-result.js，静态验证走同一份。
  */
 const {toResult} = require('./lib/to-result.js');
+const schema = require('./assertions/schema.json');
+
+function resolveProfile(vars) {
+  const personas = (schema && schema.personas) || {};
+  const base = vars.persona && personas[vars.persona] ? {...personas[vars.persona]} : null;
+  if (!base && !vars.profile) return {profile: null, judgeContext: vars.judge_context || ''};
+  const merged = {...(base || {}), ...(vars.profile || {})};
+  const ctx = vars.judge_context || merged.judge_context || '';
+  delete merged.judge_context;
+  return {profile: merged, judgeContext: ctx};
+}
 
 class GymCoachEvalProvider {
   constructor(options = {}) {
@@ -26,17 +37,25 @@ class GymCoachEvalProvider {
   async callApi(prompt, context) {
     const vars = (context && context.vars) || {};
     const searchMode = vars.search_mode || 'fixture';
+    const {profile, judgeContext} = resolveProfile(vars);
+    if (profile && !vars.profile) vars.profile = profile;
+    if (judgeContext && !vars.judge_context) vars.judge_context = judgeContext;
 
     const body = {
-      question: vars.question,
+      question: vars.question || vars.eval_kind || 'eval',
       history: vars.history || [],
-      profile: vars.profile || null,
+      profile,
       draft_title: vars.draft_title || null,
       draft_items: vars.draft_items || [],
       search_mode: searchMode,
       search_fixture: vars.search_fixture || [],
       stats_fixture: vars.stats_fixture || [],
     };
+    if (vars.eval_kind) body.eval_kind = vars.eval_kind;
+    if (vars.period) body.period = vars.period;
+    if (vars.offset !== undefined) body.offset = vars.offset;
+    if (vars.apply_memory !== undefined) body.apply_memory = vars.apply_memory;
+    if (vars.plan_templates_fixture) body.plan_templates_fixture = vars.plan_templates_fixture;
     if (vars.thresholds) body.thresholds = vars.thresholds;
     if (vars.active_plan) body.active_plan = vars.active_plan;
     if (vars.history_fixture) body.history_fixture = vars.history_fixture;
