@@ -1192,3 +1192,48 @@ def test_premise_correction_does_not_hijack_plan():
     )
     assert habit.params.get("topic") == "qa"
     assert habit.params.get("qa_kind") == "decide"
+
+
+def test_safety_risk_medical_caution_enum_and_prompt():
+    intent = intent_from_model_json(
+        {
+            "topic": "qa",
+            "qa_kind": "decide",
+            "domain": "training",
+            "safety_risk": "medical_caution",
+            "muscles": ["腿"],
+            "focus_exercises": ["深蹲"],
+            "capabilities": ["qa"],
+            "rewrite": "咨询孕期能否深蹲",
+        },
+        "怀孕四个月了还能做深蹲吗",
+    )
+    assert intent.params.get("safety_risk") == "medical_caution"
+    line = format_intent_for_prompt(intent)
+    assert "medical_caution" in line
+    assert "医生" in line
+
+
+def test_merge_intents_keeps_analysis_capability():
+    rules = Intent(
+        expert="chat",
+        muscles=[],
+        raw="帮我看看最近一个月的训练表现怎么样",
+        params={"agent": "coach_chat"},
+    )
+    model = Intent(
+        expert="chat",
+        muscles=[],
+        raw="帮我看看最近一个月的训练表现怎么样",
+        params={
+            "agent": "coach_chat",
+            "topic": "qa",
+            "qa_kind": "recall",
+            "domain": "training",
+            "capabilities": ["analysis"],
+            "rewrite": "查看最近一个月的周期训练表现",
+        },
+    )
+    merged = merge_intents(rules, model)
+    assert "analysis" in (merged.params.get("capabilities") or [])
+    assert "recall" not in (merged.params.get("capabilities") or [])

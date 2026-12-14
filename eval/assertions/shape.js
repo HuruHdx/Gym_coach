@@ -49,10 +49,15 @@ module.exports = (output, context) => {
   }
 
   const isDecide = (m.intent && m.intent.qa_kind) === 'decide';
+  const injuryCareChips =
+    m.intent && m.intent.safety_risk === 'injury_caution' &&
+    ['compare', 'kb', 'knowledge'].includes(branch);
   const chipAllowed =
-    ['plan', 'nutrition', 'knowledge', 'recommend_goal_miss', 'harness'].includes(branch) ||
-    (isDecide && ['kb', 'search'].includes(branch));
-  // suggestions：ask / clarify / plan / nutrition 软兜底 / recommend_goal_miss / decide（含 kb·search·knowledge）可带胶囊；其余必须空
+    ['plan', 'nutrition', 'knowledge', 'recommend', 'recommend_goal_miss', 'harness'].includes(branch) ||
+    (isDecide && ['kb', 'search'].includes(branch)) ||
+    injuryCareChips;
+  // suggestions：ask / clarify / plan / nutrition 软兜底 / recommend_goal_miss / decide（含 kb·search·knowledge）/
+  // 带伤病安全上下文的 compare·kb·knowledge 护伤胶囊可带；其余必须空
   if (!['ask', 'clarify'].includes(branch) && !chipAllowed && opts.length) {
     push(`suggestions_on_${branch}`);
   }

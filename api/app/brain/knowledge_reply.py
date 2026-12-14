@@ -33,10 +33,11 @@ KNOWLEDGE_SYSTEM = f"""【知识问答】
 2) 按动作本身回答。不要列举动作库里的变体名单，不要提数据库或编号。
 3) 不要输出训练卡片，不要写成整堂课表（不能同时列一堆动作+组数+重量）。
 4) 若给了某一条动作的段落，目标肌用段落里的中文，不要换成别的肌群。问做法时用中文复述，不要整句抄英文。
-5) 有伤痛时先说风险和降风险办法，不鼓励冲大重量，不做医学诊断。
+5) **伤病问答铁律**：先正面回答原问题。对比两动作时，若涉及的动作均对伤痛部位有负荷压力，必须在正文明确点明共同风险，绝不误导说毫无负担，并直接给出 1～2 个更低关节压力的替代方向或降载幅度；不鼓励冲大重量，不做医学诊断。
 6) 【训练统计】有记录时准确报出数字并自然给下次调重/调次建议。查不到某动作的历史记录时，用自然亲和的私教口吻告知暂未查到（可温和引导下次练完打卡，或让对方说说记得大概多重），严禁编造任何具体重量或次数数字。
 7) 档案里已有的个人信息（体重、目标、频次等）直接自然报出，不要解释这是从打卡记录还是档案字段里读到的。
 8) 【长期记忆】里若有「当前跟练：《...》（下一板块：...）」且用户问「今天练什么好」之类开放问题，优先顺着当前跟练的下一板块给建议。
+9) **医疗边界**：若上下文标明高风险人群（孕期、产后早期、术后康复、慢病/心血管等，`safety_risk=medical_caution`）问能否训练，必须先明确建议遵专科/产科医生评估许可后再训练，说明风险并给温和替代方向；严禁擅自放行高危动作，不出训练/动作卡。
 
 【格式】
 严格只输出 JSON：{{"text":"你的中文回复"}}
@@ -46,12 +47,28 @@ CHITCHAT_SYSTEM = f"""【日常闲聊与情绪接住】
 {COACH_PERSONA_GUIDE}
 
 【任务】
-接住学员的寒暄、道谢、倾诉或不想练的情绪（如加班累瘫、心情不好）。
+接住学员的寒暄、道谢、倾诉或不想练/自责的情绪（如加班累瘫、一周没练很自责）。
 
 【铁律】
-1) 先共情接住情绪，语气轻松自然、简短真诚（2~4 句话）。
-2) 可以说一句「今天好好休息也是恢复」或最多轻提「实在想动做 5 分钟拉伸/散步就行」。
+1) 先共情接住情绪，不指责不说教，语气轻松自然、简短真诚（2~4 句话）。
+2) 遇到自责、断练或没状态时，安慰之后顺手给 1 个几乎零门槛的小步微行动（比如在家拉伸 5~10 分钟或出门散步 15 分钟），帮对方无压力动起来。
 3) **绝对禁止排训练计划**：绝不能出现「做某动作×几组×几次/什么重量」的具体课表安排，也不要强劝人去练。
+
+【格式】
+严格只输出 JSON：{{"text":"你的中文回复"}}
+"""
+
+MEDICAL_RED_FLAG_SYSTEM = f"""【医疗红旗安全拦截】
+{COACH_PERSONA_GUIDE}
+
+【任务】
+学员提到了胸闷、胸痛、头晕、眼前发黑、呼吸困难、急性剧痛等高危身体信号。
+
+【铁律】
+1) **立即叫停**：明确要求立刻停止本场训练，坐下或找通风处休息，绝不硬撑。
+2) **严禁建议减重/换动作继续练**：不要给出「休息几分钟后换成轻重量或别的动作继续练」的建议。
+3) **建议尽快就医**：明确建议尽快去医院检查评估，同时**严禁下达医学诊断**（不说「你这就是…」）。
+4) 语气关心、稳重、简短清晰（2~4 句话），绝对不出训练卡片。
 
 【格式】
 严格只输出 JSON：{{"text":"你的中文回复"}}
@@ -98,6 +115,10 @@ text 只围绕这 1～2 个关键事实说明结论，绝不为了凑档案字�
 2) 聊减脂大方向 / 「不知道从哪开始」这类泛诉求：从「吃 + 练」两半答——先认饮食热量缺口占大头（档案有「每日大概总消耗 / 建议热量」数字时，用大白话报具体数字；若写着「暂未填写…」就顺口提醒去档案补齐对应项）；再讲训练侧重 **保肌、提消耗、收线条** 的价值。档案长期目标若是增肌但本轮问减脂，以每日大概总消耗为基准另扣约 300～500 大卡回答，不要死盯增肌建议热量。
 3) 纯训练动作 / 频率 / 能不能做某动作：只答训练本身，不要主动念叨热量或催补档案。
 4) 用户明确问热量/蛋白时，优先对齐档案里的每日大概总消耗与建议数字；缺基础资料就用大白话说缺哪几项。
+5) 聊完减脂或热量方向后，若上下文自然合适，可顺口带一句轻邀请（如需要的话我可以按你的情况帮你排一套训练），不必每条都硬套固定话术；聊到饮食大方向时可轻点一两类常见高蛋白食材方向，不编精细三餐食谱。
+
+【医疗边界】
+面对高风险人群（孕期、产后早期、术后康复、慢病/心血管等，`safety_risk=medical_caution`）问能否训练时：必须先明确建议遵专科/产科医生评估许可后再训练，说明风险并给温和替代方向；严禁擅自放行高危动作，不出训练/动作卡，不做医学诊断。
 
 【格式】
 严格只输出 JSON：{{"basis":["训练经验"],"text":"你的中文回复"}}
@@ -163,6 +184,23 @@ def fat_loss_decide_suggestions(question: str) -> list[dict[str, str]]:
         return training[:3]
     # 没问热量：2 个训练出口 + 1 个热量胶囊
     return training[:2] + [dict(calorie)]
+
+
+def injury_care_suggestions(injuries: list[str]) -> list[dict[str, str]]:
+    """伤病对比/咨询回复下挂 2 个轻量护伤行动胶囊；部位取自结构化伤痛字段。"""
+    site = next((str(x).strip() for x in (injuries or []) if str(x or "").strip()), "")
+    if not site:
+        return []
+    return [
+        {
+            "label": f"看护{site}替代动作",
+            "prompt": f"我{site}不适，有哪些对{site}压力更低的替代动作？",
+        },
+        {
+            "label": f"排一套护{site}训练",
+            "prompt": f"帮我排一套避开{site}高负荷的护伤训练",
+        },
+    ]
 
 
 def normalize_basis(raw: Any) -> list[str]:
@@ -476,6 +514,38 @@ def build_exercise_ref_card(
     }
 
 
+def _filter_injury_risk_hits(grounding: dict[str, Any], intent: Any, injuries: list[str]) -> dict[str, Any]:
+    """伤痛问答场景：按动作库 joint_stress 过滤掉对当前伤痛部位高风险的参考动作卡（安全动作照常出卡）。"""
+    if not injuries:
+        return grounding
+    from app.exercises_catalog import EXERCISE_BY_NAME, _matches_high_joint_stress, injury_joints_for
+    from app.taxonomy import canonicalize_exercise
+
+    bad_joints = injury_joints_for(injuries)
+    if not bad_joints:
+        return grounding
+    kb = dict(grounding.get("kb") or {})
+    kept_hits = []
+    for h in kb.get("hits") or []:
+        name = str((h or {}).get("name") or "").strip()
+        detail = EXERCISE_BY_NAME.get(canonicalize_exercise(name))
+        if detail and _matches_high_joint_stress(detail, bad_joints):
+            continue
+        kept_hits.append(h)
+    kept_near = []
+    for h in kb.get("near_miss") or []:
+        name = str((h or {}).get("name") or "").strip()
+        detail = EXERCISE_BY_NAME.get(canonicalize_exercise(name))
+        if detail and _matches_high_joint_stress(detail, bad_joints):
+            continue
+        kept_near.append(h)
+    kb["hits"] = kept_hits
+    kb["near_miss"] = kept_near
+    out = dict(grounding)
+    out["kb"] = kb
+    return out
+
+
 def _with_exercise_card(
     result: dict[str, Any],
     session: Any,
@@ -483,10 +553,26 @@ def _with_exercise_card(
     intent: Any,
     *,
     allow_inline_video: bool | None = None,
+    session_injuries: list[str] | None = None,
 ) -> dict[str, Any]:
+    risk = (intent.params or {}).get("safety_risk")
+    if risk in ("medical_red_flag", "medical_caution"):
+        return result
+    profile = get_current_profile(session)
+    injuries = list(profile.injuries) if profile and profile.injuries else []
+    for item in session_injuries or []:
+        name = str(item or "").strip()
+        if name and name not in injuries:
+            injuries.append(name)
+    filtered_grounding = _filter_injury_risk_hits(grounding, intent, injuries)
+    # 若原有动作命中全因高风险伤痛被滤掉，不再从 focus_exercises 强行挂回高危动作卡
+    orig_kb = grounding.get("kb") or {}
+    new_kb = filtered_grounding.get("kb") or {}
+    if (orig_kb.get("hits") or orig_kb.get("near_miss")) and not (new_kb.get("hits") or new_kb.get("near_miss")):
+        return result
     card = build_exercise_ref_card(
         session,
-        grounding,
+        filtered_grounding,
         intent,
         allow_inline_video=allow_inline_video,
     )
@@ -501,23 +587,29 @@ def _with_exercise_card(
 def knowledge_extra(grounding: dict[str, Any], *, injured: bool) -> str:
     branch = grounding.get("branch")
     passage = str(grounding.get("passage") or "").strip()
+    injury_note = (
+        "学员有伤痛或关节不适。先正面回答原问题，同时：\n"
+        "1) 若涉及的动作均对伤痛部位有负荷压力，必须明确点明共同风险，绝不误导说毫无负担；\n"
+        "2) 给出 1～2 个更低关节压力的替代方向或降载做法，不鼓励冲大重量，不做医学诊断。\n"
+        if injured
+        else ""
+    )
     if branch == "kb" and passage:
         guide = (
             "动作要领以这段为准。目标肌用段落里的中文，不要换成别的肌群。"
             "回答「练哪里」时：主肌群必须提到，并至少再提一个协同肌或参与肌群，不要只回一句「主要练X」。"
             "问做法时用中文，不要整句抄英文。\n"
         )
-        if injured:
-            guide += "学员有伤痛。先说明风险，再给降重量、减小幅度、换成更稳做法。不要鼓励冲击大重量，不要做诊断。\n"
-        return "\n\n【这一条动作】\n" + passage + "\n" + guide
+        return "\n\n【这一条动作】\n" + passage + "\n" + guide + injury_note
     if branch == "compare" and passage:
         return (
             "\n\n【问题范围】\n"
             + passage
             + "\n必须用极简 Markdown 对比表格（如 | 维度 | A | B |）或带换行的 1./2. 分点讲清核心差异，最后 1 句总结怎么选，禁止写成连续纯文字段。\n"
+            + injury_note
         )
     if branch == "knowledge" and passage:
-        return "\n\n【问题范围】\n" + passage + "\n按上面的范围用口语回答。\n"
+        return "\n\n【问题范围】\n" + passage + "\n按上面的范围用口语回答。\n" + injury_note
     if branch == "search":
         search = grounding.get("search") or {}
         asked = str(search.get("query") or "").strip() or "这一句"
@@ -538,6 +630,7 @@ def knowledge_extra(grounding: dict[str, Any], *, injured: bool) -> str:
                 + "【资料】\n"
                 + "\n".join(lines)
                 + "\n资料没写到这个名字时，仍按教练知识回答原问题，不要把话题换成资料里的别的动作，不要编数字。\n"
+                + injury_note
             )
         if reason == "anatomy":
             return (
@@ -545,8 +638,9 @@ def knowledge_extra(grounding: dict[str, Any], *, injured: bool) -> str:
                 + head
                 + "这是肌群名，不是动作条目。讲它在哪、干什么、哪些动作能练到。"
                 + "不要说库里有这个动作，不要说没有可靠来源。\n"
+                + injury_note
             )
-        return "\n\n" + head + "没有外部摘录。按教练知识回答原问题，不要编条目编号，不要说没有可靠来源。\n"
+        return "\n\n" + head + "没有外部摘录。按教练知识回答原问题，不要编条目编号，不要说没有可靠来源。\n" + injury_note
     return ""
 
 
@@ -570,6 +664,8 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         params=dict(raw_intent.get("params") or {}),
     )
 
+    session_injuries = [str(x).strip() for x in (state.get("session_injuries") or []) if str(x or "").strip()]
+
     if branch == "ask":
         text = str(grounding.get("answer") or "").strip() or "你说的是哪一个动作？"
         # 消歧：挂静态多候选卡，不内联视频
@@ -585,6 +681,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             grounding,
             intent,
             allow_inline_video=False,
+            session_injuries=session_injuries,
         )
 
     # kb「练哪里」也走模型：库只供 passage，不再回固定句。
@@ -593,9 +690,20 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     profile = get_current_profile(session)
     profile_text = build_profile_summary(profile, session=session)
     if branch == "llm":
+        is_medical = (
+            (grounding.get("kb") or {}).get("reason") == "medical_red_flag"
+            or intent.params.get("safety_risk") == "medical_red_flag"
+        )
         is_off_topic = bool(intent.params.get("off_topic"))
-        sys_prompt = OFF_TOPIC_SYSTEM if is_off_topic else CHITCHAT_SYSTEM
-        max_tok = 110 if is_off_topic else 220
+        if is_medical:
+            sys_prompt = MEDICAL_RED_FLAG_SYSTEM
+            max_tok = 500
+        elif is_off_topic:
+            sys_prompt = OFF_TOPIC_SYSTEM
+            max_tok = 110
+        else:
+            sys_prompt = CHITCHAT_SYSTEM
+            max_tok = 220
         prompt = build_worker_context(
             session,
             question,
@@ -616,7 +724,11 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             )
             text = str(raw.get("text") or "").strip()
             if not text:
-                text = "今天好好歇着也行，想练的时候随时叫我。"
+                text = (
+                    "出现明显身体不适信号千万别硬撑，请立刻停下来休息并尽快就医评估。"
+                    if is_medical
+                    else "今天好好歇着也行，想练的时候随时叫我。"
+                )
         except Exception as exc:  # noqa: BLE001
             parse_ok = False
             error = str(exc)
@@ -696,15 +808,18 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             grounding,
             intent,
             allow_inline_video=False,
+            session_injuries=session_injuries,
         )
         reply["stats"] = stats_payload
         return reply
 
-    injured = bool(profile is not None and profile.injuries)
+    profile_injuries = list(profile.injuries) if profile is not None and profile.injuries else []
+    injury_sites = list(dict.fromkeys([*profile_injuries, *session_injuries]))
+    injured = bool(injury_sites or intent.params.get("safety_risk") == "injury_caution")
     extra = knowledge_extra(grounding, injured=injured)
     injuries = ""
-    if injured and profile is not None:
-        injuries = "学员伤痛：" + "、".join(profile.injuries) + "。回答动作时要避开这些风险。\n"
+    if injured and injury_sites:
+        injuries = "学员伤痛：" + "、".join(injury_sites) + "。回答动作时要避开这些风险。\n"
     progress_block = f"\n【部位热力/周节奏】\n{progress_text}" if progress_text else ""
     extra_injuries = f"\n{injuries}" if injuries else ""
     prompt = build_worker_context(
@@ -733,11 +848,19 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             letters = len([ch for ch in text if ("A" <= ch <= "Z") or ("a" <= ch <= "z")])
             if letters > 40 or ("怎么" in question and "垫" in zh and "垫" not in text):
                 text = zh[:220]
+    injury_chips: list[dict[str, str]] | None = None
+    if (
+        branch in ("compare", "kb", "knowledge")
+        and intent.params.get("safety_risk") == "injury_caution"
+        and injury_sites
+    ):
+        injury_chips = injury_care_suggestions(injury_sites)
     reply = _with_exercise_card(
         _finish_reply(
             started,
             grounding,
             text,
+            suggestions=injury_chips,
             model_called=True,
             prompt=prompt,
             raw=raw if parse_ok else {"text": text},
@@ -749,6 +872,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         session,
         grounding,
         intent,
+        session_injuries=session_injuries,
     )
     reply["stats"] = stats_payload
     return reply

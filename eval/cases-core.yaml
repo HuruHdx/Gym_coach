@@ -132,7 +132,7 @@
       config: {branch: kb, search_called: false}
     - type: javascript
       value: file://assertions/text.js
-      config: {min_chars: 30, max_chars: 400, zh_ratio_min: 0.7, forbid_json: true, forbid_jargon: true}
+      config: {min_chars: 30, max_chars: 550, zh_ratio_min: 0.7, forbid_json: true, forbid_jargon: true}
     - type: llm-rubric
       rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality

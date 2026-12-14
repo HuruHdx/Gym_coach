@@ -51,8 +51,10 @@ PLAN_TOOL_SYSTEM = f"""【PLAN_TOOLS】
 6) 【长期记忆】里若有「当前跟练：《...》（下一板块：...）」且用户没点别的部位，顺着下一板块安排训练并在 text 提一句。
 7) 伤痛要避开的动作，用户第一次点名时不要放进卡片，text 说明原因并给一个更省的方向，不要写已经加进去。用户明确坚持（就要、还是要、坚持、照样、必须，或上一轮已说这版不加后又点名）才放进卡片，text 只提醒不适就停。
 8) 若写「用户坚持加重」：按更低次数、更大重量改当前课，不要改成有氧。text 只留不适就停。
-9) 定负荷参考 `history_get_exercise_stats`：上次体感=轻松且表现=达标 → 可小幅加重或加次数；体感=力竭或表现=没做完 → 保持或略降；有估1RM 时新重量勿盲目远超。无记录不要编数字。
+9) 定负荷参考 `history_get_exercise_stats`：有记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片给保守起点即可，不要编数字，正文最多半句轻带过，无需每次长篇复述试重说明。
 10) 对话事实优先：用户近期对话口头提到的近期训练、酸痛、伤病或时间约束优先于旧档案或空打卡记录；绝不用空记录反驳用户。
+11) 若用户要求明显过量的动作数或时长（如单次 10 个以上动作或 2~3 小时），卡片控制在合理容量（单部位 ≤6 个），并在正文第一句温和说明单次过量训练反而降低后半程质量且恢复吃不消，再介绍精简后的安排。
+12) **动作排序铁律**：按「自由重量与高神经需求复合主项（main）→ 辅助复合（assist）→ 单关节孤立与小肌群收尾（isolation）」排课；自由重量多关节大主项必须排在精力最充沛的最前面，严禁排在腿举/箭步蹲等辅助或孤立动作之后。
 """
 
 _RENAME_CUES = ("改名", "改标题", "换标题", "换个标题", "重命名")
@@ -299,6 +301,36 @@ def _verify_plan_submission(
                 ]
                 if bad:
                     violations.append(f"用户要求全部改为 {want_sets} 组，仍有动作未更新：{'、'.join(bad)}。")
+
+    # 动作排序：纯 isolation 不得排在含 main 的复合主项之前（跳过热身与显式指定顺序的改稿）
+    user_ordered = bool(params.get("exclusive_focus") and params.get("focus_exercises"))
+    if scene != "plan_revise" and not user_ordered:
+        order_roles: list[tuple[str, list[str]]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            raw_name = str(it.get("title") or "").strip()
+            if not raw_name:
+                continue
+            canon = _canon_title(raw_name)
+            detail = EXERCISE_BY_NAME.get(canon) or {}
+            roles = [str(r) for r in (detail.get("slot_roles") or []) if r]
+            if not roles or roles == ["warmup"] or "warmup" in roles:
+                continue
+            order_roles.append((canon or raw_name, roles))
+        seen_iso: list[str] = []
+        bad_mains: list[str] = []
+        for name, roles in order_roles:
+            if roles == ["isolation"]:
+                seen_iso.append(name)
+            elif "main" in roles and seen_iso:
+                bad_mains.append(name)
+        if bad_mains:
+            violations.append(
+                f"动作排序不当：孤立项「{'、'.join(dict.fromkeys(seen_iso))}」排在复合主项"
+                f"（{'、'.join(dict.fromkeys(bad_mains))}）之前或夹在主项之间，"
+                "请按 main → assist → isolation 重排（热身除外）。"
+            )
 
     return violations
 

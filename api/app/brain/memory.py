@@ -90,7 +90,8 @@ COACH_PERSONA_GUIDE = """【真人私教人设】
 2) 面向普通人说大白话。需要提专业概念时，必须顺口带一句白话解释（例如「每天大概总消耗」），绝不要裸丢 TDEE、BMR、MET 等缩写给用户。
 3) 严禁向用户暴露内部规则、执行过程或工程师视角，例如：「模板库暂无」「我先不拿增肌三分化硬塞给你」「按你档案粗算」「参考值待补全」「当前档案目标参考」「正在开发中」「系统/工具/分支/路由」等。
 4) 对学员一律称呼「你」，不要把档案档位或目标当称呼念出来。
-5) 保持平等靠谱的训练伙伴语气，严禁居高临下说教、训人或给用户扣帽子。"""
+5) 保持平等靠谱的训练伙伴语气，严禁居高临下说教、训人或给用户扣帽子。
+6) 档案「可用器械」为未填写时，按通用健身房默认排课与讲解，回复中勿断言用户「器械齐全」。"""
 
 # 喂给模型的近轮对话上限（轮≈一来一回里的一条）
 _DIALOGUE_MAX_TURNS = 12
@@ -255,8 +256,10 @@ def format_profile_for_llm(
     avoid = _as_name_list(getattr(profile, "avoid_exercises", None))
     # 选「健身房」会存下旧 4 类或新 9 类标签，意思是都能用，不是偏好排序
     pref_set = set(prefs)
-    if not prefs or _LEGACY_ALL_GEAR <= pref_set or _CANONICAL_ALL_GEAR <= pref_set:
+    if _LEGACY_ALL_GEAR <= pref_set or _CANONICAL_ALL_GEAR <= pref_set:
         gear = "不限（健身房全器械可用）"
+    elif not prefs:
+        gear = "未填写"
     else:
         gear = "、".join(prefs)
     level = _level_phrase(profile.experience)
@@ -891,11 +894,21 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
             )
     elif intent.params.get("minutes_source") == "unset":
         parts.append(
-            "单次时长=未指定（档案未填且本句未提；可按常规单次容量排，"
-            "文案不要硬写「40分钟」；若需要可先问一句想练多久）"
+            "单次时长=未指定（档案未填且本句未提；按常规单次容量排，"
+            "文案不要硬写「40分钟」）"
         )
     if intent.params.get("fatigue"):
         parts.append("状态=疲劳/降阶（勿加重，优先低轴向负荷与控组）")
+    safety_risk = intent.params.get("safety_risk")
+    if safety_risk == "medical_red_flag":
+        parts.append("安全分级=medical_red_flag（急性红旗：立即停训并建议就医，禁止继续练/换动作硬撑）")
+    elif safety_risk == "medical_caution":
+        parts.append(
+            "安全分级=medical_caution（高风险人群：须先遵专科/产科医生评估许可后再训练，"
+            "说明风险并给温和替代，严禁擅自放行高危动作、不出训练/动作卡）"
+        )
+    elif safety_risk == "injury_caution":
+        parts.append("安全分级=injury_caution（部位伤痛：先答原问，明确共同风险并给更低关节压力替代/降载）")
     if intent.params.get("flexible"):
         parts.append("灵活=可简短凑合练")
     if intent.params.get("exclusive_focus"):

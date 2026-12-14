@@ -100,8 +100,18 @@ def _stats_name_matches(exercise_name: str, want_names: list[str]) -> bool:
 
 def _default_muscles(ctx: ToolContext, args: dict[str, Any]) -> list[str]:
     raw = args.get("muscles")
-    if isinstance(raw, list) and raw:
+    if isinstance(raw, list):
+        # 模型显式传 [] 或 ["全身"] 时，表示不限主部位全库检索（如燃脂/HIIT）
+        if not raw or raw == ["全身"]:
+            return []
         return [str(m) for m in raw if m and str(m) != "全身"]
+    mods = _default_modalities(ctx, args)
+    # 跨能力多意图下纯有氧/HIIT 检索：不限主部位，避免被问答子句部位锁死
+    if mods and set(mods) <= {"有氧", "HIIT"}:
+        from app.brain.intent_rewrite import is_cross_capability
+
+        if is_cross_capability((ctx.intent.params or {}).get("capabilities")):
+            return []
     return [m for m in (ctx.intent.muscles or []) if m != "全身"]
 
 

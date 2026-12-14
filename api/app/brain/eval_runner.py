@@ -154,6 +154,7 @@ def _core_eval_body(
             "qa_kind": params.get("qa_kind"),
             "plan_kind": params.get("plan_kind"),
             "rewrite": params.get("rewrite") or "",
+            "safety_risk": params.get("safety_risk") or "none",
         },
         "stats": stats
         or {
@@ -242,9 +243,14 @@ def _seed_eval_history(session: Session, history_fixture: Any) -> tuple[int | No
     for row in history_fixture:
         if not isinstance(row, dict):
             continue
-        raw_days_ago = row.get("days_ago")
-        days_ago = int(raw_days_ago) if raw_days_ago is not None else 1
-        s_date = today - timedelta(days=days_ago)
+        if row.get("prev_week_weekday") is not None:
+            wd = max(1, min(7, int(row["prev_week_weekday"])))
+            last_mon = today - timedelta(days=today.weekday() + 7)
+            s_date = last_mon + timedelta(days=wd - 1)
+        else:
+            raw_days_ago = row.get("days_ago")
+            days_ago = int(raw_days_ago) if raw_days_ago is not None else 1
+            s_date = today - timedelta(days=days_ago)
         if row.get("session_date"):
             try:
                 s_date = date.fromisoformat(str(row["session_date"]))

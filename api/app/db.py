@@ -331,6 +331,31 @@ def _migrate_joint_stress_high_risk() -> None:
             session.commit()
 
 
+def _migrate_cardio_modalities() -> None:
+    """幂等对齐常用燃脂自重动作（如登山跑/高抬腿跑）的 modality 与 coach_core。"""
+    from sqlmodel import col
+    from app.models import Exercise
+
+    targets = {"登山跑": ("有氧", True), "高抬腿跑": ("有氧", True)}
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(col(Exercise.name_zh).in_(list(targets)))).all()
+        changed = 0
+        for ex in rows:
+            want_mod, want_core = targets.get(ex.name_zh or "", (None, None))
+            dirty = False
+            if want_mod and ex.modality != want_mod:
+                ex.modality = want_mod
+                dirty = True
+            if want_core is not None and bool(ex.coach_core) != want_core:
+                ex.coach_core = want_core
+                dirty = True
+            if dirty:
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -341,6 +366,7 @@ def init_db() -> None:
     _migrate_taxonomy_v2()
     _backfill_slot_roles()
     _migrate_joint_stress_high_risk()
+    _migrate_cardio_modalities()
     with Session(engine) as session:
         ensure_plan_seeds(session)
     from app.exercises_catalog import reload_catalog

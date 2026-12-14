@@ -133,10 +133,13 @@ def _step(node: str, started: float, **output: Any) -> dict[str, Any]:
 
 def _pick_route(
     intent: Intent, has_draft: bool
-) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "multi"]:
+) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "multi", "analysis"]:
     params = intent.params or {}
     topic = params.get("topic")
     domain = params.get("domain")
+    # 医疗红旗最高优先级：立即停训就医，禁止排课/反问/出卡
+    if params.get("safety_risk") == "medical_red_flag":
+        return "chat"
     # 口头说采纳 / 开始训练：不新开课。真正采纳只在卡片按钮上。
     if params.get("adopt_hint"):
         return "chat"
@@ -146,6 +149,8 @@ def _pick_route(
     caps = list(params.get("capabilities") or detect_capabilities(intent.raw, intent))
     params["capabilities"] = caps
     intent.params["capabilities"] = caps
+    if "analysis" in caps and not is_cross_capability(caps) and not params.get("off_topic"):
+        return "analysis"
     if is_cross_capability(caps) and not params.get("off_topic"):
         # 伤病安全前置仍先 clarify，不出卡
         if params.get("safety_precondition") or params.get("safety_clarify"):
@@ -243,17 +248,6 @@ def _wants_explicit_plan_in_review(raw_text: str, intent: Intent, has_draft: boo
     return any(cue in (raw_text or "") for cue in explicit_cues)
 
 
-def _is_macro_analysis_query(raw_text: str, intent: Intent) -> bool:
-    """常规会话里针对多场/周期记录的宏观分析问句，按需路由至训练分析分支。"""
-    params = intent.params or {}
-    if params.get("topic") != "qa" or params.get("off_topic"):
-        return False
-    if params.get("focus_exercises"):
-        return False
-    cues = ("哪几场", "最近几场", "近几场", "这段时间练", "训练复盘", "周期总结", "这周练得怎么样", "本月练得怎么样")
-    return any(cue in (raw_text or "") for cue in cues)
-
-
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     profile = get_current_profile(_session())
@@ -342,8 +336,9 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
                 route = "plan"
         else:
             route = "analysis"
-    elif _is_macro_analysis_query(raw_text, intent):
-        route = "analysis"
+    elif not intent.params.get("focus_exercises") and "analysis" in (intent.params.get("capabilities") or []):
+        if intent.params.get("safety_risk") != "medical_red_flag":
+            route = "analysis"
 
     # 跟练上下文：无草稿且未点名具体部位的模糊排课，直接顺着当前跟练下一板块推进
     if (
@@ -371,7 +366,7 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     formatted = format_intent_for_prompt(intent, profile=profile)
 
     # 复合意图（安全风险/弹响疑问 + 顺便排课）：先解释风险并确认痛感前提，不跳过风险直接盲排
-    if route != "analysis" and intent.params.get("safety_precondition") and route in ("plan", "clarify"):
+    if route != "analysis" and intent.params.get("safety_risk") != "medical_red_flag" and intent.params.get("safety_precondition") and route in ("plan", "clarify"):
         route = "clarify"
         if "弹响" in raw_text or "膝" in raw_text:
             intent.params["safety_clarify"] = {
@@ -495,6 +490,7 @@ async def _compose_fat_loss_miss_reply(
                 max_tokens=8_000,
                 finish_tools=frozenset(),
                 check_expression=True,
+                extract_search_cards=False,
             ),
         )
         model_called = res.llm_calls > 0 or bool(res.steps)
@@ -515,35 +511,9 @@ async def _compose_fat_loss_miss_reply(
     if expression_pollution_hits(text):
         text = sanitize_coach_text(text)
 
-    # 无 artifact 时补搜一次，挂带真实 exercise_id 的动作卡（禁止 id: null）
-    has_ex_card = any(b.get("card_type") == "exercise_ref" for b in blocks if isinstance(b, dict))
-    if not has_ex_card:
-        from app.brain.tools import execute_tool
-
-        search_res = execute_tool(
-            "catalog_search_exercises",
-            {"modality": ["有氧", "HIIT"], "limit": 8},
-            ctx,
-        )
-        hits: list[dict[str, Any]] = []
-        for c in (search_res.get("candidates") or [])[:4]:
-            if not isinstance(c, dict) or not c.get("name") or not c.get("id"):
-                continue
-            hits.append({"name": str(c["name"]), "id": str(c["id"])})
-            if str(c["name"]) not in names:
-                names.append(str(c["name"]))
-        if hits:
-            card = build_exercise_ref_card(
-                _session(),
-                {"kb": {"hits": hits, "near_miss": []}},
-                intent,
-                limit=4,
-                allow_inline_video=False,
-            )
-            if card:
-                blocks.append(card)
-        elif names:
-            text = text.rstrip() + "\n\n可以先试试：" + "、".join(f"**{n}**" for n in names[:4]) + "。"
+    # 无成套减脂模板时不强塞散装单动作卡，正文思路 + 底部一键定制胶囊承接
+    if names and not any(n in text for n in names[:2]):
+        text = text.rstrip() + "\n\n可以先试试：" + "、".join(f"**{n}**" for n in names[:4]) + "。"
 
     out_blocks: list[dict[str, Any]] = [{"kind": "text", "text": text}, *blocks]
     out_blocks = arbitrate_main_cards(out_blocks)
@@ -946,7 +916,9 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
 
     intent = _intent(state.get("intent") or {})
     question = state.get("user_text") or ""
-    if intent.params.get("adopt_hint"):
+    if intent.params.get("safety_risk") == "medical_red_flag":
+        decided = Grounding(branch="llm", reason="medical_red_flag", queried=False, hit=False)
+    elif intent.params.get("adopt_hint"):
         decided = Grounding(branch="adopt", reason="not_queried", queried=False, hit=False)
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话

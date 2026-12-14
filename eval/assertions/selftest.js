@@ -101,6 +101,18 @@ expect('shape kb 在 decide 减脂胶囊合法', run(shape, 'x', withMeta(kbMeta
 expect('shape kb 非 decide 带胶囊非法', run(shape, 'x', withMeta(kbMeta, {
   intent: {topic: 'qa', qa_kind: 'explain'},
   suggestions: [{label: '排一场力量+有氧减脂课', prompt: 'x'}]})), false);
+expect('shape compare 伤病护伤胶囊合法', run(shape, 'x', {
+  route: 'chat', branch: 'compare',
+  kb: {queried: true, hit: false, top_score: 0.5, margin: 0.1, reason: 'compare', hits: [], near_miss: []},
+  search: {called: false, query: null, results: []},
+  citations: [],
+  intent: {topic: 'qa', qa_kind: 'explain', safety_risk: 'injury_caution'},
+  model_called: true,
+  suggestions: [
+    {label: '看护腰替代动作', prompt: '我腰不适，有哪些对腰压力更低的替代动作？'},
+    {label: '排一套护腰训练', prompt: '帮我排一套避开腰高负荷的护伤训练'},
+  ],
+}), true);
 expect('shape search 在 decide 减脂胶囊合法', run(shape, 'x', withMeta(searchMeta, {
   intent: {topic: 'qa', qa_kind: 'decide'},
   suggestions: [{label: '排一场力量+有氧减脂课', prompt: '今天帮我排一场力量加练后有氧的减脂课'}]})), true);

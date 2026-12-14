@@ -11,12 +11,34 @@
 const {toResult} = require('./lib/to-result.js');
 const schema = require('./assertions/schema.json');
 
+function summarizeHistoryFixture(fixture) {
+  if (!Array.isArray(fixture) || !fixture.length) return '';
+  return fixture
+    .map((s) => {
+      const sets = Array.isArray(s.sets) ? s.sets : [];
+      const setStr = sets
+        .map((st) => {
+          const w = st.actual_weight != null ? `${st.actual_weight}kg` : '无重量';
+          const r = st.actual_reps != null ? `×${st.actual_reps}` : '';
+          const f = st.feeling ? `(${st.feeling})` : '';
+          return `${st.exercise_name || ''}:${w}${r}${f}`;
+        })
+        .join('、');
+      return `${s.split_label || '训练'}(${s.duration_minutes || 0}分)[${setStr}]`;
+    })
+    .join('；');
+}
+
 function resolveProfile(vars) {
   const personas = (schema && schema.personas) || {};
   const base = vars.persona && personas[vars.persona] ? {...personas[vars.persona]} : null;
   if (!base && !vars.profile) return {profile: null, judgeContext: vars.judge_context || ''};
   const merged = {...(base || {}), ...(vars.profile || {})};
-  const ctx = vars.judge_context || merged.judge_context || '';
+  let ctx = vars.judge_context || merged.judge_context || '';
+  if ((vars.eval_kind === 'insight' || vars.eval_kind === 'report') && Array.isArray(vars.history_fixture) && vars.history_fixture.length) {
+    const histSum = summarizeHistoryFixture(vars.history_fixture);
+    ctx = ctx ? `${ctx} | 输入记录: ${histSum}` : `输入记录: ${histSum}`;
+  }
   delete merged.judge_context;
   return {profile: merged, judgeContext: ctx};
 }

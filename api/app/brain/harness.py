@@ -82,6 +82,7 @@ class HarnessConfig:
     # 多意图含排课：draft_create 文案过短时，剥离交卷工具再要 1 步完整合并回复
     continue_for_text_after_finish: bool = False
     min_finish_text_len: int = 80
+    extract_search_cards: bool = True
 
 
 _POST_DRAFT_TEXT_NUDGE = (
@@ -477,6 +478,7 @@ def collect_artifacts_from_tool_result(
     tool_res: dict[str, Any],
     *,
     ctx: ToolContext | None = None,
+    extract_search_cards: bool = True,
 ) -> list[dict[str, Any]]:
     """从工具结果提取候选卡片（复用正式卡片构造，供主卡仲裁）。"""
     arts: list[dict[str, Any]] = []
@@ -500,7 +502,8 @@ def collect_artifacts_from_tool_result(
             arts.append(card)
     candidates = tool_res.get("candidates")
     if (
-        isinstance(candidates, list)
+        extract_search_cards
+        and isinstance(candidates, list)
         and candidates
         and ctx is not None
         and name in ("catalog_lookup_knowledge", "catalog_search_exercises")
@@ -905,7 +908,7 @@ async def run_agent_harness(
                 call_id = e["call_id"]
                 tool_res = e["tool_res"] or {"ok": False, "error": f"{name} 未执行"}
 
-                for art in collect_artifacts_from_tool_result(name, tool_res, ctx=ctx):
+                for art in collect_artifacts_from_tool_result(name, tool_res, ctx=ctx, extract_search_cards=cfg.extract_search_cards):
                     result.artifacts.append(art)
 
                 if name in cfg.finish_tools:

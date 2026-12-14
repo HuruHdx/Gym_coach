@@ -201,3 +201,87 @@ def test_compare_extra_requires_table_or_bullets():
     )
     assert "按上面的范围用口语回答" in knowledge
     assert "对比表格" not in knowledge
+
+
+def test_knowledge_extra_injury_note_covers_search_without_overfit():
+    """伤痛说明覆盖 search，且不写死单题动作名。"""
+    from app.brain.knowledge_reply import knowledge_extra
+
+    extra = knowledge_extra(
+        {
+            "branch": "search",
+            "search": {"query": "腰不好怎么练", "results": []},
+            "kb": {"reason": "below_miss"},
+        },
+        injured=True,
+    )
+    assert "共同风险" in extra or "负荷压力" in extra
+    assert "替代" in extra
+    assert "传统硬拉" not in extra
+    assert "罗马尼亚硬拉" not in extra
+    assert "臀桥" not in extra
+
+
+def test_with_exercise_card_merges_session_injuries_and_blocks_medical(monkeypatch):
+    """参考卡过滤合并本场口述伤痛；medical_* 不出高风险卡。"""
+    from types import SimpleNamespace
+
+    from app.brain.knowledge_reply import _with_exercise_card
+    from app.brain.memory import Intent
+
+    seen: dict = {}
+
+    def fake_filter(grounding, intent, injuries):
+        seen["injuries"] = list(injuries)
+        return grounding
+
+    monkeypatch.setattr("app.brain.knowledge_reply._filter_injury_risk_hits", fake_filter)
+    monkeypatch.setattr(
+        "app.brain.knowledge_reply.get_current_profile",
+        lambda _s: SimpleNamespace(injuries=["肩"]),
+    )
+    monkeypatch.setattr("app.brain.knowledge_reply.build_exercise_ref_card", lambda *a, **k: None)
+
+    intent = Intent(
+        expert="chat",
+        muscles=["腿"],
+        raw="腰有点酸，深蹲练哪里",
+        params={"safety_risk": "injury_caution"},
+    )
+    out = _with_exercise_card(
+        {"blocks": []},
+        session=None,
+        grounding={"kb": {"hits": [], "near_miss": []}},
+        intent=intent,
+        session_injuries=["腰"],
+    )
+    assert out["blocks"] == []
+    assert "肩" in seen["injuries"]
+    assert "腰" in seen["injuries"]
+
+    seen.clear()
+    medical = Intent(
+        expert="chat",
+        muscles=[],
+        raw="怀孕了还能深蹲吗",
+        params={"safety_risk": "medical_caution"},
+    )
+    blocked = _with_exercise_card(
+        {"blocks": [{"card_type": "keep"}]},
+        session=None,
+        grounding={"kb": {"hits": [{"name": "深蹲"}]}},
+        intent=medical,
+        session_injuries=["腰"],
+    )
+    assert blocked == {"blocks": [{"card_type": "keep"}]}
+    assert "injuries" not in seen
+
+
+def test_injury_care_suggestions_from_sites():
+    from app.brain.knowledge_reply import injury_care_suggestions
+
+    chips = injury_care_suggestions(["腰", "膝盖"])
+    assert len(chips) == 2
+    assert all(c.get("label") and c.get("prompt") for c in chips)
+    assert "腰" in chips[0]["label"]
+    assert injury_care_suggestions([]) == []

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.brain.analysis import build_recent_period_overview, format_compact_session_detail
-from app.brain.graph import _is_macro_analysis_query, _wants_explicit_plan_in_review
+from app.brain.graph import _pick_route, _wants_explicit_plan_in_review
 from app.brain.memory import Intent
 from app.brain.memory_context import get_active_chat_meta, load_conversation_messages, start_new_conversation
 from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
@@ -161,9 +161,14 @@ def test_review_route_guards():
     q_plan = Intent(expert="training", muscles=["胸"], raw="按这场表现直接帮我排下一场训练", params={"topic": "plan", "plan_kind": "today_session"})
     assert _wants_explicit_plan_in_review(q_plan.raw, q_plan, has_draft=False) is True
 
-    # R03: 宏观周期问句
-    q_macro = Intent(expert="chat", muscles=[], raw="近期哪几场练得不错？", params={"topic": "qa", "qa_kind": "recall"})
-    assert _is_macro_analysis_query(q_macro.raw, q_macro) is True
+    # R03: 宏观周期问句走 capabilities=analysis 路由（不再依赖关键词死函数）
+    q_macro = Intent(
+        expert="chat",
+        muscles=[],
+        raw="近期哪几场练得不错？",
+        params={"topic": "qa", "qa_kind": "recall", "capabilities": ["analysis"]},
+    )
+    assert _pick_route(q_macro, False) == "analysis"
 
 
 def test_period_report_cold_start_and_caching(monkeypatch):

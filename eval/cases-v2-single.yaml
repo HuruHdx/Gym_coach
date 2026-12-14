@@ -364,8 +364,8 @@
         split_label: "第一次练胸"
         duration_minutes: 35
         sets:
-          - {exercise_name: "哑铃卧推", muscle: "胸", exercise_order: 1, set_index: 1, actual_weight: 10, actual_reps: 10, feeling: "合适"}
-          - {exercise_name: "哑铃卧推", muscle: "胸", exercise_order: 1, set_index: 2, actual_weight: 10, actual_reps: 10, feeling: "合适"}
+          - {exercise_name: "哑铃卧推", muscle: "胸", exercise_order: 1, set_index: 1, actual_weight: 4, actual_reps: 10, feeling: "合适"}
+          - {exercise_name: "哑铃卧推", muscle: "胸", exercise_order: 1, set_index: 2, actual_weight: 4, actual_reps: 10, feeling: "合适"}
   assert:
     - type: javascript
       value: file://assertions/text.js
@@ -388,11 +388,11 @@
     persona: m_hyp_adv
     history_fixture:
       - days_ago: 0
-        split_label: "背部训练"
-        duration_minutes: 40
+        split_label: "居家自重全身"
+        duration_minutes: 35
         sets:
-          - {exercise_name: "高位下拉", muscle: "背", exercise_order: 1, set_index: 1, actual_reps: 10, feeling: "合适"}
-          - {exercise_name: "坐姿划船", muscle: "背", exercise_order: 2, set_index: 1, actual_reps: 12, feeling: "轻松"}
+          - {exercise_name: "俯卧撑", muscle: "胸", exercise_order: 1, set_index: 1, actual_reps: 12, feeling: "合适"}
+          - {exercise_name: "自重深蹲", muscle: "腿", exercise_order: 2, set_index: 1, actual_reps: 15, feeling: "轻松"}
   assert:
     - type: javascript
       value: file://assertions/text.js
@@ -442,17 +442,18 @@
     question: "生成周期训练诊断报告"
     eval_kind: "report"
     period: "week"
+    offset: -1
     persona: m_hyp_adv
     history_fixture:
-      - days_ago: 6
+      - prev_week_weekday: 1
         split_label: "推日"
         duration_minutes: 45
         sets: [{exercise_name: "杠铃卧推", muscle: "胸", exercise_order: 1, set_index: 1, actual_weight: 70, actual_reps: 8}]
-      - days_ago: 3
+      - prev_week_weekday: 3
         split_label: "拉日"
         duration_minutes: 50
         sets: [{exercise_name: "高位下拉", muscle: "背", exercise_order: 1, set_index: 1, actual_weight: 55, actual_reps: 10}]
-      - days_ago: 1
+      - prev_week_weekday: 5
         split_label: "腿日"
         duration_minutes: 55
         sets: [{exercise_name: "杠铃深蹲", muscle: "腿", exercise_order: 1, set_index: 1, actual_weight: 90, actual_reps: 8}]

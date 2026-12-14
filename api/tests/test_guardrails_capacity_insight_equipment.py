@@ -277,3 +277,92 @@ def test_equipment_prompt_avoids_self_contradiction():
     line_both = format_intent_for_prompt(both)
     assert "器械限制=固定器械,绳索（仅限上述器械）" in line_both
     assert "勿推荐" not in line_both
+
+
+def test_verify_blocks_isolation_before_main(monkeypatch):
+    """纯 isolation 排在含 main 主项前应触发 Verify-and-Repair。"""
+    monkeypatch.setattr(
+        "app.brain.plan_loop.EXERCISE_BY_NAME",
+        {
+            "测试孤立飞鸟": {"slot_roles": ["isolation"], "name": "测试孤立飞鸟", "muscle": "胸"},
+            "测试复合卧推": {"slot_roles": ["main"], "name": "测试复合卧推", "muscle": "胸"},
+            "测试热身肩绕环": {"slot_roles": ["warmup"], "name": "测试热身肩绕环", "muscle": "肩"},
+        },
+    )
+    db = _session()
+    profile = db.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="帮我排胸",
+        params={
+            "modality": ["抗阻"],
+            "ready": True,
+            "focus_exercises": ["测试孤立飞鸟", "测试复合卧推", "测试热身肩绕环"],
+        },
+    )
+    ctx = build_tool_context(db, intent, profile)
+    bad = _verify_plan_submission(
+        {
+            "card": {
+                "title": "胸训",
+                "items": [
+                    {"title": "测试热身肩绕环", "meta": {"sets": 1, "muscle": "肩"}},
+                    {"title": "测试孤立飞鸟", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试复合卧推", "meta": {"sets": 3, "muscle": "胸"}},
+                ],
+            }
+        },
+        ctx,
+        "draft_create",
+        {},
+    )
+    assert any("动作排序不当" in v and "测试孤立飞鸟" in v for v in bad)
+
+    good = _verify_plan_submission(
+        {
+            "card": {
+                "title": "胸训",
+                "items": [
+                    {"title": "测试热身肩绕环", "meta": {"sets": 1, "muscle": "肩"}},
+                    {"title": "测试复合卧推", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试孤立飞鸟", "meta": {"sets": 3, "muscle": "胸"}},
+                ],
+            }
+        },
+        ctx,
+        "draft_create",
+        {},
+    )
+    assert not any("动作排序不当" in v for v in good)
+
+    # [main, isolation, main] 中间夹孤立项，后置 main 也应被拦住
+    sandwich = _verify_plan_submission(
+        {
+            "card": {
+                "title": "胸训",
+                "items": [
+                    {"title": "测试复合卧推", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试孤立飞鸟", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试复合卧推", "meta": {"sets": 3, "muscle": "胸"}},
+                ],
+            }
+        },
+        ctx,
+        "draft_create",
+        {},
+    )
+    assert any("动作排序不当" in v for v in sandwich)
+    db.close()
+
+
+def test_format_profile_gear_unfilled_is_pure_data():
+    from app.brain.memory import format_profile_for_llm
+    from app.models import Experience
+
+    brief = format_profile_for_llm(
+        Profile(goal=Goal.BULK, experience=Experience.NOVICE, weight_kg=70, days_per_week=3, preferences=[])
+    )
+    assert "可用器械：未填写" in brief
+    assert "勿断言" not in brief
+    assert "居家可换" not in brief
