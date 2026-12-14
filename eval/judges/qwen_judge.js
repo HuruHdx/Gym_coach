@@ -24,6 +24,25 @@ function loadApiEnvFallback() {
   }
 }
 
+function normalizeJudgeOutput(rawText, threshold = 0.7) {
+  const text = String(rawText || '').trim();
+  if (!text) return text;
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && typeof parsed.score === 'number' && Number.isFinite(parsed.score)) {
+      const score = Math.max(0, Math.min(1, parsed.score));
+      parsed.score = score;
+      // 统一按 score >= threshold 判定 pass，消除裁判自相矛盾（如 pass:true, score:0.6）
+      parsed.pass = score >= threshold;
+      return JSON.stringify(parsed);
+    }
+  } catch {
+    // 非严格 JSON 时原样交给 promptfoo 处理
+  }
+  return text;
+}
+
 class QwenJudgeProvider {
   constructor(options = {}) {
     loadApiEnvFallback();
@@ -70,7 +89,7 @@ class QwenJudgeProvider {
     const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
     const usage = data.usage || {};
     return {
-      output: String(msg.content || '').trim(),
+      output: normalizeJudgeOutput(msg.content || '', 0.7),
       ...(usage.total_tokens
         ? {
             tokenUsage: {

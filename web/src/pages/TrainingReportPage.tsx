@@ -270,6 +270,14 @@ export function TrainingReportPage() {
                     </span>
                     <span className="text-ink">{report.ai_summary.balance_comment}</span>
                   </li>
+                  {report.ai_summary.progress_comment && (
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+                        负荷
+                      </span>
+                      <span className="text-ink">{report.ai_summary.progress_comment}</span>
+                    </li>
+                  )}
                   <li className="flex items-start gap-2">
                     <span className="mt-0.5 shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] font-extrabold text-muted">
                       下期

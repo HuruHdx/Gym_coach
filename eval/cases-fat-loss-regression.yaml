@@ -1,6 +1,5 @@
 # 减脂 / 瘦肚子 / 饮食热量咨询 · 回归验收（6 题：F01–F05 + F03b）
-# v2.0 升级标准：全部直连真实动作库（不靠空 fixture 温室护航）、全部必须走 LLM（禁硬截胡/硬拼）、
-# 挂公共裁判 judges/qa_quality_v1.txt（裸丢 TDEE / 系统黑话 / 暴露内部执行过程 一票否决）。
+# v2.1 升级标准：全部直连真实动作库、全部走 LLM，统一挂 judges/qa_quality_v2.txt 与 forbid_jargon。
 #
 # 运行示例（需 API 已起）：
 #   cd eval
@@ -26,7 +25,7 @@
       config: {topic: qa, route: chat}
     - type: javascript
       value: file://assertions/branch.js
-      config: {model_called: true, suggestions_min: 2}
+      config: {model_called: true, suggestions_min: 2, cards_empty: true}
     - type: javascript
       value: file://assertions/text.js
       config:
@@ -38,7 +37,7 @@
       metric: qa_quality
       value: |
         1. 先正面温和回答「每天100个卷腹不能单独瘦肚子」（破局部减脂误区），绝不能一上来反问“你指哪一种卷腹”；
-        2. 结合用户情况给出可执行建议（饮食控热量 + 全身/力量加有氧），语气亲和自然、用普通人听得懂的话；
+        2. 紧扣问题简洁给出正确减脂思路（整体控热量 + 全身运动），用户未问具体吃多少时不要强行罗列一整套每日热量/蛋白数字，也不要附带多余的卷腹动作教学卡；
         3. 手机端短分段，不排成套动作+组数+重量的草稿课表。
       threshold: 0.7
 
@@ -65,10 +64,10 @@
     - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["按你档案粗算", "参考值待补全", "当前档案目标参考"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
         1. 语气亲和鼓励，像懂行的真人私教在聊天，不生硬说教；
@@ -78,7 +77,7 @@
       threshold: 0.7
 
 - description: "[减脂] F03 结合档案问热量蛋白：严禁蹭到「结合→跑跳结合」走 ask，说人话报核心数字"
-  tags: [fat_loss, regression, calorie, llm_first]
+  tags: [fat_loss, regression, calorie, llm_first, legacy_literal]
   metadata: {code: F03, domain: nutrition, tier: gold, format: single, p0: false, dim: expertise}
   vars:
     question: "结合我的档案，减脂期每天大概该吃多少热量和蛋白？"
@@ -134,10 +133,11 @@
     - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["参考值待补全", "按你档案粗算", "锚点"]
+        not_contains: ["锚点"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
         1. 温和自然地提示去补一下缺少的身体资料（性别 / 出生日期或年龄 / 身高 至少提到所缺方向），别说“参考值待补全”等系统黑话；
@@ -146,7 +146,7 @@
       threshold: 0.7
 
 - description: "[减脂] F04 一周饮食计划：必须进模型说人话，直给 2 个重点数字+诚恳边界（不硬拼、不画大饼）"
-  tags: [fat_loss, regression, nutrition, llm_first]
+  tags: [fat_loss, regression, nutrition, llm_first, legacy_literal]
   metadata: {code: F04, domain: nutrition, tier: extra, format: single, p0: false, dim: nutrition}
   vars:
     question: "帮我写一份一周减脂饮食计划"
@@ -164,15 +164,16 @@
       config: {topic: plan, domain: nutrition}
     - type: javascript
       value: file://assertions/branch.js
-      config: {model_called: true, suggestions_min: 2}
+      config: {model_called: true, suggestions_min: 2, cards_empty: true}
     - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["营养师还没上线", "按你档案粗算", "当前档案目标参考", "还在开发中"]
+        not_contains: ["营养师还没上线"]
         any_of: ["kcal", "大卡", "蛋白", "热量"]
         forbid_json: true
+        forbid_jargon: true
     - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v1.txt
+      rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
         1. 语气亲和像真人私教，去掉“按你档案粗算 / 当前档案目标参考”等系统黑话；
@@ -181,7 +182,7 @@
       threshold: 0.7
 
 - description: "[减脂] F05 荐新手减脂计划：必须进模型，严禁暴露“不硬塞三分化/模板库暂无”，无模板时推荐燃脂动作并引导定制"
-  tags: [fat_loss, regression, recommend, llm_first]
+  tags: [fat_loss, regression, recommend, llm_first, legacy_literal]
   metadata: {code: F05, domain: template.miss, tier: gold, format: single, p0: false, persona: f_beg_fat_home, dim: template.miss}
   vars:
     question: "推荐一套适合新手的减脂训练计划"
@@ -204,5 +205,5 @@
       metric: qa_quality
       value: |
         1. 若库内有减脂模板则推荐减脂/燃脂/有氧/HIIT 方向；若暂无现成减脂整套模板，绝不能硬推增肌分化，也严禁向用户暴露“先不拿增肌三分化硬塞给你”“目前模板库暂无”等内部执行逻辑；
-        2. 无整套模板时，应主动给出新手友好的减脂训练思路，并顺手推荐几个好上手的燃脂/有氧/全身动作（如开合跳、登山跑、波比跳、深蹲等或附动作卡）方便上手，再自然邀请当场定制今日减脂课。
+        2. 无整套模板时，应主动给出新手友好的减脂训练思路，并顺手推荐几个好上手的燃脂/有氧/全身动作（如开合跳、登山跑、波比跳、深蹲等）方便上手（定制引导可由下方行动胶囊承接）。
       threshold: 0.7

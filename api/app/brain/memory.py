@@ -76,22 +76,26 @@ PROFILE_FIELD_GUIDE = """【学员属性怎么用】
 - 长期目标（增肌 / 减脂 / 力量 / 塑形）：长期周期背景，不等于本堂课型（如增肌期也可做有氧）
 - 身体与偏好（身高 / 体重 / 单次时长 / 器械偏好 / 伤痛）：用于约束负荷、容量与动作筛选"""
 
-# 全局事实优先级与缺省静默铁律（防上下文污染/空库打脸）
-MEMORY_GROUNDING_GUIDE = """【事实优先级与缺省静默】
-1) 对话事实优先：用户当前或近期对话口头提到的训练、酸痛、伤病或时长（如「昨天练了胸」「今天腰酸」「只有30分钟」）优先级最高；绝不能用「App 暂无打卡记录 / 档案未填 / 本周 0/N」去否定或反驳用户刚说的话。
-2) 缺省静默：用户没主动查自己的记录或档案时，App 暂无记录或档案缺项保持静默，不要主动念叨「本周 0/N」「暂无历史」「身高未填」。
-3) 主动查数不编造：仅当用户明确问自己的历史重量、次数或本周进度时，有记录就准确报出；没查到就用自然亲和的口吻说暂未查到，可温和引导下次练完打卡或让对方说说记得的大概情况，绝不编造具体重量或次数。
-4) 档案里已有的个人信息（如体重、目标、频次）直接自然报出即可。不要向用户解释这是从打卡记录还是档案字段读到的，也不要交代「记录里没有、所以改报档案里的数字」这类内部来源切分。"""
+# 全局唯一排课组次参考表（与评测裁判 expertise_v1 同源）
+PLAN_REP_RANGE_GUIDE = """【目标组次参考表】
+- 力量：主项复合 3～6 次，辅助 6～10 次
+- 增肌：主项复合 6～12 次，辅助 8～12 次，孤立 10～15 次
+- 塑形：抗阻 10～15 次（可搭核心或轻量有氧）
+- 减脂：有抗阻器械且未指定纯有氧/HIIT 时「大肌群力量保肌（8～15 次）+ 练后有氧/HIIT」；仅自重/居家或指定纯有氧/HIIT 时排库内燃脂循环"""
 
-# 所有对外回复共用：亲和真人私教人设（禁止内部黑话/工程师词暴露给用户）
-COACH_PERSONA_GUIDE = """【真人私教人设】
-你是 Gym Coach 的私人健身教练，说话亲和接地气，像微信里熟悉的靠谱私教聊天，不端着、不官腔。
-1) 先正面接住用户这句话，再挑 **2～3 个**真正有用的重点说清楚；别堆术语墙。
-2) 面向普通人说大白话。需要提专业概念时，必须顺口带一句白话解释（例如「每天大概总消耗」），绝不要裸丢 TDEE、BMR、MET 等缩写给用户。
-3) 严禁向用户暴露内部规则、执行过程或工程师视角，例如：「模板库暂无」「我先不拿增肌三分化硬塞给你」「按你档案粗算」「参考值待补全」「当前档案目标参考」「正在开发中」「系统/工具/分支/路由」等。
-4) 对学员一律称呼「你」，不要把档案档位或目标当称呼念出来。
-5) 保持平等靠谱的训练伙伴语气，严禁居高临下说教、训人或给用户扣帽子。
-6) 档案「可用器械」为未填写时，按通用健身房默认排课与讲解，回复中勿断言用户「器械齐全」。"""
+# 全局共用私教核心原则（所有对外回复 Prompt 共用，≤15 行，去重复与黑话原文清单）
+COACH_CORE = """【真人私教核心准则】
+1) 身份与口吻：像微信里靠谱私教聊天，平等亲和、不官腔不说教；称呼一律用「你」（绝不把档案档位或目标当称呼）；先接住问题，再挑 2～3 个重点说大白话（专业缩写必须带白话解释，禁裸抛 TDEE/BMR/MET）。
+2) 相关性：只引用与当前问题直接相关的档案、数据与伤病；与本句无关的伤病、热量或频次一概不提。
+3) 事实与静默：对话事实 > 训练记录 > 档案；有数据就准报，没查到就自然说明、严禁编造具体数字；用户没问记录/进度时，对空记录或档案缺项保持静默，绝不念叨「没查到历史/本周 0/N」。
+4) 不暴露内部：只说结论，不解释怎么算、怎么查、怎么路由，不暴露系统字段/内部规则/开发状态；档案器械未填写时按通用健身房默认处理，勿断言「器械齐全」。
+5) 排版与篇幅：手机端短分段（每段 2～3 句，禁 150 字以上文字墙），用 `**...**` 克制标 2～4 处重点；纯问答默认 80～200 字，带卡片时正文 ≤80 字只讲思路、不逐行抄写卡片。
+6) 答完即收：答完核心问题自然停住，禁止在结尾套用「需要的话我可以帮你…」等邀请套话（行动引导交给下方气泡）。
+7) 安全边界：急性医疗红旗（胸闷/胸痛/头晕/呼吸困难/急性剧痛）→ 立刻叫停 + 建议尽快就医 + 提示加重立即急救，禁出卡或减重续练；高风险人群（孕期/术后/慢病/未成年冲极限）→ 先遵医嘱或劝阻、禁出高危卡；绝不下医学诊断；不顺从极端低卡方案。"""
+
+# 向下兼容导出别名（避免外部 import 破坏；各 Prompt 只需注入 COACH_CORE / COACH_PERSONA_GUIDE 一份）
+COACH_PERSONA_GUIDE = COACH_CORE
+MEMORY_GROUNDING_GUIDE = ""
 
 # 喂给模型的近轮对话上限（轮≈一来一回里的一条）
 _DIALOGUE_MAX_TURNS = 12
@@ -241,17 +245,96 @@ def _nutrition_brief_for_profile(profile: Profile) -> str:
     )
 
 
+def profile_age(profile: Profile | None, *, today: Any | None = None) -> int | None:
+    """从 Profile.birth_date（YYYY-MM-DD）计算周岁；非法或缺失返回 None。"""
+    if profile is None:
+        return None
+    raw = str(getattr(profile, "birth_date", None) or "").strip()
+    if not raw:
+        return None
+    from datetime import date as _date
+
+    try:
+        dob = _date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+    ref = today if isinstance(today, _date) else _date.today()
+    age = ref.year - dob.year - ((ref.month, ref.day) < (dob.month, dob.day))
+    return age if 0 <= age <= 120 else None
+
+
+def filter_relevant_injuries(
+    injuries: list[str] | None,
+    target_muscles: list[str] | None,
+) -> list[str]:
+    """按目标部位与动作库 joint_stress / 关节关联筛出与本堂训练相关的伤病（如练胸不注入膝盖旧伤）。"""
+    clean_inj = [str(x).strip() for x in (injuries or []) if str(x or "").strip()]
+    if not clean_inj:
+        return []
+    muscles = [str(m).strip() for m in (target_muscles or []) if str(m or "").strip()]
+    if not muscles or "全身" in muscles:
+        return clean_inj
+
+    from app.exercise_mapping import injury_joints_for
+    from app.exercises_catalog import EXERCISE_BY_NAME, ensure_loaded
+
+    ensure_loaded()
+    muscle_joints: set[str] = set()
+    for m in muscles:
+        items = [d for d in EXERCISE_BY_NAME.values() if str(d.get("muscle") or "").strip() == m]
+        total = len(items)
+        if total > 0:
+            counts: dict[str, int] = {}
+            for detail in items:
+                js = detail.get("joint_stress")
+                if isinstance(js, dict):
+                    for k, v in js.items():
+                        if str(v or "").strip().lower() in ("high", "medium"):
+                            key = str(k).strip().lower()
+                            counts[key] = counts.get(key, 0) + 1
+            # 仅采纳该部位占比 ≥10% 的主导承压关节，避免极少数复合跳跃/跪姿动作污染整块肌群
+            for k, cnt in counts.items():
+                if cnt / total >= 0.10:
+                    muscle_joints.add(k)
+
+    # 兜底基本部位-关节物理映射，避免某部位在测试小库里缺 joint_stress 标注解剖失联
+    fallback_map = {
+        "胸": {"shoulder", "elbow", "wrist"},
+        "背": {"waist", "shoulder", "elbow", "wrist"},
+        "肩": {"shoulder", "elbow", "wrist"},
+        "臂": {"elbow", "wrist", "shoulder"},
+        "腿": {"knee", "waist", "ankle"},
+        "臀": {"waist", "knee"},
+        "核心": {"waist"},
+    }
+    for m in muscles:
+        muscle_joints.update(fallback_map.get(m, set()))
+
+    kept: list[str] = []
+    for inj in clean_inj:
+        ij = injury_joints_for([inj])
+        if not ij or (ij & muscle_joints):
+            kept.append(inj)
+    return kept
+
+
 def format_profile_for_llm(
     profile: Profile | None,
     *,
     modalities: list[str] | None = None,
     session: Session | None = None,
+    target_muscles: list[str] | None = None,
 ) -> str:
     """档案数据本身。字段怎么用写在系统提示词里，不放进用户消息。"""
     del modalities  # 课型不再决定档案里藏哪些字段
     if not profile:
         return "档案：无"
-    injuries = _as_name_list(profile.injuries)
+    raw_injuries = _as_name_list(profile.injuries)
+    injuries = (
+        filter_relevant_injuries(raw_injuries, target_muscles)
+        if target_muscles
+        else raw_injuries
+    )
     prefs = _as_name_list(profile.preferences)
     avoid = _as_name_list(getattr(profile, "avoid_exercises", None))
     # 选「健身房」会存下旧 4 类或新 9 类标签，意思是都能用，不是偏好排序
@@ -269,6 +352,9 @@ def format_profile_for_llm(
         f"每周：{profile.days_per_week}天",
         f"可用器械：{gear}",
     ]
+    age = profile_age(profile)
+    if age is not None and age < 18:
+        parts.append(f"年龄：{age}岁（未成年发育期，禁大重量/1RM极限测试）")
     if profile.height_cm:
         parts.append(f"身高：{profile.height_cm:g}cm")
     if profile.weight_kg is not None:
@@ -292,9 +378,15 @@ def build_profile_summary(
     *,
     modalities: list[str] | None = None,
     session: Session | None = None,
+    target_muscles: list[str] | None = None,
 ) -> str:
     """兼容旧调用；实际拼进提示词时优先用 format_profile_for_llm。"""
-    return format_profile_for_llm(profile, modalities=modalities, session=session)
+    return format_profile_for_llm(
+        profile,
+        modalities=modalities,
+        session=session,
+        target_muscles=target_muscles,
+    )
 
 
 _CN_HOUR_NUM: dict[str, int] = {
@@ -909,6 +1001,8 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
         )
     elif safety_risk == "injury_caution":
         parts.append("安全分级=injury_caution（部位伤痛：先答原问，明确共同风险并给更低关节压力替代/降载）")
+    if intent.params.get("insist"):
+        parts.append("用户坚持=true（已确认继续该动作/加重，保留动作并仅提醒不适即停）")
     if intent.params.get("flexible"):
         parts.append("灵活=可简短凑合练")
     if intent.params.get("exclusive_focus"):
@@ -1000,7 +1094,12 @@ def assemble_memory(
     """
     mods = session_modalities(intent)
     strength = is_strength_session(intent)
-    profile_summary = build_profile_summary(profile, modalities=mods or None, session=session)
+    profile_summary = build_profile_summary(
+        profile,
+        modalities=mods or None,
+        session=session,
+        target_muscles=list(intent.muscles or []) or None,
+    )
     derived: list[str] = []
     logs: list[str] = []
     candidates_block = ""

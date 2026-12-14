@@ -186,7 +186,7 @@ def test_subjective_and_partial_skip_static_rewrite(monkeypatch):
             "fix_hint": "看可读性",
             "summary": "语气差",
             "assertions": [],
-            "rubric": {"judge": "qa_quality_v1", "value": "是否好读"},
+            "rubric": {"judge": "qa_quality_v2", "value": "是否好读"},
         }
 
     async def fake_verify(*_args, **_kwargs):
@@ -472,13 +472,13 @@ def test_rubric_prompt_fills_judge_and_patch_drops_judge_only():
         [
             {
                 "type": "llm-rubric",
-                "rubricPrompt": "file://judges/qa_quality_v1.txt",
+                "rubricPrompt": "file://judges/qa_quality_v2.txt",
                 "value": "是否好读",
             }
         ]
     )
     assert errors == []
-    assert cleaned[0]["judge"] == "qa_quality_v1"
+    assert cleaned[0]["judge"] == "qa_quality_v2"
     assert cleaned[0]["metric"] == "qa_quality"
 
     session = _session()
@@ -573,7 +573,7 @@ def test_judge_only_trial_reaches_fixed(monkeypatch):
             {
                 "type": "llm-rubric",
                 "metric": "qa_quality",
-                "judge": "qa_quality_v1",
+                "judge": "qa_quality_v2",
                 "pass": ok,
                 "score": 1 if ok else 0,
                 "reason": "合格" if ok else "格式\n文字墙",
@@ -595,8 +595,8 @@ def test_judge_only_trial_reaches_fixed(monkeypatch):
     feedback = _feedback(session, tags=["tone"], note="太生硬")
     assertion = {
         "type": "llm-rubric",
-        "judge": "qa_quality_v1",
-        "rubricPrompt": "file://judges/qa_quality_v1.txt",
+        "judge": "qa_quality_v2",
+        "rubricPrompt": "file://judges/qa_quality_v2.txt",
         "value": "是否好读",
         "metric": "qa_quality",
     }

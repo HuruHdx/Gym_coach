@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.db import init_db
+from app.db import engine, init_db
 from app.exercises_catalog import ensure_loaded
 from app.routers import admin, admin_ai_ops, admin_studio, auth, brain, catalog, plan, profile, training
 
@@ -19,6 +19,17 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 async def lifespan(_: FastAPI):
     init_db()
     ensure_loaded()
+    try:
+        from sqlmodel import Session
+
+        from app.services import eval_run_service
+
+        with Session(engine) as session:
+            eval_run_service.reap_orphan_eval_runs(session)
+    except Exception:
+        import logging
+
+        logging.getLogger("gym.eval").exception("reap orphan eval runs on startup failed")
     yield
     from app.brain.observability import shutdown_langfuse
 

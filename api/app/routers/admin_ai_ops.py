@@ -278,7 +278,15 @@ class SuiteRunIn(BaseModel):
 
 
 class EvalRunStartIn(BaseModel):
-    suite: Literal["v2_single", "smoke", "core_single", "core_long", "fat_loss", "multi_intent"] = "v2_single"
+    suite: Literal[
+        "full_release",
+        "v2_single",
+        "smoke",
+        "core_single",
+        "core_long",
+        "fat_loss",
+        "multi_intent",
+    ] = "full_release"
     tier_filter: str | None = Field(default=None, max_length=32)
     domain_filter: str | None = Field(default=None, max_length=40)
     repeat_count: int = Field(default=1, ge=1, le=5)
@@ -347,6 +355,15 @@ async def post_start_eval_run(
         domain_filter=body.domain_filter,
         repeat_count=body.repeat_count,
     )
+
+
+@router.post("/eval-runs/{run_id}/cancel")
+def post_cancel_eval_run(
+    run_id: int,
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_run_service.cancel_eval_run(session, run_id)
 
 
 @router.get("/eval-runs/compare")

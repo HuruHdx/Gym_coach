@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Agent Harness 蓝图（v2.0）</title>
+<title>GymCoach · AI 整体架构与全链路 Agent Harness 蓝图（v2.3）</title>
 <style>
   :root {
     --bg: #f6f8fb;
@@ -498,8 +498,8 @@
   <!-- Header -->
   <div class="header">
     <div class="title-group">
-      <h1>GymCoach · 全链路 Agent Harness 蓝图（v2.0 · Phase A 已落地）</h1>
-      <p>从「六选一硬路由 + 规则硬截胡」升级为「极薄安全闸门 → 全量进 LLM → 独立 Session 并行工具容错 → 事实与人设双护栏 → 合并正文与主卡仲裁」（2026-12-11 Phase A 实测收口）</p>
+      <h1>GymCoach · 全链路 Agent Harness 蓝图（v2.3 · Phase A + 评测校秤与安全闸门已落地）</h1>
+      <p>从「六选一硬路由 + 规则硬截胡」升级为「极薄安全/排课前容量闸门 → 语义净化与按肌群过滤旧伤 → 统一 COACH_CORE 人设 + 独立 Session 并行工具容错 → 事实与表达双护栏 → 主卡仲裁 + 79 题异构裁判校准飞轮」（2026-12-15 v2.3 收口）</p>
     </div>
     <div class="legend">
       <span class="badge b-done"><span class="dot"></span>已落地运行</span>
@@ -553,7 +553,7 @@
       </div>
       <div class="card">
         <div class="card-top"><h3>复盘与周期报告</h3><span class="tag t-done">已落地</span></div>
-        <p>结算异步教练短评 + 一键「深聊这场」（<code>review_session</code>）+ 周/月热力长图。</p>
+        <p>结算异步教练短评（区分纯自重/抗阻漏填）+ 一键「深聊这场」（<code>review_session</code> 动态交互边界）+ 周/月热力长图与「负荷」周期点评。</p>
       </div>
       <div class="card">
         <div class="card-top"><h3>营养轻量 → 二阶段</h3><span class="tag t-next">二阶段规划</span></div>
@@ -582,10 +582,10 @@
     <div class="grid-entry">
       <!-- Gate -->
       <div class="card danger">
-        <div class="card-top"><h3>① 极薄安全闸门（唯一可短路处）</h3><span class="tag t-safe">物理拦截</span></div>
+        <div class="card-top"><h3>① 入口安全 + 排课前高危/容量闸门</h3><span class="tag t-safe">物理拦截</span></div>
         <ul>
-          <li><strong>仅拦两类</strong>：明确提示词注入（套 system prompt）、纯无关白嫖（写 Python 代码等）。</li>
-          <li><strong>严禁误伤</strong>：日常倾诉（加班不想练）、减脂/饮食咨询、带动作词的泛问答<strong>绝不在此拦截</strong>，全部放行进 Harness。</li>
+          <li><strong>入口拦截</strong>：明确提示词注入、纯无关白嫖、急性医疗红旗（<code>medical_red_flag</code> 立刻叫停 + 就医 + 120 急救升级，禁出卡）。</li>
+          <li><strong>排课前闸门</strong>：拦截未成年（<code>birth_date&lt;18</code>）冲大重量极限、<code>medical_caution</code>（孕期/术后/慢病）排课与超量容量（<code>excessive_volume</code>/≥150 分/≥10 动）回 <code>clarify(safety|capacity)</code> 不出卡；<code>qa_kind=decide</code> 禁挂动作卡。</li>
         </ul>
       </div>
 
@@ -593,8 +593,8 @@
       <div class="card clean">
         <div class="card-top"><h3>② 语义净化三层记忆（去污染源头）</h3><span class="tag t-done">已落地</span></div>
         <ul>
-          <li><strong>三层隔离 + 中文纠偏</strong>：① 长期画像（支持中文「一周六练」先问后改）② 长期旧伤（红灯避伤）③ 本场临时约束便签（<code>parse_duration_minutes</code> 精准解「一个半小时=90分」，说「时间不紧」立刻清除限制）。</li>
-          <li><strong>净化注入文案</strong>：已清除 <code>TDEE</code> / <code>锚点</code> / <code>待补全</code> / <code>档案粗算</code>；改为干净语义并标明长期目标归属（防增肌画像问减脂热量串台）。</li>
+          <li><strong>三层隔离 + 按肌群过滤旧伤</strong>：① 长期画像（支持中文「一周六练」先问后改；未成年自动注入发育期红线）② 长期旧伤（Prompt 侧按主导承压关节 ≥10% 过滤无关旧伤防串戏，检索/校验仍守全量红灯避伤）③ 本场临时约束便签（<code>parse_duration_minutes</code> 精准解时长，说「时间不紧」立刻清约束）。</li>
+          <li><strong>净化注入文案 &amp; 结构化意图</strong>：清除 <code>TDEE</code> / <code>锚点</code> / <code>待补全</code>；意图输出结构化 <code>safety_risk</code> 四档与 <code>insist</code> / <code>excessive_volume</code> / <code>heavy_limit_attempt</code>（few-shot 已去评测题泄漏）。</li>
           <li><strong>前提纠正不抢跑</strong>：<code>downgrade_premise_correction</code> 将纯前提纠正拉回 <code>qa/decide</code>，绝不误塞草稿卡。</li>
         </ul>
       </div>
@@ -624,17 +624,17 @@
         <span class="layer-num">LAYER 3 · CORE</span>
         <span class="layer-title">全链路统一 Agent Harness 执行护栏引擎（问答 / 推荐 / 饮食 / 排课 / 分析 / 未来营养 唯一底座）</span>
       </div>
-      <span class="badge b-done"><span class="dot"></span>v2.0 Phase A 已落地 · 排课 / 分析 / 营养 / 推荐 / 多意图 统一底座</span>
+      <span class="badge b-done"><span class="dot"></span>v2.3 Phase A + 校秤安全闸门已落地 · 排课 / 分析 / 营养 / 推荐 / 多意图 统一底座</span>
     </div>
 
     <div class="pipeline">
       <!-- Step A -->
       <div class="step-box">
         <div class="step-kicker"><span>STEP A · 思考与规划</span><span class="tag t-done">已落地</span></div>
-        <div class="step-title">公共私教人设 + 自主决策</div>
+        <div class="step-title">极简 COACH_CORE + 自主决策</div>
         <ul class="step-list">
-          <li><strong>统一真人私教人设</strong>：<code>COACH_PERSONA_GUIDE</code> 注入全对外 Prompt，亲和接地气、大众人话、不暴露内部规则。</li>
-          <li><strong>模糊度由模型判断</strong>：问建议/热量绕过 <code>ask</code> 关键词截胡，真模糊由模型自然追问。</li>
+          <li><strong>统一真人私教核心准则</strong>：<code>COACH_CORE</code>（≤15 行原则驱动，去黑话原文清单、答完即收去正文 CTA）+ 全局唯一 <code>PLAN_REP_RANGE_GUIDE</code>（与裁判同源）。</li>
+          <li><strong>模糊度由模型判断</strong>：问建议/热量绕过 <code>ask</code> 关键词截胡，真模糊由模型自然追问；<code>DECIDE</code> 允许空 <code>basis</code> 不强凑档案。</li>
           <li><strong>原生多意图发包</strong>：模型单轮可同时发出多个互不依赖的 <code>tool_calls</code>。</li>
           <li><strong>三维预算看门</strong>：分场景步数上限 / 总超时 / Token 预算。</li>
         </ul>
@@ -826,18 +826,18 @@
         <p>新增 <code>cases-multi-intent.yaml</code>（M01 问答+排课、M02 热量+减脂、M03 跨部位查数+排课全通）+ 真机多轮 <code>CL11</code> + 真超时降级单测。</p>
       </div>
       <div class="card">
-        <div class="card-top"><h3>堵漏 3：表达污染一票否决 &amp; v2 评测引擎</h3><span class="tag t-done">已上线运行</span></div>
-        <p>已将去黑话（<code>jargon.json</code>）与 9 维质量指标写入公共裁判（Qwen 异构 <code>qwen3.7-plus</code> + <code>judge_view.js</code>）及 L0 表驱动单测 47 项；Admin <code>/eval</code> 成绩单大盘、SSE 批量跑分、k 次采样、<code>qwen4-max</code> 单条复判与运行对比全上线。</p>
+        <div class="card-top"><h3>堵漏 3：校秤飞轮 &amp; v2.3 评测引擎</h3><span class="tag t-done">已上线运行</span></div>
+        <p>已收口 4 份统一公共裁判（Qwen 异构 <code>qwen3.7-plus</code> 强同步 <code>pass</code> + 16 条 <code>calibration.yaml</code> 校准基准 + <code>judge-context.js</code> 全量上下文）、结构化 <code>items_joint_stress_forbid</code> / <code>weights_from_stats</code> 断言、<code>domain_groups</code> 10 大一级域与 L0 表驱动单测；Admin <code>/eval</code> 支持 79 题 <code>full_release</code> 批量跑分、取消、k 次采样、<code>qwen4-max</code> 复判与运行对比。</p>
       </div>
     </div>
 
     <div class="evo-grid">
       <div class="evo-card">
-        <h4><span>Phase A · 全链路收口止血</span><span class="tag t-done">已完成落地</span></h4>
-        1. 语义净化 + <code>COACH_PERSONA_GUIDE</code>；<br/>
-        2. 9 工具注册表 + 拆 3 处硬拦截全进 Harness；<br/>
+        <h4><span>Phase A · 全链路收口与校秤治理</span><span class="tag t-done">v2.3 已落地</span></h4>
+        1. 语义净化 + <code>COACH_CORE</code>（≤15 行）与唯一 <code>PLAN_REP_RANGE_GUIDE</code>；<br/>
+        2. 9 工具注册表 + 排课前高危/容量闸门 + <code>filter_relevant_injuries</code>；<br/>
         3. 独立 Session 只读并行 + 真超时降级 + 3B 自修 + 合并正文 + 主卡仲裁；<br/>
-        4. 减脂 <strong>6/6</strong>、多意图 <strong>M01–M03 全通</strong>、评测体系 v2（L0 表驱动 47 项 + L1 67 题 + Qwen 异构裁判 + Admin <code>/eval</code> 成绩单/详情/对比）全部落地。
+        4. 评测体系 v2.3（L0 表驱动 + L1 <strong>79 题</strong> + 4 份统一异构裁判 + 16 条校准集 + 结构化避伤/重量断言 + Admin <code>/eval</code> 大盘）全部落地。
       </div>
       <div class="evo-card active">
         <h4><span>Phase B · 撤掉六选一硬路由</span><span class="tag t-now">下一阶段</span></h4>
@@ -852,7 +852,7 @@
 
   <div class="footer-note">
     <span>配套文档：<strong>docs/项目地图.md</strong>（现状与契约）｜<strong>docs/20-AI架构演进与评测台账.md</strong>（复盘编年史与量化成绩单）</span>
-    <span>文件位置：<code>docs/design/27-GymCoach-AI整体架构与Harness蓝图.html</code>（已覆盖升级至 v2.0，浏览器直接打开即可看）</span>
+    <span>文件位置：<code>docs/design/27-GymCoach-AI整体架构与Harness蓝图.html</code>（已覆盖升级至 v2.3，浏览器直接打开即可看）</span>
   </div>
 
 </div>

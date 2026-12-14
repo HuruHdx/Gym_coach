@@ -216,6 +216,8 @@ def test_period_report_cold_start_and_caching(monkeypatch):
                 assert r1["locked"] is False
                 assert r1["stats"]["sessions"] == 3
                 assert r1["ai_summary"]["headline"]
+                assert r1["ai_summary"]["progress_comment"]
+                assert any(k in r1["ai_summary"]["progress_comment"] for k in ("60", "50", "80"))
 
                 rows = db.exec(select(TrainingPeriodReport)).all()
                 assert len(rows) == 1

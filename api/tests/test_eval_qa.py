@@ -104,7 +104,7 @@ def test_eval_intent_mode_skips_the_reply(monkeypatch):
     assert body["stats"]["hits"] == []
 
 
-def test_decide_retries_when_basis_is_empty(monkeypatch):
+def test_decide_allows_empty_basis_and_retries_only_vague_text(monkeypatch):
     async def fake(text: str, **_kwargs):
         return Intent(
             expert="chat",
@@ -121,7 +121,7 @@ def test_decide_retries_when_basis_is_empty(monkeypatch):
             assert "basis" in system
             if calls["n"] == 1:
                 return {"basis": [], "text": "都行"}
-            return {"basis": ["经验"], "text": "你刚开始练，明天先练胸，动作更好找。"}
+            return {"basis": [], "text": "昨天刚练胸今天还酸，明天优先练背更稳妥。"}
 
     monkeypatch.setattr("app.brain.graph.rewrite_intent", fake)
     monkeypatch.setattr("app.brain.knowledge_reply.get_llm", lambda: _Fake())
@@ -130,8 +130,9 @@ def test_decide_retries_when_basis_is_empty(monkeypatch):
     )
     assert calls["n"] == 2
     assert body["intent"]["qa_kind"] == "decide"
-    assert "先练胸" in body["answer"]
+    assert "练背" in body["answer"]
     assert "都行" not in body["answer"]
+    assert body["cards"] == []
 
 
 def test_record_question_uses_stats_fixture(monkeypatch):

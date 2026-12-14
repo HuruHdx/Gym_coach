@@ -29,14 +29,15 @@ REPORT_SYSTEM_PROMPT = """你是一位专业、克制的私人健身教练，正
   "headline": "不超过20字的周期总评（有节奏感、不写空话）",
   "volume_comment": "不超过42字，点评本周期练了几天/几场、时长或重点部位投入",
   "balance_comment": "不超过42字，结合部位分布指出练得足与偏少的肌群（无偏科就夸平衡）",
+  "progress_comment": "不超过46字，结合输入里的主力动作重量/负荷现状或突破给出简洁点评（无主力动作数据时写负荷起步稳妥，严禁编造数据）",
   "next_period_focus": "不超过42字，给下一周期 1~2 个具体可执行的安排或重点"
 }
 
 硬性规则：
 1. 只能基于输入数据点评，严禁编造动作、重量或场次；
 2. 禁止“系统综合评估…”等模板腔，称呼用「你」。
-3. 理解复合动作协同刺激与主次结构：在推/拉/腿或分化框架下，胸推已协同刺激前束与三头、背拉已带到后束与二头、深蹲/硬拉已带到臀与核心；若核心大肌群覆盖均衡，切勿机械判定小肌群「严重偏科」或建议下周把肩/臂/核心抬到「优先」挤占主项——应建议保持三大主项节奏，在补齐目标天数的新增训练日或主项末尾顺带加入小肌群辅助。
-4. 负荷递增必须有依据：若输入数据未提供体感（RPE/轻松程度）或连续突破趋势，禁止凭空建议主项直接加重，应优先建议先完成目标频次、稳住动作质量或逐步巩固组次。"""
+3. 复合动作已覆盖协同肌（推带前束三头、拉带后束二头、蹲拉带臀核心），三大主项覆盖均衡时不因小肌群没单练就判「偏科」，建议在补齐频次或主项末尾顺带加入辅助即可。
+4. 负荷递增须有依据：未提供体感（RPE/轻松）或连续突破趋势时，禁凭空催主项加重，优先稳频次与动作质量。"""
 
 
 def _shifted_anchor(today: date, period: str, offset: int) -> date:
@@ -80,6 +81,7 @@ def _rule_period_summary(
     total_minutes: int,
     pr_count: int,
     pulse: list[dict[str, Any]],
+    key_lifts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if pr_count > 0:
         headline = f"{period_label}稳步进阶，拿下 {pr_count} 个新高"
@@ -100,6 +102,16 @@ def _rule_period_summary(
     else:
         balance_comment = "各部位暂无明显偏科，注意大肌群间隔 2～3 天恢复。"
 
+    lifts = [l for l in (key_lifts or []) if l.get("exercise_name") and l.get("load")]
+    if lifts:
+        top_bits = "、".join(f"{l['exercise_name']} {l['load']}" for l in lifts[:2])
+        if pr_count > 0:
+            progress_comment = f"主力动作有突破：{top_bits}，继续稳住动作质量。"
+        else:
+            progress_comment = f"主力负荷扎实起步：{top_bits}，先把频次和节奏稳住。"
+    else:
+        progress_comment = "本周期以建立动作节奏为主，持续记录重量后趋势会更清晰。"
+
     if cold_m:
         next_focus = f"下周期优先把「{'/'.join(cold_m[:2])}」安排进周初主练，主项稳住组次质量。"
     elif trained_days < target_days:
@@ -111,6 +123,7 @@ def _rule_period_summary(
         "headline": headline,
         "volume_comment": vol_comment,
         "balance_comment": balance_comment,
+        "progress_comment": progress_comment,
         "next_period_focus": next_focus,
         "source": "rule",
     }
@@ -132,6 +145,7 @@ async def _generate_ai_summary(
         total_minutes=int(stats.get("total_minutes") or 0),
         pr_count=int(stats.get("pr_count") or 0),
         pulse=pulse,
+        key_lifts=key_lifts,
     )
     try:
         llm = get_llm("chat")  # type: ignore[call-arg]
@@ -161,12 +175,14 @@ async def _generate_ai_summary(
         headline = str(raw.get("headline") or "").strip()
         vol_c = str(raw.get("volume_comment") or "").strip()
         bal_c = str(raw.get("balance_comment") or "").strip()
+        prog_c = str(raw.get("progress_comment") or "").strip() or fallback["progress_comment"]
         nxt_c = str(raw.get("next_period_focus") or "").strip()
         if headline and vol_c and bal_c and nxt_c:
             return {
                 "headline": headline[:24],
                 "volume_comment": vol_c[:64],
                 "balance_comment": bal_c[:64],
+                "progress_comment": prog_c[:72],
                 "next_period_focus": nxt_c[:64],
                 "source": "llm",
             }

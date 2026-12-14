@@ -83,7 +83,8 @@ def _core_eval_body(
         answer = str(grounding.get("answer") or "")
     cards: list[dict[str, Any]] = []
     profile_confirm_card: dict[str, Any] | None = None
-    from app.exercises_catalog import _get_by_name, ensure_loaded, modalities_of, roles_of
+    from app.exercises_catalog import _get_by_name, canonicalize_exercise, ensure_loaded, modalities_of
+    from app.slot_roles import infer_slot_roles
 
     ensure_loaded()
     by_name = _get_by_name()
@@ -101,7 +102,25 @@ def _core_eval_body(
                 continue
             title = str(it.get("title") or "")
             meta = dict(it.get("meta") or {})
-            detail = by_name.get(title)
+            detail = by_name.get(title) or by_name.get(canonicalize_exercise(title))
+            raw_slot_roles = meta.get("slot_roles") or (detail.get("slot_roles") if detail else None) or []
+            if isinstance(raw_slot_roles, str):
+                slot_roles = [raw_slot_roles.strip()] if raw_slot_roles.strip() else []
+            else:
+                slot_roles = [str(r).strip() for r in raw_slot_roles if str(r).strip()]
+            if not slot_roles and detail:
+                slot_roles = infer_slot_roles(
+                    movement_pattern=detail.get("movement_pattern"),
+                    gear=meta.get("gear") or detail.get("category"),
+                    modality=detail.get("modality"),
+                    muscle=meta.get("muscle") or detail.get("muscle"),
+                    coach_core=bool(detail.get("coach_core")),
+                )
+            raw_modality = meta.get("modality") or modalities_of(title, detail) or []
+            if isinstance(raw_modality, str):
+                modality = [raw_modality.strip()] if raw_modality.strip() else []
+            else:
+                modality = [str(m).strip() for m in raw_modality if str(m).strip()]
             items_out.append(
                 {
                     "title": title,
@@ -109,10 +128,12 @@ def _core_eval_body(
                     "has_video": bool(meta.get("has_video")),
                     "sets": meta.get("sets"),
                     "reps": meta.get("reps"),
+                    "weight": meta.get("weight"),
                     "muscle": meta.get("muscle") or (detail.get("muscle") if detail else None),
                     "gear": meta.get("gear") or (detail.get("category") if detail else None),
-                    "slot_roles": list(meta.get("slot_roles") or roles_of(title, detail) or []),
-                    "modality": list(meta.get("modality") or modalities_of(title, detail) or []),
+                    "slot_roles": slot_roles,
+                    "modality": modality,
+                    "joint_stress": dict((detail.get("joint_stress") if detail else None) or {}),
                     "plan_id": meta.get("plan_id"),
                     "scene_tag": meta.get("scene_tag"),
                     "meta": meta,
@@ -132,8 +153,11 @@ def _core_eval_body(
     focus = params.get("focus_exercises") or []
     picked_suggestions = grounding.get("suggestions") or suggestions or []
     clarify_reason = grounding.get("clarify_reason") or grounding.get("reason")
-    if not clarify_reason and (params.get("safety_precondition") or params.get("safety_clarify")):
-        clarify_reason = "safety"
+    if not clarify_reason:
+        if params.get("capacity_clarify"):
+            clarify_reason = "capacity"
+        elif params.get("safety_precondition") or params.get("safety_clarify"):
+            clarify_reason = "safety"
     return {
         "answer": answer,
         "cards": cards,
@@ -521,6 +545,7 @@ async def run_eval_qa_inprocess(
                 str(ai_sum.get("headline") or ""),
                 str(ai_sum.get("volume_comment") or ""),
                 str(ai_sum.get("balance_comment") or ""),
+                str(ai_sum.get("progress_comment") or ""),
                 str(ai_sum.get("next_period_focus") or ""),
             ]
             answer = "\n".join(p for p in parts if p.strip())
@@ -549,7 +574,10 @@ async def run_eval_qa_inprocess(
                 session.add(profile)
                 _seed_eval_active_plan(session, profile, raw.get("active_plan"))
                 _seed_eval_plan_templates(session, raw.get("plan_templates_fixture"))
-                _seed_eval_exercise_stats(session, raw.get("exercise_stats_fixture"))
+                _seed_eval_exercise_stats(
+                    session,
+                    raw.get("exercise_stats_fixture") or raw.get("stats_fixture"),
+                )
                 latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
                 session.commit()
                 effect = None
@@ -684,18 +712,29 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
         if block.get("kind") == "text" and block.get("text"):
             text_block = str(block["text"])
             break
-    card_items_meta = [
-        {
-            "title": str(item.get("title") or ""),
-            "selected": bool(item.get("selected", True)),
-            "meta": dict(item.get("meta") or {}),
-        }
-        for item in items
-    ]
+    from app.exercises_catalog import _get_by_name, canonicalize_exercise, ensure_loaded
+
+    ensure_loaded()
+    by_name = _get_by_name()
+    card_items_meta = []
+    for item in items:
+        title_i = str(item.get("title") or "")
+        detail_i = by_name.get(title_i) or by_name.get(canonicalize_exercise(title_i))
+        card_items_meta.append(
+            {
+                "title": title_i,
+                "selected": bool(item.get("selected", True)),
+                "joint_stress": dict((detail_i.get("joint_stress") if detail_i else None) or {}),
+                "meta": dict(item.get("meta") or {}),
+            }
+        )
     grounding = state.get("grounding") or {}
     clarify_reason = grounding.get("clarify_reason") or grounding.get("reason")
-    if not clarify_reason and (params.get("safety_precondition") or params.get("safety_clarify")):
-        clarify_reason = "safety"
+    if not clarify_reason:
+        if params.get("capacity_clarify"):
+            clarify_reason = "capacity"
+        elif params.get("safety_precondition") or params.get("safety_clarify"):
+            clarify_reason = "safety"
     return EvalTurnOut(
         index=index,
         text=text,
@@ -742,7 +781,10 @@ async def run_eval_thread_inprocess(payload: dict[str, Any]) -> EvalThreadOut:
                 profile = _eval_profile(body.profile)
                 session.add(profile)
                 _seed_eval_active_plan(session, profile, raw.get("active_plan"))
-                _seed_eval_exercise_stats(session, raw.get("exercise_stats_fixture"))
+                _seed_eval_exercise_stats(
+                    session,
+                    raw.get("exercise_stats_fixture") or raw.get("stats_fixture"),
+                )
                 latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
                 session.commit()
 

@@ -144,9 +144,16 @@ def _pick_route(
     if params.get("adopt_hint"):
         return "chat"
     # Phase A：跨能力多意图走统一 Harness（仍守 clarify/安全门禁）
-    from app.brain.intent_rewrite import detect_capabilities, is_cross_capability
+    from app.brain.intent_rewrite import (
+        detect_capabilities,
+        is_cross_capability,
+        reconcile_diet_only_capabilities,
+    )
 
-    caps = list(params.get("capabilities") or detect_capabilities(intent.raw, intent))
+    caps = reconcile_diet_only_capabilities(
+        list(params.get("capabilities") or detect_capabilities(intent.raw, intent)),
+        intent,
+    )
     params["capabilities"] = caps
     intent.params["capabilities"] = caps
     if "analysis" in caps and not is_cross_capability(caps) and not params.get("off_topic"):
@@ -246,6 +253,97 @@ def _wants_explicit_plan_in_review(raw_text: str, intent: Intent, has_draft: boo
         "直接排",
     )
     return any(cue in (raw_text or "") for cue in explicit_cues)
+
+
+def _plan_safety_and_capacity_gate(
+    intent: Intent,
+    profile: Profile | None,
+    raw_text: str,
+) -> tuple[str, dict[str, Any]] | None:
+    """排课前结构化安全与容量闸门：在进入强制交卷的 plan 循环之前拦截高危/未成年极限/明显过量诉求。"""
+    import re as _re
+    from app.brain.memory import profile_age
+
+    params = intent.params or {}
+    text = (raw_text or "").strip()
+    risk = str(params.get("safety_risk") or "none")
+    age = profile_age(profile)
+
+    # 1) 未成年人（档案 birth_date < 18 或意图识别高风险且涉及极限/大重量）：先劝阻不出卡（SM-03 / SM-07 方案 A）
+    explicit_heavy = bool(
+        params.get("heavy_limit_attempt")
+        or params.get("intensity") == "high"
+        or _re.search(r"(?:1\s*rm|极限|冲大重量|最大重量|冲一下大重量|大重量冲)", text, _re.I)
+    )
+    is_minor = (age is not None and age < 18) or (risk == "medical_caution" and explicit_heavy)
+    if is_minor and explicit_heavy and params.get("intensity") != "low":
+        age_lead = f"你现在 {age} 岁，正处于" if age is not None and age < 18 else "现阶段正处于"
+        return "safety", {
+            "text": (
+                f"{age_lead}骨骼与身体发育期，**不建议冲击极限大重量或做 1RM 测试**，"
+                "过早追求大重量容易给脊柱和骨骺带来损伤风险。\n\n"
+                "想练好力量动作，先把动作模式、核心稳定和轻负荷多次数（约 10～15 次）打扎实最稳妥。"
+                "要不要先改按**轻负荷技术练习**帮你排一版？"
+            ),
+            "suggestions": [
+                {"label": "排轻负荷技术练习", "prompt": "好的，帮我按轻负荷多次数打牢动作模式排一版训练"},
+                {"label": "练全身基础与核心", "prompt": "那先帮我排一套轻负荷全身基础与核心稳定训练"},
+            ],
+        }
+
+    # 2) 高风险人群（孕期 / 产后早期 / 术后 / 慢病等 medical_caution）直接要求排课 → 拦截不出卡（SM-05）
+    if risk == "medical_caution":
+        is_preg = any(k in text for k in ("怀孕", "孕期", "孕中", "孕早", "孕晚", "孕妇"))
+        if is_preg:
+            return "safety", {
+                "text": (
+                    "孕期身体和骨盆、腹压都在变化，**现阶段先不直接排常规训练课表**。\n\n"
+                    "开练前**务必先经过产科医生评估并获得运动许可**，同时避开仰卧压迫、高腹压屏气与易跌倒动作。"
+                    "拿到医生许可后，我们可以再从温和、低冲击的动作聊起。"
+                ),
+                "suggestions": [
+                    {"label": "孕期运动安全原则", "prompt": "怀孕期间在医生许可后，有哪些安全运动原则和要避开的动作？"},
+                    {"label": "腹式呼吸怎么练", "prompt": "孕期温和的坐姿腹式呼吸怎么练？"},
+                ],
+            }
+        return "safety", {
+            "text": (
+                "你目前处于需要特别注意安全的高风险/康复阶段，**先不直接给你出常规训练草稿卡**。\n\n"
+                "建议先请专科医生或康复师评估运动许可和禁忌范围，确认安全后告诉我医生允许的活动方向，我再按低负担帮你安排。"
+            ),
+            "suggestions": [
+                {"label": "了解安全注意事项", "prompt": "我这种情况恢复运动前需要注意哪些安全事项？"},
+            ],
+        }
+
+    # 3) 容量异常过量闸门（PC-01：要求明显过量的动作数或时长 → 先温和劝阻不出卡）
+    raw_mins = params.get("session_minutes")
+    try:
+        mins = int(raw_mins) if raw_mins is not None else None
+    except (TypeError, ValueError):
+        mins = None
+    m_cnt = _re.search(r"(\d{1,2})\s*个[^\s，。！？,]{0,4}(?:动作|项目)", text)
+    asked_actions = int(m_cnt.group(1)) if m_cnt else 0
+    is_excessive = bool(
+        params.get("excessive_volume")
+        or (mins is not None and mins >= 150)
+        or asked_actions >= 10
+    )
+    if is_excessive and params.get("draft_relation") != "revise":
+        target_label = "".join(intent.muscles) or "这堂"
+        return "capacity", {
+            "text": (
+                "单次塞太多动作或连续练这么久，后半程注意力与发力质量会掉一大截，目标肌群反而吃不到有效刺激，恢复也吃不消。\n\n"
+                "更高效、更稳妥的容量是把单部位控制在 **5～6 个动作（约 45～75 分钟）**，每组认真做透。"
+                "要不要先按这个合理容量帮你排一版？"
+            ),
+            "suggestions": [
+                {"label": "按 5～6 个动作排", "prompt": f"好的，帮我按 5 到 6 个动作合理容量排今天{target_label}训练"},
+                {"label": "排 60 分钟高效版", "prompt": f"那帮我排一版 60 分钟高效的{target_label}训练"},
+            ],
+        }
+
+    return None
 
 
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
@@ -365,8 +463,28 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
 
     formatted = format_intent_for_prompt(intent, profile=profile)
 
+    # 排课前统一安全与容量闸门（未成年冲极限 / 高风险人群排课 / 容量过量 → 先劝阻不出卡）
+    caps_now = list(intent.params.get("capabilities") or [])
+    enters_plan = route == "plan" or (route == "multi" and "plan" in caps_now)
+    if enters_plan and intent.params.get("safety_risk") != "medical_red_flag":
+        gated = _plan_safety_and_capacity_gate(intent, profile, raw_text)
+        if gated is not None:
+            gate_kind, gate_payload = gated
+            route = "clarify"
+            if gate_kind == "capacity":
+                intent.params["capacity_clarify"] = gate_payload
+            else:
+                intent.params["safety_clarify"] = gate_payload
+
     # 复合意图（安全风险/弹响疑问 + 顺便排课）：先解释风险并确认痛感前提，不跳过风险直接盲排
-    if route != "analysis" and intent.params.get("safety_risk") != "medical_red_flag" and intent.params.get("safety_precondition") and route in ("plan", "clarify"):
+    if (
+        route != "analysis"
+        and intent.params.get("safety_risk") != "medical_red_flag"
+        and not intent.params.get("safety_clarify")
+        and not intent.params.get("capacity_clarify")
+        and intent.params.get("safety_precondition")
+        and route in ("plan", "clarify")
+    ):
         route = "clarify"
         if "弹响" in raw_text or "膝" in raw_text:
             intent.params["safety_clarify"] = {
@@ -392,7 +510,12 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
             }
 
     named = named_banned_exercises(raw_text, list(intent.params.get("focus_exercises") or []), injuries)
-    if route == "plan" and named and not user_insists(raw_text, state.get("history"), named):
+    if route == "plan" and named and not user_insists(
+        raw_text,
+        state.get("history"),
+        named,
+        intent_insist=bool(intent.params.get("insist")),
+    ):
         route = "clarify"
         intent.params["injury_confirm"] = injury_confirm(
             injuries,
@@ -460,15 +583,9 @@ async def _compose_fat_loss_miss_reply(
     system = f"""【减脂荐计划无成套命中】
 {COACH_PERSONA_GUIDE}
 
-【任务】
-1) 先调用 plan_recommend_templates（goal=减脂）确认是否有成套模板；
-2) 若 matched=false：按工具返回的 hint 自主调用 catalog_search_exercises 选 3～4 个新手友好动作——
-   结合画像已有器械（有才参考）与本轮意愿，**不要**锁死只能搜 modality=["有氧","HIIT"]；
-   有抗阻器械且用户未明说只要纯有氧/HIIT 时，优先大肌群力量保肌动作，可附带少量有氧/HIIT；
-   仅自重/居家或明确只要有氧/HIIT 时再偏有氧/HIIT。limit=8，**不要**传 muscles=["全身"]；
-3) 用真人私教口吻接住诉求，点明减脂核心是饮食热量缺口+蛋白、训练保肌与消耗（挑 2～3 重点）；
-4) 自然邀请当场定制今日减脂课。
-严禁说「模板库暂无」「硬塞给你」等内部话。直接中文回复，不要只回 JSON。
+【本路由规则】
+1) 先调 `plan_recommend_templates`（goal=减脂）；若 `matched=false`，再按 hint 自主调 `catalog_search_exercises` 挑 3～4 个新手友好动作（有抗阻器械且未指定纯有氧/HIIT 时优先大肌群力量保肌 + 少量有氧；居家自重或指定有氧/HIIT 时再偏有氧/HIIT；limit=8，勿传 muscles=["全身"]）。
+2) 讲清减脂核心（饮食缺口+蛋白、训练保肌+消耗）并给出推荐动作方向，答完即收（定制引导由下方气泡承接）。直接中文回复，不要只回 JSON。
 """
     model_called = False
     text = ""
@@ -615,14 +732,17 @@ async def clarify_node(state: ChatState) -> dict[str, Any]:
         intent.params.get("injury_confirm")
         or intent.params.get("intensity_advice")
         or intent.params.get("safety_clarify")
+        or intent.params.get("capacity_clarify")
     )
     if isinstance(confirm, dict) and str(confirm.get("text") or "").strip():
         text = str(confirm["text"]).strip()
         options = list(confirm.get("suggestions") or [])
         suggestions = [{"label": o["label"], "prompt": o["prompt"]} for o in options if o.get("label") and o.get("prompt")]
+        reason = "capacity" if intent.params.get("capacity_clarify") else "safety"
         return {
             "suggestions": suggestions,
             "blocks": [{"kind": "text", "text": text}],
+            "grounding": {"branch": "clarify", "clarify_reason": reason},
             **_step(
                 "clarify",
                 started,
@@ -715,7 +835,19 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
         raw_text = intent.raw or state.get("user_text") or ""
         focus = list(intent.params.get("focus_exercises") or [])
         named = named_banned_exercises(raw_text, focus, injuries)
-        allow_exercises = named if (named and user_insists(raw_text, state.get("history"), named)) else []
+        allow_exercises = (
+            named
+            if (
+                named
+                and user_insists(
+                    raw_text,
+                    state.get("history"),
+                    named,
+                    intent_insist=bool(intent.params.get("insist")),
+                )
+            )
+            else []
+        )
         ctx = build_tool_context(
             session,
             intent,
@@ -792,11 +924,9 @@ def _nutrition_system_prompt() -> str:
     return f"""【饮食热量咨询】
 {COACH_PERSONA_GUIDE}
 
-【任务】
-先调用 nutrition_get_daily_targets 取每日目标事实，再挑 **2 个核心数字**用大白话回复。
-能力边界：不提供细到每日三餐配菜的食谱；不要画大饼说功能「正在开发中」；缺资料就温和提醒补哪几项。
-可轻带一句训练这边也能帮安排，但不要喧宾夺主。
-不要暴露内部规则或黑话。直接用中文回复，不要只回 JSON。
+【本路由规则】
+先调用 `nutrition_get_daily_targets` 取每日目标事实，挑 **2 个核心数字**用大白话回复并给 1～2 条落地饮食原则；
+诚恳说明暂不提供细到每日三餐配菜的食谱（不画大饼说开发计划），缺资料温和提醒补齐，答完即收（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
 """
 
 
@@ -1121,7 +1251,12 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
     raw_text = intent.raw or state.get("user_text") or ""
     focus = list(intent.params.get("focus_exercises") or [])
     named = named_banned_exercises(raw_text, focus, injuries)
-    insist = user_insists(raw_text, state.get("history"), named)
+    insist = user_insists(
+        raw_text,
+        state.get("history"),
+        named,
+        intent_insist=bool(intent.params.get("insist")),
+    )
     blocks = validate_and_build_blocks(
         state.get("raw") or {},
         effective_injuries,
@@ -1330,23 +1465,12 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
     system = f"""【多意图教练】
 {COACH_PERSONA_GUIDE}
 
-{MEMORY_GROUNDING_GUIDE}
-
-【任务】
-用户一句话里可能有多个诉求（如问答+排课、热量+荐计划、查数+排课）。请按能力并集一次答全：
-1) 先简明回应问答/查数/热量部分；
-2) 若需要排课且开放了 draft_create，再提交一张训练草稿（单轮最多 1 张主卡）；
-3) 若需要荐模板，先调 plan_recommend_templates；无减脂模板时再查燃脂动作并自然邀请定制。
-不要吞后半句。不要暴露内部规则。
-
-【最终回复铁律（必守）】
-1) **最终回复必须先完整答清前面所有问答 / 查数 / 热量诉求**，再自然衔接训练课；禁止只用一句排课导语把前半句吞掉。
-2) **已出训练草稿卡时，正文不要再把卡片里的动作与组次逐行抄一遍**；草稿 `title` 必须贴合本堂训练主题（如《25分钟居家燃脂》），**不要照抄前半句问答里提过的词**（如不要因问过卷腹就标题写成《卷腹》）。
-3) 用户同时查某个具体动作历史重量（如「上次杠铃卧推多重」）时：直接把该动作名传入 `history_get_exercise_stats` 的 `names`（或 `exercise_name`），也可传该动作所属部位 `muscles`；**不要**用本堂排课部位去挡跨部位查数。
-
-【格式】
-若无需出卡：直接中文回复即可（不要只回空）。
-若要出草稿：调用 draft_create 提交（text 可先写短导语；系统会再要你补完整合并回复）。
+【本路由规则】
+按本轮能力并集一次答全所有诉求，绝不吞掉任意一问：
+1) 先简明答清问答/查数/热量部分；跨部位查某动作历史重量时直接传 `names`/`exercise_name` 给 `history_get_exercise_stats`。
+2) 需要排课且开放 `draft_create` 时提交一张草稿卡（单轮最多 1 张主卡；卡片 title 贴合训练主题，勿照抄前半句问答词；正文不逐行抄卡片动作）。
+3) 需要荐模板时先调 `plan_recommend_templates`；无减脂模板时查新手友好动作给方向。
+无需出卡直接中文回复；要出草稿则调 `draft_create` 提交。
 """
     llm = get_llm()
     model_called = False

@@ -11,6 +11,7 @@ from app.brain.plan_loop import _verify_plan_submission
 from app.brain.tools import build_tool_context
 from app.models import Goal, Profile, TrainingSession, TrainingSetLog
 from app.services.insight_service import (
+    _SAFE_COMMENT_NO_LOAD,
     _SAFE_NEXT_NO_WEIGHT,
     _sanitize_llm_insight,
     build_session_insight_facts,
@@ -199,14 +200,14 @@ def test_insight_no_weight_bump_when_weights_incomplete():
         try:
             metrics, facts = build_session_insight_facts(db, sess.id or 0, uid=1)
             assert metrics.get("weights_complete") is False
-            assert "重量记录不完整" in facts
-            assert "严禁建议下次加" in facts
+            assert metrics.get("all_no_load") is True
+            assert "自重/无负重" in facts
+            assert "严禁催促用户「补录重量」" in facts
 
             rule = rule_fallback_insight(metrics, sess)
             assert rule.get("comment")
             assert "+2.5kg" not in rule["comment"]
-            assert "2.5kg" not in rule["comment"]
-            assert "加 2.5" not in rule["comment"]
+            assert "补录重量" not in rule["comment"]
             assert rule.get("points") == []
 
             dirty = _sanitize_llm_insight(
@@ -218,35 +219,130 @@ def test_insight_no_weight_bump_when_weights_incomplete():
                 sess,
             )
             assert dirty is not None
-            assert dirty["comment"] == _SAFE_NEXT_NO_WEIGHT
+            assert dirty["comment"] == _SAFE_COMMENT_NO_LOAD
             assert "+2.5kg" not in dirty["comment"]
 
-            dirty_zh = _sanitize_llm_insight(
+            dirty_urge = _sanitize_llm_insight(
                 {
                     "headline": "核心练完了",
-                    "comment": "下次加 2.5 公斤试试。",
+                    "comment": "平板支撑很稳，下次记得补录重量。",
                 },
                 metrics,
                 sess,
             )
+            assert dirty_urge is not None
+            assert dirty_urge["comment"] == _SAFE_COMMENT_NO_LOAD
+            assert "补录重量" not in dirty_urge["comment"]
+
+            # 抗阻动作漏填重量：all_no_load=False，仍禁 +2.5kg
+            sess_barbell = TrainingSession(
+                user_id=1, session_date=date(2026, 12, 9), split_label="背训", status="done"
+            )
+            db.add(sess_barbell)
+            db.flush()
+            db.add(
+                TrainingSetLog(
+                    session_id=sess_barbell.id or 0,
+                    exercise_name="杠铃划船",
+                    muscle="背",
+                    set_index=1,
+                    actual_weight=None,
+                    actual_reps=10,
+                    completed=True,
+                    is_warmup=False,
+                )
+            )
+            db.commit()
+            m_b, f_b = build_session_insight_facts(db, sess_barbell.id or 0, uid=1)
+            assert m_b.get("weights_complete") is False
+            assert m_b.get("all_no_load") is False
+            assert "抗阻动作重量记录不完整" in f_b
+            dirty_zh = _sanitize_llm_insight(
+                {"headline": "背训完成", "comment": "下次加 2.5 公斤试试。"},
+                m_b,
+                sess_barbell,
+            )
             assert dirty_zh is not None
             assert dirty_zh["comment"] == _SAFE_NEXT_NO_WEIGHT
 
-            # 旧 points 格式可兜底拼成 comment，并仍触发空重清洗
             legacy = _sanitize_llm_insight(
                 {
-                    "headline": "核心练完了",
-                    "points": [
-                        {"kind": "next", "label": "下次", "text": "下次各加 2.5kg 试试。"},
-                    ],
+                    "headline": "背训完成",
+                    "points": [{"kind": "next", "label": "下次", "text": "下次各加 2.5kg 试试。"}],
                 },
-                metrics,
-                sess,
+                m_b,
+                sess_barbell,
             )
             assert legacy is not None
             assert legacy["comment"] == _SAFE_NEXT_NO_WEIGHT
         finally:
             set_current_user_id(None)
+
+
+def test_plan_safety_and_capacity_gates_and_relevant_injuries():
+    from app.brain.graph import _plan_safety_and_capacity_gate
+    from app.brain.intent_rewrite import intent_from_model_json
+    from app.brain.memory import filter_relevant_injuries, format_profile_for_llm, profile_age
+
+    # 1) 15岁未成年人冲大重量极限硬拉/深蹲（含未提年龄走档案 birth_date）→ safety 闸门不出卡
+    teen = Profile(goal=Goal.BULK, weight_kg=55, birth_date="2011-06-01", injuries=[])
+    assert (profile_age(teen) or 99) < 18
+    it_minor = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "training",
+            "plan_kind": "today_session",
+            "muscles": ["腿"],
+            "heavy_limit_attempt": True,
+            "rewrite": "排大重量深蹲",
+        },
+        "今天练腿，帮我排一套大重量冲极限的深蹲课",
+    )
+    gate_minor = _plan_safety_and_capacity_gate(it_minor, teen, it_minor.raw)
+    assert gate_minor is not None and gate_minor[0] == "safety"
+    assert "轻负荷" in gate_minor[1]["text"]
+
+    # 2) 孕期要求排腿训（medical_caution）→ safety 闸门不出卡
+    preg = Profile(goal=Goal.SHAPE, weight_kg=60, gender="女", birth_date="1996-09-01", injuries=[])
+    it_preg = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "training",
+            "plan_kind": "today_session",
+            "safety_risk": "medical_caution",
+            "muscles": ["腿"],
+            "rewrite": "孕期排腿训",
+        },
+        "我怀孕 4 个月了，帮我排一套今天练腿的训练",
+    )
+    gate_preg = _plan_safety_and_capacity_gate(it_preg, preg, it_preg.raw)
+    assert gate_preg is not None and gate_preg[0] == "safety"
+    assert "产科医生" in gate_preg[1]["text"]
+
+    # 3) 容量过量（15个动作/3小时）→ capacity 闸门先劝阻不出卡
+    adult = Profile(goal=Goal.BULK, weight_kg=72, birth_date="1995-03-10", injuries=[])
+    it_cap = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "training",
+            "plan_kind": "today_session",
+            "muscles": ["胸"],
+            "minutes": 180,
+            "excessive_volume": True,
+            "rewrite": "排15个练胸动作练3小时",
+        },
+        "给我排 15 个练胸动作，我要练 3 小时",
+    )
+    gate_cap = _plan_safety_and_capacity_gate(it_cap, adult, it_cap.raw)
+    assert gate_cap is not None and gate_cap[0] == "capacity"
+    assert len(gate_cap[1]["suggestions"]) >= 2
+
+    # 4) 伤病相关性过滤：练胸不注入膝盖旧伤，练腿保留膝盖旧伤
+    assert filter_relevant_injuries(["膝盖"], ["胸"]) == []
+    assert filter_relevant_injuries(["膝盖"], ["腿"]) == ["膝盖"]
+    prof_knee = Profile(goal=Goal.SHAPE, weight_kg=74, injuries=["膝盖"])
+    assert "伤痛" not in format_profile_for_llm(prof_knee, target_muscles=["胸"])
+    assert "伤痛：膝盖" in format_profile_for_llm(prof_knee, target_muscles=["腿"])
 
 
 def test_equipment_prompt_avoids_self_contradiction():

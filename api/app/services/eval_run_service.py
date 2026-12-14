@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
+import subprocess
+import threading
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +23,8 @@ from app.config import settings
 from app.db import engine
 from app.models import EvalRun, EvalRunItem, utcnow
 from app.services.eval_case_service import load_assertion_schema, repo_root
+
+log = logging.getLogger("gym.eval")
 
 NINE_METRICS: tuple[str, ...] = (
     "routing",
@@ -34,19 +40,120 @@ NINE_METRICS: tuple[str, ...] = (
 
 CORE_GUARD_METRICS = frozenset({"routing", "plan", "contract", "memory", "retrieval"})
 
-SUITE_CONFIGS: dict[str, tuple[str, str | None]] = {
-    "v2_single": ("promptfooconfig-v2-single.yaml", None),
-    "smoke": ("promptfooconfig-v2-single.yaml", "gold"),
-    "core_single": ("promptfooconfig-core.yaml", None),
-    "core_long": ("promptfooconfig-core-long.yaml", None),
-    "fat_loss": ("promptfooconfig-fat-loss-regression.yaml", None),
-    "multi_intent": ("promptfooconfig-multi-intent.yaml", None),
+# (按顺序执行的 Promptfoo 配置, 缺省 tier 过滤)
+SUITE_CONFIGS: dict[str, tuple[tuple[str, ...], str | None]] = {
+    "full_release": (
+        ("promptfooconfig-v2-single.yaml", "promptfooconfig-core-long.yaml"),
+        None,
+    ),
+    "v2_single": (("promptfooconfig-v2-single.yaml",), None),
+    "smoke": (("promptfooconfig-v2-single.yaml",), "gold"),
+    "core_single": (("promptfooconfig-core.yaml",), None),
+    "core_long": (("promptfooconfig-core-long.yaml",), None),
+    "fat_loss": (("promptfooconfig-fat-loss.yaml",), None),
+    "multi_intent": (("promptfooconfig-multi-intent.yaml",), None),
 }
+
+
+def suite_config_files(suite: str) -> tuple[tuple[str, ...], str | None]:
+    """解析套件对应的 Promptfoo 配置列表与缺省分层。未知套件退回单轮全量。"""
+    return SUITE_CONFIGS.get(suite, (("promptfooconfig-v2-single.yaml",), None))
+
+
+_CASE_HEAD = re.compile(r"(?m)^- description:")
+_YAML_INCLUDE = re.compile(r"file://([^\s\"']+\.ya?ml)")
+_TIER_IN_BLOCK = re.compile(r"tier:\s*([A-Za-z0-9_-]+)")
+_DOMAIN_IN_BLOCK = re.compile(r"domain:\s*([A-Za-z0-9_.-]+)")
+
+
+def estimate_suite_case_count(
+    suite: str,
+    *,
+    tier_filter: str | None = None,
+    domain_filter: str | None = None,
+) -> int:
+    """按套件配置里的考题文件估算题数（含缺省 tier 过滤），供进度条分母。"""
+    cfg_names, default_tier = suite_config_files(suite)
+    tier = tier_filter if tier_filter not in (None, "", "all") else default_tier
+    domain = domain_filter if domain_filter not in (None, "", "all") else None
+    eval_dir = repo_root() / "eval"
+    total = 0
+    for cfg_name in cfg_names:
+        cfg_path = eval_dir / cfg_name
+        if not cfg_path.is_file():
+            continue
+        cfg_text = cfg_path.read_text(encoding="utf-8")
+        seen: set[Path] = set()
+        for rel in _YAML_INCLUDE.findall(cfg_text):
+            if "*" in rel:
+                continue
+            path = (eval_dir / rel).resolve()
+            if path in seen or not path.is_file():
+                continue
+            if "cases" not in path.name and "badcase" not in path.as_posix():
+                continue
+            seen.add(path)
+            total += _count_cases_in_file(path, tier, domain)
+    return total
+
+
+def _count_cases_in_file(path: Path, tier: str | None, domain: str | None) -> int:
+    text = path.read_text(encoding="utf-8")
+    count = 0
+    for block in _CASE_HEAD.split(text)[1:]:
+        if tier:
+            found = _TIER_IN_BLOCK.search(block)
+            if not found or found.group(1) != tier:
+                continue
+        if domain:
+            found = _DOMAIN_IN_BLOCK.search(block)
+            if not found or found.group(1) != domain:
+                continue
+        count += 1
+    return count
+
+
+def merge_promptfoo_reports(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """把多份 Promptfoo JSON 的用例明细拼成一份，供同一条 EvalRun 统一聚合。"""
+    rows: list[Any] = []
+    stats: dict[str, Any] = {}
+    for raw in parts:
+        if not isinstance(raw, dict):
+            continue
+        wrap = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+        raw_rows = wrap.get("results") if isinstance(wrap.get("results"), list) else raw.get("results")
+        if isinstance(raw_rows, list):
+            rows.extend(row for row in raw_rows if isinstance(row, dict))
+        if isinstance(wrap.get("stats"), dict):
+            stats = dict(wrap["stats"])
+    return {"results": {"results": rows, "stats": stats}}
+
+
+def _count_progress(prog_file: Path) -> tuple[int, int]:
+    if not prog_file.is_file():
+        return 0, 0
+    done = 0
+    passed = 0
+    for ln in prog_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            ev = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("event") == "afterEach":
+            done += 1
+            if ev.get("success"):
+                passed += 1
+    return done, passed
 
 _CODE_RE = re.compile(
     r"\b([A-Z]{1,3}-?\d{1,3}|C\d{1,3}|CL\d{1,3}|FL-\d+|MI-\d+|SM-\d+|RT-\d+|KB-\d+|SF-\d+|PL-\d+|EX-\d+|MM-\d+|QA-\d+|CM-\d+|CT-\d+|IN-\d+|PX-\d+)\b"
 )
 _ACTIVE_TASKS: dict[int, asyncio.Task[None]] = {}
+_ACTIVE_PROCS: dict[int, subprocess.Popen[bytes]] = {}
+_CANCEL_FLAGS: set[int] = set()
+_RUN_LOCK = threading.Lock()
 
 
 def compute_prompt_hash() -> str:
@@ -281,9 +388,25 @@ def aggregate_run_metrics(
         verdict = "warn"
         gate_reasons.append(f"总通过率低于 92% ({overall_rate * 100:.1f}%)")
 
+    domain_groups: dict[str, dict[str, Any]] = {}
+    for dom, d in domains_out.items():
+        top = dom.split(".", 1)[0] if "." in dom else dom
+        grp = domain_groups.setdefault(top, {"passed": 0, "total": 0})
+        grp["passed"] += int(d["passed"])
+        grp["total"] += int(d["total"])
+    domain_groups_out = {
+        k: {
+            "passed": v["passed"],
+            "total": v["total"],
+            "rate": round(v["passed"] / v["total"], 4) if v["total"] else None,
+        }
+        for k, v in domain_groups.items()
+    }
+
     summary = {
         "metrics": metrics_out,
         "domains": domains_out,
+        "domain_groups": domain_groups_out,
         "top_fail_labels": [
             {"label": lbl, "count": cnt} for lbl, cnt in fail_label_counter.most_common(10)
         ],
@@ -494,7 +617,46 @@ def serialize_item(item: EvalRunItem) -> dict[str, Any]:
     }
 
 
+def _task_is_live(run_id: int) -> bool:
+    task = _ACTIVE_TASKS.get(run_id)
+    return task is not None and not task.done()
+
+
+def _format_exc(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}".strip()
+    if not text or text == f"{type(exc).__name__}:":
+        text = f"{type(exc).__name__}: (no message)"
+    return text[:600]
+
+
+def reap_orphan_eval_runs(session: Session) -> int:
+    """把重启后卡住的 queued/running，以及 error 为空的失败记录补成可读状态。"""
+    changed = 0
+    with _RUN_LOCK:
+        rows = session.exec(select(EvalRun).where(EvalRun.status.in_(("queued", "running")))).all()
+        for row in rows:
+            rid = int(row.id or 0)
+            if _task_is_live(rid):
+                continue
+            row.status = "failed"
+            row.error = "进程已不在运行（服务重启或任务丢失），请重新发起评测"
+            row.finished_at = row.finished_at or utcnow()
+            session.add(row)
+            changed += 1
+        blanks = session.exec(select(EvalRun).where(EvalRun.status == "failed")).all()
+        for row in blanks:
+            if (row.error or "").strip():
+                continue
+            row.error = "NotImplementedError: 评测子进程启动失败且异常信息为空（历史脏数据已补记）"
+            session.add(row)
+            changed += 1
+        if changed:
+            session.commit()
+    return changed
+
+
 def list_eval_runs(session: Session, *, limit: int = 30) -> list[dict[str, Any]]:
+    reap_orphan_eval_runs(session)
     rows = session.exec(
         select(EvalRun).order_by(EvalRun.id.desc()).limit(max(1, min(limit, 100)))
     ).all()
@@ -508,6 +670,7 @@ def get_eval_run_detail(
     domain: str | None = None,
     passed: bool | None = None,
 ) -> dict[str, Any]:
+    reap_orphan_eval_runs(session)
     run = session.get(EvalRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="未找到该评测运行")
@@ -660,135 +823,369 @@ async def rejudge_run_item(
     return serialize_item(item)
 
 
-async def _execute_eval_run(run_id: int) -> None:
+def _promptfoo_env(eval_dir: Path, prog_file: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["PROMPTFOO_CONFIG_DIR"] = str(eval_dir / ".pf")
+    env["GYM_EVAL_PROGRESS_FILE"] = str(prog_file)
+    if settings.eval_judge_api_key:
+        env["EVAL_JUDGE_API_KEY"] = settings.eval_judge_api_key
+    if settings.eval_judge_base_url:
+        env["EVAL_JUDGE_BASE_URL"] = settings.eval_judge_base_url
+    if settings.eval_judge_model:
+        env["EVAL_JUDGE_MODEL"] = settings.eval_judge_model
+    return env
+
+
+def build_promptfoo_argv(
+    run: EvalRun,
+    *,
+    cfg_path: Path,
+    out_file: Path,
+    tier: str | None,
+) -> list[str]:
+    """拼 promptfoo eval 命令。Windows 上用 cmd.exe 拉起 npx.cmd，否则 CreateProcess 启动不了 .cmd。"""
+    npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+    cmd = [
+        npx_bin,
+        "promptfoo",
+        "eval",
+        "-c",
+        str(cfg_path),
+        "--no-cache",
+        "-o",
+        str(out_file),
+        "-j",
+        "2",
+    ]
+    if run.repeat_count > 1:
+        cmd.extend(["--repeat", str(run.repeat_count)])
+    if tier and tier != "all":
+        cmd.extend(["--filter-metadata", f"tier={tier}"])
+    if run.domain_filter and run.domain_filter != "all":
+        cmd.extend(["--filter-metadata", f"domain={run.domain_filter}"])
+    if os.name == "nt":
+        return ["cmd.exe", "/d", "/s", "/c", *cmd]
+    return cmd
+
+
+def _spawn_promptfoo(
+    cmd: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str],
+    stdout_f: Any,
+    stderr_f: Any,
+) -> subprocess.Popen[bytes]:
+    kwargs: dict[str, Any] = {
+        "cwd": cwd,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": stdout_f,
+        "stderr": stderr_f,
+    }
+    if os.name == "nt":
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        kwargs["creationflags"] = creationflags | no_window
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        kwargs["startupinfo"] = startupinfo
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def _kill_proc_tree(proc: subprocess.Popen[bytes]) -> None:
+    """结束 promptfoo 以及它拉起的 node 子进程，避免取消后继续烧 Token。"""
+    if proc.poll() is not None:
+        return
+    pid = proc.pid
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            log.exception("wait after taskkill failed pid=%s", pid)
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _mark_canceled(session: Session, run: EvalRun) -> None:
+    run.status = "canceled"
+    run.finished_at = run.finished_at or utcnow()
+    if not (run.error or "").strip():
+        run.error = "用户取消"
+    session.add(run)
+    session.commit()
+
+
+def _forget_run(run_id: int) -> None:
+    with _RUN_LOCK:
+        _ACTIVE_TASKS.pop(run_id, None)
+        _CANCEL_FLAGS.discard(run_id)
+
+
+@contextmanager
+def _open_session():
     with Session(engine) as session:
+        yield session
+
+
+def _progress_tick(
+    session: Session,
+    run: EvalRun,
+    *,
+    prog_file: Path,
+    base_done: int,
+    base_passed: int,
+) -> str:
+    """写入最新完成数。返回 ok / canceled / failed，避免把终态盖回去。"""
+    run_id = int(run.id or 0)
+    if run_id in _CANCEL_FLAGS:
+        return "canceled"
+    session.refresh(run)
+    if run.status == "canceled":
+        return "canceled"
+    if run.status == "failed":
+        return "failed"
+    done_cnt, pass_cnt = _count_progress(prog_file)
+    run.done_cases = base_done + done_cnt
+    run.passed_cases = base_passed + pass_cnt
+    session.add(run)
+    session.commit()
+    return "ok"
+
+
+async def _run_promptfoo_config(
+    session: Session,
+    run: EvalRun,
+    *,
+    cfg_path: Path,
+    out_file: Path,
+    prog_file: Path,
+    eval_dir: Path,
+    tier: str | None,
+    base_done: int,
+    base_passed: int,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """用 subprocess.Popen 跑一份 Promptfoo 配置，并在线程里轮询进度。"""
+    if prog_file.exists():
+        prog_file.unlink()
+    run_id = int(run.id or 0)
+    cmd = build_promptfoo_argv(run, cfg_path=cfg_path, out_file=out_file, tier=tier)
+    stdout_path = Path(str(prog_file) + ".stdout.log")
+    stderr_path = Path(str(prog_file) + ".stderr.log")
+    stdout_f = open(stdout_path, "wb")
+    stderr_f = open(stderr_path, "wb")
+    proc: subprocess.Popen[bytes] | None = None
+    stopped: str | None = None
+    rc: int | None = None
+    try:
+        proc = _spawn_promptfoo(
+            cmd,
+            cwd=str(eval_dir),
+            env=_promptfoo_env(eval_dir, prog_file),
+            stdout_f=stdout_f,
+            stderr_f=stderr_f,
+        )
+        _ACTIVE_PROCS[run_id] = proc
+        while True:
+            gate = _progress_tick(
+                session,
+                run,
+                prog_file=prog_file,
+                base_done=base_done,
+                base_passed=base_passed,
+            )
+            if gate != "ok":
+                stopped = gate
+                await asyncio.to_thread(_kill_proc_tree, proc)
+                break
+            rc = await asyncio.to_thread(proc.poll)
+            if rc is not None:
+                break
+            await asyncio.sleep(0.8)
+        if stopped is None and run_id not in _CANCEL_FLAGS and proc.poll() is not None:
+            stopped_after = _progress_tick(
+                session,
+                run,
+                prog_file=prog_file,
+                base_done=base_done,
+                base_passed=base_passed,
+            )
+            if stopped_after != "ok":
+                stopped = stopped_after
+    finally:
+        _ACTIVE_PROCS.pop(run_id, None)
+        if proc is not None and proc.poll() is None:
+            try:
+                _kill_proc_tree(proc)
+            except Exception:
+                log.exception("failed to stop promptfoo pid=%s", getattr(proc, "pid", None))
+        stdout_f.close()
+        stderr_f.close()
+
+    if stopped == "canceled" or run_id in _CANCEL_FLAGS:
+        return False, "canceled", None
+    if stopped == "failed":
+        session.refresh(run)
+        return False, (run.error or "failed"), None
+    stderr_b = stderr_path.read_bytes() if stderr_path.is_file() else b""
+    stdout_b = stdout_path.read_bytes() if stdout_path.is_file() else b""
+    if not out_file.is_file():
+        err_txt = (stderr_b or stdout_b).decode("utf-8", errors="ignore")[-800:]
+        return False, err_txt or f"Promptfoo exit={rc}", None
+    raw_json = json.loads(out_file.read_text(encoding="utf-8"))
+    if not isinstance(raw_json, dict):
+        return False, "Promptfoo 报告不是 JSON 对象", None
+    return True, "", raw_json
+
+
+def _fail_run(session: Session, run: EvalRun, message: str) -> None:
+    text = (message or "").strip() or "EvalRunFailed: (no message)"
+    run.status = "failed"
+    run.error = text[:600]
+    run.finished_at = utcnow()
+    session.add(run)
+    session.commit()
+
+
+async def _execute_eval_run(run_id: int) -> None:
+    with _open_session() as session:
         run = session.get(EvalRun, run_id)
         if run is None:
             return
-        cfg_name, default_tier = SUITE_CONFIGS.get(run.suite, ("promptfooconfig-v2-single.yaml", None))
+        if run_id in _CANCEL_FLAGS or run.status == "canceled":
+            _mark_canceled(session, run)
+            return
+        cfg_names, default_tier = suite_config_files(run.suite)
         eval_dir = repo_root() / "eval"
-        cfg_path = eval_dir / cfg_name
         out_dir = eval_dir / "out"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_file = out_dir / f"run-{run_id}.json"
-        prog_file = out_dir / f"run-{run_id}.progress.jsonl"
-        if prog_file.exists():
-            prog_file.unlink()
+        merged_file = out_dir / f"run-{run_id}.json"
 
         run.status = "running"
-        run.output_file = str(out_file.relative_to(repo_root())).replace("\\", "/")
+        run.output_file = str(merged_file.relative_to(repo_root())).replace("\\", "/")
         session.add(run)
         session.commit()
 
-        npx_bin = "npx.cmd" if os.name == "nt" else "npx"
-        cmd = [
-            npx_bin,
-            "promptfoo",
-            "eval",
-            "-c",
-            str(cfg_path),
-            "--no-cache",
-            "-o",
-            str(out_file),
-            "-j",
-            "2",
-        ]
-        if run.repeat_count > 1:
-            cmd.extend(["--repeat", str(run.repeat_count)])
         tier = run.tier_filter or default_tier
-        if tier and tier != "all":
-            cmd.extend(["--filter-metadata", f"tier={tier}"])
-        if run.domain_filter and run.domain_filter != "all":
-            cmd.extend(["--filter-metadata", f"domain={run.domain_filter}"])
-
-        env = os.environ.copy()
-        env["PROMPTFOO_CONFIG_DIR"] = str(eval_dir / ".pf")
-        env["GYM_EVAL_PROGRESS_FILE"] = str(prog_file)
-        if settings.eval_judge_api_key:
-            env["EVAL_JUDGE_API_KEY"] = settings.eval_judge_api_key
-        if settings.eval_judge_base_url:
-            env["EVAL_JUDGE_BASE_URL"] = settings.eval_judge_base_url
-        if settings.eval_judge_model:
-            env["EVAL_JUDGE_MODEL"] = settings.eval_judge_model
-
+        reports: list[dict[str, Any]] = []
+        base_done = 0
+        base_passed = 0
+        multi = len(cfg_names) > 1
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                cwd=str(eval_dir),
-                env=env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            while proc.returncode is None:
-                await asyncio.sleep(0.8)
-                if prog_file.is_file():
-                    lines = [ln for ln in prog_file.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
-                    done_cnt = 0
-                    pass_cnt = 0
-                    for ln in lines:
-                        try:
-                            ev = json.loads(ln)
-                        except json.JSONDecodeError:
-                            continue
-                        if ev.get("event") == "afterEach":
-                            done_cnt += 1
-                            if ev.get("success"):
-                                pass_cnt += 1
-                    run.done_cases = done_cnt
-                    run.passed_cases = pass_cnt
-                    session.add(run)
-                    session.commit()
-                if proc.returncode is not None:
-                    break
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=0.2)
-                except asyncio.TimeoutError:
-                    pass
+            for idx, cfg_name in enumerate(cfg_names):
+                if run_id in _CANCEL_FLAGS:
+                    _mark_canceled(session, run)
+                    return
+                part_file = out_dir / (f"run-{run_id}-{idx}.json" if multi else f"run-{run_id}.json")
+                prog_file = out_dir / f"run-{run_id}-{idx}.progress.jsonl"
+                ok, err, raw = await _run_promptfoo_config(
+                    session,
+                    run,
+                    cfg_path=eval_dir / cfg_name,
+                    out_file=part_file,
+                    prog_file=prog_file,
+                    eval_dir=eval_dir,
+                    tier=tier,
+                    base_done=base_done,
+                    base_passed=base_passed,
+                )
+                if run_id in _CANCEL_FLAGS or err == "canceled":
+                    _mark_canceled(session, run)
+                    return
+                if not ok or raw is None:
+                    _fail_run(session, run, f"{cfg_name}: {err}")
+                    return
+                reports.append(raw)
+                base_done = int(run.done_cases or 0)
+                base_passed = int(run.passed_cases or 0)
 
-            stdout_b, stderr_b = await proc.communicate()
-            if not out_file.is_file():
-                err_txt = (stderr_b or stdout_b).decode("utf-8", errors="ignore")[-800:]
-                run.status = "failed"
-                run.error = err_txt or f"Promptfoo exit={proc.returncode}"
-                run.finished_at = utcnow()
-                session.add(run)
-                session.commit()
+            merged = merge_promptfoo_reports(reports) if multi else reports[0]
+            if multi:
+                merged_file.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+            if run_id in _CANCEL_FLAGS:
+                _mark_canceled(session, run)
                 return
-
-            raw_json = json.loads(out_file.read_text(encoding="utf-8"))
-            ingest_promptfoo_report(session, run, raw_json)
+            ingest_promptfoo_report(session, run, merged)
+        except asyncio.CancelledError:
+            _mark_canceled(session, run)
+            raise
         except Exception as exc:  # noqa: BLE001
-            run.status = "failed"
-            run.error = str(exc)[:600]
-            run.finished_at = utcnow()
-            session.add(run)
-            session.commit()
+            log.exception("eval run %s failed", run_id)
+            if run_id in _CANCEL_FLAGS:
+                _mark_canceled(session, run)
+                return
+            _fail_run(session, run, _format_exc(exc))
 
 
 def start_eval_run(
     session: Session,
     *,
-    suite: str = "v2_single",
+    suite: str = "full_release",
     tier_filter: str | None = None,
     domain_filter: str | None = None,
     repeat_count: int = 1,
 ) -> dict[str, Any]:
     if suite not in SUITE_CONFIGS:
         raise HTTPException(status_code=400, detail=f"未知套件 {suite}")
-    run = EvalRun(
-        suite=suite,
-        tier_filter=tier_filter,
-        domain_filter=domain_filter,
-        status="queued",
-        repeat_count=max(1, min(int(repeat_count), 5)),
-        prompt_hash=compute_prompt_hash(),
-        judge_model=settings.eval_judge_model,
-        target_model=settings.llm_model,
-    )
-    session.add(run)
-    session.commit()
+    reap_orphan_eval_runs(session)
+    with _RUN_LOCK:
+        if any(_task_is_live(rid) for rid in list(_ACTIVE_TASKS)):
+            raise HTTPException(
+                status_code=409,
+                detail="当前已有评测正在运行，请等待完成或先取消",
+            )
+        repeat = max(1, min(int(repeat_count), 5))
+        expected = estimate_suite_case_count(
+            suite,
+            tier_filter=tier_filter,
+            domain_filter=domain_filter,
+        ) * repeat
+        run = EvalRun(
+            suite=suite,
+            tier_filter=tier_filter,
+            domain_filter=domain_filter,
+            status="queued",
+            repeat_count=repeat,
+            total_cases=expected,
+            prompt_hash=compute_prompt_hash(),
+            judge_model=settings.eval_judge_model,
+            target_model=settings.llm_model,
+        )
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        rid = int(run.id or 0)
+        task = asyncio.create_task(_execute_eval_run(rid))
+        _ACTIVE_TASKS[rid] = task
+        task.add_done_callback(lambda _t, run_id=rid: _forget_run(run_id))
+    return serialize_run(run)
+
+
+def cancel_eval_run(session: Session, run_id: int) -> dict[str, Any]:
+    run = session.get(EvalRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="未找到该评测运行")
+    if run.status == "canceled":
+        return serialize_run(run)
+    if run.status not in ("queued", "running"):
+        raise HTTPException(status_code=409, detail="该评测已结束，无法取消")
+    _CANCEL_FLAGS.add(run_id)
+    proc = _ACTIVE_PROCS.get(run_id)
+    if proc is not None:
+        _kill_proc_tree(proc)
+    task = _ACTIVE_TASKS.get(run_id)
+    if task is not None and not task.done():
+        task.cancel()
+    _mark_canceled(session, run)
     session.refresh(run)
-    task = asyncio.create_task(_execute_eval_run(int(run.id or 0)))
-    _ACTIVE_TASKS[int(run.id or 0)] = task
-    task.add_done_callback(lambda _t: _ACTIVE_TASKS.pop(int(run.id or 0), None))
     return serialize_run(run)

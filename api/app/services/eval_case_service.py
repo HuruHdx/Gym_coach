@@ -591,7 +591,7 @@ def _fallback_raw(row: FeedbackEvent) -> dict[str, Any]:
             "fix_hint": "主观体验走裁判，不写死词。",
             "summary": row.note or "主观差评",
             "assertions": [],
-            "rubric": {"judge": "qa_quality_v1", "value": redact_text(row.note or "回答是否清楚好读")},
+            "rubric": {"judge": "qa_quality_v2", "value": redact_text(row.note or "回答是否清楚好读")},
         }
     token = "随便" if "随便" in (row.answer or "") else "胡编"
     return {
@@ -649,7 +649,7 @@ async def generate_from_feedback(session: Session, feedback_id: int, *, note: st
             draft_assertions = [item for item in draft_assertions if item.get("type") == "llm-rubric" or item.get("judge")]
             if not any(item.get("type") == "llm-rubric" or item.get("judge") for item in draft_assertions):
                 draft_assertions.append(
-                    {"type": "llm-rubric", "judge": "qa_quality_v1", "value": redact_text(extra or row.note or "回答是否好读")}
+                    {"type": "llm-rubric", "judge": "qa_quality_v2", "value": redact_text(extra or row.note or "回答是否好读")}
                 )
         assertions, errors, warnings = validate_assertions(draft_assertions)
         raw = produced

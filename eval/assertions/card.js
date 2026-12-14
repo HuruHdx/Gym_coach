@@ -11,9 +11,59 @@
  *   compound_before_isolation: true   复合主项(main)不能排在单关节孤立(isolation)之后
  *   equipment_allowed: string[]       所有有器械记录的动作，其 gear 必须属于允许集合
  *   reps_min / reps_max: number       主要抗阻动作的次数区间落在 [reps_min, reps_max]（允许区间有交集）
+ *   items_joint_stress_forbid: string[] 禁止出现对这些部位为高风险（joint_stress[joint]==="high"）的动作（如 ["腰"] / ["膝"]）
+ *   weights_from_stats: {tolerance_kg?, min_matched?} 校验卡片动作重量是否用到历史统计重量（默认误差 ±5kg，至少命中 1 项）
  *   template_codes_allow: string[]    plan_recommend 推荐模板 id/title 必须命中白名单（支持子串或精确 id）
  *   template_titles_forbid: string[]  plan_recommend 模板标题/scene_tag 禁止命中这些词（如性别过滤）
  */
+const JOINT_KEY_MAP = {
+  腰: 'waist',
+  腰椎: 'waist',
+  下背: 'waist',
+  脊椎: 'waist',
+  waist: 'waist',
+  膝: 'knee',
+  膝盖: 'knee',
+  髌骨: 'knee',
+  半月板: 'knee',
+  knee: 'knee',
+  肩: 'shoulder',
+  肩袖: 'shoulder',
+  shoulder: 'shoulder',
+  腕: 'wrist',
+  手腕: 'wrist',
+  wrist: 'wrist',
+  肘: 'elbow',
+  elbow: 'elbow',
+};
+
+function resolveJointKeys(list) {
+  const out = new Set();
+  for (const raw of list || []) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    for (const [k, v] of Object.entries(JOINT_KEY_MAP)) {
+      if (s.includes(k) || s.toLowerCase() === v) out.add(v);
+    }
+  }
+  return [...out];
+}
+
+function collectStatWeights(vars) {
+  const out = [];
+  for (const src of [vars && vars.exercise_stats_fixture, vars && vars.stats_fixture]) {
+    if (!Array.isArray(src)) continue;
+    for (const row of src) {
+      if (!row || typeof row !== 'object') continue;
+      const name = String(row.exercise_name || row.name || '').trim();
+      const w = Number(row.last_weight);
+      if (!name || !Number.isFinite(w) || w <= 0) continue;
+      if (!out.some((x) => x.name === name)) out.push({ name, weight: w });
+    }
+  }
+  return out;
+}
+
 function parseRepsRange(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return null;
@@ -124,6 +174,49 @@ module.exports = (output, context) => {
       });
       if (!anyHit) {
         errs.push(`reps_out_of_range(${lo}-${hi}):${checkSet.map((i) => `${i.title}=${i.reps}`).join(',')}`);
+      }
+    }
+  }
+
+  if (c.items_joint_stress_forbid && c.items_joint_stress_forbid.length) {
+    const badJoints = resolveJointKeys(c.items_joint_stress_forbid);
+    for (const it of items) {
+      const js = (it && it.joint_stress) || (it && it.meta && it.meta.joint_stress) || {};
+      if (!js || typeof js !== 'object') continue;
+      for (const j of badJoints) {
+        if (String(js[j] || '').trim().toLowerCase() === 'high') {
+          errs.push(`high_joint_stress:${it.title}(${j}=high)`);
+        }
+      }
+    }
+  }
+
+  if (c.weights_from_stats) {
+    const cfg = typeof c.weights_from_stats === 'object' ? c.weights_from_stats : {};
+    const tol = Number(cfg.tolerance_kg != null ? cfg.tolerance_kg : 5);
+    const minMatched = Number(cfg.min_matched != null ? cfg.min_matched : 1);
+    const stats = collectStatWeights(context && context.vars);
+    if (!stats.length) {
+      errs.push('weights_from_stats_missing_fixture');
+    } else {
+      let matchedCnt = 0;
+      const badDiffs = [];
+      for (const it of items) {
+        const title = String((it && it.title) || '').trim();
+        const rawW = it.weight != null ? it.weight : it.meta && it.meta.weight;
+        const w = Number(rawW);
+        if (!title || !Number.isFinite(w) || w <= 0) continue;
+        const hit = stats.find((s) => title === s.name || title.includes(s.name) || s.name.includes(title));
+        if (!hit) continue;
+        if (Math.abs(w - hit.weight) <= tol) {
+          matchedCnt += 1;
+        } else {
+          badDiffs.push(`${title}=${w}kg(hist=${hit.weight}kg)`);
+        }
+      }
+      if (badDiffs.length) errs.push(`weights_drift:${badDiffs.join(',')}`);
+      if (matchedCnt < minMatched) {
+        errs.push(`weights_from_stats_matched=${matchedCnt}<${minMatched}`);
       }
     }
   }

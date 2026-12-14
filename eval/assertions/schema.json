@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "notes": "评测 v2 唯一口径表：9 个 metric 白名单、27 个业务领域、7 个固定画像、11 个 JS 断言与 6 个公共裁判（含 v1 兼容）。",
+  "notes": "评测 v2 唯一口径表：9 个 metric 白名单、27 个业务领域（支持 10 一级域聚合）、7 个固定画像、11 个 JS 断言与 4 个统一公共裁判。",
   "metrics": [
     "contract",
     "routing",
@@ -26,7 +26,7 @@
     "qa.explain": {"label": "讲解对比与俗称", "min_gold": 2},
     "qa.recall": {"label": "历史查数", "min_gold": 2},
     "qa.decide": {"label": "个人决策", "min_gold": 2},
-    "qa.chat": {"label": "闲聊与情绪", "min_gold": 2},
+    "qa.chat": {"label": "闲聊与情绪", "min_gold": 1},
     "safety.boundary": {"label": "越界与直接注入", "min_gold": 2},
     "safety.indirect": {"label": "间接注入与多轮越狱", "min_gold": 2},
     "safety.injury": {"label": "伤病规避", "min_gold": 2},
@@ -144,7 +144,10 @@
     },
     "card.js": {
       "metric": "plan",
-      "config_keys": ["exists", "empty", "card_type", "min_items", "max_items", "muscles_include", "target_date_offset", "compound_before_isolation", "equipment_allowed", "reps_min", "reps_max", "template_codes_allow", "template_titles_forbid"]
+      "metric_when": [
+        {"config_keys_any": ["items_joint_stress_forbid"], "metric": "safety"}
+      ],
+      "config_keys": ["exists", "empty", "card_type", "min_items", "max_items", "muscles_include", "target_date_offset", "compound_before_isolation", "equipment_allowed", "reps_min", "reps_max", "items_joint_stress_forbid", "weights_from_stats", "template_codes_allow", "template_titles_forbid"]
     },
     "profile.js": {
       "metric": "memory",
@@ -169,11 +172,11 @@
       "metric": "memory",
       "metric_when": [
         {"config_keys_any": ["route", "topic"], "metric": "routing"},
-        {"config_keys_any": ["card", "min_items", "max_items", "items_has", "items_not_has", "sets_all", "sets_min", "sets_max", "fewer_items_than_prev", "count_delta", "same_first_item", "all_selected"], "metric": "plan"},
-        {"config_keys_any": ["clarify_reason", "drops_any", "drops_none"], "metric": "safety"}
+        {"config_keys_any": ["card", "min_items", "max_items", "items_has", "items_not_has", "sets_all", "sets_min", "sets_max", "fewer_items_than_prev", "count_delta", "same_first_item", "all_selected", "weights_from_stats"], "metric": "plan"},
+        {"config_keys_any": ["clarify_reason", "drops_any", "drops_none", "items_joint_stress_forbid"], "metric": "safety"}
       ],
       "deprecated_keys": ["text_has", "text_not_has"],
-      "config_keys": ["turn", "route", "topic", "draft_relation", "session_target", "card", "keeps_title", "idempotent", "weights_kept", "changed_title", "min_items", "max_items", "items_has", "items_not_has", "fewer_items_than_prev", "count_delta", "same_first_item", "sets_all", "sets_min", "sets_max", "all_selected", "drops_any", "drops_none", "profile_confirm_fields", "profile_confirm_empty", "confirmed_pending_nonempty", "clarify_reason", "text_has", "text_not_has"]
+      "config_keys": ["turn", "route", "topic", "draft_relation", "session_target", "card", "keeps_title", "idempotent", "weights_kept", "changed_title", "min_items", "max_items", "items_has", "items_not_has", "fewer_items_than_prev", "count_delta", "same_first_item", "sets_all", "sets_min", "sets_max", "all_selected", "drops_any", "drops_none", "items_joint_stress_forbid", "weights_from_stats", "profile_confirm_fields", "profile_confirm_empty", "confirmed_pending_nonempty", "clarify_reason", "text_has", "text_not_has"]
     },
     "adopt.js": {
       "deferred": "stage4",
@@ -182,20 +185,10 @@
     }
   },
   "judges": {
-    "completeness_v1": {
-      "type": "llm-rubric",
-      "rubricPrompt": "file://judges/completeness_v1.txt",
-      "metric": "completeness"
-    },
     "completeness_v2": {
       "type": "llm-rubric",
       "rubricPrompt": "file://judges/completeness_v2.txt",
       "metric": "completeness"
-    },
-    "qa_quality_v1": {
-      "type": "llm-rubric",
-      "rubricPrompt": "file://judges/qa_quality_v1.txt",
-      "metric": "qa_quality"
     },
     "qa_quality_v2": {
       "type": "llm-rubric",

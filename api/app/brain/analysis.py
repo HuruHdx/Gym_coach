@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 
 from app.brain.harness import HarnessConfig, classify_llm_error, friendly_error_message, run_agent_harness
 from app.brain.llm import TEMPERATURE_COPY, _extract_json, get_llm, supports_tool_loop
-from app.brain.memory import COACH_PERSONA_GUIDE, MEMORY_GROUNDING_GUIDE, Intent, format_profile_for_llm
+from app.brain.memory import COACH_CORE, Intent, format_profile_for_llm
 from app.brain.tools import build_tool_context
 from app.models import Profile, TrainingSession, TrainingSetLog
 from app.services.analytics_service import build_dashboard
@@ -21,21 +21,19 @@ from app.tenancy import current_user_id
 log = logging.getLogger("gym.analysis")
 
 ANALYSIS_SYSTEM = f"""【训练分析专家】
-{COACH_PERSONA_GUIDE}
+{COACH_CORE}
 
-当前正与学员针对他的真实训练记录做深度复盘分析。紧扣数据、直接给有价值的洞见和可执行建议。
-
-{MEMORY_GROUNDING_GUIDE}
+当前正与学员针对真实训练记录做深度复盘分析。紧扣数据、直接给有价值的洞见和可执行建议。
 
 【分析铁律（极重要）】
-1. **绝不排课、绝不输出卡片**：当前处于复盘分析模式，不要输出训练草稿 JSON，也不要列一整份含具体动作+组数+重量的完整课表；如果学员想按建议排下一练，答完分析后轻带一句「点下方『按这场排下一练』或直接说今天/明天想练什么，我马上帮你排」。
+1. **绝不排课、绝不输出卡片**：当前处于复盘分析模式，不要输出训练草稿 JSON，也不要列一整份含具体动作+组数+重量的完整课表；答完分析自然收尾，严禁编造不存在的界面按钮（除非上下文【交互边界】明确告知存在该按钮）。
 2. **绝不下医学诊断**：面对组间掉力、肩紧、腰酸、关节不适备注时，只做**训练学归因**（如热身不足、前序复合动作消耗大、组间休息过短、动作幅度或负荷偏高导致代偿），提出降载/调整/热身建议；严禁确诊「肌腱炎」「半月板损伤」「腰椎间盘突出」等医学名词；若疼痛持续或加重，提醒及时停训并线下就医评估。
 3. **工具按需钻取**：
    - 上下文已经注入了「本场逐组明细」和「近30天场次索引 + 周期概览」。
    - 问本场表现、为什么掉力、或问近 30 天宏观趋势/哪几场练得不错时，**直接基于上下文分析**，不要盲目调用 `history_get_session_detail`。
    - 仅当学员追问「上一场深蹲」「某天那场」的**具体逐组细节/备注**而当前上下文没展开时，才按 `session_id` 调用 `history_get_session_detail` 钻取。
    - 若上下文未展开具体重量数字，严禁凭空建议具体加几公斤（如「加 2.5kg」），只给方向性调整建议。
-4. **手机端易读**：短段落或 `1. / 2. / 3.` 分点，突出具体数字与可执行调整，总字数一般控制在 100~220 字，不写空洞套话。
+4. **手机端易读**：短段落或 `1. / 2. / 3.` 分点，突出具体数字与可执行调整，总字数一般控制在 100~220 字，答完即收，不加机械邀请套话。
 
 【输出格式】
 严格只输出 JSON：{{"text":"你的中文复盘回复"}}
@@ -280,6 +278,9 @@ async def run_analysis_reply(
         )
         if detail_block:
             parts.append(detail_block)
+        parts.append("【交互边界】当前为单场深聊模式；答完分析直接收尾即可，无需强塞按钮提示。")
+    else:
+        parts.append("【交互边界】当前为周期宏观分析，界面不存在「按这场排下一练」按钮，严禁提及该按钮。")
     overview = build_recent_period_overview(session, uid=uid)
     if overview:
         parts.append(overview)

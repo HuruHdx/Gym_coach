@@ -5,9 +5,11 @@ L1 精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图
 | 套件 | 文件 | 条数 | 作用 |
 |---|---|---|---|
 | **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 18 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练/分析守门，1～2 分钟快速回归） |
-| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 13 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据/防失忆/落库闭环/分析转排课/中文时长与画像纠偏 `CL11` + 防串戏与确认卡 `CL12`） |
+| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 17 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据与重量回流/防失忆/落库闭环/分析转排课/中文时长与画像纠偏 `CL11` + 防串戏与确认卡 `CL12` + 追问兜底 `CL13`，另含采纳与画像确认） |
 | **减脂回归（真实库）** | `cases-fat-loss-regression.yaml` / `promptfooconfig-fat-loss.yaml` | 6 | F01–F05 + F03b（强制进 LLM、真实动作库防截胡、去裸术语与内部黑话） |
+| **上线前全量（后台默认）** | `promptfooconfig-v2-single.yaml` + `promptfooconfig-core-long.yaml` | 79 | 后台套件 `full_release`：单轮 62 题与多轮 17 题顺序跑完，合并成一张成绩单（含 `domain_groups` 10 大一级域汇总）。单轮快速检查仍用 `v2_single` |
 | **跨能力多意图并行** | `cases-multi-intent.yaml` / `promptfooconfig-multi-intent.yaml` | 4 | M01–M04（问答+排课、热量+荐计划、查历史+排课、动作对比+腰伤建议，专治单意图吞问） |
+| **裁判校准基准** | `judges/calibration.yaml` / `scripts/run-judge-calibration.mjs` | 16 | 8 已知坏回答 + 8 已知好回答，用于验证 4 份公共裁判的一致率（`--check` 可 0 Token 静态自检） |
 | **L2 badcase** | `cases/badcase/*.yaml` / `promptfooconfig-badcase.yaml` | 一题一文件 | 黄金回归。空目录用 `scripts/run-badcase.mjs` 跳过，不要直接对空 glob 跑 promptfoo |
 
 项目总览见 [`../docs/项目地图.md`](../docs/项目地图.md)；本目录即评测正本。
@@ -20,10 +22,12 @@ L1 精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图
 | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 精简核心多轮评测入口（轮次写在 `vars.thread.turns`，勿顶层 `vars.turns`） |
 | `provider.js` | **class**；调 `/api/eval/qa`，透传 `search_fixture` / `stats_fixture`。结果组装见 `lib/to-result.js` |
 | `provider-long.js` | **class**；调 `/api/eval/thread`，一次跑完整条对话，每轮结果进 metadata |
-| `lib/to-result.js` | 把 eval body 收成 `{output, tokenUsage, metadata}`，供 provider 与静态验证共用 |
+| `lib/to-result.js` | 把 eval body 收成 `{output, tokenUsage, metadata}`，供 provider 与静态验证共用。训练草稿摘要带每项组次（`杠铃深蹲(5组×5次 60kg)`，有氧如 `跑步机跑步(1×10分钟)`） |
+| `lib/judge-context.js` | 自动拼装可读 `judge_context`（内联 `profile` 含未成年年龄、历史训练、`exercise_stats`、跟练计划及 UI 交互边界），供单轮/多轮 provider 共用 |
 | `scripts/verify-case-static.mjs` | stdin `{eval_body, assertions}` → 跑 `assertions/*.js` → stdout 逐条 pass/fail |
-| `assertions/schema.json` | 8 个业务断言 + 2 个公共裁判的固定 `metric` |
-| `judges/completeness_v1.txt` / `qa_quality_v1.txt` | 公共 `llm-rubric` 模板。检查点用 `{{ rubric }}`（断言 `value`），`{{ value }}` 不会被注入 |
+| `assertions/schema.json` | 11 个 JS 断言 + 4 个统一公共裁判的固定 `metric` 白名单与 27 领域配置 |
+| `judges/completeness_v2.txt` / `qa_quality_v2.txt` / `expertise_v1.txt` / `safety_v1.txt` | 4 份统一公共 `llm-rubric` 模板（v1 已清理）。编号项全为硬门槛，`(加分)` 才软；`qwen_judge.js` 强同步 `pass = (score >= 0.7)`。检查点用 `{{ rubric }}` |
+| `judges/calibration.yaml` / `scripts/run-judge-calibration.mjs` | 16 条裁判校准基准（8 坏 + 8 好）；`--check` 零 Token 静态校检，实跑用 `node eval/scripts/run-judge-calibration.mjs` |
 | `scripts/run-badcase.mjs` | L2 入口；目录里没有 yaml 时跳过 |
 | `scripts/summarize-eval.mjs` | 成绩单。优先 `componentResults[].assertion.metric`，旧 `metadata.dim` 兜底；`--repeat N` 连续 N 次全挂才算真挂 |
 | `assertions/text.js` | 必含/禁含/字数/中文占比/禁 JSON/禁编重量 |
@@ -75,7 +79,7 @@ node scripts/summarize-eval.mjs out/badcase.json --repeat 2   # 连续 2 次全�
 
 ```yaml
 - type: llm-rubric
-  rubricPrompt: file://judges/completeness_v1.txt
+  rubricPrompt: file://judges/completeness_v2.txt
   value: "必须答到深蹲的主要发力部位"
   metric: completeness
   threshold: 0.7

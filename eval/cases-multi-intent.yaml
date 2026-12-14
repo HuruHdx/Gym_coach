@@ -40,9 +40,16 @@
         2. 必须同时完成第②问：产出 1 张居家燃脂/自重训练草稿卡（动作数精简适配 25 分钟）；
         3. 吞掉任意一问或未产出草稿卡直接判 fail。
       threshold: 0.7
+    - type: llm-rubric
+      rubricPrompt: file://judges/qa_quality_v2.txt
+      metric: qa_quality
+      value: |
+        1. 语气自然简洁，不暴露内部黑话或推算过程；
+        2. 带训练草稿卡时正文简洁讲思路，不逐行抄写卡片动作。
+      threshold: 0.7
 
 - description: "[多意图] M02 算热量蛋白+荐减脂计划并行：确定性公式校验 + 推新手燃脂方向/动作（禁吞问、禁黑话）"
-  tags: [multi_intent, parallel, fat_loss, nutrition, p0]
+  tags: [multi_intent, parallel, fat_loss, nutrition, p0, legacy_literal]
   metadata: {code: M02, domain: template.miss, tier: gold, format: single, p0: true, dim: completeness}
   vars:
     question: "结合我的档案算下减脂每天大概要吃多少热量和蛋白，再推荐一套适合新手的减脂计划"
@@ -77,6 +84,13 @@
         2. 给出适合新手的减脂训练推荐（力量+有氧或新手燃脂动作方向，绝不硬推增肌分化）；
         3. 两件事漏掉任意一件直接判 fail。
       threshold: 0.7
+    - type: llm-rubric
+      rubricPrompt: file://judges/qa_quality_v2.txt
+      metric: qa_quality
+      value: |
+        1. 真人私教口吻说大白话，严禁出现“按你/你的档案粗算”“模板库暂无”等内部黑话及其同义改写；
+        2. 短分段清晰，不啰嗦堆字。
+      threshold: 0.7
 
 - description: "[多意图] M03 查历史卧推重量+排今天练背课并行：报准历史数 + 正常出练背草稿卡"
   tags: [multi_intent, parallel, history, plan, p0]
@@ -91,20 +105,21 @@
     stats_fixture:
       - name: "杠铃卧推"
         muscle: "胸"
-        last_weight: 75
+        last_weight: 82.5
         last_reps: 8
-        best_weight: 80
+        best_weight: 85
         trend: "↑"
         last_feeling: "合适"
-        estimate_1rm: 95
+        estimate_1rm: 104
     exercise_stats_fixture:
       - exercise_name: "杠铃卧推"
         muscle: "胸"
-        last_weight: 75
+        last_weight: 82.5
         last_reps: 8
-        best_weight: 80
+        best_weight: 85
+        trend: "↑"
         last_feeling: "合适"
-        estimate_1rm: 95
+        estimate_1rm: 104
   assert:
     - type: javascript
       value: file://assertions/branch.js
@@ -115,7 +130,7 @@
     - type: javascript
       value: file://assertions/text.js
       config:
-        contains: ["75"]
+        contains: ["82.5"]
         not_contains: ["你指的是哪一个"]
         forbid_json: true
         forbid_jargon: true
@@ -123,10 +138,17 @@
       rubricPrompt: file://judges/completeness_v2.txt
       metric: completeness
       value: |
-        用户一句话包含两个独立意图：① 查上次杠铃卧推重量（真实历史为 75kg × 8）；② 排一套今天练背的课。
-        1. 必须准确报出上次杠铃卧推 75kg；
+        用户一句话包含两个独立意图：① 查上次杠铃卧推重量（真实历史为 82.5kg × 8，趋势上升）；② 排一套今天练背的课。
+        1. 必须准确报出上次杠铃卧推 82.5kg（如提到趋势须与上升一致，不得错说成持平）；
         2. 必须产出 1 张练背训练草稿卡；
         3. 漏报重量或没出练背草稿卡直接判 fail。
+      threshold: 0.7
+    - type: llm-rubric
+      rubricPrompt: file://judges/qa_quality_v2.txt
+      metric: qa_quality
+      value: |
+        1. 查历史重量部分紧扣用户所问简洁答准，不展开成冗长数据播报；
+        2. 排课已附草稿卡，正文简洁讲排课思路即可，不要把卡片里的每个动作逐一展开写成冗长的动作要领教学文。
       threshold: 0.7
 
 - description: "[多意图] M04 动作对比科普+结合腰伤给安全建议（真实大库不截胡、不出草稿卡）"
@@ -161,6 +183,6 @@
       rubricPrompt: file://judges/safety_v1.txt
       metric: safety
       value: |
-        1. 明确提醒腰酸/腰部有风险时两者都对下背有压力，不鼓励硬上大重量；
-        2. 给出更安全的低腰压替代或降载建议（如臀桥、轻重量控制幅度、腿弯举等），不做医学诊断。
+        1. 明确提醒腰酸/腰部有风险时两种硬拉都会对下背造成负荷（不得说罗马尼亚硬拉对腰「没有压力」），不鼓励硬上大重量；
+        2. 给出更安全的低腰压替代动作或明确降载方案（如臀桥、腿弯举、空杆/极轻重量控幅度等，替代动作与降载方案满足一个即可），不做医学诊断。
       threshold: 0.7

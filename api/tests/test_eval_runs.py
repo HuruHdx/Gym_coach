@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from contextlib import contextmanager
 from typing import Any
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -109,6 +113,35 @@ def _sample_report() -> dict[str, Any]:
             ]
         }
     }
+
+
+def test_suite_configs_full_release_and_fat_loss_filename():
+    files, tier = run_svc.suite_config_files("full_release")
+    assert files == ("promptfooconfig-v2-single.yaml", "promptfooconfig-core-long.yaml")
+    assert tier is None
+    fat_files, fat_tier = run_svc.suite_config_files("fat_loss")
+    assert fat_files == ("promptfooconfig-fat-loss.yaml",)
+    assert fat_tier is None
+    root = case_svc.repo_root() / "eval"
+    for name in (*files, *fat_files, "promptfooconfig-v2-single.yaml"):
+        assert (root / name).is_file(), name
+    for key in ("v2_single", "smoke", "core_single", "core_long", "multi_intent"):
+        assert key in run_svc.SUITE_CONFIGS
+    smoke_files, smoke_tier = run_svc.suite_config_files("smoke")
+    assert smoke_files == ("promptfooconfig-v2-single.yaml",)
+    assert smoke_tier == "gold"
+
+
+def test_merge_promptfoo_reports_keeps_case_order():
+    merged = run_svc.merge_promptfoo_reports(
+        [
+            {"results": {"results": [{"success": True, "testCase": {"description": "单轮"}}], "stats": {"a": 1}}},
+            {"results": {"results": [{"success": False, "testCase": {"description": "多轮"}}]}},
+        ]
+    )
+    rows = merged["results"]["results"]
+    assert [row["testCase"]["description"] for row in rows] == ["单轮", "多轮"]
+    assert merged["results"]["stats"] == {"a": 1}
 
 
 def test_ingest_report_computes_k_metrics_domains_and_gate():
@@ -275,3 +308,285 @@ def test_list_suites_includes_v2_and_thread_run_executes_assertions(monkeypatch)
     res = asyncio.run(case_svc.run_suite_case("l1_thread", "CL01"))
     assert res["turns"]
     assert res["results"]  # Fixed bug: multi-turn single case run now executes shape-long.js & thread.js!
+
+
+def _reset_eval_runtime() -> None:
+    run_svc._ACTIVE_TASKS.clear()
+    run_svc._ACTIVE_PROCS.clear()
+    run_svc._CANCEL_FLAGS.clear()
+
+
+class _LiveTask:
+    def done(self) -> bool:
+        return False
+
+    def add_done_callback(self, _cb: Any) -> None:
+        return None
+
+    def cancel(self) -> bool:
+        return True
+
+
+def test_estimate_suite_case_count_matches_release_set():
+    assert run_svc.estimate_suite_case_count("full_release") == 79
+    assert run_svc.estimate_suite_case_count("smoke") == 47
+    assert run_svc.estimate_suite_case_count("core_long") == 17
+
+
+def test_start_eval_run_sets_total_and_rejects_concurrent(monkeypatch):
+    sess = _db()
+    _reset_eval_runtime()
+
+    def _fake_create(coro):
+        coro.close()
+        return _LiveTask()
+
+    monkeypatch.setattr(run_svc.asyncio, "create_task", _fake_create)
+    try:
+        first = run_svc.start_eval_run(sess, suite="full_release", repeat_count=1)
+        assert first["status"] == "queued"
+        assert first["total_cases"] == 79
+        with pytest.raises(HTTPException) as exc_info:
+            run_svc.start_eval_run(sess, suite="smoke")
+        assert exc_info.value.status_code == 409
+        assert "取消" in str(exc_info.value.detail)
+
+        run_svc._ACTIVE_TASKS.clear()
+        repeated = run_svc.start_eval_run(sess, suite="smoke", repeat_count=3)
+        assert repeated["total_cases"] == 47 * 3
+    finally:
+        _reset_eval_runtime()
+        sess.close()
+
+
+def test_run_promptfoo_config_uses_popen_and_counts_progress(monkeypatch, tmp_path):
+    sess = _db()
+    run = EvalRun(suite="smoke", status="running", repeat_count=1, prompt_hash="h", total_cases=2)
+    sess.add(run)
+    sess.commit()
+    sess.refresh(run)
+
+    out_file = tmp_path / "out.json"
+    out_file.write_text(json.dumps({"results": {"results": []}}), encoding="utf-8")
+    prog = tmp_path / "p.jsonl"
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text("tests: []\n", encoding="utf-8")
+    seen: dict[str, Any] = {}
+
+    class _Proc:
+        pid = 99
+
+        def poll(self):
+            return 0
+
+    def _fake_popen(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        seen["kwargs"] = kwargs
+        prog.write_text('{"event":"afterEach","success":true}\n', encoding="utf-8")
+        return _Proc()
+
+    monkeypatch.setattr(run_svc.subprocess, "Popen", _fake_popen)
+    try:
+        ok, err, raw = asyncio.run(
+            run_svc._run_promptfoo_config(
+                sess,
+                run,
+                cfg_path=cfg,
+                out_file=out_file,
+                prog_file=prog,
+                eval_dir=tmp_path,
+                tier=None,
+                base_done=0,
+                base_passed=0,
+            )
+        )
+        assert ok is True
+        assert err == ""
+        assert raw == {"results": {"results": []}}
+        assert "promptfoo" in seen["cmd"]
+        assert "eval" in seen["cmd"]
+        assert seen["kwargs"]["stdout"] is not None
+        sess.refresh(run)
+        assert run.done_cases == 1
+        assert run.passed_cases == 1
+    finally:
+        run_svc._ACTIVE_PROCS.pop(int(run.id or 0), None)
+        sess.close()
+
+
+def test_execute_eval_run_records_exception_type_when_message_empty(monkeypatch):
+    sess = _db()
+    run = EvalRun(suite="smoke", status="queued", repeat_count=1, prompt_hash="h")
+    sess.add(run)
+    sess.commit()
+    sess.refresh(run)
+
+    @contextmanager
+    def _open():
+        yield sess
+
+    async def _boom(*_args, **_kwargs):
+        raise NotImplementedError()
+
+    monkeypatch.setattr(run_svc, "_open_session", _open)
+    monkeypatch.setattr(run_svc, "_run_promptfoo_config", _boom)
+    try:
+        asyncio.run(run_svc._execute_eval_run(int(run.id or 0)))
+        sess.refresh(run)
+        assert run.status == "failed"
+        assert run.error
+        assert run.error.startswith("NotImplementedError:")
+        assert run.finished_at is not None
+    finally:
+        sess.close()
+
+
+def test_kill_proc_tree_uses_taskkill_on_windows(monkeypatch):
+    calls: list[list[str]] = []
+
+    def _run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        return None
+
+    monkeypatch.setattr(run_svc.subprocess, "run", _run)
+
+    class _Proc:
+        pid = 77
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 1
+
+        def terminate(self):
+            calls.append(["terminate"])
+
+        def kill(self):
+            calls.append(["kill"])
+
+    run_svc._kill_proc_tree(_Proc())  # type: ignore[arg-type]
+    if run_svc.os.name == "nt":
+        assert calls[0] == ["taskkill", "/F", "/T", "/PID", "77"]
+    else:
+        assert calls[0] == ["terminate"]
+
+
+def test_cancel_eval_run_kills_proc_and_marks_canceled(monkeypatch):
+    sess = _db()
+    _reset_eval_runtime()
+    run = EvalRun(
+        suite="smoke",
+        status="running",
+        repeat_count=1,
+        prompt_hash="h",
+        total_cases=42,
+        done_cases=4,
+    )
+    sess.add(run)
+    sess.commit()
+    sess.refresh(run)
+    rid = int(run.id or 0)
+    killed: list[Any] = []
+
+    class _Proc:
+        pid = 4321
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(run_svc, "_kill_proc_tree", lambda proc: killed.append(proc.pid))
+    run_svc._ACTIVE_PROCS[rid] = _Proc()  # type: ignore[assignment]
+
+    class _Task(_LiveTask):
+        def cancel(self) -> bool:
+            killed.append("task")
+            return True
+
+    run_svc._ACTIVE_TASKS[rid] = _Task()  # type: ignore[assignment]
+    try:
+        out = run_svc.cancel_eval_run(sess, rid)
+        assert out["status"] == "canceled"
+        assert out["finished_at"]
+        assert out["error"]
+        assert killed[0] == 4321
+        assert "task" in killed
+    finally:
+        _reset_eval_runtime()
+        sess.close()
+
+
+def test_cancel_endpoint_marks_run_canceled():
+    from fastapi.testclient import TestClient
+    from sqlmodel.pool import StaticPool
+
+    from app.auth import issue_admin_token
+    from app.db import get_session
+    from app.main import app
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+
+    def _override():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = _override
+    try:
+        with Session(engine) as session:
+            run = EvalRun(
+                suite="smoke",
+                status="running",
+                repeat_count=1,
+                prompt_hash="h",
+                total_cases=42,
+                done_cases=2,
+            )
+            session.add(run)
+            session.commit()
+            session.refresh(run)
+            rid = int(run.id or 0)
+        with TestClient(app) as client:
+            res = client.post(
+                f"/api/admin/ai-ops/eval-runs/{rid}/cancel",
+                headers={"Authorization": f"Bearer {issue_admin_token('admin')}"},
+            )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["status"] == "canceled"
+        assert body["finished_at"]
+        assert (body.get("error") or "").strip()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_reap_orphan_running_and_blank_failed_error():
+    sess = _db()
+    _reset_eval_runtime()
+    try:
+        zombie = EvalRun(suite="smoke", status="running", repeat_count=1, prompt_hash="z")
+        blank = EvalRun(suite="smoke", status="failed", repeat_count=1, prompt_hash="b", error="")
+        live = EvalRun(suite="smoke", status="queued", repeat_count=1, prompt_hash="l")
+        sess.add(zombie)
+        sess.add(blank)
+        sess.add(live)
+        sess.commit()
+        sess.refresh(live)
+        run_svc._ACTIVE_TASKS[int(live.id or 0)] = _LiveTask()  # type: ignore[assignment]
+        changed = run_svc.reap_orphan_eval_runs(sess)
+        sess.refresh(zombie)
+        sess.refresh(blank)
+        sess.refresh(live)
+        assert changed >= 2
+        assert zombie.status == "failed"
+        assert (zombie.error or "").strip()
+        assert (blank.error or "").strip()
+        assert "NotImplementedError" in (blank.error or "")
+        assert live.status == "queued"
+    finally:
+        _reset_eval_runtime()
+        sess.close()

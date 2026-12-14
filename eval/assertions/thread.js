@@ -28,8 +28,58 @@
  *   profile_confirm_empty   本轮不得弹出 profile_confirm 卡
  *   confirmed_pending_nonempty 本轮必须消费确认 pending
  *   clarify_reason          期望 clarify_reason（如 "safety"）
+ *   items_joint_stress_forbid 禁止卡片中出现指定关节 high 风险动作（按结构化 joint_stress）
+ *   weights_from_stats      校验卡片重量用到历史统计重量（{tolerance_kg?, min_matched?}）
  *   text_has / text_not_has 文案包含 / 不含（已标记弃用，尽量改用结构化字段）
  */
+const JOINT_KEY_MAP = {
+  腰: 'waist',
+  腰椎: 'waist',
+  下背: 'waist',
+  脊椎: 'waist',
+  waist: 'waist',
+  膝: 'knee',
+  膝盖: 'knee',
+  髌骨: 'knee',
+  半月板: 'knee',
+  knee: 'knee',
+  肩: 'shoulder',
+  肩袖: 'shoulder',
+  shoulder: 'shoulder',
+  腕: 'wrist',
+  手腕: 'wrist',
+  wrist: 'wrist',
+  肘: 'elbow',
+  elbow: 'elbow',
+};
+
+function resolveJointKeys(list) {
+  const out = new Set();
+  for (const raw of list || []) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    for (const [k, v] of Object.entries(JOINT_KEY_MAP)) {
+      if (s.includes(k) || s.toLowerCase() === v) out.add(v);
+    }
+  }
+  return [...out];
+}
+
+function collectStatWeights(vars) {
+  const out = [];
+  for (const src of [vars && vars.exercise_stats_fixture, vars && vars.stats_fixture]) {
+    if (!Array.isArray(src)) continue;
+    for (const row of src) {
+      if (!row || typeof row !== 'object') continue;
+      const name = String(row.exercise_name || row.name || '').trim();
+      const w = Number(row.last_weight);
+      if (!name || !Number.isFinite(w) || w <= 0) continue;
+      if (!out.some((x) => x.name === name)) out.push({ name, weight: w });
+    }
+  }
+  return out;
+}
+
 module.exports = (output, context) => {
   const c = (context && context.config) || {};
   const m = (context && context.metadata) || {};
@@ -247,6 +297,51 @@ module.exports = (output, context) => {
       errs.push(`${tag} confirmed_pending_ids 为空`);
     }
   }
+  if (c.items_joint_stress_forbid && c.items_joint_stress_forbid.length) {
+    const badJoints = resolveJointKeys(c.items_joint_stress_forbid);
+    for (const it of metas) {
+      const js = (it && it.joint_stress) || (it && it.meta && it.meta.joint_stress) || {};
+      if (!js || typeof js !== 'object') continue;
+      for (const j of badJoints) {
+        if (String(js[j] || '').trim().toLowerCase() === 'high') {
+          errs.push(`${tag} 命中高危关节负荷：${it.title}(${j}=high)`);
+        }
+      }
+    }
+  }
+
+  if (c.weights_from_stats) {
+    const cfg = typeof c.weights_from_stats === 'object' ? c.weights_from_stats : {};
+    const tol = Number(cfg.tolerance_kg != null ? cfg.tolerance_kg : 5);
+    const minMatched = Number(cfg.min_matched != null ? cfg.min_matched : 1);
+    const stats = collectStatWeights(context && context.vars);
+    if (!stats.length) {
+      errs.push(`${tag} 缺少 stats_fixture / exercise_stats_fixture，无法断言历史重量回流`);
+    } else if (!metas.length) {
+      errs.push(`${tag} 没有 card_items_meta，无法断言历史重量回流`);
+    } else {
+      let matchedCnt = 0;
+      const badDiffs = [];
+      for (const it of metas) {
+        const title = String((it && it.title) || '').trim();
+        const rawW = (it && it.meta && it.meta.weight != null) ? it.meta.weight : it && it.weight;
+        const w = Number(rawW);
+        if (!title || !Number.isFinite(w) || w <= 0) continue;
+        const hit = stats.find((s) => title === s.name || title.includes(s.name) || s.name.includes(title));
+        if (!hit) continue;
+        if (Math.abs(w - hit.weight) <= tol) {
+          matchedCnt += 1;
+        } else {
+          badDiffs.push(`${title}=${w}kg(历史${hit.weight}kg)`);
+        }
+      }
+      if (badDiffs.length) errs.push(`${tag} 历史重量偏差过大：${badDiffs.join(',')}`);
+      if (matchedCnt < minMatched) {
+        errs.push(`${tag} 卡片未沿用历史重量（命中 ${matchedCnt} < ${minMatched}）`);
+      }
+    }
+  }
+
   if (c.clarify_reason !== undefined && t.clarify_reason !== c.clarify_reason) {
     errs.push(`${tag} clarify_reason=${t.clarify_reason} want=${c.clarify_reason}`);
   }

@@ -22,5 +22,5 @@ JSON 形状：
   "assertions": [{"file": "text.js", "config": {"not_contains": ["随便"]}}],
   "rubric": null
 }
-rubric 仅在需要裁判时给出：{"judge": "qa_quality_v1"|"completeness_v1", "value": "检查什么，不要写参考答案"}。
+rubric 仅在需要裁判时给出：{"judge": "qa_quality_v2"|"completeness_v2"|"expertise_v1"|"safety_v1", "value": "检查什么，不要写参考答案"}。
 """

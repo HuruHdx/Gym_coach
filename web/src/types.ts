@@ -131,6 +131,7 @@ export type TrainingPeriodReport = {
     headline: string;
     volume_comment: string;
     balance_comment: string;
+    progress_comment?: string;
     next_period_focus: string;
     source?: string;
   } | null;

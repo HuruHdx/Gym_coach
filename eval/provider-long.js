@@ -12,16 +12,10 @@
  *
  * 环境变量：EVAL_BASE_URL（默认 http://127.0.0.1:8000）、APP_TOKEN（默认 dev-token）
  */
-const schema = require('./assertions/schema.json');
+const { resolveProfileAndJudgeContext } = require('./lib/judge-context.js');
 
 function resolveProfile(vars) {
-  const personas = (schema && schema.personas) || {};
-  const base = vars.persona && personas[vars.persona] ? { ...personas[vars.persona] } : null;
-  if (!base && !vars.profile) return { profile: null, judgeContext: vars.judge_context || '' };
-  const merged = { ...(base || {}), ...(vars.profile || {}) };
-  const ctx = vars.judge_context || merged.judge_context || '';
-  delete merged.judge_context;
-  return { profile: merged, judgeContext: ctx };
+  return resolveProfileAndJudgeContext(vars);
 }
 
 class GymCoachThreadProvider {

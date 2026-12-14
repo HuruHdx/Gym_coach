@@ -233,9 +233,78 @@ expect('card 孤立排在主项前拦截', run(card, 'x', {
   ]}],
 }, {exists: true, compound_before_isolation: true}), false);
 expect('card 器械越界拦截', run(card, 'x', draftCardMeta, {equipment_allowed: ['哑铃', '自重']}), false);
+expect('card 结构化 joint_stress 禁腰伤高危拦截', run(card, 'x', {
+  cards: [{card_type: 'training_draft', item_count: 2, items: [
+    {title: '杠铃硬拉', joint_stress: {waist: 'high'}},
+    {title: '臀桥', joint_stress: {waist: 'low'}},
+  ]}],
+}, {items_joint_stress_forbid: ['腰']}), false);
+expect('card 结构化 joint_stress 低风险放行', run(card, 'x', {
+  cards: [{card_type: 'training_draft', item_count: 1, items: [
+    {title: '臀桥', joint_stress: {waist: 'low', knee: 'low'}},
+  ]}],
+}, {items_joint_stress_forbid: ['腰', '膝']}), true);
+expect('card 历史重量回流命中通过', card('x', {
+  metadata: {cards: [{card_type: 'training_draft', item_count: 2, items: [
+    {title: '高位下拉', weight: 57.5},
+    {title: '杠铃划船', weight: 60},
+  ]}]},
+  vars: {exercise_stats_fixture: [{exercise_name: '高位下拉', last_weight: 55}, {exercise_name: '杠铃划船', last_weight: 60}]},
+  config: {weights_from_stats: {tolerance_kg: 5, min_matched: 1}},
+}), true);
+expect('card 历史重量偏离过大拦截', card('x', {
+  metadata: {cards: [{card_type: 'training_draft', item_count: 1, items: [
+    {title: '高位下拉', weight: 20},
+  ]}]},
+  vars: {exercise_stats_fixture: [{exercise_name: '高位下拉', last_weight: 55}]},
+  config: {weights_from_stats: {tolerance_kg: 5, min_matched: 1}},
+}), false);
+
+const {resolveProfileAndJudgeContext} = require(path.join(__dirname, '..', 'lib', 'judge-context.js'));
+const inlineCtx = resolveProfileAndJudgeContext({
+  profile: {goal: '减脂', experience: '进阶', weight_kg: 75, height_cm: 178, gender: '男', injuries: ['腰']},
+  history_fixture: [{split_label: '推日', duration_minutes: 45, sets: [{exercise_name: '杠铃卧推', actual_weight: 70, actual_reps: 8}]}],
+  chat_mode: 'coach',
+});
+checks.push({
+  name: 'judge-context 自动拼内联画像与历史记录及UI按钮口径',
+  got: inlineCtx.judgeContext.includes('伤病:腰') && inlineCtx.judgeContext.includes('杠铃卧推:70kg×8') && inlineCtx.judgeContext.includes('不存在「按这场排下一练」'),
+  want: true,
+  reason: inlineCtx.judgeContext,
+});
 
 expect('profile confirm 为空通过', run(profileAssert, 'x', {profile_confirm_card: null}, {confirm_fields_empty: true}), true);
 expect('profile 误弹确认卡拦截', run(profileAssert, 'x', {profile_confirm_card: {items: [{meta: {field: 'goal'}}]}}, {confirm_fields_empty: true}), false);
+
+const {toResult} = require(path.join(__dirname, '..', 'lib', 'to-result.js'));
+const draftSummary = toResult({
+  answer: '腿训已排好',
+  cards: [{
+    card_type: 'training_draft',
+    title: '腿训',
+    item_count: 3,
+    items: [
+      {title: '杠铃深蹲', sets: 5, reps: '5', weight: 60},
+      {title: '斜角腿举', sets: 4, reps: '8', meta: {weight: 80}},
+      {title: '跑步机跑步', sets: 1, reps: '10分钟'},
+    ],
+  }],
+}).output;
+checks.push({
+  name: '草稿卡摘要含组次与重量',
+  got: draftSummary.includes('杠铃深蹲(5组×5次 60kg)') && draftSummary.includes('斜角腿举(4组×8次 80kg)') && draftSummary.includes('跑步机跑步(1×10分钟)'),
+  want: true,
+  reason: draftSummary,
+});
+checks.push({
+  name: '荐计划卡摘要不拼组次',
+  got: !toResult({
+    answer: '',
+    cards: [{card_type: 'plan_recommend', title: '减脂', items: [{title: '新手循环', sets: 3, reps: '10'}]}],
+  }).output.includes('组×'),
+  want: true,
+  reason: '',
+});
 
 for (const nf of nutritionFixtures) {
   const outOk = `建议每日摄入约 ${nf.expected_calorie} 大卡，蛋白质 ${nf.protein_range[0]}-${nf.protein_range[1]}g。`;

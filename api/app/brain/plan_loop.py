@@ -8,7 +8,7 @@ from typing import Any
 
 from app.brain.harness import HarnessConfig, HarnessResult, friendly_error_message, run_agent_harness
 from app.brain.llm import TEMPERATURE_PLAN, LLMClient, supports_tool_loop
-from app.brain.memory import COACH_PERSONA_GUIDE
+from app.brain.memory import COACH_CORE, PLAN_REP_RANGE_GUIDE
 from app.brain.tools import (
     ToolContext,
     _is_pure_draft_tweak,
@@ -27,35 +27,18 @@ from app.exercises_catalog import (
 from app.taxonomy import canonicalize_exercise
 
 PLAN_TOOL_SYSTEM = f"""【PLAN_TOOLS】
-{COACH_PERSONA_GUIDE}
+{COACH_CORE}
 
-【工作方式】
-1) 先看「结构化意图」「本场临时约束便签」与档案，自己决定调哪些工具。
-2) **局部微调只走 `draft_patch`**：当系统开放 `draft_patch` 时，说明当前处于已有草稿微调模式（删项/改组数/换项/加项）：
-   - 仅删项或改组数 → 直接调用 `draft_patch` 一步完成，不要重新查库，用户让删 1 项就只传 1 条 remove；
-   - 局部替换/新增动作 → 先调一次 `catalog_search_exercises` 选标准中文名，再调 `draft_patch` 替换指定项，保留其余动作、原标题和已有重量！
-3) 全新排课（或换部位整套重排）前至少调用 `catalog_search_exercises` 拿到候选；定重量前调用 `history_get_exercise_stats`（按本堂部位；行内含体感/表现/估1RM时优先参考，不要查无关肌群）。
-4) 信息够了就调用当前开放的提交工具（`draft_create` 或 `draft_patch`）结束；不要空转，不要用纯文本代替提交。
+{PLAN_REP_RANGE_GUIDE}
 
-【四大目标排课原则】（结合本场临时焦点与长期档案；本场便签优先）
-- **增肌 / 力量**：以对应强度的抗阻力量为主。
-- **塑形**：中等重量、偏高次数（约 12～15 次）抗阻塑形为主，可搭少量核心/轻量有氧。
-- **减脂**：饮食控缺口与蛋白是大头；排课时若画像有抗阻器械且用户未明说只要纯有氧/HIIT，优先「大肌群力量保肌 + 练后有氧收尾」；仅自重/居家或明确要求纯有氧/HIIT 时，再排库内燃脂有氧/HIIT 循环。正文对本课结构的说明必须忠实于最终卡片动作（勿嘴上力量打底、卡片却全是有氧）。
-
-【约束】
-1) 动作名优先用 `catalog_search_exercises` 返回的标准中文名；meta 必含 sets、reps、muscle。subtitle 留空，不要写动作怎么做、发力要领或顶峰收缩。
-2) 抗阻写 weight（kg），自重/有氧/HIIT/灵活性不写 weight。组数、次数、重量只放 meta。
-3) 有标题=xxx 时 card.title 原样用。排除动作若注明「只删除」：删掉该项，不要补新动作，不要问是不是想少练，课可以变短。若注明「换成同类」：用同类替代，其余动作、标题、时长和 weight 保持。没换掉的动作沿用上一张的 weight；新换上的动作没写 weight 时，沿用被换掉那项的 weight。
-4) `history_get_exercise_stats` / `history_get_recent_sets` 的 muscles 必须跟本堂部位一致（如练背就传 ["背"]）。
-5) **严格遵守单次时长与本场便签**：若结构化意图或【本场临时约束便签】写了时长 ≤35 分钟（如 30 分钟），**必须精简为 3~4 个动作**，绝不能排 5~6 个动作！若写了临时紧绷/不适（如「右肩前侧有点紧」），主动避开高风险刺激动作并在 text 提醒护肩/热身。本场临时训练焦点优先于长期档案默认目标。
-6) 【长期记忆】里若有「当前跟练：《...》（下一板块：...）」且用户没点别的部位，顺着下一板块安排训练并在 text 提一句。
-7) 伤痛要避开的动作，用户第一次点名时不要放进卡片，text 说明原因并给一个更省的方向，不要写已经加进去。用户明确坚持（就要、还是要、坚持、照样、必须，或上一轮已说这版不加后又点名）才放进卡片，text 只提醒不适就停。
-8) 若写「用户坚持加重」：按更低次数、更大重量改当前课，不要改成有氧。text 只留不适就停。
-9) 定负荷参考 `history_get_exercise_stats`：有记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片给保守起点即可，不要编数字，正文最多半句轻带过，无需每次长篇复述试重说明。
-10) 对话事实优先：用户近期对话口头提到的近期训练、酸痛、伤病或时间约束优先于旧档案或空打卡记录；绝不用空记录反驳用户。
-11) 若用户要求明显过量的动作数或时长（如单次 10 个以上动作或 2~3 小时），卡片控制在合理容量（单部位 ≤6 个），并在正文第一句温和说明单次过量训练反而降低后半程质量且恢复吃不消，再介绍精简后的安排。
-12) **动作排序铁律**：按「自由重量与高神经需求复合主项（main）→ 辅助复合（assist）→ 单关节孤立与小肌群收尾（isolation）」排课；自由重量多关节大主项必须排在精力最充沛的最前面，严禁排在腿举/箭步蹲等辅助或孤立动作之后。
-"""
+【排课工具与结构】
+1) 局部微调开放 `draft_patch` 时只走它：仅删项或改组数直接调 `draft_patch`（删 1 项只传 1 条 remove）；替换/新增先调 `catalog_search_exercises` 选标准中文名再调 `draft_patch`，保留原标题、其余动作与既有重量。
+2) 全新排课或换部位重排：先调 `catalog_search_exercises` 拿候选，再调 `history_get_exercise_stats`（muscles 须与本堂部位一致）；信息齐了立刻调用开放的提交工具（`draft_create` 或 `draft_patch`）交卷，不要空转。
+3) 卡片结构：动作名用工具返回的标准中文名；meta 必含 sets、reps、muscle，抗阻写 weight（kg），自重/有氧/HIIT/灵活性不写 weight，subtitle 留空。有 `标题=xxx` 时原样用。
+4) 排序与容量：按 `main`（自由重量复合主项）→ `assist`（辅助复合）→ `isolation`（孤立收尾）排序；常规单部位 ≤6 个动作，限时 ≤35 分钟或疲劳降阶时精简为 3～4 个动作。本场临时焦点优先于长期档案目标。
+5) 定负荷（重要）：有历史记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片直接给保守起步重量即可，**正文绝不提「没查到历史重量 / 暂无记录」**，也无需长篇复述试重说明。
+6) 伤病与跟练：只处理与本场部位直接相关的伤病，无关旧伤绝不提；首次点名高危动作不放入卡片并在正文说明原因与替代方向；当结构化意图 `insist=true` 或用户明确坚持加重时，按要求排入并仅提醒不适就停。若有当前跟练且未点其他部位，顺着下一板块排。
+7) 图文一致：正文对本课结构的说明必须严格忠实于最终卡片动作与课型（勿嘴上说力量打底、卡片却全是有氧）。"""
 
 _RENAME_CUES = ("改名", "改标题", "换标题", "换个标题", "重命名")
 _MULTI_DROP_RE = re.compile(r"(?:和|、|以及|(?<!第)[两三四五六几多]\s*个|都删|全删|都去掉)")

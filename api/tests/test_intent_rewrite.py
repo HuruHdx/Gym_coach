@@ -1138,6 +1138,106 @@ def test_capabilities_model_field_merged():
     assert is_cross_capability(intent.params.get("capabilities")) is False
 
 
+def test_f04_diet_plan_does_not_enter_multi():
+    """纯饮食计划即使模型把 plan 塞进 capabilities，也要收回并走 nutrition。"""
+    meal = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "nutrition",
+            "plan_kind": None,
+            "goal": "减脂",
+            "muscles": [],
+            "capabilities": ["nutrition", "plan"],
+            "rewrite": "安排一周减脂饮食计划",
+        },
+        "帮我写一份一周减脂饮食计划",
+    )
+    caps = meal.params.get("capabilities") or []
+    assert caps == ["nutrition"]
+    assert is_cross_capability(caps) is False
+    assert _pick_route(meal, False) == "nutrition"
+    assert "plan" not in meal.params["capabilities"]
+
+    direct = Intent(
+        expert="training",
+        muscles=[],
+        raw="帮我写一份一周减脂饮食计划",
+        params={
+            "topic": "plan",
+            "domain": "nutrition",
+            "agent": "coach_plan",
+            "capabilities": ["nutrition", "plan", "recommend"],
+            "ready": True,
+        },
+    )
+    assert _pick_route(direct, False) == "nutrition"
+    assert direct.params["capabilities"] == ["nutrition"]
+
+
+def test_multi_intent_calorie_plus_plan_stays_cross():
+    """M01–M03：真跨能力不能被纯饮食兜底误伤。"""
+    m01 = Intent(
+        expert="chat",
+        muscles=["核心"],
+        raw="每天做100个卷腹能瘦肚子吗？顺便帮我排一套今天25分钟在家能练的燃脂课",
+        params={
+            "topic": "qa",
+            "qa_kind": "decide",
+            "domain": "training",
+            "agent": "coach_chat",
+            "capabilities": ["qa", "plan"],
+            "focus_exercises": ["卷腹"],
+        },
+    )
+    assert is_cross_capability(m01.params["capabilities"]) is True
+    assert _pick_route(m01, False) == "multi"
+
+    m02 = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "nutrition",
+            "plan_kind": "recommend_plan",
+            "goal": "减脂",
+            "muscles": [],
+            "capabilities": ["nutrition", "recommend"],
+            "rewrite": "算减脂热量并推荐新手减脂计划",
+        },
+        "结合我的档案算下减脂每天大概要吃多少热量和蛋白，再推荐一套适合新手的减脂计划",
+    )
+    assert m02.params.get("plan_kind") == "recommend_plan"
+    assert "recommend" in (m02.params.get("capabilities") or [])
+    assert is_cross_capability(m02.params.get("capabilities")) is True
+    assert _pick_route(m02, False) == "multi"
+
+    m03 = Intent(
+        expert="training",
+        muscles=["背"],
+        raw="我上次杠铃卧推推了多重？另外今天帮我排一套练背的课",
+        params={
+            "topic": "plan",
+            "domain": "training",
+            "agent": "coach_plan",
+            "capabilities": ["recall", "plan"],
+            "focus_exercises": ["杠铃卧推"],
+            "ready": True,
+        },
+    )
+    assert _pick_route(m03, False) == "multi"
+
+    diet_with_leg = Intent(
+        expert="training",
+        muscles=["腿"],
+        raw="写个饮食计划，今天也练腿",
+        params={
+            "topic": "plan",
+            "domain": "nutrition",
+            "agent": "coach_plan",
+            "capabilities": ["nutrition", "plan"],
+        },
+    )
+    assert _pick_route(diet_with_leg, False) == "multi"
+
+
 def test_premise_correction_does_not_hijack_plan():
     """纠正前提（时间不紧 / 一周六练）即使模型判 plan，也须拉回 qa/decide，不抢跑出卡。"""
     hijacked = intent_from_model_json(

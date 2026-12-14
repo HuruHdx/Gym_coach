@@ -475,10 +475,18 @@ def _assistant_texts(history: list[Any] | None) -> list[str]:
     return texts
 
 
-def user_insists(raw: str, history: list[Any] | None, names: list[str]) -> bool:
-    """明确说就要，或上一轮已拒绝后再次点同一个动作。"""
+def user_insists(
+    raw: str,
+    history: list[Any] | None,
+    names: list[str],
+    *,
+    intent_insist: bool = False,
+) -> bool:
+    """意图模型标记 insist=True、明确说就要，或上一轮已拒绝后再次点同一个动作。"""
     if not names:
         return False
+    if intent_insist:
+        return True
     text = raw or ""
     if any(cue in text for cue in _INSIST_CUES) and any(_mentions(text, name) for name in names):
         return True
