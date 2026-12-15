@@ -5,7 +5,7 @@
  */
 module.exports = (output, context) => {
   const base = String(output == null ? '' : output).trim();
-  if (base.includes('[卡片明细·')) return base;
+  if (base.includes('[卡片明细·') || base.includes('[附训练草稿卡]')) return base;
   const meta =
     (context && context.providerResponse && context.providerResponse.metadata) ||
     (context && context.metadata) ||

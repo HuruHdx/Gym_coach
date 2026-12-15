@@ -356,6 +356,28 @@ def _migrate_cardio_modalities() -> None:
             session.commit()
 
 
+def _migrate_chest_slot_roles() -> None:
+    """幂等修正胸部夹胸/飞鸟(isolation)与胸部双杠臂屈伸(main/assist)的倒置 slot_roles。"""
+    from app.exercise_mapping import patch_chest_slot_roles
+    from app.models import Exercise
+
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(Exercise.muscle == "胸")).all()
+        changed = 0
+        for ex in rows:
+            new_pat, new_roles, dirty = patch_chest_slot_roles(
+                ex.name_zh, ex.name_en, ex.muscle, ex.movement_pattern, ex.slot_roles
+            )
+            if dirty:
+                ex.slot_roles = new_roles
+                if new_pat != ex.movement_pattern:
+                    ex.movement_pattern = new_pat
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -367,6 +389,7 @@ def init_db() -> None:
     _backfill_slot_roles()
     _migrate_joint_stress_high_risk()
     _migrate_cardio_modalities()
+    _migrate_chest_slot_roles()
     with Session(engine) as session:
         ensure_plan_seeds(session)
     from app.exercises_catalog import reload_catalog

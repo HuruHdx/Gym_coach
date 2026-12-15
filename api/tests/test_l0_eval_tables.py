@@ -627,3 +627,32 @@ def test_l0_table11_card_arbitration_and_structure_mismatch():
         },
     )
     assert any("有氧/HIIT" in h for h in hits)
+
+
+def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
+    from app.brain.intent_rewrite import reconcile_diet_only_capabilities
+    from app.exercise_mapping import patch_chest_slot_roles
+
+    # 1) 胸部夹胸/飞鸟 -> isolation；胸部双杠臂屈伸 -> main/assist + 水平推
+    pat1, roles1, dirty1 = patch_chest_slot_roles("蝴蝶机夹胸", "lever seated fly", "胸", "水平推", ["assist", "main"])
+    assert dirty1 and roles1 == ["isolation"] and pat1 == "水平推"
+
+    pat2, roles2, dirty2 = patch_chest_slot_roles("双杠臂屈伸(偏胸)", "chest dip", "胸", "肘屈伸(弯举/臂屈伸)", ["isolation"])
+    assert dirty2 and roles2 == ["main", "assist"] and pat2 == "水平推"
+
+    # 2) 纯饮食计划收回 recommend；跨能力算热量+荐减脂计划保留 recommend 进 multi
+    pure_diet = Intent(
+        expert="nutrition",
+        muscles=[],
+        raw="帮我写一份一周减脂饮食计划",
+        params={"topic": "plan", "domain": "nutrition"},
+    )
+    assert reconcile_diet_only_capabilities(["nutrition", "recommend"], pure_diet) == ["nutrition"]
+
+    cross_rec = Intent(
+        expert="nutrition",
+        muscles=[],
+        raw="结合我的档案算下减脂每天大概要吃多少热量和蛋白，再推荐一套适合新手的减脂计划",
+        params={"topic": "plan", "domain": "nutrition"},
+    )
+    assert "recommend" in reconcile_diet_only_capabilities(["nutrition", "recommend"], cross_rec)

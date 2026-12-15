@@ -341,6 +341,40 @@ def patch_high_risk_joint_stress(
     return out, changed
 
 
+def patch_chest_slot_roles(
+    name_zh: str | None,
+    name_en: str | None,
+    muscle: str | None,
+    movement_pattern: str | None,
+    slot_roles: list[str] | None,
+) -> tuple[str | None, list[str], bool]:
+    """Fix mislabeled chest isolation (fly/pec-deck) vs compound (chest dips) slot_roles."""
+    zh = (name_zh or "").strip()
+    en = (name_en or "").strip().lower()
+    m = (muscle or "").strip()
+    roles = [str(r).strip() for r in (slot_roles or []) if str(r).strip()]
+    pat = (movement_pattern or "").strip() or None
+    if m != "胸" or "warmup" in roles:
+        return pat, roles, False
+
+    changed = False
+    is_fly = ("夹胸" in zh or "飞鸟" in zh or "fly" in en or "pec deck" in en) and "双杠" not in zh
+    is_chest_dip = ("双杠臂屈伸" in zh or "chest dip" in en) and "夹胸" not in zh
+
+    if is_fly and roles != ["isolation"]:
+        roles = ["isolation"]
+        changed = True
+    elif is_chest_dip:
+        if roles != ["main", "assist"]:
+            roles = ["main", "assist"]
+            changed = True
+        if pat in (None, "", "肘屈伸(弯举/臂屈伸)"):
+            pat = "水平推"
+            changed = True
+
+    return pat, roles, changed
+
+
 def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     """Add derived coach fields onto an openGym JSON row (non-destructive copy)."""
     name_en = row.get("name_en") or ""

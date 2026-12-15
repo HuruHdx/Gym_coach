@@ -5,7 +5,7 @@
  * options.mode：intent 时 output 改写成分类摘要（与 provider.js 原口径一致）
  * options.searchMode / options.question：只进 metadata，给断言区分「该不该搜」
  */
-function formatDraftItem(it) {
+function formatDraftItem(it, withStruct = false) {
   const title = String((it && it.title) || '').trim();
   if (!title) return '';
   const meta = it.meta && typeof it.meta === 'object' ? it.meta : {};
@@ -26,41 +26,25 @@ function formatDraftItem(it) {
     const weight = String(weightRaw).trim();
     bits.push(/kg|公斤/i.test(weight) ? weight : `${weight}kg`);
   }
+  if (withStruct) {
+    const sr =
+      Array.isArray(it.slot_roles) && it.slot_roles.length
+        ? it.slot_roles.join('/')
+        : '';
+    const gear = it.gear || meta.gear || '';
+    const tail = [sr, gear].filter(Boolean).join('·');
+    if (tail) bits.push(tail);
+  }
   return bits.length ? `${title}(${bits.join(' ')})` : title;
 }
 
-function formatDraftDetailLine(card) {
-  const items = Array.isArray(card.items) ? card.items : [];
-  if (!items.length) return '';
-  const hasStruct = items.some(
+function hasDraftStructFields(items) {
+  return items.some(
     (it) =>
       (Array.isArray(it.slot_roles) && it.slot_roles.length) ||
       it.gear ||
       (it.meta && it.meta.gear),
   );
-  if (!hasStruct) return '';
-  const title = card.title ? `《${card.title}》` : '';
-  const offset =
-    card.meta && card.meta.target_date_offset
-      ? ` [明日 offset=${card.meta.target_date_offset}]`
-      : '';
-  const detail = items
-    .map((it) => {
-      const meta = it.meta && typeof it.meta === 'object' ? it.meta : {};
-      const sets = it.sets != null ? it.sets : meta.sets;
-      const reps = it.reps != null ? it.reps : meta.reps;
-      const weight = it.weight != null ? it.weight : meta.weight;
-      const sr =
-        Array.isArray(it.slot_roles) && it.slot_roles.length
-          ? it.slot_roles.join('/')
-          : '-';
-      const gear = it.gear || meta.gear || '';
-      const setsStr = sets != null ? `${sets}×${reps || '-'}` : '';
-      const wStr = weight != null && weight !== '' ? `${weight}kg` : '';
-      return `${it.title}(${[setsStr, wStr, sr, gear].filter(Boolean).join('·')})`;
-    })
-    .join('；');
-  return `[卡片明细·训练草稿] ${title}${offset} (${items.length}项)：${detail}`;
 }
 
 function toResult(data, options = {}) {
@@ -84,11 +68,14 @@ function toResult(data, options = {}) {
         const names = items.map((it) => it.title).filter(Boolean).join('、');
         return `[附荐计划卡] ${title}${names ? '：' + names : ''}`;
       }
-      const names = items.map(formatDraftItem).filter(Boolean).slice(0, 6).join('、');
+      const withStruct = hasDraftStructFields(items);
+      const names = items.map((it) => formatDraftItem(it, withStruct)).filter(Boolean).join('、');
       const cnt = card.item_count || items.length;
-      const summaryLine = `[附训练草稿卡] ${title}(${cnt}项)${names ? '：' + names : ''}`;
-      const detailLine = formatDraftDetailLine(card);
-      return detailLine ? `${summaryLine}\n${detailLine}` : summaryLine;
+      const offset =
+        card.meta && card.meta.target_date_offset
+          ? ` [明日 offset=${card.meta.target_date_offset}]`
+          : '';
+      return `[附训练草稿卡] ${title}${offset}(${cnt}项)${names ? '：' + names : ''}`;
     })
     .join('\n');
 

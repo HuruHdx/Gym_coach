@@ -846,15 +846,15 @@ def test_harness_expression_pollution_triggers_repair():
         sanitize_coach_text,
     )
 
-    dirty = "按你档案粗算 TDEE 约 2000，模板库暂无专门计划。"
+    dirty = "当前档案目标参考 TDEE 约 2000，模板库暂无专门计划。"
     assert "TDEE" in expression_pollution_hits(dirty)
-    assert "按你档案粗算" in expression_pollution_hits(dirty)
+    assert "当前档案目标参考" in expression_pollution_hits(dirty)
     # 「大卡」不能当解释词，否则「TDEE约2663大卡」会漏检
     assert "TDEE" in expression_pollution_hits("TDEE约2663大卡")
     assert not expression_pollution_hits("每天大概总消耗约2663大卡")
     cleaned = sanitize_coach_text(dirty)
     assert "TDEE" not in cleaned
-    assert "按你档案粗算" not in cleaned
+    assert "当前档案目标参考" not in cleaned
     assert "模板库暂无" not in cleaned
 
     session = _db()
@@ -873,7 +873,7 @@ def test_harness_expression_pollution_triggers_repair():
             self.calls += 1
             if self.calls == 1:
                 return {
-                    "content": "按你档案粗算：TDEE约2663，模板库暂无成套。",
+                    "content": "当前档案目标参考：TDEE约2663，模板库暂无成套。",
                     "tool_calls": [],
                 }
             # 自修打回后应给出干净稿
@@ -1024,7 +1024,7 @@ def test_pending_text_pass_repair_second_chat_ends_with_user():
                 }
             if self.calls == 2:
                 return {
-                    "content": "今天先力量打底，按你档案粗算 TDEE约2000。",
+                    "content": "今天先力量打底，当前档案目标参考 TDEE约2000。",
                     "tool_calls": [],
                 }
             return {

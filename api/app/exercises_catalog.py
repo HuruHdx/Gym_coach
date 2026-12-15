@@ -208,6 +208,13 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
         roles = [muscle]
     js = enriched.get("joint_stress")
     raw_slots = enriched.get("slot_roles")
+    slot_list = [str(r) for r in raw_slots if r] if isinstance(raw_slots, list) else []
+    pat = str(enriched.get("movement_pattern") or "").strip()
+    from app.exercise_mapping import patch_chest_slot_roles
+
+    patched_pat, patched_slots, _ = patch_chest_slot_roles(
+        name, enriched.get("name_en"), muscle, pat, slot_list
+    )
     detail: ExerciseDetail = {
         "name": name,
         "muscle": muscle,
@@ -220,8 +227,8 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
         "name_en": enriched.get("name_en") or "",
         "joint_stress": dict(js) if isinstance(js, dict) else {},
         "sub_region": str(enriched.get("sub_region") or "").strip(),
-        "movement_pattern": str(enriched.get("movement_pattern") or "").strip(),
-        "slot_roles": [str(r) for r in raw_slots if r] if isinstance(raw_slots, list) else [],
+        "movement_pattern": patched_pat or "",
+        "slot_roles": patched_slots,
     }
     return detail
 

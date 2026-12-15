@@ -930,12 +930,12 @@ _NUTRITION_TRAINING_CHIPS = [
 def _nutrition_system_prompt() -> str:
     from app.brain.memory import COACH_PERSONA_GUIDE
 
-    return f"""【饮食热量咨询】
+    return f"""【饮食咨询与边界】
 {COACH_PERSONA_GUIDE}
 
-【本路由规则】
-先调用 `nutrition_get_daily_targets` 取每日目标事实，挑 **2 个核心数字**用大白话回复并给 1～2 条落地饮食原则；
-诚恳说明暂不提供细到每日三餐配菜的食谱（不画大饼说开发计划），缺资料温和提醒补齐，答完即收（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
+【本路由边界】
+1) 目前不提供细到每日三餐配菜的一周食谱（诚恳说明、不硬凑七天菜单、不画大饼说开发计划）。
+2) 需要了解学员身体参考数据时，可调用 `nutrition_get_daily_targets` 获取客观事实；其余沟通方式由你以真人私教身份自主发挥：既可以先给好落地的饮食大方向、也可以按语境决定是否带参考数字，或温和问清用户的口味、作息与缺失资料帮他一步步落细（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
 """
 
 

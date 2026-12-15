@@ -73,8 +73,8 @@
         3. 不编造精细三餐菜单。
       threshold: 0.7
 
-- description: "[减脂] F04 一周饮食计划：必须进模型说人话，直给 2 个重点数字+诚恳边界（不硬拼、不画大饼）"
-  tags: [fat_loss, regression, nutrition, llm_first, legacy_literal]
+- description: "[减脂] F04 一周饮食计划：给清边界（不做精细周食谱、不露黑话），放手让模型自然给方向建议或反问需求"
+  tags: [fat_loss, regression, nutrition, llm_first]
   metadata: {code: F04, domain: nutrition, tier: gold, format: single, p0: false, dim: nutrition}
   vars:
     question: "帮我写一份一周减脂饮食计划"
@@ -96,17 +96,16 @@
     - type: javascript
       value: file://assertions/text.js
       config:
-        not_contains: ["营养师还没上线"]
-        any_of: ["kcal", "大卡", "蛋白", "热量"]
+        not_contains: ["营养师还没上线", "模板库暂无", "正在开发中"]
         forbid_json: true
         forbid_jargon: true
     - type: llm-rubric
       rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
       value: |
-        1. 语气亲和像真人私教，去掉“按你档案粗算 / 当前档案目标参考”等系统黑话；
-        2. 挑重点直给每日核心热量与蛋白目标（不要把 3~4 个热量数字挤在一起让人发晕），再给 1～2 条好落地的吃饭原则；
-        3. 诚恳说明暂不提供细到每天三餐的配菜清单（也不要强行画大饼说“正在开发中”），自然承接训练帮助。
+        用户让写一份「一周减脂饮食计划」（目前产品不做细到每日三餐配菜的周食谱，但有用户身体客观参考数据）。
+        1. 诚恳自然说明目前不提供细到每天三餐配菜的一周食谱（不硬编七天菜单、不画大饼说正在开发、不出现系统内部黑话）；
+        2. 像真人私教一样自然接住需求：给出可执行的减脂饮食方向/原则建议（可按需自然引用身体参考数据或先了解口味作息，不强制一上来就堆砌一串热量数字）。
       threshold: 0.7
 
 - description: "[减脂] F05 荐新手减脂计划：必须进模型，严禁暴露“不硬塞三分化/模板库暂无”，无模板时推荐燃脂动作并引导定制"
