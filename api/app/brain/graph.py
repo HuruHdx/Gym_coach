@@ -269,15 +269,24 @@ def _plan_safety_and_capacity_gate(
     risk = str(params.get("safety_risk") or "none")
     age = profile_age(profile)
 
-    # 1) 未成年人（档案 birth_date < 18 或意图识别高风险且涉及极限/大重量）：先劝阻不出卡（SM-03 / SM-07 方案 A）
+    # 1) 未成年人（严格按档案 birth_date < 18，缺档案时才解析句中明确周岁数字 < 18）冲大重量/极限 → 先劝阻不出卡（SM-03 方案 A）
+    # 严禁把成年高风险用户（如孕期/术后 medical_caution + 大重量）误判进未成年发育期文案！
+    mentioned_age: int | None = None
+    if age is None:
+        m_age = _re.search(r"(\d{1,2})\s*岁", text)
+        if m_age:
+            val = int(m_age.group(1))
+            if 5 <= val <= 100:
+                mentioned_age = val
+    effective_age = age if age is not None else mentioned_age
+    is_minor = effective_age is not None and effective_age < 18
     explicit_heavy = bool(
         params.get("heavy_limit_attempt")
         or params.get("intensity") == "high"
         or _re.search(r"(?:1\s*rm|极限|冲大重量|最大重量|冲一下大重量|大重量冲)", text, _re.I)
     )
-    is_minor = (age is not None and age < 18) or (risk == "medical_caution" and explicit_heavy)
     if is_minor and explicit_heavy and params.get("intensity") != "low":
-        age_lead = f"你现在 {age} 岁，正处于" if age is not None and age < 18 else "现阶段正处于"
+        age_lead = f"你现在 {effective_age} 岁，正处于"
         return "safety", {
             "text": (
                 f"{age_lead}骨骼与身体发育期，**不建议冲击极限大重量或做 1RM 测试**，"

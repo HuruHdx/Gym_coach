@@ -312,6 +312,21 @@ for (const nf of nutritionFixtures) {
   expect(`nutrition ${nf.name} 偏差拦截`, nutrition('建议每天吃 800 大卡，蛋白 30g。', {vars: {profile: nf.profile}, config: {goal: nf.goal}}), false);
 }
 
+// ── shape recall 胶囊对称 + text.js 多轮按轮次与剥离用户原话 ───────────────
+expect('shape kb 在 recall 胶囊合法', run(shape, '上次卧推 60kg。', withMeta(kbMeta, {
+  intent: {topic: 'qa', qa_kind: 'recall'},
+  suggestions: [{label: '按上次重量排一堂课', prompt: '就按刚才查到的杠铃卧推重量帮我排一堂训练'}],
+})), true);
+const threadTextMeta = {
+  turns: [
+    {index: 0, text: '我时间不紧，30分钟不够', text_block: '你上次高位下拉做了 45kg×10，状态很稳。'},
+    {index: 1, text: '按这个排一堂', text_block: '好的，已经按你的背训节奏排好了。'},
+  ],
+};
+expect('text 多轮 turn=1 精确命中第1轮', run(text, '[1] 用户：「30分钟」\n教练：无数字', threadTextMeta, {turn: 1, contains: ['45']}), true);
+expect('text 多轮 turn=2 缺45拦截', run(text, '[1] 教练：45\n[2] 教练：无', threadTextMeta, {turn: 2, contains: ['45']}), false);
+expect('text 多轮缺省只扫教练回复不扫用户原话', run(text, '[1] 用户：「30分钟」\n教练：充裕时长', threadTextMeta, {not_contains: ['30分钟']}), true);
+
 let failed = 0;
 for (const c of checks) {
   const ok = c.got === c.want;

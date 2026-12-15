@@ -52,7 +52,8 @@ def test_format_profile_injects_tdee_and_respects_stored_targets():
     # Phase A：干净语义，禁止裸 TDEE / 待补全 / 目标参考黑话
     assert f"每日大概总消耗约{int(nut['tdee'])}大卡" in brief
     assert "按当前增肌目标建议热量约2200大卡" in brief
-    assert "若本轮咨询其他目标请以每日大概总消耗为基准调整" in brief
+    # 数据块保持纯事实，不夹带行为指令
+    assert "请以" not in brief and "严禁" not in brief
     assert "目标蛋白约140克" in brief
     assert "TDEE" not in brief
     assert "待补全" not in brief

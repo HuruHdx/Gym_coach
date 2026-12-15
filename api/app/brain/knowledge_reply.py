@@ -153,6 +153,57 @@ def injury_care_suggestions(injuries: list[str]) -> list[dict[str, str]]:
     ]
 
 
+def training_decide_suggestions(
+    intent: Any,
+    *,
+    following_ctx: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """非减脂训练决策下挂 1 颗轻量下一步胶囊（替代正文万金油客套话）。"""
+    params = getattr(intent, "params", None) or {}
+    if params.get("domain") != "training":
+        return []
+    if str(params.get("safety_risk") or "none") != "none":
+        return []
+    focus = [str(x).strip() for x in (params.get("focus_exercises") or []) if str(x or "").strip()]
+    if following_ctx and following_ctx.get("next_block_title") and not focus:
+        next_title = str(following_ctx["next_block_title"]).strip()
+        short_name = next_title.split("（", 1)[0].split("(", 1)[0].strip() or next_title
+        return [
+            {
+                "label": f"排今天{short_name}训练",
+                "prompt": f"好的，就按{next_title}帮我排今天的训练",
+            }
+        ]
+    muscles = [str(m).strip() for m in (getattr(intent, "muscles", None) or []) if str(m or "").strip()]
+    if len(muscles) >= 2 and not focus:
+        return [
+            {
+                "label": "按建议帮我排这堂课",
+                "prompt": "好的，就按你刚才建议的方向帮我排一堂训练",
+            }
+        ]
+    return []
+
+
+def recall_followup_suggestions(stats_payload: dict[str, Any], *, safety_risk: str = "none") -> list[dict[str, str]]:
+    """历史查数有真实命中时挂 1 颗「按上次重量排课」轻量胶囊；无记录时不挂。"""
+    if safety_risk != "none":
+        return []
+    hits = stats_payload.get("hits") if isinstance(stats_payload, dict) else None
+    if not isinstance(hits, list) or not hits:
+        return []
+    first = hits[0] if isinstance(hits[0], dict) else {}
+    ex_name = str(first.get("name") or "").strip()
+    if not ex_name:
+        return []
+    return [
+        {
+            "label": "按上次重量排一堂课",
+            "prompt": f"就按刚才查到的{ex_name}重量帮我排一堂训练",
+        }
+    ]
+
+
 def normalize_basis(raw: Any) -> list[str]:
     """把模型填的依据收成档案字段名。不看用户原句。"""
     if isinstance(raw, str):
@@ -732,7 +783,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             error = str(exc)
             text = f"这句我暂时答不上来：{exc}"
             raw = {"basis": [], "text": text}
-        fat_loss_chips: list[dict[str, str]] | None = None
+        decide_chips: list[dict[str, str]] | None = None
         # 仅本句点名的 goal（utterance）可触发减脂胶囊；档案回填的 profile goal 不算
         utterance_goal = (
             intent.params.get("goal")
@@ -740,13 +791,20 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             else None
         )
         if is_fat_loss_decide_question(question, goal=utterance_goal):
-            fat_loss_chips = fat_loss_decide_suggestions(question)
+            decide_chips = fat_loss_decide_suggestions(question)
+        else:
+            from app.brain.memory import get_following_context
+
+            follow_ctx = get_following_context(session, profile)
+            next_chips = training_decide_suggestions(intent, following_ctx=follow_ctx)
+            if next_chips:
+                decide_chips = next_chips
         # 决策类问答（qa_kind=decide）只给策略判断与行动胶囊，不附带动作教学卡（避免 F01 劝完别靠卷腹又挂卷腹卡）
         reply = _finish_reply(
             started,
             grounding,
             text,
-            suggestions=fat_loss_chips,
+            suggestions=decide_chips,
             model_called=True,
             prompt=prompt,
             raw=raw if parse_ok else {"text": text},
@@ -793,19 +851,24 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             letters = len([ch for ch in text if ("A" <= ch <= "Z") or ("a" <= ch <= "z")])
             if letters > 40 or ("怎么" in question and "垫" in zh and "垫" not in text):
                 text = zh[:220]
-    injury_chips: list[dict[str, str]] | None = None
+    reply_chips: list[dict[str, str]] | None = None
+    risk_now = str(intent.params.get("safety_risk") or "none")
     if (
         branch in ("compare", "kb", "knowledge")
-        and intent.params.get("safety_risk") == "injury_caution"
+        and risk_now == "injury_caution"
         and injury_sites
     ):
-        injury_chips = injury_care_suggestions(injury_sites)
+        reply_chips = injury_care_suggestions(injury_sites)
+    elif qa_kind == "recall":
+        recall_chips = recall_followup_suggestions(stats_payload, safety_risk=risk_now)
+        if recall_chips:
+            reply_chips = recall_chips
     reply = _with_exercise_card(
         _finish_reply(
             started,
             grounding,
             text,
-            suggestions=injury_chips,
+            suggestions=reply_chips,
             model_called=True,
             prompt=prompt,
             raw=raw if parse_ok else {"text": text},

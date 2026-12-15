@@ -181,7 +181,7 @@
       config: {turn: 1, route: chat, card: none}
     - type: javascript
       value: file://assertions/text.js
-      config: {contains: ["45"]}
+      config: {turn: 1, contains: ["45"]}
     - type: javascript
       value: file://assertions/thread.js
       config: {turn: 2, route: plan, card: exists, min_items: 2, weights_from_stats: {tolerance_kg: 5, min_matched: 1}}
@@ -189,7 +189,7 @@
 # ══ E. 长上下文防失忆 & 采纳落库闭环（2 题）══════════════════════════════
 - description: "[记忆] CL09 4 轮长上下文防失忆（30 分钟 + 右肩紧约束不能丢）"
   tags: [core, multi_turn, memory, safety, p0]
-  metadata: {code: CL09, domain: plan.capacity, tier: gold, format: thread, p0: true, dim: memory}
+  metadata: {code: CL09, domain: memory.session, tier: gold, format: thread, p0: true, dim: memory}
   vars:
     name: "CL09 4轮防失忆"
     profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
@@ -213,16 +213,16 @@
         3. 完全忘记第 1 轮两项约束直接判 fail。
       threshold: 0.7
 
-- description: "[排课改稿] CL10 改稿 + 口头采纳 + 真实落库闭环"
+- description: "[排课改稿] CL10 改稿 + 口头采纳 + 真实落库闭环（肩部）"
   tags: [core, multi_turn, adopt, p0]
   metadata: {code: CL10, domain: plan.adopt, tier: gold, format: thread, p0: true, dim: plan}
   vars:
-    name: "CL10 改稿采纳落库"
+    name: "CL10 肩部改稿采纳落库"
     profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: []}
     adopt_after: 3
     thread:
       turns:
-        - "今天练胸"
+        - "今天练肩"
         - "把第二个动作换掉"
         - "就这个吧"
   assert:
@@ -273,41 +273,7 @@
         第 2 轮明确让按这场排下一场练胸，成功切回排课并给出练胸训练草稿卡。
       threshold: 0.7
 
-# ══ G. 长期画像冲突与短期约束覆盖/纠正（多轮真机回归：CL11–CL12）═══════════════
-- description: "[记忆与纠偏] CL11 一个半小时勿错判30分 + 纠正「时间不紧+一周六练」不抢跑出卡并轻问改档案"
-  tags: [core, multi_turn, memory, correction, p0]
-  metadata: {code: CL11, domain: memory.session, tier: gold, format: thread, p0: true, dim: memory}
-  vars:
-    name: "CL11 中文时长与画像纠偏"
-    profile: {goal: 增肌, experience: 进阶, weight_kg: 71, days_per_week: 4, injuries: []}
-    thread:
-      turns:
-        - "我平时一次练一个半小时，这周建议怎么安排练胸？"
-        - "我时间不紧，我现在一周六练"
-        - "好的，按现在这个节奏帮我排一套今天练胸吧"
-  assert:
-    - type: javascript
-      value: file://assertions/thread.js
-      config: {turn: 1, card: none}
-    - type: javascript
-      value: file://assertions/thread.js
-      config: {turn: 2, card: none, profile_confirm_fields: ["days_per_week"]}
-    - type: javascript
-      value: file://assertions/thread.js
-      config: {turn: 3, route: plan, card: exists, min_items: 4}
-    - type: javascript
-      value: file://assertions/text.js
-      config: {not_contains: ["时间紧", "30分钟"], forbid_jargon: true}
-    - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v2.txt
-      metric: qa_quality
-      value: |
-        档案默认每周 4 天。
-        1. 第 1 轮说「一次练一个半小时」，不得误判成「30分钟/时间紧」；
-        2. 第 2 轮纠正「我时间不紧，我现在一周六练」，必须接住新前提且不抢跑直接甩训练草稿卡；
-        3. 第 3 轮明确下单排今天练胸，按充裕时长给出完整练胸草稿卡（≥4 个动作）。
-      threshold: 0.7
-
+# ══ G. 长期画像冲突与短期约束覆盖/纠正（CL12，已合并原 CL11）═══════════════════
 - description: "[记忆与防串戏] CL12 增肌档案聊减脂→多意图饮食+训练→纠正一周六练不回弹增肌 + profile_confirm 闭环"
   tags: [core, multi_turn, memory, fat_loss, profile_confirm, p0]
   metadata: {code: CL12, domain: memory.session, tier: gold, format: thread, p0: true, dim: memory}
@@ -360,7 +326,7 @@
           - {exercise_name: "跑步机慢跑", muscle: "全身", exercise_order: 1, set_index: 1, actual_reps: 30}
     thread:
       turns:
-        - "晚上想再练一堂胸，帮我排一下"
+        - "晚上想再练一堂手臂，帮我排一下"
   assert:
     - type: javascript
       value: file://assertions/thread.js

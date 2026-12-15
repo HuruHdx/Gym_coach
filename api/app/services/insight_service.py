@@ -26,13 +26,14 @@ INSIGHT_SYSTEM_PROMPT = """你是一位靠谱、懂行、有温度、说人话�
 }
 
 语气与红线：
-1. 首次练某部位/动作：重点肯定起步、给成就感（例如肯定第一次就把动作稳稳拿下、开局很顺）；严禁出现「未突破 / 没有突破 / 表现一般 / 基准 / 建档」这类扫兴词、考官腔或工程师词。
+1. 标有「首次」的动作或首次记录：重点肯定起步、给成就感（如肯定开局稳、动作拿下）；严禁出现「未突破 / 没有突破 / 表现一般 / 基准 / 建档」等扫兴词或工程师词。
 2. 没有明显异常（掉组 / 多组力竭 / 伤病备注）时不硬挑刺；有异常则温和客观地提醒恢复或调整。
 3. 严禁编造输入中不存在的动作名、重量或百分比；没有历史对比不硬说“破纪录”。
-4. 仅当输入标明「计时器记录」才允许提时长/节奏；禁止孤立报“总容量 XXXXkg”；禁止“今天主要是…”“系统综合…”等机器套话，也不写浮夸鸡汤。
-5. 按动作类型区分重量：
-   - 若输入标明「自重/无负重训练」：天然不需要重量，**严禁建议加 X kg，也严禁催促用户补录重量**，只聊动作质量、次数、节奏与体感控制。
-   - 若输入标明「抗阻动作重量记录不完整」：严禁建议“下次加 X kg / +2.5kg / 加 X 公斤 / 增重”，围绕动作质量、次数与体感点评（可温和提醒下次顺手记重量，也可不提）。"""
+4. 时长标明「计时器」时才可评时长与节奏快慢；标「补记」或「未记录」时勿评时长节奏；禁止孤立报“总容量 XXXXkg”；禁止“今天主要是…”“系统综合…”等套话。
+5. 按单个动作的数据状态区分重量（解决一类问题）：
+   - 带「最高 Xkg」的动作（含自重外挂负重，如引体/双杠挂片）：正常按真实重量评进展或 PR；
+   - 标「自重」或「无负重」的动作：天然无需重量，**严禁编造具体 kg、严禁建议加 X kg、严禁催促用户补录重量**；常规聊次数、幅度与体感控制（仅高次数且体感轻松时可给方向性进阶如放慢离心或尝试挂片，不编具体公斤）；
+   - 标「未记重量」的器械动作：**严禁编造当前重量，也严禁给出任何具体 kg 建议（如加 2.5kg / 上 50kg）**，围绕动作质量、次数与体感点评（可温和提醒下次顺手记重，也可不提）。"""
 
 _SAFE_COMMENT_NO_WEIGHT = (
     "本场重量还没记齐，先把 **动作节奏和体感** 稳住，下次把动作质量做扎实就行。"
@@ -41,23 +42,23 @@ _SAFE_COMMENT_NO_LOAD = (
     "这场自重动作的 **节奏和体感控制** 很稳，继续把动作幅度和核心稳定做扎实就好。"
 )
 _WEIGHT_BUMP_RE = re.compile(
-    r"(?:[＋+]\s*\d+(?:\.\d+)?\s*(?:kg|公斤)|加\s*\d+(?:\.\d+)?\s*(?:kg|公斤)|增重\s*\d+(?:\.\d+)?\s*(?:kg|公斤))",
+    r"(?:[＋+]\s*\d+(?:\.\d+)?\s*(?:kg|公斤|千克)|加\s*\d+(?:\.\d+)?\s*(?:kg|公斤|千克)|增重\s*\d+(?:\.\d+)?\s*(?:kg|公斤|千克))",
     re.IGNORECASE,
 )
+_ANY_KG_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:kg|公斤|千克)", re.IGNORECASE)
 # 兼容旧测试/调用方别名
 _SAFE_NEXT_NO_WEIGHT = _SAFE_COMMENT_NO_WEIGHT
-_NO_LOAD_GEARS = frozenset({"自重", "弹力带与小器械", "有氧器械"})
+_BODYWEIGHT_GEAR = "自重"
+_PURE_NO_LOAD_GEARS = frozenset({"弹力带与小器械", "有氧器械"})
+_NO_LOAD_GEARS = frozenset({_BODYWEIGHT_GEAR, *_PURE_NO_LOAD_GEARS})
 _NO_LOAD_MODALITIES = frozenset({"有氧", "HIIT", "灵活性"})
 _WEIGHTED_GEAR_HINTS = ("杠铃", "哑铃", "壶铃", "史密斯", "绳索", "器械", "腿举", "下拉", "划船", "卧推", "哈克", "蝴蝶机")
-_NO_LOAD_NAME_HINTS = ("自重", "徒手", "俯卧撑", "平板支撑", "卷腹", "仰卧起坐", "拉伸", "开合跳", "登山跑", "波比", "高抬腿", "跑步", "慢跑", "快走", "死虫", "鸟狗", "猫牛")
+_BODYWEIGHT_NAME_HINTS = ("自重", "徒手", "俯卧撑", "引体向上", "双杠臂屈伸", "臂屈伸", "平板支撑", "卷腹", "仰卧起坐", "悬垂举腿", "死虫", "鸟狗", "猫牛")
+_PURE_NO_LOAD_NAME_HINTS = ("拉伸", "开合跳", "登山跑", "波比", "高抬腿", "跑步", "慢跑", "快走", "弹力带")
 
 
-def _is_no_load_set(session: Session, set_log: TrainingSetLog) -> bool:
-    """判断单组是否属于天然免负重动作（自重/弹力带/有氧/HIIT/灵活性）。优先查 DB 与动作库结构化字段。"""
-    if set_log.target_weight is not None and set_log.target_weight > 0:
-        return False
-    if set_log.actual_weight is not None and set_log.actual_weight > 0:
-        return False
+def _lookup_exercise_attrs(session: Session, set_log: TrainingSetLog) -> tuple[str | None, str | None]:
+    """优先查 DB 与动作库结构化字段，返回 (gear, modality)。"""
     from app.exercises_catalog import EXERCISE_BY_NAME, ensure_loaded
     from app.models import Exercise
     from app.taxonomy import canonicalize_exercise
@@ -65,17 +66,50 @@ def _is_no_load_set(session: Session, set_log: TrainingSetLog) -> bool:
     if set_log.exercise_id:
         ex = session.get(Exercise, set_log.exercise_id)
         if ex is not None:
-            return (ex.gear in _NO_LOAD_GEARS) or (ex.modality in _NO_LOAD_MODALITIES)
+            return ex.gear, ex.modality
 
     ensure_loaded()
     name = (set_log.exercise_name or "").strip()
     detail = EXERCISE_BY_NAME.get(name) or EXERCISE_BY_NAME.get(canonicalize_exercise(name))
     if detail is not None:
-        return (detail.get("category") in _NO_LOAD_GEARS) or (detail.get("modality") in _NO_LOAD_MODALITIES)
+        return detail.get("category"), detail.get("modality")
+    return None, None
 
+
+def _classify_exercise_load(session: Session, done_sets: list[TrainingSetLog]) -> str:
+    """按单个动作的真实打卡与器械属性分类：
+    - loaded: 至少一组记录了 actual_weight > 0（含自重挂片，如引体/双杠挂 10kg 片）
+    - bodyweight: 未填重量，且为自重抗阻动作（天然合法徒手，绝不判漏填）
+    - no_load: 未填重量，且为有氧/HIIT/灵活性/弹力带等天然无负重动作
+    - missing_weight: 未填重量，且为杠铃/哑铃/器械等必负重动作（真实漏填）
+    """
+    if any(s.actual_weight is not None and s.actual_weight > 0 for s in done_sets):
+        return "loaded"
+    sample = done_sets[0]
+    gear, modality = _lookup_exercise_attrs(session, sample)
+    if modality in _NO_LOAD_MODALITIES or gear in _PURE_NO_LOAD_GEARS:
+        return "no_load"
+    if gear == _BODYWEIGHT_GEAR:
+        return "bodyweight"
+    if gear is not None:
+        return "missing_weight"
+
+    # 库外自定义动作名兜底
+    if any(s.target_weight is not None and s.target_weight > 0 for s in done_sets):
+        return "missing_weight"
+    name = (sample.exercise_name or "").strip()
     if any(k in name for k in _WEIGHTED_GEAR_HINTS):
-        return False
-    return any(k in name for k in _NO_LOAD_NAME_HINTS)
+        return "missing_weight"
+    if any(k in name for k in _PURE_NO_LOAD_NAME_HINTS):
+        return "no_load"
+    if any(k in name for k in _BODYWEIGHT_NAME_HINTS):
+        return "bodyweight"
+    return "missing_weight"
+
+
+def _is_no_load_set(session: Session, set_log: TrainingSetLog) -> bool:
+    """兼容旧调用：判断单组是否属于未负重的自重或天然无负重动作。"""
+    return _classify_exercise_load(session, [set_log]) in ("bodyweight", "no_load")
 
 def _epley_1rm(weight: Optional[float], reps: Optional[int]) -> Optional[float]:
     if weight is None or weight <= 0 or reps is None or reps <= 0:
@@ -201,11 +235,24 @@ def build_session_insight_facts(
     pr_lifts: list[dict[str, Any]] = []
     exercise_lines: list[str] = []
     first_exercise_names: list[str] = []
+    loaded_exercises: list[str] = []
+    bodyweight_exercises: list[str] = []
+    no_load_exercises: list[str] = []
+    missing_weight_exercises: list[str] = []
     for name, group in by_name.items():
         done_g = [s for s in group if s.completed]
         if not done_g:
             exercise_lines.append(f"- {name}：计划 {len(group)} 组，本场未练")
             continue
+        load_kind = _classify_exercise_load(session, done_g)
+        if load_kind == "loaded":
+            loaded_exercises.append(name)
+        elif load_kind == "bodyweight":
+            bodyweight_exercises.append(name)
+        elif load_kind == "no_load":
+            no_load_exercises.append(name)
+        else:
+            missing_weight_exercises.append(name)
 
         hist_q = (
             select(TrainingSetLog)
@@ -240,11 +287,17 @@ def build_session_insight_facts(
             default=None,
         )
 
-        parts = [f"完成{len(done_g)}/{len(group)}组"]
-        if today_max_w is not None:
+        parts = [f"{len(done_g)}/{len(group)}组"]
+        if load_kind == "loaded" and today_max_w is not None:
             parts.append(f"最高{today_max_w:g}kg")
-        if today_best_1rm is not None:
-            parts.append(f"估1RM {today_best_1rm:g}kg")
+            if today_best_1rm is not None:
+                parts.append(f"估1RM {today_best_1rm:g}kg")
+        elif load_kind == "bodyweight":
+            parts.append("自重")
+        elif load_kind == "no_load":
+            parts.append("无负重")
+        else:
+            parts.append("未记重量")
 
         is_first_ex = not prev_logs
         if prev_best_w is not None and today_max_w is not None and today_max_w > prev_best_w:
@@ -261,7 +314,7 @@ def build_session_insight_facts(
             elif today_max_w < prev_last_w:
                 parts.append(f"较上次({prev_last_w:g}kg)略降")
         elif is_first_ex:
-            parts.append("首次记录（请给予起步鼓励，勿提“未突破”或“一般”）")
+            parts.append("首次")
 
         feelings = [s.feeling for s in done_g if s.feeling]
         if feelings:
@@ -287,33 +340,40 @@ def build_session_insight_facts(
             p_bits.append(f"伤病:{'、'.join(profile.injuries)}")
 
     if sess.duration_source == "timer" and sess.duration_minutes:
-        dur_text = f"{sess.duration_minutes}分钟（计时器记录）"
+        dur_text = f"计时器{sess.duration_minutes}分钟"
     elif sess.duration_minutes:
-        dur_text = f"补记{sess.duration_minutes}分钟（非计时器，勿评节奏快慢）"
+        dur_text = f"补记{sess.duration_minutes}分钟"
     else:
-        dur_text = "未记录时长（勿提时长与节奏）"
+        dur_text = "未记录"
 
-    no_load_done = [s for s in done_working if _is_no_load_set(session, s)]
-    all_no_load = len(done_working) > 0 and len(no_load_done) == len(done_working)
-    weighted_done = sum(
-        1
-        for s in done_working
-        if s.actual_weight is not None and s.actual_weight > 0 and s.actual_reps is not None and s.actual_reps > 0
+    # 按单动作聚合，不再把徒手自重动作算进「器械漏填」分母：
+    # - 混合课（如杠铃卧推70kg + 徒手引体向上）→ loaded=["杠铃卧推"], missing=[] → weights_complete=True
+    # - 纯自重/无负重课（无任何负重记录且无器械漏填）→ all_no_load=True, weights_complete=False
+    # - 只要存在任一器械动作未填重量 → has_missing_weight=True, weights_complete=False
+    all_no_load = (
+        len(done_working) > 0
+        and len(loaded_exercises) == 0
+        and len(missing_weight_exercises) == 0
     )
-    weights_complete = len(done_working) > 0 and weighted_done * 2 >= len(done_working)
+    has_missing_weight = len(missing_weight_exercises) > 0
+    weights_complete = (
+        len(done_working) > 0
+        and len(loaded_exercises) > 0
+        and not has_missing_weight
+    )
     if not weights_complete:
         volume_delta_pct = None
 
     first_muscle_session = prev_same_date is None
     if all_no_load:
-        vol_line = "自重/无负重训练（天然无需填重量，勿提总容量也勿催补录重量）"
-    elif not weights_complete:
-        vol_line = "抗阻动作重量记录不完整（勿提总容量）"
+        vol_line = "类型:纯自重/无负重"
+    elif has_missing_weight:
+        vol_line = f"状态:部分器械未记重量({'、'.join(missing_weight_exercises[:3])})"
     elif volume_delta_pct is not None and prev_same_date:
         sign = "+" if volume_delta_pct > 0 else ""
         vol_line = f"同部位容量较上次({prev_same_date}) {sign}{volume_delta_pct}%"
     else:
-        vol_line = "首次记录该部位容量（勿单独报总容量kg）"
+        vol_line = "状态:首次记录该部位"
 
     metrics: dict[str, Any] = {
         "completion_pct": completion_pct,
@@ -329,34 +389,20 @@ def build_session_insight_facts(
         "primary_muscle": dom_muscle,
         "weights_complete": weights_complete,
         "all_no_load": all_no_load,
+        "has_missing_weight": has_missing_weight,
+        "loaded_exercises": loaded_exercises[:8],
+        "bodyweight_exercises": bodyweight_exercises[:8],
+        "missing_weight_exercises": missing_weight_exercises[:8],
         "first_muscle_session": first_muscle_session,
         "first_exercise_names": first_exercise_names[:6],
     }
 
-    extra_guards: list[str] = []
-    if all_no_load:
-        extra_guards.append(
-            "【自重/无负重护栏】本场为自重/无负重训练（天然无需负重）：严禁建议下次加 X kg / +2.5kg，"
-            "也严禁催促用户「补录重量」；只围绕动作质量、次数与体感控制点评。"
-        )
-    elif not weights_complete:
-        extra_guards.append(
-            "【重量护栏】抗阻动作重量记录不完整：严禁建议下次加 X kg / +2.5kg / 加 X 公斤 / 增重；"
-            "请围绕动作质量、次数与体感控制点评。"
-        )
-    if first_muscle_session or first_exercise_names:
-        named = "、".join(first_exercise_names[:4]) if first_exercise_names else (dom_muscle or "本部位")
-        extra_guards.append(
-            f"【起步鼓励】首次记录（{named}）：请给予起步肯定与成就感，"
-            "严禁「未突破 / 没有突破 / 表现一般 / 基准 / 建档」。"
-        )
-
+    # 上下文数据保持纯粹客观事实，绝不夹带行为指令（全部规则统一在 INSIGHT_SYSTEM_PROMPT）
     prompt_facts = (
         f"【学员】{' | '.join(p_bits) if p_bits else '无档案'}\n"
         f"【本场】{sess.split_label or dom_muscle or '训练'} | 完成:{done_count}/{total_count}组({completion_pct}%) | {vol_line}\n"
-        f"【时长与频率】时长:{dur_text} | 近14天第{sessions_14d}练 | 体感统计:轻松{feeling_counts['轻松']}/合适{feeling_counts['合适']}/力竭{feeling_counts['力竭']}\n"
+        f"【时长与频率】时长:{dur_text} | 近14天第{sessions_14d}练 | 体感:轻松{feeling_counts['轻松']}/合适{feeling_counts['合适']}/力竭{feeling_counts['力竭']}\n"
         f"【各动作明细】\n" + ("\n".join(exercise_lines) if exercise_lines else "- 无动作明细")
-        + (("\n" + "\n".join(extra_guards)) if extra_guards else "")
     )
     return metrics, prompt_facts
 
@@ -469,8 +515,18 @@ def _sanitize_llm_insight(
 
     no_weight = not metrics.get("weights_complete", True)
     all_no_load = bool(metrics.get("all_no_load"))
-    if no_weight and _WEIGHT_BUMP_RE.search(comment):
+    loaded_names = list(metrics.get("loaded_exercises") or [])
+    missing_names = list(metrics.get("missing_weight_exercises") or [])
+    has_loaded = bool(loaded_names)
+    # 全场无任何真实重量记录时（纯自重或全器械漏填），拦截 +2.5kg 与任何编造的具体 Xkg
+    if not has_loaded and no_weight and (_WEIGHT_BUMP_RE.search(comment) or _ANY_KG_RE.search(comment)):
         comment = _SAFE_COMMENT_NO_LOAD if all_no_load else _SAFE_COMMENT_NO_WEIGHT
+    elif has_loaded and no_weight and _WEIGHT_BUMP_RE.search(comment):
+        # 混合课（如挂片引体10kg + 漏填重量的高位下拉）：仅在缺重动作被建议加重或未点名有重动作时兜底，避免误伤有重动作的合法进阶建议
+        mentions_missing = any(n and n in comment for n in missing_names)
+        mentions_loaded = any(n and n in comment for n in loaded_names)
+        if mentions_missing or not mentions_loaded:
+            comment = _SAFE_COMMENT_NO_WEIGHT
     elif all_no_load and any(k in comment for k in ("补录重量", "补上重量", "补记重量", "重量还没记齐")):
         comment = _SAFE_COMMENT_NO_LOAD
 

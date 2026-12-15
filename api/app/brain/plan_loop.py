@@ -315,6 +315,29 @@ def _verify_plan_submission(
                 "请按 main → assist → isolation 重排（热身除外）。"
             )
 
+    # 未成年人（档案 <18 岁）日常排课保护：禁止安排 ≤8 次中高负荷抗阻动作，须以 ≥10 次轻负荷技术练习为主
+    from app.brain.memory import profile_age
+
+    minor_age = profile_age(ctx.profile)
+    if minor_age is not None and minor_age < 18:
+        heavy_minor: list[str] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            raw_name = str(it.get("title") or "").strip()
+            meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+            reps_raw = str(meta.get("reps") or "").strip()
+            if not reps_raw or re.search(r"秒|分|min|s", reps_raw, re.I):
+                continue
+            nums = [int(n) for n in re.findall(r"\d+", reps_raw)]
+            if nums and max(nums) < 10:
+                heavy_minor.append(f"{raw_name}({reps_raw}次)")
+        if heavy_minor:
+            violations.append(
+                f"学员年龄 {minor_age} 岁（未成年发育期），严禁安排低次数大负荷动作（{'、'.join(heavy_minor)}），"
+                "请将所有抗阻动作调整为轻负荷、10～15 次的技术练习。"
+            )
+
     return violations
 
 

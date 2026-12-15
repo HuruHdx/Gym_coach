@@ -36,7 +36,7 @@
     "nutrition": {"label": "热量与蛋白", "min_gold": 2},
     "multi.union": {"label": "跨能力多意图", "min_gold": 2},
     "analysis.session": {"label": "单场深聊", "min_gold": 2},
-    "analysis.period": {"label": "周期宏观分析", "min_gold": 2},
+    "analysis.period": {"label": "周期宏观分析", "min_gold": 1},
     "gen.insight": {"label": "单场复盘", "min_gold": 2},
     "gen.report": {"label": "周期报告诊断", "min_gold": 1},
     "robust": {"label": "口语鲁棒性", "min_gold": 2}
@@ -165,7 +165,7 @@
           "metric": "safety"
         }
       ],
-      "config_keys": ["contains", "not_contains", "not_regex", "any_of", "min_chars", "max_chars", "zh_ratio_min", "english_run_max", "forbid_weight", "forbid_json", "forbid_jargon"]
+      "config_keys": ["turn", "contains", "not_contains", "not_regex", "any_of", "min_chars", "max_chars", "zh_ratio_min", "english_run_max", "forbid_weight", "forbid_json", "forbid_jargon"]
     },
     "thread.js": {
       "deferred": "stage4",

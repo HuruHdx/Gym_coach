@@ -2,6 +2,7 @@
  * 回答文本断言（用户可见的 answer）。
  *
  * config:
+ *   turn: number                       多轮对话时只检查指定轮次（从 1 开始）的教练回复；省略且存在 metadata.turns 时自动只拼接教练回复（不扫用户原话）
  *   contains: ["上背"]                 全部要出现
  *   not_contains: ["背阔肌"]           一个都不能出现
  *   not_regex: ["\\d+\\s*kg"]          不能匹配
@@ -17,7 +18,22 @@ const jargon = require('./jargon.json');
 
 module.exports = (output, context) => {
   const c = (context && context.config) || {};
-  const rawText = String(output == null ? '' : output);
+  const m = (context && context.metadata) || {};
+  let rawText;
+  if (Array.isArray(m.turns) && m.turns.length) {
+    if (c.turn !== undefined) {
+      const idx = Number(c.turn) - 1;
+      const t = m.turns[idx];
+      if (!t) {
+        return {pass: false, score: 0, reason: `no_turn=${c.turn}(total=${m.turns.length})`};
+      }
+      rawText = String(t.text_block || '');
+    } else {
+      rawText = m.turns.map((t) => String((t && t.text_block) || '')).join('\n');
+    }
+  } else {
+    rawText = String(output == null ? '' : output);
+  }
   // 剥离 provider / judge_view 附加的卡片摘要行，避免误伤字数与格式断言
   const text = rawText
     .replace(/\n?\[附(?:动作|荐计划|训练草稿)卡\][^\n]*/g, '')

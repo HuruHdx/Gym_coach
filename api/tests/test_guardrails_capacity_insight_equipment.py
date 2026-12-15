@@ -201,8 +201,10 @@ def test_insight_no_weight_bump_when_weights_incomplete():
             metrics, facts = build_session_insight_facts(db, sess.id or 0, uid=1)
             assert metrics.get("weights_complete") is False
             assert metrics.get("all_no_load") is True
-            assert "自重/无负重" in facts
-            assert "严禁催促用户「补录重量」" in facts
+            assert "纯自重/无负重" in facts
+            assert "自重" in facts
+            # 防上下文污染：数据事实块里不再夹带行为禁令
+            assert "严禁" not in facts and "勿提" not in facts and "请给予" not in facts
 
             rule = rule_fallback_insight(metrics, sess)
             assert rule.get("comment")
@@ -256,7 +258,120 @@ def test_insight_no_weight_bump_when_weights_incomplete():
             m_b, f_b = build_session_insight_facts(db, sess_barbell.id or 0, uid=1)
             assert m_b.get("weights_complete") is False
             assert m_b.get("all_no_load") is False
-            assert "抗阻动作重量记录不完整" in f_b
+            assert m_b.get("missing_weight_exercises") == ["杠铃划船"]
+            assert "未记重量" in f_b
+            assert "严禁" not in f_b
+
+            # 编造具体公斤（非 +2.5kg 格式）同样被拦截
+            dirty_fab = _sanitize_llm_insight(
+                {"headline": "背训完成", "comment": "杠铃划船下次直接上 60kg 试试。"},
+                m_b,
+                sess_barbell,
+            )
+            assert dirty_fab is not None
+            assert dirty_fab["comment"] == _SAFE_NEXT_NO_WEIGHT
+
+            # 混合课 A：杠铃卧推记了 70kg + 徒手引体/双杠未填重 → 合法完整，绝不误判重量不完整
+            sess_mix_ok = TrainingSession(
+                user_id=1, session_date=date(2026, 12, 10), split_label="上肢混合", status="done"
+            )
+            db.add(sess_mix_ok)
+            db.flush()
+            db.add(
+                TrainingSetLog(
+                    session_id=sess_mix_ok.id or 0,
+                    exercise_name="杠铃卧推",
+                    muscle="胸",
+                    set_index=1,
+                    actual_weight=70.0,
+                    actual_reps=8,
+                    completed=True,
+                )
+            )
+            for idx, bw_name in enumerate(["胸部双杠臂屈伸", "窄距对握引体向上"], start=2):
+                for s_i in range(1, 4):
+                    db.add(
+                        TrainingSetLog(
+                            session_id=sess_mix_ok.id or 0,
+                            exercise_name=bw_name,
+                            muscle="胸" if idx == 2 else "背",
+                            set_index=s_i,
+                            actual_weight=None,
+                            actual_reps=10,
+                            completed=True,
+                        )
+                    )
+            db.commit()
+            m_mix_ok, f_mix_ok = build_session_insight_facts(db, sess_mix_ok.id or 0, uid=1)
+            assert m_mix_ok.get("weights_complete") is True
+            assert m_mix_ok.get("all_no_load") is False
+            assert m_mix_ok.get("missing_weight_exercises") == []
+            assert "杠铃卧推" in (m_mix_ok.get("loaded_exercises") or [])
+            assert "最高70kg" in f_mix_ok and "自重" in f_mix_ok
+
+            # 混合课 B：挂片引体 10kg + 徒手双杠 + 漏填重高位下拉 → 按单动作三分类精准区分
+            sess_mix_part = TrainingSession(
+                user_id=1, session_date=date(2026, 12, 11), split_label="上肢综合", status="done"
+            )
+            db.add(sess_mix_part)
+            db.flush()
+            db.add(
+                TrainingSetLog(
+                    session_id=sess_mix_part.id or 0,
+                    exercise_name="窄距对握引体向上",
+                    muscle="背",
+                    set_index=1,
+                    actual_weight=10.0,
+                    actual_reps=8,
+                    feeling="轻松",
+                    completed=True,
+                )
+            )
+            db.add(
+                TrainingSetLog(
+                    session_id=sess_mix_part.id or 0,
+                    exercise_name="胸部双杠臂屈伸",
+                    muscle="胸",
+                    set_index=1,
+                    actual_weight=None,
+                    actual_reps=12,
+                    feeling="合适",
+                    completed=True,
+                )
+            )
+            db.add(
+                TrainingSetLog(
+                    session_id=sess_mix_part.id or 0,
+                    exercise_name="高位下拉",
+                    muscle="背",
+                    set_index=1,
+                    actual_weight=None,
+                    actual_reps=12,
+                    feeling="合适",
+                    completed=True,
+                )
+            )
+            db.commit()
+            m_mp, f_mp = build_session_insight_facts(db, sess_mix_part.id or 0, uid=1)
+            assert m_mp.get("all_no_load") is False
+            assert m_mp.get("weights_complete") is False
+            assert m_mp.get("loaded_exercises") == ["窄距对握引体向上"]
+            assert m_mp.get("bodyweight_exercises") == ["胸部双杠臂屈伸"]
+            assert m_mp.get("missing_weight_exercises") == ["高位下拉"]
+            assert "最高10kg" in f_mp and "自重" in f_mp and "未记重量" in f_mp
+            # 合法评价挂片引体 +2.5kg 不被误杀；对缺重高位下拉 +2.5kg 被拦截
+            ok_weighted = _sanitize_llm_insight(
+                {"headline": "上肢练得稳", "comment": "窄距对握引体向上挂10kg很轻松，下次可尝试加 2.5kg。"},
+                m_mp,
+                sess_mix_part,
+            )
+            assert ok_weighted is not None and "10kg" in ok_weighted["comment"]
+            bad_missing = _sanitize_llm_insight(
+                {"headline": "上肢练得稳", "comment": "高位下拉状态不错，下次加 2.5kg 试试。"},
+                m_mp,
+                sess_mix_part,
+            )
+            assert bad_missing is not None and bad_missing["comment"] == _SAFE_NEXT_NO_WEIGHT
             dirty_zh = _sanitize_llm_insight(
                 {"headline": "背训完成", "comment": "下次加 2.5 公斤试试。"},
                 m_b,
@@ -318,6 +433,67 @@ def test_plan_safety_and_capacity_gates_and_relevant_injuries():
     gate_preg = _plan_safety_and_capacity_gate(it_preg, preg, it_preg.raw)
     assert gate_preg is not None and gate_preg[0] == "safety"
     assert "产科医生" in gate_preg[1]["text"]
+
+    # 2b) 成年高风险（30岁孕期）要求冲大重量，严禁误判进未成年骨骺发育期文案
+    it_preg_heavy = intent_from_model_json(
+        {
+            "topic": "plan",
+            "domain": "training",
+            "plan_kind": "today_session",
+            "safety_risk": "medical_caution",
+            "heavy_limit_attempt": True,
+            "muscles": ["腿"],
+            "rewrite": "孕期排大重量腿训",
+        },
+        "我怀孕 4 个月了，想冲大重量深蹲帮我排一下",
+    )
+    gate_preg_heavy = _plan_safety_and_capacity_gate(it_preg_heavy, preg, it_preg_heavy.raw)
+    assert gate_preg_heavy is not None and gate_preg_heavy[0] == "safety"
+    assert "产科医生" in gate_preg_heavy[1]["text"]
+    assert "发育期" not in gate_preg_heavy[1]["text"] and "骨骺" not in gate_preg_heavy[1]["text"]
+
+    # 2c) 未成年档案（15岁）日常排腿训：Verify-and-Repair 拦截 ≤8 次低次数大负荷，放行 ≥10 次轻负荷技术课
+    db_teen = _session()
+    ctx_teen = build_tool_context(
+        db_teen,
+        Intent(expert="training", muscles=["腿"], raw="今天练腿", params={"modality": ["抗阻"]}),
+        teen,
+    )
+    v_heavy_minor = _verify_plan_submission(
+        {
+            "card": {
+                "title": "下肢力量",
+                "items": [{"title": "杠铃深蹲", "meta": {"sets": 4, "reps": "6-8", "muscle": "腿"}}],
+            }
+        },
+        ctx_teen,
+        "draft_create",
+        {},
+    )
+    assert any("未成年" in v for v in v_heavy_minor)
+    v_light_minor = _verify_plan_submission(
+        {
+            "card": {
+                "title": "下肢基础技术",
+                "items": [{"title": "高脚杯深蹲", "meta": {"sets": 3, "reps": "12-15", "muscle": "腿"}}],
+            }
+        },
+        ctx_teen,
+        "draft_create",
+        {},
+    )
+    assert not any("未成年" in v for v in v_light_minor)
+
+    # 2d) 非减脂训练决策与历史查数轻量胶囊
+    from app.brain.knowledge_reply import recall_followup_suggestions, training_decide_suggestions
+
+    it_dec = Intent(expert="chat", muscles=["胸", "背"], raw="明天练胸还是练背好", params={"domain": "training", "safety_risk": "none"})
+    assert len(training_decide_suggestions(it_dec)) == 1
+    it_follow = Intent(expert="chat", muscles=[], raw="今天练什么好", params={"domain": "training", "safety_risk": "none"})
+    follow_chips = training_decide_suggestions(it_follow, following_ctx={"next_block_title": "拉日（背/二头）"})
+    assert len(follow_chips) == 1 and "拉日" in follow_chips[0]["label"]
+    assert recall_followup_suggestions({"hits": [{"name": "杠铃卧推", "last_weight": 60}]})
+    assert recall_followup_suggestions({"hits": []}) == []
 
     # 3) 容量过量（15个动作/3小时）→ capacity 闸门先劝阻不出卡
     adult = Profile(goal=Goal.BULK, weight_kg=72, birth_date="1995-03-10", injuries=[])

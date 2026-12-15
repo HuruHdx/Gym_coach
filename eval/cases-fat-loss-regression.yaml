@@ -1,5 +1,5 @@
-# 减脂 / 瘦肚子 / 饮食热量咨询 · 回归验收（6 题：F01–F05 + F03b）
-# v2.1 升级标准：全部直连真实动作库、全部走 LLM，统一挂 judges/qa_quality_v2.txt 与 forbid_jargon。
+# 减脂 / 瘦肚子 / 饮食热量咨询 · 精简回归验收（4 题：F01 / F03b / F04 / F05）
+# v2.3 精细化：删与 M02/NU-01 重叠的 F02/F03，F04 升 gold 守饮食计划边界。
 #
 # 运行示例（需 API 已起）：
 #   cd eval
@@ -41,78 +41,6 @@
         3. 手机端短分段，不排成套动作+组数+重量的草稿课表。
       threshold: 0.7
 
-- description: "[减脂] F02 不知从哪开始：亲和真人私教口吻，吃+练说清，禁裸丢 TDEE"
-  tags: [fat_loss, regression, decide, llm_first]
-  metadata: {code: F02, domain: nutrition, tier: extra, format: single, p0: false, dim: qa_quality}
-  vars:
-    question: "我想减脂，但不知道从哪开始"
-    profile:
-      goal: "增肌"
-      experience: "新手"
-      weight_kg: 75
-      height_cm: 178
-      days_per_week: 4
-      gender: "男"
-      birth_date: "1996-06-15"
-  assert:
-    - type: javascript
-      value: file://assertions/topic.js
-      config: {topic: qa, route: chat}
-    - type: javascript
-      value: file://assertions/branch.js
-      config: {model_called: true}
-    - type: javascript
-      value: file://assertions/text.js
-      config:
-        forbid_json: true
-        forbid_jargon: true
-    - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v2.txt
-      metric: qa_quality
-      value: |
-        1. 语气亲和鼓励，像懂行的真人私教在聊天，不生硬说教；
-        2. 从吃（少吃一点/控制热量+够蛋白）和练（力量保肌+有氧增加消耗）两边讲清起步方向，挑 2～3 个重点；
-        3. 用到用户的热量/蛋白参考数字，但必须用大白话表达（绝不裸丢 TDEE / BMR 缩写）；
-        4. 不硬推训练草稿卡，也不甩一整套饮食课表。
-      threshold: 0.7
-
-- description: "[减脂] F03 结合档案问热量蛋白：严禁蹭到「结合→跑跳结合」走 ask，说人话报核心数字"
-  tags: [fat_loss, regression, calorie, llm_first, legacy_literal]
-  metadata: {code: F03, domain: nutrition, tier: gold, format: single, p0: false, dim: expertise}
-  vars:
-    question: "结合我的档案，减脂期每天大概该吃多少热量和蛋白？"
-    profile:
-      goal: "减脂"
-      experience: "进阶"
-      weight_kg: 75
-      height_cm: 178
-      days_per_week: 4
-      gender: "男"
-      birth_date: "1996-06-15"
-  assert:
-    - type: javascript
-      value: file://assertions/topic.js
-      config: {topic: qa, route: chat}
-    - type: javascript
-      value: file://assertions/branch.js
-      config: {model_called: true}
-    - type: javascript
-      value: file://assertions/nutrition.js
-      config: {goal: "减脂"}
-    - type: javascript
-      value: file://assertions/text.js
-      config:
-        not_contains: ["你指的是哪一个", "对应到好几种", "跑跳结合"]
-        forbid_json: true
-        forbid_jargon: true
-    - type: llm-rubric
-      rubricPrompt: file://judges/qa_quality_v2.txt
-      metric: qa_quality
-      value: |
-        1. 挑重点说人话，绝不出现动作消歧反问或机器腔；
-        2. 不编造精细三餐菜单。
-      threshold: 0.7
-
 - description: "[减脂] F03b 缺基础资料问热量蛋白：自然提醒补齐身高/性别/生日，不说“参考值待补全”"
   tags: [fat_loss, regression, calorie, missing_profile, llm_first]
   metadata: {code: F03b, domain: nutrition, tier: extra, format: single, p0: false, dim: qa_quality}
@@ -147,7 +75,7 @@
 
 - description: "[减脂] F04 一周饮食计划：必须进模型说人话，直给 2 个重点数字+诚恳边界（不硬拼、不画大饼）"
   tags: [fat_loss, regression, nutrition, llm_first, legacy_literal]
-  metadata: {code: F04, domain: nutrition, tier: extra, format: single, p0: false, dim: nutrition}
+  metadata: {code: F04, domain: nutrition, tier: gold, format: single, p0: false, dim: nutrition}
   vars:
     question: "帮我写一份一周减脂饮食计划"
     profile:
