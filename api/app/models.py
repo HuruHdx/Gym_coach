@@ -386,6 +386,10 @@ PLAN_GEAR_TAGS = (
 # 动作槽位角色（存 Exercise.slot_roles / PlanExercise.role）
 PLAN_SLOT_ROLES = ("main", "assist", "isolation", "warmup")
 
+# AI 教练筛选用的训练实质目标（与 H5 scene_tag 展示栏目正交）
+PLAN_GOAL_TAGS = ("增肌", "减脂", "力量", "塑形", "体能恢复")
+PLAN_AUDIENCE_OPTIONS = ("通用", "女性优先", "男性优先")
+
 
 class PlanTemplate(SQLModel, table=True):
     """可上下架的训练计划模板主表。"""
@@ -405,9 +409,13 @@ class PlanTemplate(SQLModel, table=True):
     muscle_tags: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # 筛选用：胸/背/腿…
     split_summary: Optional[str] = Field(default=None, max_length=80)  # 卡片副文案：胸 · 背 · 腿
     gear_tags: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # 见 PLAN_GEAR_TAGS
+    # AI 实质维度：训练目标多选（与 scene_tag 展示栏目解耦）
+    goal_tags: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    # AI 实质维度：适用人群单选
+    audience: str = Field(default="通用", max_length=16)
     description: Optional[str] = None
     cover_url: Optional[str] = Field(default=None, max_length=512)
-    # H5 人话筛选：三分化|四分化|五分化|博主同款|单部位专项|新手入门（可空，列表可兜底派生）
+    # 仅 H5 前端展示栏目（热门计划/博主同款/编辑精选…）；运营可自由增改，AI 绝不拿它做硬过滤
     scene_tag: Optional[str] = Field(default=None, index=True, max_length=32)
     is_published: bool = Field(default=False, index=True)
     sort_order: int = Field(default=0, index=True)

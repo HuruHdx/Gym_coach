@@ -47,6 +47,13 @@ _SWAP_OR_ADD_CUES = ("换", "改动作", "加", "补", "新增", "替换", "替�
 _ADD_CUES = ("加一个", "加个", "再加", "新增", "补充", "加进")
 _GEAR_WORDS = ("哑铃", "杠铃", "壶铃", "绳索", "史密斯")
 _SETS_ALL_RE = re.compile(r"(?:都|全|全部|统统)(?:改成|改为|调成|设为|改到)?\s*(\d{1,2})\s*组")
+# 用户原话明确指定目标重量或主动要求冲大重量时，豁免历史重量幻觉跳变校验
+_EXPLICIT_WEIGHT_SPEC_RE = re.compile(
+    r"(?:用|安排|往|打到|加到|提到|改成|改为|调成|设为|上到|冲到|试)\s*\d+(?:\.\d+)?\s*(?:kg|公斤|千克)",
+    re.I,
+)
+_BREAKTHROUGH_WEIGHT_CUES = ("突破", "冲大重量", "上大重量", "试大重量", "个人最好", "破纪录", "PR")
+_WEIGHT_JUMP_RATIO = 0.40
 # 动作数 / 总组数豁免拆开：单动作「做 5 组」不豁免整场动作数上限
 _EXPLICIT_ACTION_COUNT_RE = re.compile(r"\d{1,2}\s*个(?:动作|项目)")
 _EXPLICIT_TOTAL_SETS_RE = re.compile(
@@ -338,7 +345,115 @@ def _verify_plan_submission(
                 "请将所有抗阻动作调整为轻负荷、10～15 次的技术练习。"
             )
 
+    # 抗阻重量 vs 历史：仅拦幻觉级 ±40% 跳变（同重加次数合法；疲劳/伤病/用户点名重量豁免）
+    weight_jump_hits = _weight_hallucination_jumps(items, ctx, raw_text)
+    if weight_jump_hits:
+        violations.append(
+            "卡片重量相对历史记录出现幻觉级跳变（"
+            + "；".join(weight_jump_hits)
+            + "），请按上次重量附近小幅调整或同重加次数，勿大幅跳变。"
+        )
+
     return violations
+
+
+def _user_explicit_weight_or_breakthrough(raw_text: str) -> bool:
+    text = str(raw_text or "").strip()
+    if not text:
+        return False
+    if _EXPLICIT_WEIGHT_SPEC_RE.search(text):
+        return True
+    return any(cue in text for cue in _BREAKTHROUGH_WEIGHT_CUES)
+
+
+def _parse_item_weight_kg(meta: dict[str, Any]) -> float | None:
+    raw = meta.get("weight")
+    if raw is None or raw == "":
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        m = re.search(r"(\d+(?:\.\d+)?)", str(raw))
+        if not m:
+            return None
+        val = float(m.group(1))
+    return val if val > 0 else None
+
+
+def _lookup_last_weight_kg(exercise_name: str, ctx: ToolContext) -> float | None:
+    """按 canonicalize / resolve_catalog_detail 对齐 ExerciseStats.last_weight。"""
+    from app.exercises_catalog import resolve_catalog_detail
+    from app.models import ExerciseStats
+    from app.tenancy import current_user_id
+    from sqlmodel import select
+
+    detail = resolve_catalog_detail(exercise_name)
+    canon = canonicalize_exercise(exercise_name) or str(exercise_name or "").strip()
+    aliases = {canon}
+    if detail and detail.get("name"):
+        aliases.add(canonicalize_exercise(str(detail["name"])) or str(detail["name"]))
+        aliases.add(str(detail["name"]).strip())
+    aliases.discard("")
+    if not aliases:
+        return None
+
+    uid = current_user_id()
+    stmt = select(ExerciseStats)
+    if uid is not None:
+        stmt = stmt.where(ExerciseStats.user_id == uid)
+    for row in ctx.session.exec(stmt.order_by(ExerciseStats.updated_at.desc()).limit(80)).all():
+        row_name = str(row.exercise_name or "").strip()
+        row_canon = canonicalize_exercise(row_name) or row_name
+        if row_name in aliases or row_canon in aliases:
+            if row.last_weight is not None and float(row.last_weight) > 0:
+                return float(row.last_weight)
+        # 简称 ↔ 全称：任一侧包含另一侧且长度足够
+        for alias in aliases:
+            if len(alias) >= 2 and len(row_canon) >= 2 and (alias in row_canon or row_canon in alias):
+                if row.last_weight is not None and float(row.last_weight) > 0:
+                    return float(row.last_weight)
+    return None
+
+
+def _weight_hallucination_jumps(
+    items: list[Any],
+    ctx: ToolContext,
+    raw_text: str,
+) -> list[str]:
+    """无疲劳、无伤病、用户未点名重量时，拦卡片 weight 相对 last_weight 超 ±40% 的跳变。"""
+    params = ctx.intent.params or {}
+    if params.get("fatigue"):
+        return []
+    if ctx.injuries:
+        return []
+    if _user_explicit_weight_or_breakthrough(raw_text):
+        return []
+
+    from app.exercises_catalog import modalities_of
+
+    hits: list[str] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()
+        if not title:
+            continue
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        card_w = _parse_item_weight_kg(meta)
+        if card_w is None:
+            continue
+        mods = set(modalities_of(title) or [])
+        modality = str(meta.get("modality") or "").strip()
+        non_resistance = {"有氧", "HIIT", "灵活性"}
+        if modality in non_resistance or (mods and mods <= non_resistance):
+            continue
+        last_w = _lookup_last_weight_kg(title, ctx)
+        if last_w is None or last_w <= 0:
+            continue
+        ratio = abs(card_w - last_w) / last_w
+        if ratio > _WEIGHT_JUMP_RATIO:
+            hits.append(f"{title} 卡片{card_w:g}kg vs 上次{last_w:g}kg")
+    return hits
 
 
 def _deterministic_sanitize_plan(

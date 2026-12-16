@@ -267,6 +267,8 @@ def test_l0_table05_fat_loss_template_gate_blocks_bulking_splits():
             title="经典增肌三分化",
             subtitle="胸背腿稳步增长",
             scene_tag="增肌强化",
+            goal_tags=["增肌"],
+            audience="通用",
             level="intermediate",
             days_per_week=3,
             minutes_max=50,
@@ -298,6 +300,8 @@ def test_l0_table05_fat_loss_template_gate_blocks_bulking_splits():
             title="25分钟减脂燃脂HIIT",
             subtitle="低门槛减脂心肺",
             scene_tag="女性专项",
+            goal_tags=["减脂"],
+            audience="女性优先",
             level="beginner",
             days_per_week=3,
             minutes_max=25,
@@ -631,7 +635,7 @@ def test_l0_table11_card_arbitration_and_structure_mismatch():
 
 def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
     from app.brain.intent_rewrite import reconcile_diet_only_capabilities
-    from app.exercise_mapping import patch_chest_slot_roles
+    from app.exercise_mapping import patch_back_isolation_slot_roles, patch_chest_slot_roles
 
     # 1) 胸部夹胸/飞鸟 -> isolation；胸部双杠臂屈伸 -> main/assist + 水平推
     pat1, roles1, dirty1 = patch_chest_slot_roles("蝴蝶机夹胸", "lever seated fly", "胸", "水平推", ["assist", "main"])
@@ -639,6 +643,24 @@ def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
 
     pat2, roles2, dirty2 = patch_chest_slot_roles("双杠臂屈伸(偏胸)", "chest dip", "胸", "肘屈伸(弯举/臂屈伸)", ["isolation"])
     assert dirty2 and roles2 == ["main", "assist"] and pat2 == "水平推"
+
+    # 1b) 背部直臂下拉/上拉 -> isolation；复合高位下拉/划船/引体不动
+    pat3, roles3, dirty3 = patch_back_isolation_slot_roles(
+        "绳索直臂下拉", "cable straight arm pulldown", "背", "垂直拉", ["assist", "main"]
+    )
+    assert dirty3 and roles3 == ["isolation"] and pat3 == "垂直拉"
+    _, roles3b, dirty3b = patch_back_isolation_slot_roles(
+        "绳索直臂下拉", "cable straight arm pulldown", "背", "垂直拉", ["isolation"]
+    )
+    assert not dirty3b and roles3b == ["isolation"]
+
+    for zh, en in (
+        ("绳索杠高位下拉", "cable bar lat pulldown"),
+        ("俯身杠铃划船", "barbell bent over row"),
+        ("引体向上", "pull-up"),
+    ):
+        _, roles_keep, dirty_keep = patch_back_isolation_slot_roles(zh, en, "背", "垂直拉", ["assist", "main"])
+        assert not dirty_keep and roles_keep == ["assist", "main"]
 
     # 2) 纯饮食计划收回 recommend；跨能力算热量+荐减脂计划保留 recommend 进 multi
     pure_diet = Intent(

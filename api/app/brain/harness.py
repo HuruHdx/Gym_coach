@@ -99,6 +99,10 @@ _TEXT_STRENGTH_CLAIM_RE = re.compile(
 )
 _CARD_CARDIO_MODALITIES = frozenset({"有氧", "HIIT"})
 _CARD_RESISTANCE_MODALITIES = frozenset({"抗阻"})
+# 正文把某卡片动作与建议重量绑定（往/用/安排 Xkg），但卡片 weight 明显不等
+_WEIGHT_BIND_VERBS = ("往", "用", "安排", "打到", "加到", "提到", "试", "改成", "改为")
+_HISTORY_WEIGHT_CUE_RE = re.compile(r"(上次|历史|上一次|之前)\s*\d+(?:\.\d+)?\s*(?:kg|公斤|千克)", re.I)
+_KG_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)", re.I)
 
 
 @dataclass
@@ -189,6 +193,72 @@ def friendly_error_message(error_kind: str | None, *, scene: SceneName) -> str:
         "我暂时没顺利展开这条分析，请换个具体动作问我，或稍后重试。"
         if is_analysis
         else "抱歉，刚才没能顺利生成这版课表，请再发一次或先去「计划库」选套计划开练。"
+    )
+
+
+# 中文字符：乱码/抽风回复守门用（问答 / 闲聊 / 医疗 / 决策 / Harness 纯文本共用）
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def is_corrupted_coach_reply(text: str) -> bool:
+    """判定明显抽风/不可用回复：空串、中文过少、乱码替代符、未闭合/破损 JSON 碎片泄漏。"""
+    s = (text or "").strip()
+    if not s:
+        return True
+    if len(_CJK_CHAR_RE.findall(s)) < 4:
+        return True
+    if "\ufffd" in s:
+        return True
+    # 仅拦未闭合或无法解析的 {"text": ... 碎片；完整 JSON 稿留给上层解包，勿误杀
+    if s.startswith("{") and '"text"' in s:
+        try:
+            json.loads(s)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return True
+    return False
+
+
+def safe_coach_fallback(*, safety_risk: str = "none", is_off_topic: bool = False) -> str:
+    """按场景提供清晰友好降级文案；绝不暴露原始异常。"""
+    if safety_risk == "medical_red_flag":
+        return (
+            "请立刻停止训练，找个安全的地方坐下休息，尽快线下就医评估。"
+            "如果胸痛或胸闷加重、或出现呼吸困难，请立即拨打 120 急救。"
+        )
+    if safety_risk == "medical_caution":
+        return (
+            "这种情况请先咨询产科或专科医生评估许可后再练，"
+            "暂不要盲目开展高风险或腹部、关节高压类训练。"
+        )
+    if is_off_topic:
+        return "我这边只专注健身训练与饮食，这类非健身请求帮不上忙。"
+    return "刚刚信号有点卡顿，麻烦再发一次，我马上按你的情况给你回复。"
+
+
+async def produce_usable_coach_text(
+    produce: Callable[[], Any],
+    *,
+    safety_risk: str = "none",
+    is_off_topic: bool = False,
+) -> tuple[str, str | None]:
+    """调用 produce 取文案；乱码则静默重试 1 次；仍异常则友好兜底。返回 (text, error)。"""
+    last_err: str | None = None
+    for attempt in range(2):
+        try:
+            text = str(await produce() or "").strip()
+            if not is_corrupted_coach_reply(text):
+                return text, None
+            log.warning(
+                "corrupted coach reply (attempt %s): %r",
+                attempt + 1,
+                text[:96],
+            )
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)[:240]
+            log.warning("coach reply produce error (attempt %s): %s", attempt + 1, exc)
+    return (
+        safe_coach_fallback(safety_risk=safety_risk, is_off_topic=is_off_topic),
+        last_err,
     )
 
 
@@ -385,8 +455,71 @@ def draft_structure_facts(plan: dict[str, Any] | None) -> str:
     return "【最终卡片动作事实（正文结构说明唯一依据）】\n" + "\n".join(lines)
 
 
+def _exercise_name_aliases(title: str) -> list[str]:
+    """动作全名 + 常用简称（去器械前缀），供嘴卡重量对齐轻检。"""
+    name = str(title or "").strip()
+    if not name:
+        return []
+    out = [name]
+    for prefix in ("杠铃", "哑铃", "绳索", "史密斯", "器械", "固定器械", "坐姿", "站姿", "俯身"):
+        if name.startswith(prefix) and len(name) > len(prefix) + 1:
+            short = name[len(prefix) :]
+            if short not in out:
+                out.append(short)
+    return out
+
+
+def _parse_meta_weight_kg(meta: dict[str, Any]) -> float | None:
+    raw = meta.get("weight")
+    if raw is None or raw == "":
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        m = _KG_NUM_RE.search(str(raw))
+        if not m:
+            return None
+        val = float(m.group(1))
+    return val if val > 0 else None
+
+
+def _suggested_weight_near_name(body: str, aliases: list[str]) -> float | None:
+    """正文在动作名附近用「往/用/安排 Xkg」绑定时，取出建议重量（忽略「上次 Xkg」历史原值）。
+
+    按中英文分句标点拆子句，仅当同一子句内同时出现 alias、绑定动词与 kg 数字时才匹配，
+    避免「卧推按 70kg 练，绳索夹胸先用 15kg」跨逗号错绑。
+    """
+    if not body or not aliases:
+        return None
+    # 先挖掉「上次/历史 Nkg」片段，避免误把历史原值当今日建议
+    scrubbed = _HISTORY_WEIGHT_CUE_RE.sub(" ", body)
+    clauses = [
+        c.strip()
+        for c in re.split(r"(?:[，。；！？\n,!?;]+|(?<!\d)\.(?!\d))+", scrubbed)
+        if c.strip()
+    ]
+    best: float | None = None
+    best_dist = 10**9
+    for clause in clauses:
+        if not any(v in clause for v in _WEIGHT_BIND_VERBS):
+            continue
+        for alias in aliases:
+            if len(alias) < 2 or alias not in clause:
+                continue
+            for m in _KG_NUM_RE.finditer(clause):
+                kg = float(m.group(1))
+                name_pos = clause.find(alias)
+                while name_pos >= 0:
+                    dist = abs(name_pos - m.start())
+                    if dist < best_dist:
+                        best_dist = dist
+                        best = kg
+                    name_pos = clause.find(alias, name_pos + 1)
+    return best
+
+
 def card_text_structure_mismatch(text: str, plan: dict[str, Any] | None) -> list[str]:
-    """3B 轻检：最终卡片结构化课型 vs 正文宣称是否一致（基于 modality 字段）。"""
+    """3B 轻检：最终卡片结构化课型/重量 vs 正文宣称是否一致。"""
     body = str(text or "")
     if not body.strip() or not isinstance(plan, dict):
         return []
@@ -396,13 +529,32 @@ def card_text_structure_mismatch(text: str, plan: dict[str, Any] | None) -> list
         return []
     mods = {_item_modality(it) for it in items}
     mods.discard("")
-    if not mods:
-        return []
-    has_resistance = bool(mods & _CARD_RESISTANCE_MODALITIES)
-    only_cardio = mods and mods <= _CARD_CARDIO_MODALITIES and not has_resistance
     hits: list[str] = []
-    if only_cardio and _TEXT_STRENGTH_CLAIM_RE.search(body):
-        hits.append("图文不一致：卡片全是有氧/HIIT，正文却宣称力量/抗阻打底")
+    if mods:
+        has_resistance = bool(mods & _CARD_RESISTANCE_MODALITIES)
+        only_cardio = mods and mods <= _CARD_CARDIO_MODALITIES and not has_resistance
+        if only_cardio and _TEXT_STRENGTH_CLAIM_RE.search(body):
+            hits.append("图文不一致：卡片全是有氧/HIIT，正文却宣称力量/抗阻打底")
+
+    # 嘴卡重量直接冲突：正文绑定建议重量 ≠ 卡片 meta.weight（历史原值引用放行）
+    for it in items:
+        title = str(it.get("title") or "").strip()
+        if not title:
+            continue
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        card_w = _parse_meta_weight_kg(meta)
+        if card_w is None:
+            continue
+        aliases = _exercise_name_aliases(title)
+        suggested = _suggested_weight_near_name(body, aliases)
+        if suggested is None:
+            continue
+        # 允许约 1kg / 3% 浮点误差
+        tol = max(1.0, card_w * 0.03)
+        if abs(suggested - card_w) > tol:
+            hits.append(
+                f"嘴卡重量不一致：正文建议「{title}」约 {suggested:g}kg，卡片却是 {card_w:g}kg，请对齐"
+            )
     return hits
 
 
@@ -760,8 +912,43 @@ async def run_agent_harness(
                             }
                         )
                         continue
+                    final_text = sanitize_coach_text(content) if expr_hits else content
+                    # 乱码/抽风：静默重试 1 次，仍异常则友好兜底（不泄漏异常）
+                    if is_corrupted_coach_reply(final_text):
+                        log.warning(
+                            "harness plain-text corrupted reply: %r",
+                            (final_text or "")[:96],
+                        )
+                        try:
+                            prev_retry = usage_bucket["calls"]
+                            retry_turn = await llm.chat_turn(
+                                messages,
+                                tools=active_tools or None,
+                                temperature=cfg.temperature,
+                            )
+                            manual_tokens += _extract_manual_tokens(
+                                retry_turn, usage_bucket, prev_retry
+                            )
+                            retry_content = str(retry_turn.get("content") or "")
+                            retry_hits = (
+                                expression_pollution_hits(retry_content)
+                                if cfg.check_expression
+                                else []
+                            )
+                            final_text = (
+                                sanitize_coach_text(retry_content)
+                                if retry_hits
+                                else retry_content
+                            )
+                        except Exception as retry_exc:  # noqa: BLE001
+                            log.warning(
+                                "harness plain-text retry error: %s", retry_exc
+                            )
+                            final_text = ""
+                        if is_corrupted_coach_reply(final_text):
+                            final_text = safe_coach_fallback()
                     result.ok = True
-                    result.text = sanitize_coach_text(content) if expr_hits else content
+                    result.text = final_text
                     result.stop_reason = "completed"
                     result.degrade_level = 2 if forced_last_step else 0
                     result.steps.append(step_record)
@@ -1129,9 +1316,33 @@ async def run_agent_harness(
                     }
                 )
                 if not cfg.finish_tools:
-                    if content.strip():
+                    final_text = content
+                    if is_corrupted_coach_reply(final_text):
+                        log.warning(
+                            "harness force plain-text corrupted: %r",
+                            (final_text or "")[:96],
+                        )
+                        try:
+                            prev_retry = usage_bucket["calls"]
+                            retry_turn = await llm.chat_turn(
+                                messages,
+                                tools=None,
+                                temperature=cfg.temperature,
+                            )
+                            manual_tokens += _extract_manual_tokens(
+                                retry_turn, usage_bucket, prev_retry
+                            )
+                            final_text = str(retry_turn.get("content") or "")
+                        except Exception as retry_exc:  # noqa: BLE001
+                            log.warning(
+                                "harness force plain-text retry error: %s", retry_exc
+                            )
+                            final_text = ""
+                        if is_corrupted_coach_reply(final_text):
+                            final_text = safe_coach_fallback()
+                    if final_text.strip():
                         result.ok = True
-                        result.text = content
+                        result.text = final_text
                         result.degrade_level = 2
                 else:
                     for tc in tool_calls:

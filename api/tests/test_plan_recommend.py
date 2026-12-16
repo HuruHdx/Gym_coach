@@ -25,18 +25,24 @@ def _card(
     days_per_week: int = 3,
     block_count: int = 3,
     sort_order: int = 0,
+    goal_tags: list[str] | None = None,
+    audience: str | None = None,
+    gear_tags: list[str] | None = None,
 ) -> dict:
     return {
         "id": plan_id,
         "title": title or f"计划{plan_id}",
         "subtitle": subtitle,
         "scene_tag": scene,
+        "goal_tags": list(goal_tags or []),
+        "audience": audience or "通用",
         "level": "beginner",
         "level_label": "新手",
         "days_per_week": days_per_week,
         "minutes_label": "45 分钟",
         "split_summary": split_summary,
         "muscle_tags": list(muscles or ["胸", "背"]),
+        "gear_tags": list(gear_tags or []),
         "cover_url": None,
         "block_count": block_count,
         "sort_order": sort_order,
@@ -44,9 +50,16 @@ def _card(
 
 
 SAMPLE = [
-    _card("hot", "热门计划", muscles=["胸", "背"], sort_order=1),
-    _card("female", "女性专项", muscles=["臀", "腿"], sort_order=2),
-    _card("chest", "增肌专项", muscles=["胸"], sort_order=3),
+    _card("hot", "热门计划", muscles=["胸", "背"], goal_tags=["增肌"], sort_order=1),
+    _card(
+        "female",
+        "女性专项",
+        muscles=["臀", "腿"],
+        audience="女性优先",
+        goal_tags=["塑形"],
+        sort_order=2,
+    ),
+    _card("chest", "增肌专项", muscles=["胸"], goal_tags=["增肌"], sort_order=3),
 ]
 
 # 库里只有增肌力量分化时，「我想减脂」不应兜底推出这三套
@@ -205,3 +218,172 @@ def test_recommend_fat_loss_miss_returns_advice_chips_not_hypertrophy_cards():
     assert "模板库暂无" not in text
     labels = [s["label"] for s in out["suggestions"]]
     assert labels == [c["label"] for c in FAT_LOSS_MISS_CHIPS]
+
+
+def test_retrieve_plans_ignores_scene_tag_hard_filter_hits_by_goal_and_split():
+    """三分化放进「博主同款」栏目，但 goal_tags=增肌 时仍应按实质命中。"""
+    lib = [
+        _card(
+            "blogger-ppl",
+            "博主同款",
+            title="博主同款三分化增肌",
+            split_summary="推拉腿三分化",
+            goal_tags=["增肌"],
+            audience="通用",
+            muscles=["胸", "背", "腿"],
+            sort_order=1,
+        ),
+        _card(
+            "cut-hiit",
+            "热门计划",
+            title="居家燃脂循环",
+            split_summary="减脂HIIT",
+            goal_tags=["减脂"],
+            muscles=["全身"],
+            sort_order=2,
+        ),
+    ]
+    with patch("app.brain.plan_recommend.list_published_plans", return_value=lib):
+        # 旧逻辑 scene_tag=博主同款 硬过滤会漏；现应靠 goal/split 命中
+        hits = retrieve_plans(
+            None,  # type: ignore[arg-type]
+            scene_tag="增肌专项",  # 不应硬过滤掉博主同款
+            prefer_goal_tags=["增肌"],
+            q="三分化",
+            limit=3,
+        )
+    assert hits
+    assert hits[0]["id"] == "blogger-ppl"
+    assert hits[0]["goal_tags"] == ["增肌"]
+    assert hits[0]["gear_tags"] == []
+
+
+def test_retrieve_plans_gender_mutex_uses_audience_not_scene():
+    """性别互斥走 audience；scene_tag 即使写成「热门计划」也应按 audience 过滤。"""
+    lib = [
+        _card(
+            "female-tone",
+            "热门计划",  # 运营把女性计划塞进热门栏目
+            title="翘臀塑形",
+            audience="女性优先",
+            goal_tags=["塑形"],
+            muscles=["臀", "腿"],
+            sort_order=1,
+        ),
+        _card(
+            "general-ppl",
+            "热门计划",
+            title="通用三分化",
+            audience="通用",
+            goal_tags=["增肌"],
+            muscles=["胸", "背", "腿"],
+            sort_order=2,
+        ),
+    ]
+    with patch("app.brain.plan_recommend.list_published_plans", return_value=lib):
+        male_hits = retrieve_plans(None, gender="男", limit=5)  # type: ignore[arg-type]
+    ids = {c["id"] for c in male_hits}
+    assert "female-tone" not in ids
+    assert "general-ppl" in ids
+
+
+def test_retrieve_plans_fat_loss_gate_uses_goal_tags_not_scene():
+    """减脂门禁走 goal_tags；scene 写成博主同款也不挡。"""
+    lib = HYPERTROPHY_ONLY + [
+        _card(
+            "blogger-cut",
+            "博主同款",
+            title="某某博主燃脂课",
+            split_summary="力量+有氧",
+            goal_tags=["减脂"],
+            muscles=["全身"],
+            sort_order=0,
+        )
+    ]
+    with patch("app.brain.plan_recommend.list_published_plans", return_value=lib):
+        hits = retrieve_plans(None, goal_filter="减脂", limit=3)  # type: ignore[arg-type]
+    assert [c["id"] for c in hits] == ["blogger-cut"]
+    assert hits[0]["audience"] == "通用"
+
+
+def test_card_audience_explicit_general_not_overridden_by_scene():
+    """显式 audience=通用 不得被旧 scene_tag（如女性专项）反覆盖。"""
+    from app.brain.plan_recommend import _card_audience, derive_substance_from_legacy
+
+    card = {
+        "title": "通用三分化",
+        "scene_tag": "女性专项",
+        "audience": "通用",
+        "goal_tags": ["增肌"],
+    }
+    assert _card_audience(card) == "通用"
+
+    goals, aud = derive_substance_from_legacy(
+        scene_tag="女性专项",
+        title="随便",
+        audience="通用",
+    )
+    assert aud == "通用"
+    assert goals == [] or isinstance(goals, list)
+
+    # 缺字段时才按 scene 兜底
+    assert _card_audience({"title": "女向计划", "scene_tag": "女性专项"}) == "女性优先"
+
+
+def test_backfill_plan_template_substance_keeps_explicit_general(tmp_path, monkeypatch):
+    """DB 回填：audience 已是「通用」不按 scene 覆盖；种子 goal_tags 空时幂等补回。"""
+    from sqlmodel import Session, SQLModel, create_engine
+
+    from app.models import PlanTemplate, utcnow
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'bf.db'}")
+    SQLModel.metadata.create_all(engine)
+    now = utcnow()
+    with Session(engine) as session:
+        session.add(
+            PlanTemplate(
+                id="keep-general",
+                title="热门女栏但通用人群",
+                scene_tag="女性专项",
+                goal_tags=[],
+                audience="通用",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            PlanTemplate(
+                id="three-split-classic",
+                title="热门三分化",
+                scene_tag="热门计划",
+                goal_tags=[],
+                audience="通用",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            PlanTemplate(
+                id="legacy-female",
+                title="旧女专项",
+                scene_tag="女性专项",
+                goal_tags=[],
+                audience="",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+
+    import app.db as db_mod
+
+    monkeypatch.setattr(db_mod, "engine", engine)
+    db_mod._backfill_plan_template_substance()
+
+    with Session(engine) as session:
+        keep = session.get(PlanTemplate, "keep-general")
+        assert keep is not None and keep.audience == "通用"
+        three = session.get(PlanTemplate, "three-split-classic")
+        assert three is not None and three.goal_tags == ["增肌", "力量"]
+        legacy = session.get(PlanTemplate, "legacy-female")
+        assert legacy is not None and legacy.audience == "女性优先"

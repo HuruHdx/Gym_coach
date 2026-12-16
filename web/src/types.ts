@@ -396,6 +396,10 @@ export type KeyLift = {
   reps?: number | null;
   delta_kg: number;
   delta_label: string;
+  /** 是否存在更早对比基线；无基线时 delta_label 为「首次记录」 */
+  has_baseline?: boolean;
+  baseline_weight?: number | null;
+  baseline_date?: string | null;
   trend: string;
   is_pr: boolean;
   last_date?: string | null;

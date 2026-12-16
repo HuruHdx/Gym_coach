@@ -375,6 +375,58 @@ def patch_chest_slot_roles(
     return pat, roles, changed
 
 
+def patch_back_isolation_slot_roles(
+    name_zh: str | None,
+    name_en: str | None,
+    muscle: str | None,
+    movement_pattern: str | None,
+    slot_roles: list[str] | None,
+) -> tuple[str | None, list[str], bool]:
+    """Fix mislabeled back shoulder-extension isolation (straight-arm pulldown / pullover).
+
+    直臂下拉等单关节肩伸在 taxonomy 上常挂「垂直拉」，启发式会标成 assist/main；
+    交卷排序自愈因此把它当复合主项放行。此处幂等收成 isolation，不碰高位下拉/划船/引体。
+    """
+    zh = (name_zh or "").strip()
+    en = (name_en or "").strip().lower()
+    m = (muscle or "").strip()
+    roles = [str(r).strip() for r in (slot_roles or []) if str(r).strip()]
+    pat = (movement_pattern or "").strip() or None
+    if m != "背" or "warmup" in roles:
+        return pat, roles, False
+
+    # 明显复合拉：划船 / 引体 / 普通高位下拉（无直臂）一律不动
+    compound_zh = any(k in zh for k in ("划船", "引体", "硬拉"))
+    compound_en = any(k in en for k in (" row", "row ", "pull-up", "pull up", "chin-up", "chin up", "deadlift"))
+    if compound_zh or compound_en:
+        return pat, roles, False
+    # 「高位下拉」本身是复合；仅当同时带直臂才走孤立
+    if "高位下拉" in zh and "直臂" not in zh:
+        return pat, roles, False
+    if "pulldown" in en and "straight" not in en and "pullover" not in en:
+        return pat, roles, False
+
+    # 复合杂糅：上拉转推举 / 接住 等
+    if any(k in zh for k in ("转推举", "接住")) or "to press" in en or "catch" in en:
+        return pat, roles, False
+
+    is_straight_arm_pulldown = ("直臂" in zh and any(k in zh for k in ("下拉", "下压", "上拉"))) or (
+        ("straight arm" in en or "straight-arm" in en)
+        and any(k in en for k in ("pulldown", "pull down", "pullover"))
+    )
+    is_pullover = (
+        "pullover" in en
+        or ("仰卧" in zh and "上拉" in zh)
+        or ("直臂" in zh and "上拉" in zh)
+    )
+    if not (is_straight_arm_pulldown or is_pullover):
+        return pat, roles, False
+
+    if roles == ["isolation"]:
+        return pat, roles, False
+    return pat, ["isolation"], True
+
+
 def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     """Add derived coach fields onto an openGym JSON row (non-destructive copy)."""
     name_en = row.get("name_en") or ""

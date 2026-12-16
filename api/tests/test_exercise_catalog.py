@@ -1,5 +1,6 @@
 """openGym catalog mapping + retrieval."""
 
+from app.brain.tools import _stats_match_muscles
 from app.exercise_mapping import map_gear, map_modality, map_muscle, map_roles
 from app.exercises_catalog import (
     find_catalog_mentions_in_text,
@@ -7,7 +8,10 @@ from app.exercises_catalog import (
     format_candidates_block,
     is_banned_for_injuries,
     looks_like_exercise_name,
+    modalities_of,
+    resolve_catalog_detail,
     retrieve_candidates,
+    roles_of,
 )
 
 
@@ -110,3 +114,23 @@ def test_cleaned_high_risk_joint_stress_for_waist_and_shoulder():
     assert "杠铃深蹲" not in leg_names
     assert "杠铃前蹲" not in leg_names
     assert "杠铃全蹲" not in leg_names
+
+
+def test_roles_of_short_names_containment_fallback():
+    """历史简称/旧名应能回流肌群，避免 history_get_exercise_stats 按部位过滤空命中。"""
+    assert "背" in roles_of("高位下拉")
+    assert "背" in roles_of("杠铃划船")
+    assert "背" in roles_of("坐姿划船")
+    assert "肩" in roles_of("哑铃推举")
+    # 优先 coach_core「坐姿哑铃推举」，勿粘到「哑铃推举深蹲」等异部位
+    press = resolve_catalog_detail("哑铃推举")
+    assert press is not None and press["muscle"] == "肩"
+    assert resolve_catalog_detail("高位下拉") is not None
+    assert resolve_catalog_detail("杠铃划船") is not None
+    # modalities 共用同一解析入口
+    assert "抗阻" in modalities_of("高位下拉")
+    assert "抗阻" in modalities_of("杠铃划船")
+    # 统计部位过滤：简称存档也能按背命中
+    assert _stats_match_muscles("高位下拉", ["背"])
+    assert _stats_match_muscles("杠铃划船", ["背"])
+    assert not _stats_match_muscles("高位下拉", ["胸"])

@@ -380,10 +380,25 @@ def _seed_eval_active_plan(session: Session, profile: Profile, active_plan: Any)
 
 
 def _seed_eval_plan_templates(session: Session, raw_templates: Any) -> None:
-    """评测夹具：写入已发布计划模板，供荐模板命中与性别过滤评测使用。"""
+    """评测夹具：写入已发布计划模板，供荐模板命中与性别过滤评测使用。
+
+    夹具未显式给 goal_tags/audience 时，按旧 scene_tag/title 温和兜底推导（TH-01/TH-02 等）。
+    """
     if not isinstance(raw_templates, list) or not raw_templates:
         return
+    from app.brain.plan_recommend import derive_substance_from_legacy
     from app.models import PlanBlock, PlanTemplate
+
+    _level_alias = {
+        "新手入门": "beginner",
+        "新手": "beginner",
+        "beginner": "beginner",
+        "进阶": "intermediate",
+        "intermediate": "intermediate",
+        "进阶强化": "advanced",
+        "强化": "advanced",
+        "advanced": "advanced",
+    }
 
     for row in raw_templates:
         if not isinstance(row, dict):
@@ -392,17 +407,34 @@ def _seed_eval_plan_templates(session: Session, raw_templates: Any) -> None:
         title = str(row.get("title") or "").strip()
         if not tpl_id or not title:
             continue
+        scene = row.get("scene_tag")
+        explicit_goals = row.get("goal_tags")
+        explicit_audience = row.get("audience")
+        goals, audience = derive_substance_from_legacy(
+            scene_tag=str(scene) if scene else None,
+            title=title,
+            goal_tags=list(explicit_goals) if isinstance(explicit_goals, list) else None,
+            audience=str(explicit_audience) if explicit_audience else None,
+        )
+        raw_level = row.get("level") or row.get("level_label")
+        level = _level_alias.get(str(raw_level or "").strip(), None)
+        if level is None and str(raw_level or "").strip() in ("beginner", "intermediate", "advanced"):
+            level = str(raw_level).strip()
         session.add(
             PlanTemplate(
                 id=tpl_id,
                 title=title,
                 subtitle=str(row.get("subtitle") or ""),
-                scene_tag=row.get("scene_tag"),
-                level_label=row.get("level_label") or "新手入门",
+                scene_tag=scene,
+                level=level,
                 days_per_week=int(row.get("days_per_week") or 3),
-                minutes_label=str(row.get("minutes_label") or "45分钟"),
+                minutes_min=45,
+                minutes_max=45,
                 split_summary=str(row.get("split_summary") or ""),
                 muscle_tags=list(row.get("muscle_tags") or ["全身"]),
+                gear_tags=list(row.get("gear_tags") or []),
+                goal_tags=goals,
+                audience=audience,
                 is_published=bool(row.get("is_published", True)),
             )
         )

@@ -188,3 +188,18 @@ def test_cache_degrades_gracefully_without_redis():
     assert cache.set_json("gym:dash:u1:week", {"ok": True}) is False
     assert cache.acquire_lock("gym:lock:insight:1") is True
     assert cache.allow_rate_limit("gym:rate:chat:1", limit=2) is True
+
+
+def test_insight_prompt_first_affirm_and_advanced_bodyweight_progression():
+    """首次肯定与进阶自重轻松进阶变式口径并存、不打架。"""
+    from app.services.insight_service import INSIGHT_SYSTEM_PROMPT
+
+    assert "首次" in INSIGHT_SYSTEM_PROMPT
+    assert "肯定" in INSIGHT_SYSTEM_PROMPT
+    assert "未突破" in INSIGHT_SYSTEM_PROMPT or "扫兴" in INSIGHT_SYSTEM_PROMPT
+    assert "进阶" in INSIGHT_SYSTEM_PROMPT and "老炮" in INSIGHT_SYSTEM_PROMPT
+    assert "轻松" in INSIGHT_SYSTEM_PROMPT
+    assert "单腿蹲" in INSIGHT_SYSTEM_PROMPT or "保加利亚" in INSIGHT_SYSTEM_PROMPT
+    assert "离心" in INSIGHT_SYSTEM_PROMPT or "下斜俯卧撑" in INSIGHT_SYSTEM_PROMPT
+    assert "不冲突" in INSIGHT_SYSTEM_PROMPT
+    assert "公斤" in INSIGHT_SYSTEM_PROMPT or "kg" in INSIGHT_SYSTEM_PROMPT.lower()

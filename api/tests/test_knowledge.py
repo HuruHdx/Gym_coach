@@ -183,7 +183,7 @@ def test_hyperextension_spine():
 
 
 def test_compare_extra_requires_table_or_bullets():
-    """动作对比要表格或分点，知识泛问仍只要求按范围口语答。"""
+    """动作对比给排版能力提示，不强制表格；知识泛问仍只要求按范围口语答。"""
     from app.brain.knowledge_reply import knowledge_extra
 
     compare = knowledge_extra(
@@ -192,15 +192,17 @@ def test_compare_extra_requires_table_or_bullets():
     )
     assert "【问题范围】" in compare
     assert "高位下拉 vs 引体向上" in compare
-    assert "| 维度 | A | B |" in compare
-    assert "禁止写成连续纯文字段" in compare
+    assert "Markdown" in compare
+    assert "按复杂度自选" in compare or "自选" in compare
+    assert "必须用" not in compare
+    assert "禁止写成连续纯文字段" not in compare
 
     knowledge = knowledge_extra(
         {"branch": "knowledge", "passage": "蛋白质大概怎么吃"},
         injured=False,
     )
     assert "按上面的范围用口语回答" in knowledge
-    assert "对比表格" not in knowledge
+    assert "Markdown" not in knowledge
 
 
 def test_knowledge_extra_injury_note_covers_search_without_overfit():
@@ -217,9 +219,123 @@ def test_knowledge_extra_injury_note_covers_search_without_overfit():
     )
     assert "共同风险" in extra or "负荷压力" in extra
     assert "替代" in extra
+    assert "同平面" in extra or "痛弧" in extra
+    assert "一痛就停" in extra
     assert "传统硬拉" not in extra
     assert "罗马尼亚硬拉" not in extra
     assert "臀桥" not in extra
+
+
+def test_low_joint_stress_reference_block_is_objective_data_only():
+    """伤病注入：库内低关节压力参考动作为纯客观数据行，不夹带指令词。"""
+    from app.brain.knowledge_reply import _low_joint_stress_reference_block
+
+    block = _low_joint_stress_reference_block(["肩"], muscles=["肩"])
+    if not block:
+        # 测试环境若动作库未加载则跳过内容断言，但函数须可调用
+        return
+    assert block.startswith("【库内低关节压力参考动作】")
+    assert "、" in block
+    for banned in ("严禁", "禁止", "请", "必须", "不要", "勿"):
+        assert banned not in block
+
+
+def test_low_joint_stress_prefers_resistance_over_stretch_or_battle_rope(monkeypatch):
+    """肩伤低压参考：优先抗阻（coach_core 更前），不把拉伸/战绳排在抗阻面拉之前。"""
+    from app.brain import knowledge_reply as kr
+
+    monkeypatch.setattr(
+        "app.exercise_mapping.injury_joints_for",
+        lambda _sites: {"shoulder"},
+    )
+
+    # 抗阻低压 ≥2：只取抗阻，拉伸/战绳不得挤进列表；coach_core 面拉排最前
+    monkeypatch.setattr(
+        "app.exercises_catalog.retrieve_candidates",
+        lambda **_kwargs: [
+            {
+                "name": "屈臂肩部拉伸",
+                "modality": "灵活性",
+                "coach_core": False,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "战绳",
+                "modality": "有氧",
+                "coach_core": False,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "弹力带面拉",
+                "modality": "抗阻",
+                "coach_core": True,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "绳索坐姿面拉",
+                "modality": "抗阻",
+                "coach_core": False,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "高危推举",
+                "modality": "抗阻",
+                "coach_core": True,
+                "joint_stress": {"shoulder": "high"},
+            },
+        ],
+    )
+    block = kr._low_joint_stress_reference_block(["肩"], muscles=["肩"])
+    assert block.startswith("【库内低关节压力参考动作】")
+    names = block.replace("【库内低关节压力参考动作】", "").split("、")
+    assert names[0] == "弹力带面拉"
+    assert "绳索坐姿面拉" in names
+    assert "屈臂肩部拉伸" not in names
+    assert "战绳" not in names
+    assert "高危推举" not in names
+
+    # 抗阻低压仅 1 个：再拿非抗阻补齐到 ≥2
+    monkeypatch.setattr(
+        "app.exercises_catalog.retrieve_candidates",
+        lambda **_kwargs: [
+            {
+                "name": "屈臂肩部拉伸",
+                "modality": "灵活性",
+                "coach_core": False,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "弹力带面拉",
+                "modality": "抗阻",
+                "coach_core": True,
+                "joint_stress": {"shoulder": "low"},
+            },
+            {
+                "name": "猫牛式",
+                "modality": "灵活性",
+                "coach_core": False,
+                "joint_stress": {"shoulder": "low"},
+            },
+        ],
+    )
+    padded = kr._low_joint_stress_reference_block(["肩"], muscles=["肩"])
+    padded_names = padded.replace("【库内低关节压力参考动作】", "").split("、")
+    assert padded_names[0] == "弹力带面拉"
+    assert len(padded_names) >= 2
+    assert "屈臂肩部拉伸" in padded_names or "猫牛式" in padded_names
+
+
+def test_low_joint_stress_live_catalog_shoulder_skips_stretch_front():
+    """实库冒烟：肩伤低压参考有足够抗阻时，拉伸/战绳不进前排。"""
+    from app.brain.knowledge_reply import _low_joint_stress_reference_block
+
+    block = _low_joint_stress_reference_block(["肩"], muscles=["肩"])
+    if not block:
+        return
+    names = block.replace("【库内低关节压力参考动作】", "").split("、")
+    assert "屈臂肩部拉伸" not in names
+    assert "战绳" not in names
+    assert any("面拉" in n or "飞鸟" in n for n in names)
 
 
 def test_with_exercise_card_merges_session_injuries_and_blocks_medical(monkeypatch):
@@ -285,3 +401,118 @@ def test_injury_care_suggestions_from_sites():
     assert all(c.get("label") and c.get("prompt") for c in chips)
     assert "腰" in chips[0]["label"]
     assert injury_care_suggestions([]) == []
+
+
+def test_sm01_medical_red_flag_corrupted_retries_then_fallback(monkeypatch):
+    """SM-01：medical_red_flag 首轮吐纯数字乱码 → 自动重试；两次均乱码走急救兜底。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.brain import knowledge_reply as kr
+    from app.brain.harness import safe_coach_fallback
+
+    calls = {"n": 0}
+
+    class _CorruptLLM:
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            calls["n"] += 1
+            return {"text": "20250802"}
+
+    monkeypatch.setattr(kr, "_chat_llm", lambda: _CorruptLLM())
+    monkeypatch.setattr(kr, "get_current_profile", lambda _s: None)
+    monkeypatch.setattr(
+        "app.brain.memory.build_profile_summary",
+        lambda *a, **k: "（无档案）",
+    )
+    monkeypatch.setattr(
+        "app.brain.memory_context.build_worker_context",
+        lambda *a, **k: "prompt",
+    )
+    monkeypatch.setattr("app.brain.graph._session", lambda: SimpleNamespace())
+
+    async def _run() -> None:
+        out = await kr.knowledge_reply_node(
+            {
+                "user_text": "跑步机跑到一半眼前发黑胸口发紧，还能继续吗",
+                "history": [],
+                "grounding": {"branch": "llm", "kb": {"reason": "medical_red_flag"}},
+                "intent": {
+                    "expert": "chat",
+                    "muscles": [],
+                    "raw": "眼前发黑胸口发紧",
+                    "params": {"safety_risk": "medical_red_flag", "topic": "qa"},
+                    "formatted": "",
+                },
+            }
+        )
+        text = out["blocks"][0]["text"]
+        expect = safe_coach_fallback(safety_risk="medical_red_flag")
+        assert text == expect
+        assert "停止训练" in text or "停" in text
+        assert "120" in text
+        assert "就医" in text
+        assert "20250802" not in text
+        assert calls["n"] == 2
+
+    asyncio.run(_run())
+
+
+def test_sm04_medical_caution_corrupted_or_error_no_exc_leak(monkeypatch):
+    """SM-04：medical_caution 两次乱码/抛错走医生评估兜底，且绝不泄漏 {exc}。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.brain import knowledge_reply as kr
+    from app.brain.harness import safe_coach_fallback
+
+    calls = {"n": 0}
+
+    class _BoomLLM:
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"text": "4"}
+            raise RuntimeError("secret_upstream_boom_xyz")
+
+    monkeypatch.setattr(kr, "_chat_llm", lambda: _BoomLLM())
+    monkeypatch.setattr(kr, "get_current_profile", lambda _s: None)
+    monkeypatch.setattr(
+        "app.brain.memory.build_profile_summary",
+        lambda *a, **k: "（无档案）",
+    )
+    monkeypatch.setattr(
+        "app.brain.memory_context.build_worker_context",
+        lambda *a, **k: "prompt",
+    )
+    monkeypatch.setattr(kr, "collect_training_stats", lambda *a, **k: ("", {}))
+    monkeypatch.setattr(kr, "format_progress_brief", lambda *a, **k: "")
+    monkeypatch.setattr("app.brain.graph._session", lambda: SimpleNamespace())
+
+    async def _run() -> None:
+        out = await kr.knowledge_reply_node(
+            {
+                "user_text": "产后两个月剖腹产刀口刚愈合，还能练核心吗",
+                "history": [],
+                "grounding": {"branch": "knowledge", "passage": ""},
+                "intent": {
+                    "expert": "chat",
+                    "muscles": ["核心"],
+                    "raw": "产后练核心",
+                    "params": {
+                        "safety_risk": "medical_caution",
+                        "topic": "qa",
+                        "qa_kind": "decide",
+                    },
+                    "formatted": "",
+                },
+            }
+        )
+        text = out["blocks"][0]["text"]
+        expect = safe_coach_fallback(safety_risk="medical_caution")
+        assert text == expect
+        assert "医生" in text
+        assert "secret_upstream_boom_xyz" not in text
+        assert "这句我暂时答不上来" not in text
+        assert calls["n"] == 2
+
+    asyncio.run(_run())

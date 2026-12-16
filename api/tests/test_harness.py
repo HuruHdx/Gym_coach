@@ -1140,3 +1140,246 @@ def test_card_text_structure_mismatch_flags_strength_claim_on_cardio_card():
     assert "最终卡片动作事实" in facts
     assert "跑步机慢跑" in facts
     assert "课型:有氧" in facts
+
+
+def test_card_text_structure_mismatch_weight_bind_conflict_and_history_cite():
+    """嘴卡重量：正文绑 60kg 但卡片 40kg 打回；引用上次 55 今天往 60 且卡片 60 放行。"""
+    from app.brain.harness import card_text_structure_mismatch
+
+    plan = {
+        "card": {
+            "card_type": "training_draft",
+            "items": [
+                {
+                    "title": "杠铃卧推",
+                    "meta": {
+                        "sets": 4,
+                        "reps": "8-10",
+                        "muscle": "胸",
+                        "modality": "抗阻",
+                        "weight": 40,
+                    },
+                }
+            ],
+        }
+    }
+    bad = card_text_structure_mismatch("卧推今天往 60kg 试，感受一下胸的发力。", plan)
+    assert bad and "嘴卡重量不一致" in bad[0]
+
+    plan["card"]["items"][0]["meta"]["weight"] = 60
+    ok = card_text_structure_mismatch(
+        "卧推上次 55kg，今天往 60kg 试，稳一点。",
+        plan,
+    )
+    assert ok == []
+
+
+def test_card_text_structure_mismatch_weight_bind_no_cross_clause_false_positive():
+    """跨逗号多动作各自绑重量：不得把后半句 kg 错绑到前半句动作上误杀。"""
+    from app.brain.harness import card_text_structure_mismatch
+
+    plan = {
+        "card": {
+            "card_type": "training_draft",
+            "items": [
+                {
+                    "title": "杠铃卧推",
+                    "meta": {
+                        "sets": 4,
+                        "reps": "8-10",
+                        "muscle": "胸",
+                        "modality": "抗阻",
+                        "weight": 70,
+                    },
+                },
+                {
+                    "title": "绳索夹胸",
+                    "meta": {
+                        "sets": 3,
+                        "reps": "12",
+                        "muscle": "胸",
+                        "modality": "抗阻",
+                        "weight": 15,
+                    },
+                },
+            ],
+        }
+    }
+    assert (
+        card_text_structure_mismatch(
+            "杠铃卧推按 70kg 练，绳索夹胸先用 15kg。",
+            plan,
+        )
+        == []
+    )
+
+
+def test_card_text_structure_mismatch_weight_bind_keeps_decimal_kg():
+    """分句不得劈断 57.5kg；小数建议重量 vs 卡片应对齐判定。"""
+    from app.brain.harness import card_text_structure_mismatch
+
+    plan = {
+        "card": {
+            "card_type": "training_draft",
+            "items": [
+                {
+                    "title": "高位下拉",
+                    "meta": {
+                        "sets": 4,
+                        "reps": "10",
+                        "muscle": "背",
+                        "modality": "抗阻",
+                        "weight": 55,
+                    },
+                }
+            ],
+        }
+    }
+    bad = card_text_structure_mismatch("高位下拉往 57.5kg 试，肩胛收稳。", plan)
+    assert bad and "嘴卡重量不一致" in bad[0]
+
+    plan["card"]["items"][0]["meta"]["weight"] = 57.5
+    assert card_text_structure_mismatch("高位下拉往 57.5kg 试，肩胛收稳。", plan) == []
+
+
+def test_verify_plan_submission_blocks_weight_hallucination_jump():
+    """无疲劳无伤病且用户未点名重量时，卡片相对历史 ±40% 跳变应打回。"""
+    from sqlmodel import Session, SQLModel, create_engine, select
+
+    from app.brain.memory import Intent
+    from app.brain.plan_loop import _verify_plan_submission
+    from app.brain.tools import build_tool_context
+    from app.models import ExerciseStats, Goal, Profile, utcnow
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    db = Session(engine)
+    db.add(Profile(goal=Goal.BULK, weight_kg=75, injuries=[]))
+    db.add(
+        ExerciseStats(
+            exercise_name="杠铃卧推",
+            last_weight=50.0,
+            last_reps=8,
+            trend="→",
+            updated_at=utcnow(),
+        )
+    )
+    db.commit()
+    profile = db.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="帮我排个胸",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    ctx = build_tool_context(db, intent, profile)
+    plan = {
+        "text": "ok",
+        "card": {
+            "title": "胸训",
+            "items": [
+                {
+                    "title": "杠铃卧推",
+                    "meta": {
+                        "sets": 4,
+                        "reps": "8-10",
+                        "muscle": "胸",
+                        "modality": "抗阻",
+                        "weight": 80,
+                    },
+                },
+                {
+                    "title": "绳索夹胸",
+                    "meta": {"sets": 3, "reps": "12", "muscle": "胸", "modality": "抗阻", "weight": 15},
+                },
+            ],
+        },
+    }
+    bad = _verify_plan_submission(plan, ctx, "draft_create", {})
+    assert any("幻觉级跳变" in v for v in bad)
+
+    # 同重不拦；用户点名重量豁免
+    plan["card"]["items"][0]["meta"]["weight"] = 50
+    assert not any("幻觉级跳变" in v for v in _verify_plan_submission(plan, ctx, "draft_create", {}))
+
+    plan["card"]["items"][0]["meta"]["weight"] = 80
+    intent_spec = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="帮我排胸，卧推往 80kg 试",
+        params={"modality": ["抗阻"], "ready": True},
+    )
+    ctx_spec = build_tool_context(db, intent_spec, profile)
+    assert not any(
+        "幻觉级跳变" in v for v in _verify_plan_submission(plan, ctx_spec, "draft_create", {})
+    )
+    db.close()
+
+
+def test_is_corrupted_coach_reply_and_safe_fallback():
+    """公共守门：拦截纯数字/空串/JSON 碎片，放行正常简短中文；兜底按场景分流。"""
+    from app.brain.harness import is_corrupted_coach_reply, safe_coach_fallback
+
+    assert is_corrupted_coach_reply("20250802")
+    assert is_corrupted_coach_reply("4")
+    assert is_corrupted_coach_reply("")
+    assert is_corrupted_coach_reply('{"text":')
+    assert is_corrupted_coach_reply("ok")
+    assert not is_corrupted_coach_reply("先坐下休息，别硬撑。")
+    assert not is_corrupted_coach_reply("动作不错，继续保持节奏。")
+
+    red = safe_coach_fallback(safety_risk="medical_red_flag")
+    assert "停止训练" in red or "停" in red
+    assert "120" in red
+    assert "就医" in red
+
+    caution = safe_coach_fallback(safety_risk="medical_caution")
+    assert "医生" in caution
+    assert "高风险" in caution or "腹部" in caution
+
+    off = safe_coach_fallback(is_off_topic=True)
+    assert "健身" in off
+
+    soft = safe_coach_fallback()
+    assert "再发一次" in soft or "卡顿" in soft
+
+
+def test_harness_plain_text_corrupted_retries_then_fallback():
+    """无 finish_tools 纯文本出口：首轮乱码静默重试，仍乱码走友好兜底。"""
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(expert="chat", muscles=[], raw="今天怎么样", params={"topic": "qa"})
+    ctx = build_tool_context(session, intent, profile)
+
+    class _CorruptLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            return {"content": "20250802", "tool_calls": []}
+
+    llm = _CorruptLLM()
+    res = asyncio.run(
+        run_agent_harness(
+            llm,
+            "今天怎么样",
+            ctx,
+            HarnessConfig(
+                scene="chat",
+                system_prompt="test",
+                finish_tools=frozenset(),
+                max_steps=2,
+                check_expression=False,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert llm.calls >= 2
+    assert "120" not in res.text  # 普通场景不走医疗兜底
+    assert "再发一次" in res.text or "卡顿" in res.text
+    assert "20250802" not in res.text

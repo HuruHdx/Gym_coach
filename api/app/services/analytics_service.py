@@ -493,13 +493,34 @@ def build_key_lifts(
         if not points:
             continue
         last_date, last_w, last_r = points[-1]
-        # earliest point in window, or first overall if none
-        window = [p for p in points if p[0] >= cutoff]
-        baseline = window[0] if window else points[0]
-        base_w = baseline[1]
-        delta = round(last_w - base_w, 2)
+        # 有效更早对比：至少还有一条更早记录（禁止单条自比造「较30天前持平」）
+        prior = points[:-1]
+        if prior:
+            prior_in_window = [p for p in prior if p[0] >= cutoff]
+            baseline = prior_in_window[0] if prior_in_window else prior[0]
+            has_baseline = True
+            base_w = baseline[1]
+            delta = round(last_w - base_w, 2)
+            delta_label = (
+                f"较30天前 +{delta:g}kg"
+                if delta > 0.01
+                else f"较30天前 {delta:g}kg"
+                if delta < -0.01
+                else "较30天前持平"
+            )
+            baseline_weight: Optional[float] = base_w
+            baseline_date: Optional[str] = baseline[0].isoformat()
+        else:
+            has_baseline = False
+            delta = 0.0
+            delta_label = "首次记录"
+            baseline_weight = None
+            baseline_date = None
+
         st = stat_map.get(name)
-        trend = st.trend if st else ("↑" if delta > 0.01 else "→" if abs(delta) <= 0.01 else "↓")
+        trend = st.trend if st else (
+            "↑" if delta > 0.01 else "→" if abs(delta) <= 0.01 else "↓"
+        )
         is_pr = bool(st and st.best_weight is not None and abs((st.best_weight or 0) - last_w) < 0.01)
 
         # score: rising first, then absolute delta, then recency
@@ -519,13 +540,10 @@ def build_key_lifts(
                 "weight": last_w,
                 "reps": last_r,
                 "delta_kg": delta,
-                "delta_label": (
-                    f"较30天前 +{delta:g}kg"
-                    if delta > 0.01
-                    else f"较30天前 {delta:g}kg"
-                    if delta < -0.01
-                    else "较30天前持平"
-                ),
+                "delta_label": delta_label,
+                "has_baseline": has_baseline,
+                "baseline_weight": baseline_weight,
+                "baseline_date": baseline_date,
                 "trend": trend,
                 "is_pr": is_pr,
                 "last_date": last_date.isoformat(),

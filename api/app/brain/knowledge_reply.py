@@ -7,6 +7,11 @@ from typing import Any
 
 from sqlmodel import select
 
+from app.brain.harness import (
+    is_corrupted_coach_reply,
+    produce_usable_coach_text,
+    safe_coach_fallback,
+)
 from app.brain.llm import TEMPERATURE_COPY, get_llm
 from app.brain.memory import COACH_CORE
 from app.tenancy import get_current_profile
@@ -17,10 +22,10 @@ KNOWLEDGE_SYSTEM = f"""【知识问答】
 【本路由规则】
 1) 严格按问句边界作答，不排成套课表（不列一堆动作+组数+重量）：
    - 问「练哪里」只答主肌群与协同肌；问「能不能做/适不适合」只答结论和核心原因；仅问「怎么做/要领/发力」才拆 2～4 条可执行小点。
-   - 动作对比（区别/哪个好）：优先用极简 Markdown 对比表格（如 `| 维度 | A | B |`）或换行分点，最后 1 句总结怎么选。
+   - 动作对比（区别/哪个好）：前端支持 Markdown 表格；多维度并列对比时极简表格最直观，简单差异用短分点即可，按内容复杂度自选，最后 1 句总结怎么选。
    - 多问句（一句两问）：用 `1. / 2.` 全部答全，绝不吞问。
 2) 按动作本身回答，不列库内变体名单或编号；给了动作段落时目标肌以中文段落为准，不整句抄英文。
-3) 伤病问答：先正面回答原问题；对比两动作且均对伤痛部位有负荷时，必须点明共同风险（绝不说毫无负担），并给出 1～2 个更低关节压力的替代动作或降载做法。
+3) 伤病问答：先正面回答原问题；关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停（禁止刚劝停某动作又推同平面变式）；替代只选避开触发平面、低关节压力或稳定激活类，并明确附带「全程无痛范围、轻负荷、一痛就停」前提；对比两动作且均对伤痛部位有负荷时须点明共同风险（绝不说毫无负担）；不做医学诊断。
 4) 查数与跟练：有【训练统计】就准报数字并给调重/调次建议；无记录时亲和说明暂未查到。有当前跟练且问「今天练什么好」，顺着下一板块推荐。
 
 严格只输出 JSON：{{"text":"你的中文回复"}}
@@ -228,24 +233,39 @@ def _chat_llm() -> LLMClient:
         return get_llm()
 
 
-async def _complete_decision(prompt: str, *, profile_present: bool) -> tuple[str, dict[str, Any]]:
-    """决策问答允许 basis 为空（仅引用真正相关的档案字段，不硬凑）；仅正文为空或敷衍敷衍时重试一次。"""
+async def _complete_decision(
+    prompt: str,
+    *,
+    profile_present: bool,
+    safety_risk: str = "none",
+) -> tuple[str, dict[str, Any]]:
+    """决策问答允许 basis 为空；正文为空/敷衍/乱码或抛错时静默重试一次，仍异常走友好兜底。"""
     del profile_present
     llm = _chat_llm()
-    raw = await llm.complete_json(DECIDE_SYSTEM, prompt, temperature=TEMPERATURE_COPY)
-    basis = normalize_basis(raw.get("basis"))
-    text = str(raw.get("text") or "").strip()
-    if not text or text in ("都行", "看你自己", "都可以", "随便"):
-        raw = await llm.complete_json(
-            DECIDE_SYSTEM,
-            prompt
-            + "\n\n上一答过于简略或敷衍。请直接给出明确可执行的建议结论，只引用与本问真正相关的事实（无关档案字段不要硬凑）。",
-            temperature=TEMPERATURE_COPY,
-        )
-        basis = normalize_basis(raw.get("basis"))
-        text = str(raw.get("text") or "").strip() or text
-    if not text:
-        text = "可以说具体一点，我按你的情况说。"
+    basis: list[str] = []
+    text = ""
+    user_prompt = prompt
+    for attempt in range(2):
+        try:
+            raw = await llm.complete_json(
+                DECIDE_SYSTEM, user_prompt, temperature=TEMPERATURE_COPY
+            )
+            basis = normalize_basis(raw.get("basis"))
+            text = str(raw.get("text") or "").strip()
+            vague = text in ("都行", "看你自己", "都可以", "随便")
+            if text and not vague and not is_corrupted_coach_reply(text):
+                return text, {"basis": basis, "text": text}
+            if attempt == 0 and vague:
+                user_prompt = (
+                    prompt
+                    + "\n\n上一答过于简略或敷衍。请直接给出明确可执行的建议结论，"
+                    "只引用与本问真正相关的事实（无关档案字段不要硬凑）。"
+                )
+        except Exception:  # noqa: BLE001
+            if attempt == 0:
+                continue
+            raise
+    text = safe_coach_fallback(safety_risk=safety_risk)
     return text, {"basis": basis, "text": text}
 
 
@@ -586,13 +606,90 @@ def _with_exercise_card(
     return result
 
 
+def _low_joint_stress_reference_block(
+    injury_sites: list[str],
+    *,
+    muscles: list[str] | None = None,
+) -> str:
+    """伤病场景：注入库内低关节压力参考动作名（纯客观数据行，严禁夹带指令词）。"""
+    sites = [str(s).strip() for s in (injury_sites or []) if str(s or "").strip()]
+    if not sites:
+        return ""
+    try:
+        from app.exercise_mapping import injury_joints_for
+        from app.exercises_catalog import retrieve_candidates
+    except Exception:  # noqa: BLE001
+        return ""
+
+    want_muscles = [m for m in (muscles or []) if m and m != "全身"]
+    try:
+        candidates = retrieve_candidates(
+            muscles=want_muscles or None,
+            injuries=sites,
+            limit=24,
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+
+    joints = injury_joints_for(sites)
+    # 低压优先抗阻，且 coach_core 排前；抗阻不足 2 个时再拿非抗阻补齐
+    res_core: list[str] = []
+    res_rest: list[str] = []
+    other_core: list[str] = []
+    other_rest: list[str] = []
+    fallback: list[str] = []
+
+    def _push(bucket: list[str], name: str) -> None:
+        if name not in bucket:
+            bucket.append(name)
+
+    for item in candidates:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        js = item.get("joint_stress") if isinstance(item.get("joint_stress"), dict) else {}
+        if joints:
+            levels = [str(js.get(j) or "").strip().lower() for j in joints]
+            if any(lv == "high" for lv in levels):
+                continue
+            if any(lv == "low" for lv in levels):
+                is_res = str(item.get("modality") or "").strip() == "抗阻"
+                core = bool(item.get("coach_core"))
+                if is_res:
+                    _push(res_core if core else res_rest, name)
+                else:
+                    _push(other_core if core else other_rest, name)
+                continue
+        _push(fallback, name)
+
+    resistance = res_core + res_rest
+    non_res = other_core + other_rest
+    picks = list(resistance[:4])
+    if len(picks) < 2:
+        for name in non_res:
+            _push(picks, name)
+            if len(picks) >= 4:
+                break
+    if len(picks) < 2:
+        for name in fallback:
+            _push(picks, name)
+            if len(picks) >= 4:
+                break
+    if len(picks) < 2:
+        return ""
+    return "【库内低关节压力参考动作】" + "、".join(picks[:4])
+
+
 def knowledge_extra(grounding: dict[str, Any], *, injured: bool) -> str:
     branch = grounding.get("branch")
     passage = str(grounding.get("passage") or "").strip()
     injury_note = (
         "学员有伤痛或关节不适。先正面回答原问题，同时：\n"
-        "1) 若涉及的动作均对伤痛部位有负荷压力，必须明确点明共同风险，绝不误导说毫无负担；\n"
-        "2) 给出 1～2 个更低关节压力的替代方向或降载做法，不鼓励冲大重量，不做医学诊断。\n"
+        "1) 关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停"
+        "（禁止刚劝停某动作又推同平面变式）；\n"
+        "2) 若涉及的动作均对伤痛部位有负荷压力，必须明确点明共同风险，绝不误导说毫无负担；\n"
+        "3) 替代只选避开触发平面、低关节压力或稳定激活类，并明确附带"
+        "「全程无痛范围、轻负荷、一痛就停」前提；不做医学诊断。\n"
         if injured
         else ""
     )
@@ -607,7 +704,8 @@ def knowledge_extra(grounding: dict[str, Any], *, injured: bool) -> str:
         return (
             "\n\n【问题范围】\n"
             + passage
-            + "\n必须用极简 Markdown 对比表格（如 | 维度 | A | B |）或带换行的 1./2. 分点讲清核心差异，最后 1 句总结怎么选，禁止写成连续纯文字段。\n"
+            + "\n排版提示：前端支持 Markdown 表格；多维度并列对比用极简表格最直观，简单差异用短分点即可，按复杂度自选。"
+            "讲清核心差异后用 1 句总结怎么选。\n"
             + injury_note
         )
     if branch == "knowledge" and passage:
@@ -697,7 +795,9 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             or intent.params.get("safety_risk") == "medical_red_flag"
         )
         is_off_topic = bool(intent.params.get("off_topic"))
+        safety_risk = str(intent.params.get("safety_risk") or "none")
         if is_medical:
+            safety_risk = "medical_red_flag"
             sys_prompt = MEDICAL_RED_FLAG_SYSTEM
             max_tok = 500
         elif is_off_topic:
@@ -715,26 +815,26 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             f"【长期记忆】\n{profile_text}",
             state.get("intent", {}).get("formatted") or "",
         )
-        parse_ok = True
-        error: str | None = None
-        try:
-            raw = await _chat_llm().complete_json(
+        raw_box: dict[str, Any] = {}
+
+        async def _llm_once() -> str:
+            got = await _chat_llm().complete_json(
                 sys_prompt,
                 prompt,
                 temperature=TEMPERATURE_COPY,
                 max_tokens=max_tok,
             )
-            text = str(raw.get("text") or "").strip()
-            if not text:
-                text = (
-                    "出现明显身体不适信号千万别硬撑，请立刻停下来休息并尽快就医评估。"
-                    if is_medical
-                    else "今天好好歇着也行，想练的时候随时叫我。"
-                )
-        except Exception as exc:  # noqa: BLE001
-            parse_ok = False
-            error = str(exc)
-            text = "我是你的健身教练，想聊动作或训练安排随时告诉我。"
+            raw_box["raw"] = got
+            return str(got.get("text") or "").strip()
+
+        text, error = await produce_usable_coach_text(
+            _llm_once,
+            safety_risk=safety_risk,
+            is_off_topic=is_off_topic,
+        )
+        parse_ok = error is None
+        raw = raw_box.get("raw") or {"text": text}
+        if is_corrupted_coach_reply(str(raw.get("text") or "")):
             raw = {"text": text}
         return _finish_reply(
             started,
@@ -774,14 +874,19 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             f"【长期记忆】\n{profile_text}{stats_block}{progress_block}",
             state.get("intent", {}).get("formatted") or "",
         )
+        risk_now = str(intent.params.get("safety_risk") or "none")
         parse_ok = True
         error = None
         try:
-            text, raw = await _complete_decision(prompt, profile_present=profile is not None)
+            text, raw = await _complete_decision(
+                prompt,
+                profile_present=profile is not None,
+                safety_risk=risk_now,
+            )
         except Exception as exc:  # noqa: BLE001
             parse_ok = False
             error = str(exc)
-            text = f"这句我暂时答不上来：{exc}"
+            text = safe_coach_fallback(safety_risk=risk_now)
             raw = {"basis": [], "text": text}
         decide_chips: list[dict[str, str]] | None = None
         # 仅本句点名的 goal（utterance）可触发减脂胶囊；档案回填的 profile goal 不算
@@ -821,28 +926,42 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     injured = bool(injury_sites or intent.params.get("safety_risk") == "injury_caution")
     extra = knowledge_extra(grounding, injured=injured)
     injuries = ""
+    low_stress_block = ""
     if injured and injury_sites:
-        injuries = "学员伤痛：" + "、".join(injury_sites) + "。回答动作时要避开这些风险。\n"
+        injuries = "学员伤痛：" + "、".join(injury_sites) + "。\n"
+        low_stress_block = _low_joint_stress_reference_block(
+            injury_sites,
+            muscles=list(intent.muscles or []),
+        )
     progress_block = f"\n【部位热力/周节奏】\n{progress_text}" if progress_text else ""
     extra_injuries = f"\n{injuries}" if injuries else ""
+    extra_low = f"\n{low_stress_block}" if low_stress_block else ""
     prompt = build_worker_context(
         session,
         question,
         state.get("history"),
         None,
         None,
-        f"【长期记忆】\n{profile_text}{stats_block}{progress_block}{extra_injuries}{extra}",
+        f"【长期记忆】\n{profile_text}{stats_block}{progress_block}{extra_injuries}{extra_low}{extra}",
         state.get("intent", {}).get("formatted") or "",
     )
-    parse_ok = True
-    error = None
-    try:
-        raw = await _chat_llm().complete_json(KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY)
-        text = str(raw.get("text") or "").strip() or "可以说具体一点，我按这个动作给你讲。"
-    except Exception as exc:  # noqa: BLE001
-        parse_ok = False
-        error = str(exc)
-        text = f"这句我暂时答不上来：{exc}"
+    risk_now = str(intent.params.get("safety_risk") or "none")
+    raw_box: dict[str, Any] = {}
+
+    async def _knowledge_once() -> str:
+        got = await _chat_llm().complete_json(
+            KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY
+        )
+        raw_box["raw"] = got
+        return str(got.get("text") or "").strip()
+
+    text, error = await produce_usable_coach_text(
+        _knowledge_once,
+        safety_risk=risk_now,
+    )
+    parse_ok = error is None
+    raw = raw_box.get("raw") or {"text": text}
+    if is_corrupted_coach_reply(str(raw.get("text") or "")):
         raw = {"text": text}
     if branch == "kb":
         passage = str(grounding.get("passage") or "")
@@ -850,9 +969,10 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         if zh and any("\u4e00" <= ch <= "\u9fff" for ch in zh):
             letters = len([ch for ch in text if ("A" <= ch <= "Z") or ("a" <= ch <= "z")])
             if letters > 40 or ("怎么" in question and "垫" in zh and "垫" not in text):
-                text = zh[:220]
+                # 仅当 passage 本身可用时覆盖；避免把乱码/空文案换成空 passage
+                if not is_corrupted_coach_reply(zh[:220]):
+                    text = zh[:220]
     reply_chips: list[dict[str, str]] | None = None
-    risk_now = str(intent.params.get("safety_risk") or "none")
     if (
         branch in ("compare", "kb", "knowledge")
         and risk_now == "injury_caution"

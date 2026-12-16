@@ -64,6 +64,8 @@ class PlanCreateIn(BaseModel):
     muscle_tags: list[str] | None = None
     split_summary: str | None = None
     gear_tags: list[str] | None = None
+    goal_tags: list[str] | None = None
+    audience: str | None = None
     description: str | None = None
     cover_url: str | None = None
     scene_tag: str | None = None
@@ -84,6 +86,8 @@ class PlanUpdateIn(BaseModel):
     muscle_tags: list[str] | None = None
     split_summary: str | None = None
     gear_tags: list[str] | None = None
+    goal_tags: list[str] | None = None
+    audience: str | None = None
     description: str | None = None
     cover_url: str | None = None
     scene_tag: str | None = None

@@ -171,6 +171,9 @@ def test_key_lifts_and_headline():
     assert lifts
     assert lifts[0]["exercise_name"] == "上斜哑铃卧推"
     assert lifts[0]["delta_kg"] == 4.5
+    assert lifts[0]["has_baseline"] is True
+    assert lifts[0]["baseline_weight"] == 28.0
+    assert "较30天前" in lifts[0]["delta_label"]
 
     week = build_week_rhythm([new], 4, today)
     pulse = build_muscle_pulse([old, new], today)
@@ -180,6 +183,23 @@ def test_key_lifts_and_headline():
     assert "上斜哑铃卧推" in headline
     assert "偏沉" not in headline
     assert lifts[0]["history"] == [28.0, 32.5]
+
+
+def test_key_lifts_single_record_is_first_not_flat():
+    """单条记录不得自比造「较30天前持平」。"""
+    today = date(2026, 10, 11)
+    only = _sess(
+        1,
+        today - timedelta(days=2),
+        [_set("杠铃深蹲", weight=90, reps=8)],
+    )
+    lifts = build_key_lifts([only], stats=[], muscle_by_name={"杠铃深蹲": "腿"}, today=today)
+    assert lifts
+    assert lifts[0]["has_baseline"] is False
+    assert lifts[0]["delta_kg"] == 0.0
+    assert lifts[0]["delta_label"] == "首次记录"
+    assert "持平" not in lifts[0]["delta_label"]
+    assert lifts[0]["baseline_weight"] is None
 
 
 def test_week_volume_compares_with_previous_week():

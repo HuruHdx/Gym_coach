@@ -28,6 +28,8 @@ def ensure_plan_seeds(session: Session) -> None:
         muscle_tags=["胸", "背", "肩", "腿", "臂"],
         split_summary="胸肩 · 背臂 · 腿臀",
         gear_tags=["杠铃", "哑铃", "绳索", "固定器械"],
+        goal_tags=["增肌", "力量"],
+        audience="通用",
         description=(
             "经典三分化：每周三场结构固定，详情页已按部位自动搭配动作；"
             "点「练这场」可再按伤病与偏好微调，动作均可换。"
@@ -53,6 +55,8 @@ def ensure_plan_seeds(session: Session) -> None:
         muscle_tags=["胸", "肩", "臂"],
         split_summary="胸 · 肩 · 三头",
         gear_tags=["杠铃", "哑铃", "绳索"],
+        goal_tags=["增肌", "力量"],
+        audience="通用",
         description="动作与组次锁定的推日成品课，适合直接开练；伤病或缺器械时会尝试备选。",
         scene_tag="增肌专项",
         is_published=True,
@@ -114,6 +118,8 @@ def _five_split_template(now) -> PlanTemplate:
         muscle_tags=["胸", "背", "腿", "肩", "臂"],
         split_summary="胸 · 背 · 腿 · 肩 · 臂",
         gear_tags=["杠铃", "哑铃", "绳索", "固定器械"],
+        goal_tags=["增肌"],
+        audience="通用",
         description=(
             "经典五分化：每周五场按部位拆开练，详情页已自动搭配常用动作；"
             "点「练这场」可再按伤病与偏好微调。"

@@ -27,12 +27,16 @@ def _seed_plan(
     days_per_week: int,
     block_count: int,
     muscle: str,
+    audience: str = "通用",
+    goal_tags: list[str] | None = None,
 ) -> None:
     db.add(
         PlanTemplate(
             id=pid,
             title=title,
             scene_tag=scene_tag,
+            audience=audience,
+            goal_tags=list(goal_tags or []),
             level="intermediate",
             days_per_week=days_per_week,
             split_summary="测试分化",
@@ -74,6 +78,7 @@ def test_gender_filter_and_single_day_attached_recommend():
             days_per_week=3,
             block_count=3,
             muscle="腿",
+            goal_tags=["增肌"],
         )
         _seed_plan(
             db,
@@ -83,6 +88,8 @@ def test_gender_filter_and_single_day_attached_recommend():
             days_per_week=1,
             block_count=1,
             muscle="腿",
+            audience="女性优先",
+            goal_tags=["塑形"],
         )
         _seed_plan(
             db,
@@ -92,9 +99,10 @@ def test_gender_filter_and_single_day_attached_recommend():
             days_per_week=1,
             block_count=1,
             muscle="腿",
+            goal_tags=["增肌"],
         )
 
-        # 男画像：过滤女性专项，只保留单日同部位
+        # 男画像：按 audience 过滤女性优先，只保留单日同部位
         male_hits = retrieve_plans(db, muscles=["腿"], gender="男", limit=5)
         male_ids = {c["id"] for c in male_hits}
         assert "female-leg" not in male_ids
@@ -106,15 +114,15 @@ def test_gender_filter_and_single_day_attached_recommend():
         attached_ids = [it["meta"]["plan_id"] for it in attached[0]["items"]]
         assert attached_ids == ["single-leg"]
 
-        # 明确要女性专项时允许放行
+        # 明确要女性优先时允许放行（scene_tag 不再硬过滤）
         explicit = retrieve_plans(
             db,
-            scene_tag="女性专项",
+            prefer_audience="女性优先",
             gender="男",
             allow_opposite_gender=True,
             limit=3,
         )
-        assert [c["id"] for c in explicit] == ["female-leg"]
+        assert explicit[0]["id"] == "female-leg"
 
 
 def test_tomorrow_session_lifecycle_does_not_overwrite_today():

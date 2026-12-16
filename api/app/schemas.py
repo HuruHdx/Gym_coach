@@ -631,6 +631,9 @@ class KeyLiftOut(BaseModel):
     reps: Optional[int] = None
     delta_kg: float = 0
     delta_label: str
+    has_baseline: bool = False
+    baseline_weight: Optional[float] = None
+    baseline_date: Optional[str] = None
     trend: str = "→"
     is_pr: bool = False
     last_date: Optional[str] = None

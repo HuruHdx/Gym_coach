@@ -29,15 +29,15 @@ REPORT_SYSTEM_PROMPT = """你是一位专业、克制的私人健身教练，正
   "headline": "不超过20字的周期总评（有节奏感、不写空话）",
   "volume_comment": "不超过42字，点评本周期练了几天/几场、时长或重点部位投入",
   "balance_comment": "不超过42字，结合部位分布指出练得足与偏少的肌群（无偏科就夸平衡）",
-  "progress_comment": "不超过46字，结合输入里的主力动作数据，自然带出1~2个关键动作的具体重量（如卧推70kg/深蹲90kg）并点评负荷现状（无主力动作数据时写负荷起步稳妥，严禁编造数据）",
-  "next_period_focus": "不超过42字，给下一周期 1~2 个具体可执行的安排或重点"
+  "progress_comment": "不超过52字，结合体重、训练目标与动作次数区间客观评估当前主力负荷表现（相对水平/简明专业评估），自然带出1~2个关键动作具体重量（无历史对比时不武断贴空洞等级标签；无主力数据时写负荷起步稳妥，严禁编造）",
+  "next_period_focus": "不超过48字，给下周 1～2 个可执行观察锚点（如记录每组体感、动作稳且留有余力再尝试小幅递增）"
 }
 
 硬性规则：
 1. 只能基于输入数据点评，严禁编造动作、重量或场次；
-2. 禁止“系统综合评估…”等模板腔，称呼用「你」。
+2. 禁止“系统综合评估…”等模板腔，称呼一律用「你」，严禁把档案经验档位（如「老炮」「新手」）当称呼。
 3. 复合动作已覆盖协同肌（推带前束三头、拉带后束二头、蹲拉带臀核心），三大主项覆盖均衡时不因小肌群没单练就判「偏科」，建议在补齐频次或主项末尾顺带加入辅助即可。
-4. 负荷递增须有依据：未提供体感（RPE/轻松）或连续突破趋势时，禁凭空催主项加重，优先稳频次与动作质量。"""
+4. 结合体重、训练目标与动作次数区间客观评估当前主力负荷；无体感/无连续趋势时不盲目硬催加重。增肌目标（6～12 次区间）下周重点围绕动作质量、有效容量/次数推进或小幅负荷渐进，不要动辄叫增肌学员「冲 PR」（仅力量目标或已有明确突破趋势时才提 PR）；无体感数据时提醒下周记录每组体感作为调重依据。next_period_focus 给出可执行观察锚点。"""
 
 
 def _shifted_anchor(today: date, period: str, offset: int) -> date:
@@ -155,16 +155,35 @@ async def _generate_ai_summary(
         return fallback
 
     goal_val = profile.goal.value if profile and hasattr(profile.goal, "value") else "增肌"
+    exp_raw = (
+        profile.experience.value
+        if profile and hasattr(profile.experience, "value")
+        else (str(profile.experience) if profile and profile.experience is not None else "")
+    )
+    weight_kg = profile.weight_kg if profile and profile.weight_kg is not None else None
     pulse_line = "、".join(
         f"{p['muscle']}本周期{p.get('count_period', 0)}次/近30天{p.get('count_30d', 0)}次"
         for p in pulse
     )
-    lift_line = "、".join(
-        f"{l['exercise_name']} {l['load']}({l['delta_label']})"
-        for l in key_lifts[:4]
-    )
+    lift_bits: list[str] = []
+    for lift in key_lifts[:4]:
+        name = str(lift.get("exercise_name") or "").strip()
+        load = str(lift.get("load") or "").strip()
+        if not name or not load:
+            continue
+        if lift.get("has_baseline") and lift.get("baseline_weight") is not None:
+            base_w = lift["baseline_weight"]
+            lift_bits.append(f"{name} {load}（前期基线 {base_w:g}kg）")
+        else:
+            lift_bits.append(f"{name} {load}（本周期单次记录，无更早对比）")
+    lift_line = "、".join(lift_bits)
+    profile_bits = [f"目标：{goal_val}"]
+    if weight_kg is not None:
+        profile_bits.append(f"体重：{float(weight_kg):g}kg")
+    if exp_raw:
+        profile_bits.append(f"经验：{exp_raw}")
     prompt = (
-        f"周期：{period_label} | 目标：{goal_val}\n"
+        f"周期：{period_label} | {' | '.join(profile_bits)}\n"
         f"汇总：完成 {stats['sessions']} 场（{stats['trained_days']}/{stats['target_days']} 天），"
         f"总时长 {stats['total_minutes']} 分钟，完成 {stats['total_sets']} 组，PR {stats['pr_count']} 个。\n"
         f"部位分布：{pulse_line}\n"

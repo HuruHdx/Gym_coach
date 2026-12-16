@@ -164,6 +164,8 @@ def _template_card(
         "muscle_tags": list(tpl.muscle_tags or []),
         "split_summary": _split_line(tpl),
         "gear_tags": list(tpl.gear_tags or []),
+        "goal_tags": list(getattr(tpl, "goal_tags", None) or []),
+        "audience": str(getattr(tpl, "audience", None) or "通用"),
         "cover_url": tpl.cover_url,
         "description": tpl.description,
         "is_published": tpl.is_published,

@@ -41,6 +41,7 @@ _JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
     ("plan_exercises", "cues_zh", "'[]'::jsonb"),
     ("plan_exercises", "common_mistakes_zh", "'[]'::jsonb"),
     ("profile", "avoid_exercises", "'[]'::jsonb"),
+    ("plan_templates", "goal_tags", "'[]'::jsonb"),
     ("feedbackevent", "ai_diagnosis", "NULL"),
     ("studio_tasks", "transcript_json", "'{}'::jsonb"),
     ("studio_tasks", "draft_json", "'{}'::jsonb"),
@@ -135,6 +136,8 @@ def _ensure_columns() -> None:
         ("profile", "active_plan_id", "VARCHAR"),
         ("profile", "active_plan_started_at", "TIMESTAMP"),
         ("plan_templates", "scene_tag", "VARCHAR"),
+        ("plan_templates", "goal_tags", "TEXT"),
+        ("plan_templates", "audience", "VARCHAR DEFAULT '通用'"),
         ("plan_exercises", "target_muscle", "VARCHAR"),
         ("plan_exercises", "source_kind", "VARCHAR"),
         ("plan_exercises", "match_confidence", "REAL"),
@@ -169,6 +172,7 @@ def _ensure_columns() -> None:
             ("exercises", "cues_zh"),
             ("exercises", "common_mistakes_zh"),
             ("exercises", "slot_roles"),
+            ("plan_templates", "goal_tags"),
             ("plan_exercises", "source_snippet"),
             ("plan_exercises", "cues_zh"),
             ("plan_exercises", "common_mistakes_zh"),
@@ -378,6 +382,79 @@ def _migrate_chest_slot_roles() -> None:
             session.commit()
 
 
+def _migrate_back_isolation_slot_roles() -> None:
+    """幂等修正背部直臂下拉/上拉等单关节肩伸的倒置 slot_roles → isolation。"""
+    from app.exercise_mapping import patch_back_isolation_slot_roles
+    from app.models import Exercise
+
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(Exercise.muscle == "背")).all()
+        changed = 0
+        for ex in rows:
+            new_pat, new_roles, dirty = patch_back_isolation_slot_roles(
+                ex.name_zh, ex.name_en, ex.muscle, ex.movement_pattern, ex.slot_roles
+            )
+            if dirty:
+                ex.slot_roles = new_roles
+                if new_pat != ex.movement_pattern:
+                    ex.movement_pattern = new_pat
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
+def _backfill_plan_template_substance() -> None:
+    """幂等回填计划实质字段。
+
+    - goal_tags 空时按旧 scene_tag 温和推导；种子计划另补默认目标。
+    - audience 仅当为 None/空串时按旧 scene_tag 回填；已有值（含「通用」）绝不覆盖。
+    """
+    from app.models import PlanTemplate
+
+    scene_to_goals = {
+        "增肌专项": ["增肌"],
+        "减脂塑形": ["减脂"],
+    }
+    scene_to_audience = {
+        "女性专项": "女性优先",
+        "男性专项": "男性优先",
+    }
+    seed_default_goals = {
+        "three-split-classic": ["增肌", "力量"],
+        "five-split-classic": ["增肌"],
+    }
+
+    with Session(engine) as session:
+        rows = session.exec(select(PlanTemplate)).all()
+        changed = 0
+        for tpl in rows:
+            dirty = False
+            scene = str(getattr(tpl, "scene_tag", None) or "").strip()
+            goals = [str(g).strip() for g in (getattr(tpl, "goal_tags", None) or []) if str(g).strip()]
+            if not goals and scene in scene_to_goals:
+                tpl.goal_tags = list(scene_to_goals[scene])
+                goals = list(tpl.goal_tags)
+                dirty = True
+            seed_goals = seed_default_goals.get(str(tpl.id or ""))
+            if seed_goals and not goals:
+                tpl.goal_tags = list(seed_goals)
+                dirty = True
+            raw_aud = getattr(tpl, "audience", None)
+            audience = str(raw_aud).strip() if raw_aud is not None else ""
+            if not audience:
+                if scene in scene_to_audience:
+                    tpl.audience = scene_to_audience[scene]
+                else:
+                    tpl.audience = "通用"
+                dirty = True
+            if dirty:
+                session.add(tpl)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -390,6 +467,8 @@ def init_db() -> None:
     _migrate_joint_stress_high_risk()
     _migrate_cardio_modalities()
     _migrate_chest_slot_roles()
+    _migrate_back_isolation_slot_roles()
+    _backfill_plan_template_substance()
     with Session(engine) as session:
         ensure_plan_seeds(session)
     from app.exercises_catalog import reload_catalog

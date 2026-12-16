@@ -138,6 +138,8 @@ _loaded = False
 _load_db_enabled: bool = True
 _rows: list[ExerciseDetail] = []
 _by_name: dict[str, ExerciseDetail] = {}
+# published ExerciseAlias → 目录条目（canonicalize 后的别名键）
+_by_alias: dict[str, ExerciseDetail] = {}
 _match_needles: list[tuple[str, str]] = []
 _curated_zh: set[str] = set()
 _curated_en: set[str] = set()
@@ -210,10 +212,13 @@ def _to_detail(enriched: dict[str, Any]) -> ExerciseDetail:
     raw_slots = enriched.get("slot_roles")
     slot_list = [str(r) for r in raw_slots if r] if isinstance(raw_slots, list) else []
     pat = str(enriched.get("movement_pattern") or "").strip()
-    from app.exercise_mapping import patch_chest_slot_roles
+    from app.exercise_mapping import patch_back_isolation_slot_roles, patch_chest_slot_roles
 
     patched_pat, patched_slots, _ = patch_chest_slot_roles(
         name, enriched.get("name_en"), muscle, pat, slot_list
+    )
+    patched_pat, patched_slots, _ = patch_back_isolation_slot_roles(
+        name, enriched.get("name_en"), muscle, patched_pat, patched_slots
     )
     detail: ExerciseDetail = {
         "name": name,
@@ -347,8 +352,41 @@ EXERCISES_DATABASE: list[ExerciseDetail] = []
 EXERCISE_BY_NAME: dict[str, ExerciseDetail] = {}
 
 
+def _load_alias_map(by_id: dict[str, ExerciseDetail]) -> dict[str, ExerciseDetail]:
+    """Load published ExerciseAlias → catalog detail (for short-name / legacy-name resolve)."""
+    import sys
+
+    if not _load_db_enabled or not by_id or "app.db" not in sys.modules:
+        return {}
+    try:
+        from sqlalchemy import inspect
+        from sqlmodel import Session, select
+        from app.db import engine
+        from app.models import ExerciseAlias
+
+        if not inspect(engine).has_table("exercise_aliases"):
+            return {}
+        with Session(engine) as session:
+            rows = session.exec(
+                select(ExerciseAlias).where(ExerciseAlias.status == "published")
+            ).all()
+    except Exception:
+        return {}
+
+    out: dict[str, ExerciseDetail] = {}
+    for row in rows:
+        alias = canonicalize_exercise(str(getattr(row, "alias", "") or ""))
+        eid = str(getattr(row, "exercise_id", "") or "").strip()
+        detail = by_id.get(eid)
+        if not alias or not detail:
+            continue
+        # 同别名多绑定时优先 coach_core / 更小 id
+        out[alias] = _prefer_detail(out.get(alias), detail)
+    return out
+
+
 def ensure_loaded() -> None:
-    global _loaded, _rows, _by_name, _match_needles, _curated_zh, _curated_en
+    global _loaded, _rows, _by_name, _by_alias, _match_needles, _curated_zh, _curated_en
     if _loaded:
         return
     with _lock:
@@ -357,10 +395,15 @@ def ensure_loaded() -> None:
         _curated_zh, _curated_en = _load_curated_sets()
         _rows = _load_from_json()
         by_name: dict[str, ExerciseDetail] = {}
+        by_id: dict[str, ExerciseDetail] = {}
         for it in _rows:
             key = canonicalize_exercise(it["name"])
             by_name[key] = _prefer_detail(by_name.get(key), it)
+            eid = str(it.get("id") or "").strip()
+            if eid:
+                by_id[eid] = _prefer_detail(by_id.get(eid), it)
         _by_name = by_name
+        _by_alias = _load_alias_map(by_id)
         # 不再用热词/全库扫用户句；点名由意图模型给出。
         _match_needles = []
         EXERCISES_DATABASE.clear()
@@ -399,10 +442,52 @@ def _get_by_name() -> dict[str, ExerciseDetail]:
     return _by_name
 
 
+def _pick_containment_detail(key: str, rows: list[ExerciseDetail]) -> ExerciseDetail | None:
+    """简称/旧名兜底：规范化后 key 是目录全称的子串时归并命中。"""
+    if len(key) < 2:
+        return None
+    matches = [it for it in rows if key in canonicalize_exercise(it["name"])]
+    if not matches:
+        return None
+    core = [it for it in matches if it.get("coach_core")]
+    pool = core if core else matches
+    if len(pool) == 1:
+        return pool[0]
+    # 主肌群众数归并，避免「哑铃推举」误粘到「哑铃推举深蹲」等异部位动作
+    votes: dict[str, int] = {}
+    for it in pool:
+        m = str(it.get("muscle") or "全身")
+        votes[m] = votes.get(m, 0) + 1
+    top_muscle = max(votes.items(), key=lambda kv: (kv[1], kv[0] != "全身", -len(kv[0])))[0]
+    pool = [it for it in pool if str(it.get("muscle") or "全身") == top_muscle] or pool
+    curated = [it for it in pool if _is_curated_item(it)]
+    pool = curated if curated else pool
+    return min(pool, key=lambda it: str(it.get("id") or ""))
+
+
+def resolve_catalog_detail(name: str | None) -> ExerciseDetail | None:
+    """Resolve catalog row by exact name, published alias, then containment fallback.
+
+    Used by roles_of / modalities_of so history stats stored under spoken short names
+    (e.g. 「高位下拉」「杠铃划船」) still map to muscle/modality.
+    """
+    raw = (name or "").strip()
+    if not raw:
+        return None
+    key = canonicalize_exercise(raw)
+    by_name = _get_by_name()
+    hit = by_name.get(key)
+    if hit:
+        return hit
+    ensure_loaded()
+    alias_hit = _by_alias.get(key)
+    if alias_hit:
+        return alias_hit
+    return _pick_containment_detail(key, _get_rows())
+
+
 def modalities_of(name: str | None = None, detail: ExerciseDetail | None = None) -> list[Modality]:
-    row = detail
-    if row is None and name:
-        row = _get_by_name().get(canonicalize_exercise(name))
+    row = detail if detail is not None else (resolve_catalog_detail(name) if name else None)
     if not row:
         return ["抗阻"]
     primary: Modality = row.get("modality") or "抗阻"  # type: ignore[assignment]
@@ -414,9 +499,7 @@ def modalities_of(name: str | None = None, detail: ExerciseDetail | None = None)
 
 
 def roles_of(name: str | None = None, detail: ExerciseDetail | None = None) -> list[str]:
-    row = detail
-    if row is None and name:
-        row = _get_by_name().get(canonicalize_exercise(name))
+    row = detail if detail is not None else (resolve_catalog_detail(name) if name else None)
     if not row:
         return []
     roles = row.get("roles")

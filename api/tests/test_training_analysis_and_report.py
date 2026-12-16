@@ -230,6 +230,93 @@ def test_period_report_cold_start_and_caching(monkeypatch):
     asyncio.run(_run())
 
 
+def test_period_report_ai_summary_feeds_objective_lift_facts(monkeypatch):
+    """给 LLM 只喂客观事实，不塞前端话术 delta_label（避免照抄「较30天前持平」）。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.services import report_service
+
+    captured: dict[str, str] = {}
+
+    class _FakeLLM:
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            captured["system"] = system
+            captured["user"] = user
+            return {
+                "headline": "节奏扎实负荷清晰",
+                "volume_comment": "本周练了三场，时长够用",
+                "balance_comment": "胸背腿都有覆盖，暂无明显偏科",
+                "progress_comment": "深蹲90kg相对体重属扎实中段，卧推有基线对比",
+                "next_period_focus": "记录每组体感，动作稳且留余力再小幅递增",
+            }
+
+    monkeypatch.setattr(report_service, "get_llm", lambda: _FakeLLM())
+
+    async def _run() -> None:
+        profile = SimpleNamespace(
+            goal=SimpleNamespace(value="增肌"),
+            experience=SimpleNamespace(value="进阶"),
+            weight_kg=78.0,
+        )
+        out = await report_service._generate_ai_summary(
+            profile=profile,
+            period_label="本周",
+            stats={
+                "sessions": 3,
+                "trained_days": 3,
+                "target_days": 4,
+                "total_minutes": 120,
+                "total_sets": 30,
+                "pr_count": 0,
+            },
+            pulse=[{"muscle": "腿", "count_period": 1, "count_30d": 1}],
+            key_lifts=[
+                {
+                    "exercise_name": "杠铃深蹲",
+                    "load": "90kg×8",
+                    "has_baseline": False,
+                    "delta_label": "首次记录",
+                },
+                {
+                    "exercise_name": "杠铃卧推",
+                    "load": "60kg×10",
+                    "has_baseline": True,
+                    "baseline_weight": 55.0,
+                    "delta_label": "较30天前 +5kg",
+                },
+            ],
+        )
+        assert out["source"] == "llm"
+        prompt = captured["user"]
+        assert "体重：78kg" in prompt
+        assert "经验：进阶" in prompt
+        assert "杠铃深蹲 90kg×8（本周期单次记录，无更早对比）" in prompt
+        assert "杠铃卧推 60kg×10（前期基线 55kg）" in prompt
+        assert "较30天前" not in prompt
+        assert "首次记录" not in prompt
+        assert "持平" not in prompt
+        assert "相对水平" in captured["system"] or "专业评估" in captured["system"]
+        assert "观察锚点" in captured["system"] or "留有余力" in captured["system"]
+
+    asyncio.run(_run())
+
+
+def test_rp01_report_prompt_addressing_and_hypertrophy_no_blind_pr():
+    """RP-01：称呼禁档位昵称；增肌不乱喊冲 PR，围绕质量/容量渐进。"""
+    from app.services.report_service import REPORT_SYSTEM_PROMPT
+
+    assert "称呼一律用「你」" in REPORT_SYSTEM_PROMPT
+    assert "老炮" in REPORT_SYSTEM_PROMPT
+    assert "新手" in REPORT_SYSTEM_PROMPT
+    assert "严禁把档案经验档位" in REPORT_SYSTEM_PROMPT
+    assert "冲 PR" in REPORT_SYSTEM_PROMPT
+    assert "增肌" in REPORT_SYSTEM_PROMPT
+    assert "6～12" in REPORT_SYSTEM_PROMPT or "6~12" in REPORT_SYSTEM_PROMPT
+    assert "动作质量" in REPORT_SYSTEM_PROMPT or "有效容量" in REPORT_SYSTEM_PROMPT
+    assert "体感" in REPORT_SYSTEM_PROMPT
+
+
 def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
     import asyncio
     from app.brain import analysis as analysis_mod

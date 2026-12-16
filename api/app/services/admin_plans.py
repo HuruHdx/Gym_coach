@@ -13,7 +13,9 @@ from fastapi import HTTPException, UploadFile
 from sqlmodel import Session, col, func, select
 
 from app.models import (
+    PLAN_AUDIENCE_OPTIONS,
     PLAN_GEAR_TAGS,
+    PLAN_GOAL_TAGS,
     PLAN_SLOT_ROLES,
     Exercise,
     PlanBlock,
@@ -92,6 +94,13 @@ def _clean_str_list(raw: Any, *, allowed: tuple[str, ...] | None = None, limit: 
     return out
 
 
+def _normalize_audience(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if text in PLAN_AUDIENCE_OPTIONS:
+        return text
+    return "通用"
+
+
 def _exercise_thumb(session: Session, exercise_id: str | None) -> str | None:
     if not exercise_id:
         return None
@@ -121,6 +130,8 @@ def _plan_out(session: Session, tpl: PlanTemplate, *, with_blocks: bool = False)
         "muscle_tags": list(tpl.muscle_tags or []),
         "split_summary": tpl.split_summary,
         "gear_tags": list(tpl.gear_tags or []),
+        "goal_tags": list(getattr(tpl, "goal_tags", None) or []),
+        "audience": str(getattr(tpl, "audience", None) or "通用"),
         "description": tpl.description,
         "cover_url": tpl.cover_url,
         "scene_tag": getattr(tpl, "scene_tag", None),
@@ -296,6 +307,8 @@ def create_admin_plan(session: Session, payload: dict[str, Any]) -> dict[str, An
         muscle_tags=_clean_str_list(payload.get("muscle_tags")),
         split_summary=_opt_str(payload.get("split_summary"), 80),
         gear_tags=_clean_str_list(payload.get("gear_tags"), allowed=PLAN_GEAR_TAGS),
+        goal_tags=_clean_str_list(payload.get("goal_tags"), allowed=PLAN_GOAL_TAGS),
+        audience=_normalize_audience(payload.get("audience")),
         description=_opt_str(payload.get("description"), 4000),
         cover_url=_opt_str(payload.get("cover_url"), 512),
         scene_tag=_opt_str(payload.get("scene_tag"), 32),
@@ -347,6 +360,10 @@ def update_admin_plan(session: Session, plan_id: str, payload: dict[str, Any]) -
         tpl.split_summary = _opt_str(payload.get("split_summary"), 80)
     if "gear_tags" in payload:
         tpl.gear_tags = _clean_str_list(payload.get("gear_tags"), allowed=PLAN_GEAR_TAGS)
+    if "goal_tags" in payload:
+        tpl.goal_tags = _clean_str_list(payload.get("goal_tags"), allowed=PLAN_GOAL_TAGS)
+    if "audience" in payload:
+        tpl.audience = _normalize_audience(payload.get("audience"))
     if "description" in payload:
         tpl.description = _opt_str(payload.get("description"), 4000)
     if "cover_url" in payload:

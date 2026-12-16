@@ -568,7 +568,11 @@ def tool_catalog_lookup_knowledge(ctx: ToolContext, args: dict[str, Any]) -> dic
 
 
 def tool_plan_recommend_templates(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """只读检索已发布计划模板；减脂门禁无命中时返回 matched=false + 引导 hint。"""
+    """只读检索已发布计划模板；减脂门禁无命中时返回 matched=false + 引导 hint。
+
+    返回实质字段（goal_tags/audience/level/days/muscles/gear/split）供模型按计划实质挑选；
+    scene_tag 仅透出作展示参考，不做硬过滤。
+    """
     from app.brain.plan_recommend import is_fat_loss_recommend_intent, retrieve_plans
 
     goal = args.get("goal") or (ctx.intent.params or {}).get("goal")
@@ -577,16 +581,36 @@ def tool_plan_recommend_templates(ctx: ToolContext, args: dict[str, Any]) -> dic
     muscles = args.get("muscles")
     if not isinstance(muscles, list):
         muscles = list(ctx.intent.muscles or []) or None
+    # 兼容旧 scene_tag 参数：只映射实质偏好，不做 WHERE 硬过滤
     scene_tag = args.get("scene_tag") or (ctx.intent.params or {}).get("plan_scene")
+    prefer_goals = args.get("goal_tags")
+    if not isinstance(prefer_goals, list):
+        prefer_goals = [str(goal)] if goal and str(goal).strip() and not fat_loss else None
+    prefer_audience = args.get("audience")
+    if prefer_audience is not None:
+        prefer_audience = str(prefer_audience).strip() or None
     gender = getattr(ctx.profile, "gender", None) if ctx.profile else None
+    allow_opposite = bool(
+        prefer_audience in ("女性优先", "男性优先")
+        or any(k in raw for k in ("女性", "女生", "男性", "男生"))
+    )
     limit = max(1, min(int(args.get("limit") or 3), 5))
+    q_hint = None
+    for kw in ("三分化", "四分化", "五分化", "全身", "推拉腿"):
+        if kw in raw:
+            q_hint = kw
+            break
 
     hits = retrieve_plans(
         ctx.session,
         scene_tag=str(scene_tag) if scene_tag else None,
         muscles=muscles,
         gender=gender,
+        allow_opposite_gender=allow_opposite,
+        prefer_goal_tags=[str(g) for g in (prefer_goals or []) if str(g).strip()] or None,
+        prefer_audience=prefer_audience,
         goal_filter="减脂" if fat_loss else None,
+        q=q_hint,
         limit=limit,
     )
     if hits:
@@ -600,12 +624,15 @@ def tool_plan_recommend_templates(ctx: ToolContext, args: dict[str, Any]) -> dic
                     "id": p.get("id"),
                     "title": p.get("title"),
                     "subtitle": p.get("subtitle"),
-                    "scene_tag": p.get("scene_tag"),
-                    "split_summary": p.get("split_summary"),
-                    "days_per_week": p.get("days_per_week"),
-                    "minutes_label": p.get("minutes_label"),
+                    "goal_tags": p.get("goal_tags") or [],
+                    "audience": p.get("audience") or "通用",
                     "level_label": p.get("level_label"),
-                    "muscle_tags": p.get("muscle_tags"),
+                    "days_per_week": p.get("days_per_week"),
+                    "muscle_tags": p.get("muscle_tags") or [],
+                    "gear_tags": p.get("gear_tags") or [],
+                    "split_summary": p.get("split_summary"),
+                    "minutes_label": p.get("minutes_label"),
+                    "scene_tag": p.get("scene_tag"),
                     "cover_url": p.get("cover_url"),
                 }
                 for p in hits
@@ -842,7 +869,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "function": {
                 "name": "plan_recommend_templates",
                 "description": (
-                    "检索已发布可跟计划模板；明确减脂时只返回减脂/有氧/HIIT 命中。"
+                    "检索已发布可跟计划模板；按计划实质（goal_tags/audience/level/分化/器械）挑选。"
+                    "明确减脂时只返回 goal_tags 含减脂或标题实质命中的模板。"
+                    "返回字段含 goal_tags、audience、level_label、days_per_week、muscle_tags、"
+                    "gear_tags、split_summary（scene_tag 仅展示参考，不作硬过滤）。"
                     "【何时调用】学员要成品计划/长期安排，或减脂荐模板时。"
                     "【何时禁用】已明确点部位要排今日课时改用 catalog_search_exercises + draft_create。"
                     "无减脂模板时返回 matched=false 与中性 hint（勿向用户说模板库暂无）；"
@@ -853,7 +883,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                     "properties": {
                         "goal": {
                             "type": "string",
-                            "description": "目标过滤，如『减脂』",
+                            "description": "目标过滤，如『减脂』『增肌』",
+                        },
+                        "goal_tags": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "实质目标偏好，如增肌/减脂/力量/塑形/体能恢复",
+                        },
+                        "audience": {
+                            "type": "string",
+                            "description": "适用人群偏好：通用/女性优先/男性优先",
                         },
                         "query": {"type": "string", "description": "用户原话或检索关键词"},
                         "muscles": {
@@ -861,7 +900,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                             "items": {"type": "string"},
                             "description": "部位过滤",
                         },
-                        "scene_tag": {"type": "string", "description": "计划库场景标签"},
+                        "scene_tag": {
+                            "type": "string",
+                            "description": "兼容旧参数；仅映射实质偏好，不做硬过滤",
+                        },
                         "limit": {"type": "integer", "description": "最多返回套数，默认 3"},
                     },
                 },
