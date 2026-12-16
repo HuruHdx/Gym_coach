@@ -701,33 +701,13 @@ def _ask(phrase: str, docs: list[Doc], *, missing_name: bool) -> Grounding:
     chosen = ranked[:4]
     near = [_pick([d for d in docs if d.norm == item.norm]).hit(score) for item in chosen]
     labels = [item.name_zh for item in chosen]
-    short = _short_ask_phrase(phrase)
     # 用户在问做法时，点选项继续问「怎么做」，别一律改成「练哪里」
-    ask_how = any(k in (phrase or "") for k in ("怎么做", "怎么练", "要领", "步骤"))
+    ask_how = any(k in (phrase or "") for k in ("怎么做", "怎么练", "要领", "步骤", "怎么放"))
     follow = "怎么做" if ask_how else "练哪里"
     suggestions = [{"label": name, "prompt": f"{name}{follow}"} for name in labels]
     suggestions.append({"label": "都不是", "prompt": "都不是"})
-    options = "、".join(labels)
-    # 反问时顺带告诉用户这些候选练的部位，不让用户纯猜
-    if any("划船" in name for name in labels):
-        muscle_hint = "这类主要练背。"
-    elif any("卧推" in name for name in labels):
-        muscle_hint = "这类主要练胸。"
-    elif any("深蹲" in name for name in labels):
-        muscle_hint = "这类主要练腿。"
-    else:
-        muscle_hint = ""
-    if missing_name:
-        # 口语名对不上单一正式名：礼貌确认是哪一种，不说「没有这个叫法」
-        answer = (
-            f"「{short}」我这边对应到好几种，你指的是哪一个？"
-            f"{options}。{muscle_hint}点下面选一个就行；都不是的话再说一声。"
-        )
-    else:
-        answer = (
-            f"「{short}」有好几种，你指的是哪一个？"
-            f"{options}。{muscle_hint}点下面选一个就行；都不是的话再说一声。"
-        )
+    # 只留候选事实。人话由模型写，这里不再拼固定反问句。
+    passage = ("近似动作候选：" + "、".join(labels)) if labels else ""
     return Grounding(
         branch="ask",
         reason="ambiguous",
@@ -738,8 +718,9 @@ def _ask(phrase: str, docs: list[Doc], *, missing_name: bool) -> Grounding:
         hits=near,
         near_miss=near,
         suggestions=suggestions,
-        answer=answer,
-        direct_answer=answer,
+        answer="",
+        direct_answer="",
+        passage=passage,
     )
 
 

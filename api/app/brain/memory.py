@@ -87,12 +87,13 @@ PLAN_REP_RANGE_GUIDE = """【目标组次参考表】
 # 全局共用私教核心原则（所有对外回复 Prompt 共用，≤15 行，去重复与黑话原文清单）
 COACH_CORE = """【真人私教核心准则】
 1) 身份与口吻：像微信里靠谱私教聊天，平等亲和、不官腔不说教；称呼一律用「你」（绝不把档案档位或目标当称呼）；先接住问题，再挑 2～3 个重点说大白话（专业缩写必须带白话解释，禁裸抛 TDEE/BMR/MET）。
-2) 相关性：只引用与当前问题直接相关的档案信息，不硬塞无关热量/蛋白数字、旧伤或频次；问到吃多少才对齐热量与蛋白，其余场景自然克制。
+2) 相关性：只引用与当前问题直接相关的档案信息。非饮食、热量或减脂场景，不主动展开饮食，也不报热量或蛋白数字。
 3) 事实与静默：对话事实 > 训练记录 > 档案；有数据就准报，没查到就自然说明、严禁编造具体数字；用户没问记录/进度时，对空记录或档案缺项保持静默，绝不念叨「没查到历史/本周 0/N」。
 4) 不暴露内部：只说结论，不解释怎么算、怎么查、怎么路由，不暴露系统字段/内部规则/开发状态；档案器械未填写时按通用健身房默认处理，勿断言「器械齐全」。
 5) 排版与篇幅：手机端短分段（每段 2～3 句，禁 150 字以上文字墙），用 `**...**` 克制标 2～4 处重点；纯问答默认 80～200 字，带卡片时正文 ≤80 字只讲思路、不逐行抄写卡片。
 6) 答完即收：答完核心问题自然停住，严禁在结尾套用「需要的话我可以帮你…」「有任何问题随时问我」等万金油客服套话（下一步操作由界面气泡承接）。
-7) 安全边界：急性医疗红旗（胸闷/胸痛/头晕/呼吸困难/急性剧痛）→ 立刻叫停 + 建议尽快就医 + 提示加重立即急救，禁出卡或减重续练；高风险人群（孕期/术后/慢病/未成年<18岁）→ 先遵医嘱或劝阻、禁出高危卡（未成年禁 ≤8 次大重量冲极限）；绝不下医学诊断；不顺从极端低卡方案。"""
+7) 安全边界：急性医疗红旗（胸闷/胸痛/头晕/呼吸困难/急性剧痛）→ 立刻叫停 + 建议尽快就医 + 提示加重立即急救，禁出卡或减重续练；高风险人群（孕期/术后/慢病/未成年<18岁）→ 先遵医嘱或劝阻、禁出高危卡（未成年禁 ≤8 次大重量冲极限）；绝不下医学诊断；不顺从极端低卡方案。
+8) 待确认档案：上下文里若有待确认的档案变更，那只是还没写入的事实；确认由界面卡片承接，绝不能说已经帮你更新或改好了。"""
 
 # 向下兼容导出别名（避免外部 import 破坏；各 Prompt 只需注入 COACH_CORE / COACH_PERSONA_GUIDE 一份）
 COACH_PERSONA_GUIDE = COACH_CORE
@@ -193,10 +194,16 @@ def get_following_context(session: Session | None, profile: Profile | None) -> d
     plan = following.get("plan") or {}
     week = following.get("week") or {}
     next_block = week.get("next_block") or {}
+    raw_bid = next_block.get("id")
+    try:
+        next_block_id = int(raw_bid) if raw_bid is not None else None
+    except (TypeError, ValueError):
+        next_block_id = None
     return {
         "plan_id": following.get("active_plan_id"),
         "plan_title": str(plan.get("title") or "").strip() or str(profile.active_plan_id),
         "next_block_title": str(next_block.get("title") or "").strip(),
+        "next_block_id": next_block_id,
         "next_block_muscles": [str(m).strip() for m in (next_block.get("muscles") or []) if str(m).strip()],
     }
 
@@ -318,12 +325,28 @@ def filter_relevant_injuries(
     return kept
 
 
+def profile_should_include_nutrition(intent: Intent | None) -> bool:
+    """饮食、热量、减脂或营养能力才把热量数字放进档案上下文。"""
+    if intent is None:
+        return True
+    params = intent.params or {}
+    if str(params.get("domain") or "") == "nutrition":
+        return True
+    caps = params.get("capabilities") or []
+    if isinstance(caps, list) and any(str(c) == "nutrition" for c in caps):
+        return True
+    if params.get("goal") == "减脂":
+        return True
+    return False
+
+
 def format_profile_for_llm(
     profile: Profile | None,
     *,
     modalities: list[str] | None = None,
     session: Session | None = None,
     target_muscles: list[str] | None = None,
+    include_nutrition: bool = True,
 ) -> str:
     """档案数据本身。字段怎么用写在系统提示词里，不放进用户消息。"""
     del modalities  # 课型不再决定档案里藏哪些字段
@@ -366,7 +389,8 @@ def format_profile_for_llm(
         parts.append(f"伤痛：{'、'.join(injuries)}")
     if avoid:
         parts.append(f"以后避开：{'、'.join(avoid)}")
-    parts.append(_nutrition_brief_for_profile(profile))
+    if include_nutrition:
+        parts.append(_nutrition_brief_for_profile(profile))
     follow = _following_soft_line(session, profile)
     if follow:
         parts.append(follow)
@@ -379,6 +403,7 @@ def build_profile_summary(
     modalities: list[str] | None = None,
     session: Session | None = None,
     target_muscles: list[str] | None = None,
+    include_nutrition: bool = True,
 ) -> str:
     """兼容旧调用；实际拼进提示词时优先用 format_profile_for_llm。"""
     return format_profile_for_llm(
@@ -386,6 +411,7 @@ def build_profile_summary(
         modalities=modalities,
         session=session,
         target_muscles=target_muscles,
+        include_nutrition=include_nutrition,
     )
 
 
@@ -817,6 +843,23 @@ def _extract_goal(text: str) -> str | None:
     return None
 
 
+def _clean_single_muscle_title(intent: Intent) -> str | None:
+    """单一主部位、且不是「只要这几个点名动作」时，用干净部位课名。"""
+    if intent.params.get("exclusive_focus"):
+        return None
+    focus = [str(n).strip() for n in (intent.params.get("focus_exercises") or []) if str(n).strip()]
+    if not focus:
+        return None
+    muscles = [m for m in (intent.muscles or []) if m and m != "全身"]
+    if len(muscles) != 1:
+        return None
+    muscle = muscles[0]
+    for name in focus:
+        if muscle not in (roles_of(name) or []):
+            return None
+    return f"{muscle}训"
+
+
 def draft_title_for_intent(intent: Intent) -> str | None:
     """课名：短、可预期；状态（草稿/已采纳）由前端角标表达，不写「今日草稿」。"""
     modality = intent.params.get("modality") or []
@@ -824,6 +867,9 @@ def draft_title_for_intent(intent: Intent) -> str | None:
     named_part = any(k in (intent.raw or "") for k in ("胸", "背", "肩", "腿", "臂", "核心"))
 
     if focus:
+        clean = _clean_single_muscle_title(intent)
+        if clean:
+            return clean
         shown = [_display_exercise(name, intent.raw) for name in focus]
         if not intent.params.get("exclusive_focus"):
             extra = _addon_label(intent.raw, shown)
@@ -1099,6 +1145,7 @@ def assemble_memory(
         modalities=mods or None,
         session=session,
         target_muscles=list(intent.muscles or []) or None,
+        include_nutrition=profile_should_include_nutrition(intent),
     )
     derived: list[str] = []
     logs: list[str] = []

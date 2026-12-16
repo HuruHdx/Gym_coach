@@ -382,6 +382,29 @@ def _migrate_chest_slot_roles() -> None:
             session.commit()
 
 
+def _migrate_lower_isolation_slot_roles() -> None:
+    """幂等修正下肢腿屈伸/腿弯举/提踵/髋外展内收的倒置 slot_roles → isolation。"""
+    from sqlmodel import col
+    from app.exercise_mapping import patch_lower_isolation_slot_roles
+    from app.models import Exercise
+
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(col(Exercise.muscle).in_(["腿", "臀"]))).all()
+        changed = 0
+        for ex in rows:
+            new_pat, new_roles, dirty = patch_lower_isolation_slot_roles(
+                ex.name_zh, ex.name_en, ex.muscle, ex.movement_pattern, ex.slot_roles
+            )
+            if dirty:
+                ex.slot_roles = new_roles
+                if new_pat != ex.movement_pattern:
+                    ex.movement_pattern = new_pat
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def _migrate_back_isolation_slot_roles() -> None:
     """幂等修正背部直臂下拉/上拉等单关节肩伸的倒置 slot_roles → isolation。"""
     from app.exercise_mapping import patch_back_isolation_slot_roles
@@ -468,6 +491,7 @@ def init_db() -> None:
     _migrate_cardio_modalities()
     _migrate_chest_slot_roles()
     _migrate_back_isolation_slot_roles()
+    _migrate_lower_isolation_slot_roles()
     _backfill_plan_template_substance()
     with Session(engine) as session:
         ensure_plan_seeds(session)

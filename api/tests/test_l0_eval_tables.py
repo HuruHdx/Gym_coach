@@ -635,7 +635,11 @@ def test_l0_table11_card_arbitration_and_structure_mismatch():
 
 def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
     from app.brain.intent_rewrite import reconcile_diet_only_capabilities
-    from app.exercise_mapping import patch_back_isolation_slot_roles, patch_chest_slot_roles
+    from app.exercise_mapping import (
+        patch_back_isolation_slot_roles,
+        patch_chest_slot_roles,
+        patch_lower_isolation_slot_roles,
+    )
 
     # 1) 胸部夹胸/飞鸟 -> isolation；胸部双杠臂屈伸 -> main/assist + 水平推
     pat1, roles1, dirty1 = patch_chest_slot_roles("蝴蝶机夹胸", "lever seated fly", "胸", "水平推", ["assist", "main"])
@@ -661,6 +665,38 @@ def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
     ):
         _, roles_keep, dirty_keep = patch_back_isolation_slot_roles(zh, en, "背", "垂直拉", ["assist", "main"])
         assert not dirty_keep and roles_keep == ["assist", "main"]
+
+    # 1c) 下肢单关节孤立 → isolation；复合下肢动作不动
+    _, roles_leg, dirty_leg = patch_lower_isolation_slot_roles(
+        "坐姿腿屈伸", "seated leg extension", "腿", "膝伸", ["assist", "main"]
+    )
+    assert dirty_leg and roles_leg == ["isolation"]
+    _, roles_curl, dirty_curl = patch_lower_isolation_slot_roles(
+        "俯卧腿弯举", "lying leg curl", "腿", "膝屈", ["assist", "main"]
+    )
+    assert dirty_curl and roles_curl == ["isolation"]
+    _, roles_calf, dirty_calf = patch_lower_isolation_slot_roles(
+        "站姿器械提踵", "standing calf raise", "腿", "", ["main"]
+    )
+    assert dirty_calf and roles_calf == ["isolation"]
+    _, roles_abd, dirty_abd = patch_lower_isolation_slot_roles(
+        "器械髋外展", "hip abduction", "臀", "", ["assist"]
+    )
+    assert dirty_abd and roles_abd == ["isolation"]
+    _, roles_done, dirty_done = patch_lower_isolation_slot_roles(
+        "坐姿腿屈伸", "seated leg extension", "腿", "膝伸", ["isolation"]
+    )
+    assert not dirty_done and roles_done == ["isolation"]
+    for zh, en, muscle in (
+        ("杠铃深蹲", "barbell squat", "腿"),
+        ("坐姿腿举", "seated leg press", "腿"),
+        ("罗马尼亚硬拉", "romanian deadlift", "腿"),
+        ("箭步蹲", "dumbbell lunge", "腿"),
+    ):
+        _, roles_compound, dirty_compound = patch_lower_isolation_slot_roles(
+            zh, en, muscle, "深蹲", ["main"]
+        )
+        assert not dirty_compound and roles_compound == ["main"]
 
     # 2) 纯饮食计划收回 recommend；跨能力算热量+荐减脂计划保留 recommend 进 multi
     pure_diet = Intent(

@@ -427,6 +427,50 @@ def patch_back_isolation_slot_roles(
     return pat, ["isolation"], True
 
 
+def patch_lower_isolation_slot_roles(
+    name_zh: str | None,
+    name_en: str | None,
+    muscle: str | None,
+    movement_pattern: str | None,
+    slot_roles: list[str] | None,
+) -> tuple[str | None, list[str], bool]:
+    """下肢单关节孤立（腿屈伸/腿弯举/提踵/髋外展内收）收成 isolation。
+
+    不碰深蹲、腿举、硬拉、箭步蹲等复合动作。脏数据对齐只发生在加载/迁移，不进排课热路径黑名单。
+    """
+    zh = (name_zh or "").strip()
+    en = (name_en or "").strip().lower()
+    m = (muscle or "").strip()
+    roles = [str(r).strip() for r in (slot_roles or []) if str(r).strip()]
+    pat = (movement_pattern or "").strip() or None
+    if m not in ("腿", "臀") or "warmup" in roles:
+        return pat, roles, False
+
+    compound_zh = any(k in zh for k in ("深蹲", "腿举", "硬拉", "箭步", "弓步", "登阶", "哈克"))
+    compound_en = any(
+        k in en
+        for k in ("squat", "leg press", "deadlift", "lunge", "step-up", "step up", "hack squat")
+    )
+    if compound_zh or compound_en:
+        return pat, roles, False
+
+    is_iso = any(k in zh for k in ("腿屈伸", "腿弯举", "提踵", "髋外展", "髋内收", "臀外展", "臀内收")) or any(
+        k in en
+        for k in (
+            "leg extension",
+            "leg curl",
+            "calf raise",
+            "hip abduction",
+            "hip adduction",
+        )
+    )
+    if not is_iso:
+        return pat, roles, False
+    if roles == ["isolation"]:
+        return pat, roles, False
+    return pat, ["isolation"], True
+
+
 def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     """Add derived coach fields onto an openGym JSON row (non-destructive copy)."""
     name_en = row.get("name_en") or ""

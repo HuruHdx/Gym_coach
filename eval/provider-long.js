@@ -13,6 +13,7 @@
  * 环境变量：EVAL_BASE_URL（默认 http://127.0.0.1:8000）、APP_TOKEN（默认 dev-token）
  */
 const { resolveProfileAndJudgeContext } = require('./lib/judge-context.js');
+const { formatDraftItem } = require('./lib/to-result.js');
 
 function resolveProfile(vars) {
   return resolveProfileAndJudgeContext(vars);
@@ -91,10 +92,7 @@ class GymCoachThreadProvider {
       if (t.card_title) {
         const metas = Array.isArray(t.card_items_meta) ? t.card_items_meta : [];
         const names = metas.length
-          ? metas.map((it) => {
-              const s = it.meta && it.meta.sets !== undefined ? `${it.meta.sets}组` : '';
-              return s ? `${it.title}(${s})` : String(it.title || '');
-            })
+          ? metas.map((it) => formatDraftItem(it) || String((it && it.title) || ''))
           : (t.card_items || []).map(String);
         const drop = t.dropped && t.dropped.length ? ` | 规避=${t.dropped.join('+')}` : '';
         sub.push(

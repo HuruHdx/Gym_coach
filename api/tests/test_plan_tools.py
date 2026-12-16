@@ -287,3 +287,217 @@ def test_tool_registry_naming_risk_and_scene_trimming():
     assert "draft_create" in switch_names
     assert "draft_patch" not in switch_names
     session.close()
+
+
+def test_draft_patch_rejects_duplicate_exercise():
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).one()
+    items = [
+        {"id": "c1", "title": "哑铃卧推", "selected": True, "meta": {"sets": 4, "reps": "8-12", "muscle": "胸"}},
+        {"id": "c2", "title": "器械上斜推胸", "selected": True, "meta": {"sets": 3, "reps": "8-12", "muscle": "胸"}},
+    ]
+    ctx = build_tool_context(
+        session,
+        Intent(
+            expert="training",
+            muscles=["胸"],
+            raw="把第一个换成器械上斜推胸",
+            params={"draft_relation": "revise"},
+        ),
+        profile,
+        draft_title="胸训",
+        draft_items=items,
+    )
+    from app.brain.tools import tool_draft_patch
+
+    out = tool_draft_patch(
+        ctx,
+        {"ops": [{"action": "replace", "target_index": 1, "new_title": "器械上斜推胸"}]},
+    )
+    session.close()
+    assert out["ok"] is False
+    assert "已在草稿" in out["error"]
+    assert "哑铃卧推" in out["error"]
+
+
+def test_pull_day_arm_bias_uses_sub_region():
+    from app.brain.tools import arm_sub_conflicts_bias, following_arm_bias
+
+    params = {
+        "following_next_block": "拉日（背/二头）",
+        "following_block_muscles": ["背", "臂"],
+    }
+    assert following_arm_bias(params) == "pull"
+    assert arm_sub_conflicts_bias("臂", "肱三头肌", "pull") is True
+    assert arm_sub_conflicts_bias("臂", "肱二头肌", "pull") is False
+    assert arm_sub_conflicts_bias("臂", "", "pull") is False
+    assert arm_sub_conflicts_bias("背", "肱三头肌", "pull") is False
+    assert following_arm_bias({"following_next_block": "推日（胸/肩/三头）", "following_block_muscles": ["胸", "肩", "臂"]}) == "push"
+
+
+def test_following_draft_meta_advances_progress():
+    """采纳带 plan_template_id / plan_block_id 的草稿后，滚动进度指向下一板块。"""
+    from datetime import datetime, timezone
+
+    from app.brain.graph import _apply_following_card_link
+    from app.brain.graph import _db as chat_db
+    from app.brain.memory import get_following_context
+    from app.models import PlanBlock, PlanTemplate
+    from app.schemas import AdoptRequest, DraftItemIn
+    from app.services.plan_service import get_following_progress
+    from app.services.session_service import adopt_draft
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).one()
+    session.add(
+        PlanTemplate(
+            id="three-split",
+            title="经典三分化",
+            is_published=True,
+            days_per_week=3,
+        )
+    )
+    session.commit()
+    session.add(PlanBlock(template_id="three-split", order_index=0, title="推日", muscles=["胸", "肩", "臂"]))
+    session.add(PlanBlock(template_id="three-split", order_index=1, title="拉日（背/二头）", muscles=["背", "臂"]))
+    session.add(PlanBlock(template_id="three-split", order_index=2, title="腿日", muscles=["腿"]))
+    profile.active_plan_id = "three-split"
+    profile.active_plan_started_at = datetime.now(timezone.utc)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+
+    ctx = get_following_context(session, profile)
+    assert ctx is not None
+    assert isinstance(ctx["next_block_id"], int)
+    first_id = ctx["next_block_id"]
+    assert ctx["next_block_title"].startswith("推日")
+
+    dumped = [
+        {
+            "kind": "card",
+            "card_type": "training_draft",
+            "title": "推日",
+            "items": [{"title": "哑铃卧推", "meta": {"sets": 4, "reps": "6-8", "muscle": "胸"}}],
+            "meta": {},
+        }
+    ]
+    intent = Intent(
+        expert="training",
+        muscles=["胸", "肩", "臂"],
+        raw="安排今天训练",
+        params={
+            "following_next_block": "推日",
+            "following_plan_id": "three-split",
+            "following_next_block_id": first_id,
+            "following_block_muscles": ["胸", "肩", "臂"],
+        },
+    )
+    token = chat_db.set(session)
+    try:
+        _apply_following_card_link(dumped, intent, {"draft_items": [], "draft_title": None})
+    finally:
+        chat_db.reset(token)
+    meta = dumped[0]["meta"]
+    assert meta["plan_template_id"] == "three-split"
+    assert meta["plan_block_id"] == first_id
+    assert dumped[0]["items"][0]["meta"]["plan_block_id"] == first_id
+
+    adopt_draft(
+        session,
+        AdoptRequest(
+            title="推日",
+            plan_template_id=meta["plan_template_id"],
+            plan_block_id=meta["plan_block_id"],
+            items=[DraftItemIn(title="哑铃卧推", meta={"sets": 4, "reps": "6-8"})],
+        ),
+    )
+    progress = get_following_progress(session)
+    nxt = (progress.get("week") or {}).get("next_block") or {}
+    assert nxt.get("title", "").startswith("拉日")
+    assert nxt.get("id") != first_id
+
+    # 换部位重排清掉溯源
+    switch_card = [
+        {
+            "kind": "card",
+            "card_type": "training_draft",
+            "title": "背训",
+            "items": [
+                {
+                    "title": "高位下拉",
+                    "meta": {"plan_template_id": "three-split", "plan_block_id": first_id},
+                }
+            ],
+            "meta": {"plan_template_id": "three-split", "plan_block_id": first_id},
+        }
+    ]
+    switch_intent = Intent(
+        expert="training",
+        muscles=["背"],
+        raw="算了今天改练背",
+        params={
+            "draft_relation": "fresh",
+            "session_target": "switch",
+            "following_next_block": "推日",
+            "following_plan_id": "three-split",
+            "following_next_block_id": first_id,
+            "following_block_muscles": ["胸", "肩", "臂"],
+        },
+    )
+    token = chat_db.set(session)
+    try:
+        _apply_following_card_link(
+            switch_card,
+            switch_intent,
+            {"draft_title": "推日", "draft_items": [{"title": "哑铃卧推", "meta": {}}]},
+        )
+    finally:
+        chat_db.reset(token)
+    assert "plan_template_id" not in (switch_card[0].get("meta") or {})
+    assert "plan_block_id" not in (switch_card[0]["items"][0].get("meta") or {})
+    session.close()
+
+
+def test_revise_does_not_overwrite_draft_title():
+    from app.brain.graph import validate_node
+    from app.brain.graph import _db as chat_db
+
+    session = _db()
+    state = {
+        "intent": {
+            "expert": "training",
+            "muscles": [],
+            "raw": "把卧推换成上斜的",
+            "params": {
+                "draft_relation": "revise",
+                "focus_exercises": ["上斜哑铃卧推"],
+            },
+        },
+        "user_text": "把卧推换成上斜的",
+        "raw": {
+            "text": "换好了",
+            "card": {
+                "card_type": "training_draft",
+                "title": "胸训",
+                "items": [
+                    {"title": "上斜哑铃卧推", "meta": {"sets": 4, "reps": "8-12", "muscle": "胸"}},
+                ],
+            },
+        },
+        "draft_title": "胸训",
+        "draft_items": [{"title": "哑铃卧推", "selected": True, "meta": {"sets": 4, "reps": "8-12"}}],
+        "tool_names": ["draft_patch"],
+        "injuries": [],
+        "session_injuries": [],
+        "history": [],
+    }
+    token = chat_db.set(session)
+    try:
+        out = asyncio.run(validate_node(state))
+    finally:
+        chat_db.reset(token)
+        session.close()
+    cards = [b for b in out["blocks"] if b.get("kind") == "card" and b.get("card_type") == "training_draft"]
+    assert cards
+    assert cards[0]["title"] == "胸训"

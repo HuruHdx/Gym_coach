@@ -700,6 +700,11 @@ def build_worker_context(
 ) -> str:
     today_turns, past = split_turns(session, user_text, history)
     parts = [long_term_block.strip()]
+    from app.brain.memory_write import format_pending_profile_facts
+
+    pending_facts = format_pending_profile_facts(session)
+    if pending_facts:
+        parts.append(pending_facts)
     goal = profile_goal
     if goal is None:
         from app.tenancy import get_current_profile

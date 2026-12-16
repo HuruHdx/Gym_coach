@@ -50,6 +50,8 @@ class CandidateFromFeedbackIn(BaseModel):
 class CandidatePatchIn(BaseModel):
     case_payload: dict[str, Any] | None = None
     assertions: list[Any] | None = None
+    dims: list[str] | None = None
+    expected_standard: str | None = Field(default=None, max_length=2000)
 
 
 class CandidateTrialIn(BaseModel):
@@ -62,6 +64,7 @@ class CandidateForceIn(BaseModel):
 
 class CandidatePromoteIn(BaseModel):
     replace_file: str | None = Field(default=None, max_length=240)
+    direct: bool = False
 
 
 class AliasIn(BaseModel):
@@ -227,6 +230,8 @@ def patch_candidate(
         candidate_id,
         case_payload=body.case_payload,
         assertions=body.assertions,
+        dims=body.dims,
+        expected_standard=body.expected_standard,
     )
 
 
@@ -259,7 +264,13 @@ def post_candidate_promote(
     _: object = Depends(require_admin),
 ) -> dict[str, Any]:
     replace_file = body.replace_file if body else None
-    return eval_case_service.promote_candidate(session, candidate_id, replace_file=replace_file)
+    direct = bool(body.direct) if body else False
+    return eval_case_service.promote_candidate(
+        session,
+        candidate_id,
+        replace_file=replace_file,
+        direct=direct,
+    )
 
 
 @router.post("/candidates/{candidate_id}/reject")
@@ -305,6 +316,7 @@ def get_eval_overview(
     counts["pending_misses"] = len(ai_ops_service.list_missed_queries(session, status="pending"))
     counts["plan_gaps"] = len(ai_ops_service.list_plan_recommend_gaps(session))
     suites = eval_case_service.list_eval_suites()
+    eval_case_service.overlay_admin_last_runs(session, suites)
     counts["l1_single"] = len(suites["l1_single"])
     counts["l1_thread"] = len(suites["l1_thread"])
     counts["l2_badcase"] = len(suites["l2_badcase"])

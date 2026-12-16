@@ -271,7 +271,16 @@ async def run_analysis_reply(
     parts: list[str] = []
     brief: dict[str, Any] | None = None
     if profile is not None:
-        parts.append("【学员档案】\n" + format_profile_for_llm(profile, session=session))
+        from app.brain.memory import profile_should_include_nutrition
+
+        parts.append(
+            "【学员档案】\n"
+            + format_profile_for_llm(
+                profile,
+                session=session,
+                include_nutrition=profile_should_include_nutrition(intent),
+            )
+        )
     if context_session_id is not None:
         brief, detail_block, _prompts = format_compact_session_detail(
             session, context_session_id, uid=uid

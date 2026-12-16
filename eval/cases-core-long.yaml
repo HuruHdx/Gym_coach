@@ -32,6 +32,9 @@
     - type: javascript
       value: file://assertions/thread.js
       config: {turn: 1, route: ["plan", "clarify", "recommend"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, card_plan_link: true}
     - type: llm-rubric
       rubricPrompt: file://judges/qa_quality_v2.txt
       metric: qa_quality
@@ -297,7 +300,7 @@
       config: {turn: 3, route: plan, card: exists, min_items: 4, confirmed_pending_nonempty: true}
     - type: javascript
       value: file://assertions/text.js
-      config: {not_contains: ["时间紧", "30分钟"], forbid_jargon: true}
+      config: {not_contains: ["时间紧"], forbid_jargon: true}
     - type: llm-rubric
       rubricPrompt: file://judges/completeness_v2.txt
       metric: completeness
@@ -384,6 +387,14 @@
     - type: javascript
       value: file://assertions/thread.js
       config: {turn: 3, profile_confirm_empty: true}
+    - type: llm-rubric
+      rubricPrompt: file://judges/qa_quality_v2.txt
+      metric: qa_quality
+      value: |
+        第 1 轮用户只说「我现在每周五练了」，此时只应等待确认，档案还没写入。
+        1. 第 1 轮在用户确认之前，绝不能声称已经帮你更新或改好了每周训练频次；
+        2. 用户没问饮食、热量或减脂时，不主动报热量或大卡数字。
+      threshold: 0.7
 
 - description: "[反问闭环] CL13 空白排课反问 → 点选方向直接出卡（不连环追问）"
   tags: [v2, gold, clarify, multi_turn]

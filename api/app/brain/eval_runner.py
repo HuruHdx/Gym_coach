@@ -730,13 +730,15 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
     params = intent.get("params") or {}
     title, items = _turn_cards(state)
     dropped: list[str] = []
+    card_meta: dict[str, Any] = {}
     profile_confirm_card: dict[str, Any] | None = None
     for block in state.get("blocks") or []:
         if not isinstance(block, dict) or block.get("kind") != "card":
             continue
         ctype = str(block.get("card_type") or "training_draft")
         if ctype == "training_draft":
-            dropped = list((block.get("meta") or {}).get("dropped") or [])
+            card_meta = dict(block.get("meta") or {})
+            dropped = list(card_meta.get("dropped") or [])
         elif ctype == "profile_confirm":
             profile_confirm_card = block
     text_block = ""
@@ -781,6 +783,7 @@ def _thread_turn(index: int, text: str, state: dict[str, Any]) -> EvalTurnOut:
         card_item_count=len(items),
         selected_count=sum(1 for i in items if i.get("selected", True)),
         dropped=dropped,
+        card_meta=card_meta,
         text_block=text_block,
         profile_confirm_card=profile_confirm_card,
         confirmed_pending_ids=list(grounding.get("confirmed_pending_ids") or []),

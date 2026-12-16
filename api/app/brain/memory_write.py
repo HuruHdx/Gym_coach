@@ -165,6 +165,26 @@ def _display_value(field_name: str, raw: str) -> str:
     return raw
 
 
+def format_pending_profile_facts(session: Session) -> str:
+    """待确认档案变更的客观事实。不含行为指令。"""
+    bits: list[str] = []
+    for row in _list_pending(session):
+        if row.status != "pending":
+            continue
+        label = _FIELD_LABELS.get(row.field, row.field)
+        old = _display_value(row.field, row.old_value or "")
+        new = _display_value(row.field, row.new_value or "")
+        if not new:
+            continue
+        if old:
+            bits.append(f"{label}：{old} → {new}（未落库）")
+        else:
+            bits.append(f"{label}：设为 {new}（未落库）")
+    if not bits:
+        return ""
+    return "【待确认档案变更】" + "；".join(bits)
+
+
 def _proposal_from_row(row: PendingMemory) -> PendingProposal:
     return PendingProposal(
         pending_id=int(row.id or 0),
@@ -317,8 +337,6 @@ _CHRONIC_INJURY_CUES = (
     "一直",
     "慢性",
     "确诊",
-    "记一下",
-    "记住",
 )
 _TRANSIENT_FEELING_CUES = ("有点紧", "紧绷", "发紧", "发酸", "酸痛", "酸胀", "练完", "昨天练", "今天有点")
 

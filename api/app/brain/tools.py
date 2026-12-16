@@ -58,6 +58,36 @@ class ToolSpec:
     handler: Callable[[ToolContext, dict[str, Any]], dict[str, Any]]
 
 
+def following_arm_bias(params: dict[str, Any] | None) -> str | None:
+    """跟练下一板块的臂槽偏向：拉日→二头，推日→三头。只看板块标题和部位。"""
+    data = params or {}
+    title = str(data.get("following_next_block") or "")
+    muscles = {str(m).strip() for m in (data.get("following_block_muscles") or []) if str(m).strip()}
+    if not title and not muscles:
+        return None
+    if "拉" in title or "背" in muscles or ("背" in title and "推" not in title):
+        return "pull"
+    if "推" in title or "胸" in muscles or "肩" in muscles or "胸" in title or "肩" in title:
+        return "push"
+    return None
+
+
+def arm_sub_conflicts_bias(muscle: str | None, sub_region: str | None, bias: str | None) -> bool:
+    """臂槽与板块偏向冲突时返回 True。亚区为空不猜名字。"""
+    if bias not in ("pull", "push"):
+        return False
+    if str(muscle or "").strip() != "臂":
+        return False
+    sub = str(sub_region or "")
+    if not sub:
+        return False
+    if bias == "pull" and "肱三头肌" in sub:
+        return True
+    if bias == "push" and "肱二头肌" in sub:
+        return True
+    return False
+
+
 def _stats_match_muscles(name: str, muscles: list[str]) -> bool:
     want = [m for m in (muscles or []) if m and m != "全身"]
     if not want:
@@ -164,6 +194,13 @@ def tool_catalog_search_exercises(ctx: ToolContext, args: dict[str, Any]) -> dic
         boost_names=boost,
         limit=limit,
     )
+    bias = following_arm_bias(ctx.intent.params or {})
+    if bias:
+        candidates = [
+            c
+            for c in candidates
+            if not arm_sub_conflicts_bias(c.get("muscle"), c.get("sub_region"), bias)
+        ]
     have = {c["name"] for c in candidates}
     for name in focus:
         if not name or name in have:
@@ -329,6 +366,23 @@ def tool_draft_create(_ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _same_catalog_name(left: str, right: str) -> bool:
+    from app.taxonomy import normalize_exercise_name
+
+    a = canonicalize_exercise(left) or normalize_exercise_name(left)
+    b = canonicalize_exercise(right) or normalize_exercise_name(right)
+    return bool(a and b and a == b)
+
+
+def _draft_has_title(items: list[dict[str, Any]], title: str, *, skip_idx: int | None = None) -> bool:
+    for i, item in enumerate(items):
+        if skip_idx is not None and i == skip_idx:
+            continue
+        if _same_catalog_name(str(item.get("title") or ""), title):
+            return True
+    return False
+
+
 def _resolve_patch_idx(items: list[dict[str, Any]], op: dict[str, Any]) -> int | None:
     raw_idx = op.get("target_index")
     if isinstance(raw_idx, int) and items:
@@ -408,6 +462,9 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             if not new_title:
                 errors.append(f"第{op_pos}条 replace 缺少 new_title")
                 continue
+            if _draft_has_title(items, new_title, skip_idx=idx):
+                errors.append(f"「{new_title}」已在草稿其他项里，请换一个不同的动作，不要重复。")
+                continue
             old_meta = dict(items[idx].get("meta") or {})
             if op.get("sets") is not None:
                 old_meta["sets"] = int(op["sets"])
@@ -429,6 +486,9 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             new_title = str(op.get("new_title") or "").strip()
             if not new_title:
                 errors.append(f"第{op_pos}条 add 缺少 new_title")
+                continue
+            if _draft_has_title(items, new_title):
+                errors.append(f"「{new_title}」已在草稿里，请换一个不同的动作，不要重复添加。")
                 continue
             meta = {
                 "sets": int(op.get("sets") or 3),

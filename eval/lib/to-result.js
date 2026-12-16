@@ -125,4 +125,4 @@ function toResult(data, options = {}) {
   };
 }
 
-module.exports = {toResult};
+module.exports = {toResult, formatDraftItem};

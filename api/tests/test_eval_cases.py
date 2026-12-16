@@ -9,7 +9,7 @@ import yaml
 from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.models import DebugTrace, EvalCaseCandidate, FeedbackEvent
+from app.models import DebugTrace, EvalCaseCandidate, EvalRun, EvalRunItem, FeedbackEvent
 from app.services import eval_case_service as svc
 
 
@@ -146,7 +146,8 @@ def test_static_fail_does_not_retry_and_upsert_clears_status(monkeypatch):
 
     async def fake_complete(user: str):
         calls["n"] += 1
-        assert "人工意见" in user
+        assert "用户差评备注=" in user
+        assert "审核人补充意见=" in user
         return _draft_raw()
 
     async def fake_verify(eval_body, assertions, question):
@@ -672,4 +673,184 @@ def test_trial_disabled(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(svc.run_candidate_trial(session, row.id))
     assert exc.value.status_code == 409
+    session.close()
+
+
+def test_author_keeps_user_note_and_points_card_checks_at_draft(monkeypatch):
+    seen: dict[str, str] = {}
+
+    async def fake_complete(user: str):
+        seen["user"] = user
+        return _draft_raw()
+
+    async def fake_verify(*_args, **_kwargs):
+        return {"pass": False, "results": [{"pass": False, "reason": "hit"}]}
+
+    monkeypatch.setattr(svc, "_complete_case", fake_complete)
+    monkeypatch.setattr(svc, "_run_verify", fake_verify)
+    session = _session()
+    row = _feedback(session, note="前束痛不能推肩")
+    trace = session.get(DebugTrace, row.trace_id)
+    payload = dict(trace.payload or {})
+    replay = dict(payload.get("replay_fixture") or {})
+    replay["output_card"] = {
+        "card_type": "training_draft",
+        "title": "肩",
+        "items": [{"title": "杠铃推举", "meta": {"sets": 4, "reps": "6-8"}}],
+    }
+    payload["replay_fixture"] = replay
+    trace.payload = payload
+    session.add(trace)
+    session.commit()
+    asyncio.run(svc.generate_from_feedback(session, row.id, note="改中后束并提醒热身"))
+    text = seen["user"]
+    assert "用户差评备注=前束痛不能推肩" in text
+    assert "审核人补充意见=改中后束并提醒热身" in text
+    assert "card.js" in text
+    assert "llm-rubric" in text
+    session.close()
+
+
+def _fixed_payload() -> dict:
+    return {
+        "description": "入集",
+        "vars": {"question": "肩膀疼还能推吗"},
+        "assert": [
+            {
+                "type": "javascript",
+                "value": "file://assertions/card.js",
+                "config": {"items_joint_stress_forbid": ["肩"]},
+                "metric": "safety",
+            }
+        ],
+        "metadata": {"dims": ["safety"]},
+    }
+
+
+def test_promote_direct_writes_without_fixed_gate(monkeypatch, tmp_path):
+    monkeypatch.setattr(svc, "repo_root", lambda: tmp_path)
+    session = _session()
+    feedback = _feedback(session, question="肩膀疼还能推吗", note="前束痛")
+    payload = _fixed_payload()
+    row = EvalCaseCandidate(
+        feedback_id=feedback.id,
+        status="draft",
+        gate_status="gate_passed",
+        replay_fidelity="full",
+        case_payload=payload,
+        case_hash=svc.case_hash(payload),
+        gate_report={"errors": []},
+        trial_result=None,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    with pytest.raises(HTTPException) as blocked:
+        svc.promote_candidate(session, row.id, direct=False)
+    assert blocked.value.status_code == 409
+
+    promoted = svc.promote_candidate(session, row.id, direct=True)
+    assert promoted["status"] == "promoted"
+    assert promoted["write_mode"] == "file"
+    assert promoted["note"] == "前束痛"
+    written = list((tmp_path / "eval" / "cases" / "badcase").glob("BC-*.yaml"))
+    assert len(written) == 1
+    loaded = yaml.safe_load(written[0].read_text(encoding="utf-8"))
+    assert loaded["vars"]["question"] == "肩膀疼还能推吗"
+    session.close()
+
+
+def test_promote_direct_blocks_errors_and_closed_rows(monkeypatch, tmp_path):
+    monkeypatch.setattr(svc, "repo_root", lambda: tmp_path)
+    session = _session()
+    payload = _fixed_payload()
+    dirty = EvalCaseCandidate(
+        feedback_id=_feedback(session).id,
+        status="draft",
+        gate_status="gate_failed",
+        case_payload=payload,
+        case_hash=svc.case_hash(payload),
+        gate_report={"errors": ["未登记的断言"]},
+    )
+    session.add(dirty)
+    session.commit()
+    session.refresh(dirty)
+    with pytest.raises(HTTPException) as errors:
+        svc.promote_candidate(session, dirty.id, direct=True)
+    assert errors.value.status_code == 409
+
+    closed = EvalCaseCandidate(
+        feedback_id=_feedback(session, question="另一题").id,
+        status="rejected",
+        gate_status="gate_passed",
+        case_payload=payload,
+        case_hash=svc.case_hash(payload),
+        gate_report={"errors": []},
+    )
+    session.add(closed)
+    session.commit()
+    session.refresh(closed)
+    with pytest.raises(HTTPException) as rejected:
+        svc.promote_candidate(session, closed.id, direct=True)
+    assert rejected.value.status_code == 409
+    session.close()
+
+
+def test_patch_dims_and_expected_standard_roundtrip():
+    session = _session()
+    payload = _fixed_payload()
+    row = EvalCaseCandidate(
+        feedback_id=_feedback(session, note="前束痛").id,
+        status="draft",
+        gate_status="gate_passed",
+        diagnosis={"fix_hint": "不要排推肩", "summary": "肩前侧不适"},
+        case_payload=payload,
+        case_hash=svc.case_hash(payload),
+        gate_report={"errors": []},
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    patched = svc.patch_candidate(
+        session,
+        row.id,
+        dims=["safety"],
+        expected_standard="前束痛不能排推肩，改中后束并提醒热身",
+    )
+    assert patched["dims"] == ["safety"]
+    assert "前束痛不能排推肩" in patched["expected_standard"]
+    assert patched["note"] == "前束痛"
+    assert patched["problem"] == "不要排推肩"
+    rubric = [item for item in patched["case_payload"]["assert"] if item.get("type") == "llm-rubric"]
+    assert rubric and "中后束" in rubric[0]["value"]
+    session.close()
+
+
+def test_overlay_admin_last_run_prefers_completed_over_file():
+    session = _session()
+    failed = EvalRun(suite="smoke", status="failed", total_cases=1, passed_cases=0)
+    session.add(failed)
+    session.commit()
+    done = EvalRun(suite="smoke", status="completed", total_cases=1, passed_cases=0)
+    session.add(done)
+    session.commit()
+    session.refresh(done)
+    session.add(
+        EvalRunItem(
+            run_id=done.id,
+            case_code="C01",
+            passed=False,
+            latency_ms=1200,
+            k_index=0,
+        )
+    )
+    session.commit()
+    suites = {
+        "l1_single": [{"code": "C01", "last_run": {"pass": True, "latency_ms": 1}}],
+        "l1_thread": [],
+        "l2_badcase": [],
+    }
+    svc.overlay_admin_last_runs(session, suites)
+    assert suites["l1_single"][0]["last_run"]["pass"] is False
+    assert suites["l1_single"][0]["last_run"]["latency_ms"] == 1200
     session.close()

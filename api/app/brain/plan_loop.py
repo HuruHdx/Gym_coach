@@ -12,7 +12,9 @@ from app.brain.memory import COACH_CORE, PLAN_REP_RANGE_GUIDE
 from app.brain.tools import (
     ToolContext,
     _is_pure_draft_tweak,
+    arm_sub_conflicts_bias,
     execute_tool,
+    following_arm_bias,
     resolve_plan_scene,
 )
 from app.brain.validate import _injury_allowed
@@ -177,6 +179,28 @@ def _verify_plan_submission(
         violations.append(
             f"动作「{'、'.join(banned_names)}」命中「{inj_str}」高危避伤/本场不适红线，请立即替换为对{inj_str}负担更低的动作（保持完整课表，勿直接删除）。"
         )
+
+    bias = following_arm_bias(params)
+    if bias:
+        bad_arms: list[str] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            raw_name = str(it.get("title") or "").strip()
+            if not raw_name:
+                continue
+            canon = _canon_title(raw_name)
+            detail = EXERCISE_BY_NAME.get(canon) or {}
+            meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+            muscle = str((meta or {}).get("muscle") or detail.get("muscle") or "")
+            if arm_sub_conflicts_bias(muscle, detail.get("sub_region"), bias):
+                bad_arms.append(raw_name)
+        if bad_arms:
+            want = "肱二头肌" if bias == "pull" else "肱三头肌"
+            violations.append(
+                f"本板块臂部槽位应使用细分含「{want}」的动作，"
+                f"「{'、'.join(bad_arms)}」的细分不匹配，请从候选里换一个。"
+            )
 
     # 30~35 分钟短课表 / 疲劳降阶容量控制
     wants_add = any(cue in raw_text for cue in _ADD_CUES)

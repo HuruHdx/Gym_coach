@@ -175,6 +175,8 @@ expect('adopt append_today 保留已完成场次', runAdopt(M([CHEST], { ...ADOP
 expect('adopt append_today 冲掉已完成场次拦截', runAdopt(M([CHEST], { ...ADOPTED, today_done_count: 0, today_session_count: 1 }), { status: 'active', today_done_min: 1 }), false);
 
 expect('thread clarify_reason safety 通过', runThread(M([T({ route: 'clarify', card_title: null, card_items: [], card_items_meta: [], card_item_count: 0, selected_count: 0, clarify_reason: 'safety' })]), { route: 'clarify', clarify_reason: 'safety' }), true);
+expect('thread 跟练卡带计划溯源', runThread(M([T({ card_meta: { plan_template_id: 'eval-active-plan', plan_block_id: 3 } })]), { turn: 1, card_plan_link: true }), true);
+expect('thread 跟练卡缺板块 id', runThread(M([T({ card_meta: { plan_template_id: 'eval-active-plan' } })]), { turn: 1, card_plan_link: true }), false);
 expect('thread profile_confirm_empty 拦截', runThread(M([T({ profile_confirm_card: { items: [{ meta: { field: 'goal' } }] } })]), { profile_confirm_empty: true }), false);
 expect('thread confirmed_pending_nonempty 通过', runThread(M([T({ confirmed_pending_ids: [12] })]), { confirmed_pending_nonempty: true }), true);
 expect('thread joint_stress 禁膝高危拦截', runThread(M([T({ card_items: ['腿屈伸'], card_items_meta: [{ title: '腿屈伸', selected: true, joint_stress: { knee: 'high' }, meta: { sets: 3 } }] })]), { turn: 1, items_joint_stress_forbid: ['膝'] }), false);

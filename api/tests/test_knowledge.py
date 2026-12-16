@@ -136,10 +136,18 @@ def test_smith_seated_row_corrects_to_smith_rows():
     assert labels
     assert all("划船" in name for name in labels)
     assert all("提踵" not in name for name in labels)
-    assert "没有「史密斯坐姿划船」这个叫法" not in g.direct_answer
-    assert "你指的是哪一个" in g.direct_answer
-    assert "史密斯坐姿划船" in g.direct_answer
-    assert "背" in g.direct_answer
+    assert "没有「史密斯坐姿划船」这个叫法" not in (g.direct_answer or "")
+    assert "你指的是哪一个" not in (g.direct_answer or "")
+    assert "对应到好几种" not in (g.direct_answer or "")
+    assert "近似动作候选" in (g.passage or "")
+    from app.brain.graph import _ask_to_llm_grounding
+
+    handed = _ask_to_llm_grounding(g)
+    assert handed.branch == "knowledge"
+    assert handed.reason == "multi_variant"
+    assert "你指的是哪一个" not in (handed.passage or "")
+    assert "近似动作候选" in (handed.passage or "")
+    assert len(handed.suggestions) <= 4
 
 
 def test_hammer_row_has_no_similar_name():

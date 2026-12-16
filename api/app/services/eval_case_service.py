@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 
 from app.brain.eval_case_prompts import CASE_SYSTEM
 from app.config import settings
-from app.models import DebugTrace, EvalCaseCandidate, FeedbackEvent, utcnow
+from app.models import DebugTrace, EvalCaseCandidate, EvalRun, EvalRunItem, FeedbackEvent, utcnow
 from app.taxonomy import EXERCISE_CANONICAL
 
 _TRIAL_LOCK = asyncio.Semaphore(1)
@@ -550,12 +550,75 @@ def _json_text(value: Any) -> str:
     return redact_text(json.dumps(value, ensure_ascii=False, default=str))
 
 
+def _join_words(value: Any) -> str:
+    if isinstance(value, list):
+        return "、".join(str(item) for item in value if str(item).strip())
+    if value in (None, "", [], {}):
+        return ""
+    return str(value)
+
+
+def _humanize_assertion(item: dict[str, Any]) -> str:
+    """把断言收成审核人能看的一句话，不露出文件名。"""
+    if item.get("type") == "llm-rubric" or item.get("judge"):
+        text = str(item.get("value") or "").strip()
+        if text and "file://" not in text and not text.endswith(".js"):
+            return text
+        return "由 AI 质量裁判按人话标准打分"
+    cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
+    bits: list[str] = []
+    for key, label in (
+        ("contains", "回复里要出现"),
+        ("not_contains", "回复里不能出现"),
+        ("any_of", "回复里至少出现其中一个"),
+        ("items_has", "卡片里要有"),
+        ("items_not_has", "卡片里不能安排"),
+        ("items_joint_stress_forbid", "要避开这些高压力关节"),
+        ("muscles_include", "要练到"),
+        ("route", "应走这条路径"),
+        ("topic", "意图应是"),
+        ("branch", "分支应是"),
+    ):
+        words = _join_words(cfg.get(key))
+        if words:
+            bits.append(f"{label}：{words}")
+    if cfg.get("exists") is True:
+        bits.append("需要给出训练卡片")
+    if cfg.get("empty") is True:
+        bits.append("这时不应出卡片")
+    if cfg.get("forbid_jargon"):
+        bits.append("不能出现内部黑话")
+    if cfg.get("forbid_weight"):
+        bits.append("不能编造具体重量")
+    if cfg.get("weights_from_stats"):
+        bits.append("重量要对齐这个人的历史记录")
+    return "；".join(bits)
+
+
+def _humanize_assertions(assertions: list[Any]) -> str:
+    lines: list[str] = []
+    for raw in assertions:
+        if not isinstance(raw, dict):
+            continue
+        line = _humanize_assertion(raw)
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _card_type_of(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("card_type") or "")
+    return ""
+
+
 async def _author_once(row: FeedbackEvent, replay: dict[str, Any], extra: str, prior: dict[str, Any] | None) -> dict[str, Any]:
     snap = row.snapshot if isinstance(row.snapshot, dict) else {}
     intent = snap.get("intent") if isinstance(snap.get("intent"), dict) else replay.get("intent")
     user = (
         f"{schema_catalog_text()}\n"
-        f"人工意见={extra or row.note or ''}\n"
+        f"用户差评备注={row.note or ''}\n"
+        f"审核人补充意见={extra or ''}\n"
         f"tags={list(row.tags or [])}\n"
         f"question={redact_text(row.question or '')}\n"
         f"answer={redact_text(row.answer or '')}\n"
@@ -569,6 +632,12 @@ async def _author_once(row: FeedbackEvent, replay: dict[str, Any], extra: str, p
         f"tool_calls={_json_text(replay.get('tool_calls'))}\n"
         f"replay_fidelity={replay.get('replay_fidelity') or 'full'}\n"
     )
+    card_type = _card_type_of(replay.get("output_card")) or _card_type_of(snap.get("output_card"))
+    if card_type == "training_draft":
+        user += (
+            "现场 output_card 是 training_draft。"
+            "若差评涉及动作安排或避伤，断言落到 card.js 或 llm-rubric，不要只写 text.js。\n"
+        )
     if prior and prior.get("errors"):
         user += f"上一版白名单报错，请改成已登记的断言和参数：{prior.get('errors')}\n"
     if prior and prior.get("static"):
@@ -764,6 +833,11 @@ def candidate_out(
         snapshot_extra = extra or None
     if feedback is None and session is not None:
         feedback = session.get(FeedbackEvent, row.feedback_id)
+    diagnosis = row.diagnosis if isinstance(row.diagnosis, dict) else {}
+    payload = row.case_payload if isinstance(row.case_payload, dict) else {}
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    saved_standard = str(diagnosis.get("expected_standard") or "").strip()
+    expected = saved_standard or _humanize_assertions(list(payload.get("assert") or []))
     return {
         "id": row.id,
         "feedback_id": row.feedback_id,
@@ -771,8 +845,11 @@ def candidate_out(
         "status": row.status,
         "gate_status": row.gate_status,
         "replay_fidelity": row.replay_fidelity,
-        "diagnosis": row.diagnosis or {},
-        "case_payload": row.case_payload or {},
+        "diagnosis": diagnosis,
+        "problem": str(diagnosis.get("fix_hint") or diagnosis.get("summary") or ""),
+        "expected_standard": expected,
+        "dims": [str(item) for item in (meta.get("dims") or []) if item],
+        "case_payload": payload,
         "case_hash": row.case_hash,
         "gate_report": row.gate_report or {},
         "trial_result": row.trial_result,
@@ -782,6 +859,7 @@ def candidate_out(
         "note": (feedback.note if feedback is not None else "") or "",
         "langfuse": langfuse,
         "snapshot_extra": snapshot_extra,
+        "output_card": (snapshot_extra or {}).get("output_card"),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -822,18 +900,45 @@ def get_candidate(session: Session, candidate_id: int) -> EvalCaseCandidate:
     return row
 
 
-def patch_candidate(session: Session, candidate_id: int, *, case_payload: dict[str, Any] | None = None, assertions: list[Any] | None = None) -> dict[str, Any]:
+def patch_candidate(
+    session: Session,
+    candidate_id: int,
+    *,
+    case_payload: dict[str, Any] | None = None,
+    assertions: list[Any] | None = None,
+    dims: list[str] | None = None,
+    expected_standard: str | None = None,
+) -> dict[str, Any]:
     row = get_candidate(session, candidate_id)
     if row.status in {"promoted", "rejected"}:
         raise HTTPException(status_code=409, detail="该候选已结束，不能再改断言")
     payload = dict(case_payload or row.case_payload or {})
+    diagnosis = dict(row.diagnosis or {})
     if assertions is not None:
         payload["assert"] = assertions
+    if expected_standard is not None:
+        text = redact_text(expected_standard.strip())
+        diagnosis["expected_standard"] = text
+        asserts = [dict(item) if isinstance(item, dict) else item for item in (payload.get("assert") or [])]
+        updated = False
+        for item in asserts:
+            if isinstance(item, dict) and (item.get("type") == "llm-rubric" or item.get("judge")):
+                item["value"] = text
+                item["type"] = "llm-rubric"
+                updated = True
+                break
+        if text and not updated:
+            asserts.append({"type": "llm-rubric", "judge": "qa_quality_v2", "value": text})
+        payload["assert"] = asserts
     cleaned, errors, warnings = validate_assertions(list(payload.get("assert") or []))
     payload["assert"] = cleaned
     payload = redact_case(payload)
     meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
     meta["dims"] = _dims_of(cleaned)
+    if dims is not None:
+        picked = [str(item).strip() for item in dims if str(item).strip()][:8]
+        if picked:
+            meta["dims"] = picked
     payload["metadata"] = meta
     report = dict(row.gate_report or {})
     report["errors"] = errors
@@ -841,6 +946,7 @@ def patch_candidate(session: Session, candidate_id: int, *, case_payload: dict[s
     report["similar_cases"] = similar_cases(str((payload.get("vars") or {}).get("question") or ""))
     row.case_payload = payload
     row.case_hash = case_hash(payload)
+    row.diagnosis = diagnosis
     row.gate_report = report
     row.gate_status = _gate_after_edit(cleaned, errors, warnings)
     if row.status in _CLEAR_ON_EDIT:
@@ -861,6 +967,63 @@ def _sync_feedback(session: Session, row: EvalCaseCandidate, export_status: str 
         return
     event.export_status = export_status
     session.add(event)
+
+
+def _slim_cards(cards: Any) -> list[dict[str, Any]]:
+    """试跑结果只留标题和组次，给后台直接渲染。"""
+    out: list[dict[str, Any]] = []
+    if not isinstance(cards, list):
+        return out
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        ctype = str(card.get("card_type") or "")
+        if ctype not in {"training_draft", "plan_recommend", "exercise_ref"}:
+            continue
+        items: list[dict[str, Any]] = []
+        for raw in card.get("items") or []:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or "").strip()
+            if not title:
+                continue
+            meta = raw.get("meta") if isinstance(raw.get("meta"), dict) else {}
+            items.append(
+                {
+                    "title": title,
+                    "sets": raw.get("sets") if raw.get("sets") not in (None, "") else meta.get("sets"),
+                    "reps": raw.get("reps") if raw.get("reps") not in (None, "") else meta.get("reps"),
+                    "weight": raw.get("weight") if raw.get("weight") not in (None, "") else meta.get("weight"),
+                }
+            )
+        out.append({"card_type": ctype, "title": str(card.get("title") or ""), "items": items})
+    return out
+
+
+def _turn_cards(turn: dict[str, Any]) -> list[dict[str, Any]]:
+    meta_items = turn.get("card_items_meta") if isinstance(turn.get("card_items_meta"), list) else []
+    items: list[dict[str, Any]] = []
+    for raw in meta_items:
+        if not isinstance(raw, dict):
+            continue
+        meta = raw.get("meta") if isinstance(raw.get("meta"), dict) else {}
+        title = str(raw.get("title") or "").strip()
+        if not title:
+            continue
+        items.append(
+            {
+                "title": title,
+                "sets": meta.get("sets"),
+                "reps": meta.get("reps"),
+                "weight": meta.get("weight"),
+            }
+        )
+    names = turn.get("card_items") if isinstance(turn.get("card_items"), list) else []
+    if not items and names:
+        items = [{"title": str(name), "sets": None, "reps": None, "weight": None} for name in names if name]
+    if not items and not turn.get("card_title"):
+        return []
+    return [{"card_type": "training_draft", "title": str(turn.get("card_title") or ""), "items": items}]
 
 
 async def run_candidate_trial(session: Session, candidate_id: int, *, runs: int | None = None) -> dict[str, Any]:
@@ -899,7 +1062,8 @@ async def run_candidate_trial(session: Session, candidate_id: int, *, runs: int 
             items.append(
                 {
                     "pass": _round_pass(checked, rubric_results),
-                    "answer": output[:240],
+                    "answer": output[:4000],
+                    "cards": _slim_cards(body.get("cards")),
                     "results": results,
                     "error": checked.get("error"),
                 }
@@ -979,16 +1143,25 @@ def _dump_yaml(payload: dict[str, Any]) -> str:
     return yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
 
 
-def promote_candidate(session: Session, candidate_id: int, *, replace_file: str | None = None) -> dict[str, Any]:
+def promote_candidate(
+    session: Session,
+    candidate_id: int,
+    *,
+    replace_file: str | None = None,
+    direct: bool = False,
+) -> dict[str, Any]:
     row = get_candidate(session, candidate_id)
-    if row.status != "fixed":
-        raise HTTPException(status_code=409, detail="只有 fixed 可以入 L2")
-    trial = row.trial_result if isinstance(row.trial_result, dict) else {}
-    if trial.get("case_hash") != row.case_hash:
-        raise HTTPException(status_code=409, detail="试跑绑定的 case_hash 与当前题目不一致")
+    if row.status in {"promoted", "rejected"}:
+        raise HTTPException(status_code=409, detail="该差评已结束，不能再收录")
     report = row.gate_report if isinstance(row.gate_report, dict) else {}
     if report.get("errors"):
         raise HTTPException(status_code=409, detail="白名单未通过")
+    if not direct:
+        if row.status != "fixed":
+            raise HTTPException(status_code=409, detail="只有 fixed 可以入 L2")
+        trial = row.trial_result if isinstance(row.trial_result, dict) else {}
+        if trial.get("case_hash") != row.case_hash:
+            raise HTTPException(status_code=409, detail="试跑绑定的 case_hash 与当前题目不一致")
     payload = redact_case(dict(row.case_payload or {}))
     text = _dump_yaml(payload)
     old = _locked_replace(replace_file) if replace_file else None
@@ -1175,6 +1348,49 @@ _SINGLE_SUITE_FILES = (
 )
 
 
+def overlay_admin_last_runs(session: Session, suites: dict[str, Any]) -> None:
+    """题库最近跑分优先读最近一次成功的后台评测，盖过本地 promptfoo 文件。"""
+    found: dict[str, dict[str, Any]] = {}
+    runs: list[EvalRun] = []
+    for status in ("completed", "done"):
+        runs.extend(
+            session.exec(
+                select(EvalRun).where(EvalRun.status == status).order_by(col(EvalRun.id).desc()).limit(12)
+            ).all()
+        )
+    runs.sort(key=lambda item: item.id or 0, reverse=True)
+    for run in runs[:12]:
+        if run.id is None:
+            continue
+        items = session.exec(select(EvalRunItem).where(EvalRunItem.run_id == run.id)).all()
+        grouped: dict[str, list[EvalRunItem]] = {}
+        for item in items:
+            code = str(item.case_code or "").strip()
+            if not code or code in found:
+                continue
+            grouped.setdefault(code, []).append(item)
+        ran_at = run.finished_at.isoformat() if run.finished_at else None
+        for code, group in grouped.items():
+            if code in found:
+                continue
+            lats = sorted(int(item.latency_ms) for item in group if isinstance(item.latency_ms, int))
+            found[code] = {
+                "pass": all(bool(item.passed) for item in group),
+                "latency_ms": lats[len(lats) // 2] if lats else None,
+                "score": group[0].score,
+                "ran_at": ran_at,
+            }
+    if not found:
+        return
+    for key in ("l1_single", "l1_thread", "l2_badcase"):
+        for case in suites.get(key) or []:
+            if not isinstance(case, dict):
+                continue
+            hit = found.get(str(case.get("code") or ""))
+            if hit:
+                case["last_run"] = hit
+
+
 def list_eval_suites() -> dict[str, Any]:
     root = repo_root() / "eval"
     runs_by_desc, latest_runs = _load_latest_eval_runs()
@@ -1305,7 +1521,11 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
             "pass": res.error is None and _round_pass(checked, rubric_results),
             "latency_ms": res.latency_ms,
             "answer": turns_out[-1]["answer"] if turns_out else "",
-            "turns": turns_out,
+            "turns": [
+                {**turn, "cards": _turn_cards(turn)}
+                for turn in turns_out
+            ],
+            "cards": _turn_cards(turns_out[-1]) if turns_out else [],
             "error": res.error or checked.get("error"),
             "results": results,
         }
@@ -1330,6 +1550,7 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
         rubric_results = await _run_rubrics(question, judge_output, single_assertions)
 
     results = list(checked.get("results") or []) + rubric_results
+    cards = _slim_cards(body.get("cards"))
     return {
         "suite": suite,
         "code": code,
@@ -1338,7 +1559,8 @@ async def run_suite_case(suite: str, code: str, file_name: str | None = None) ->
         "route": body.get("route"),
         "branch": body.get("branch"),
         "answer": body.get("answer") or judge_output,
-        "card_title": (body.get("card") or {}).get("title") if isinstance(body.get("card"), dict) else None,
+        "card_title": cards[0]["title"] if cards else None,
+        "cards": cards,
         "turns": [],
         "error": checked.get("error"),
         "results": results,
@@ -1362,4 +1584,5 @@ def get_eval_counts(session: Session) -> dict[str, int]:
         "reproduced": by_status.get("reproduced", 0),
         "fixed": by_status.get("fixed", 0),
         "promoted": by_status.get("promoted", 0),
+        "rejected": by_status.get("rejected", 0),
     }

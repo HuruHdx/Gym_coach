@@ -31,6 +31,7 @@
  *   items_joint_stress_forbid 禁止卡片中出现指定关节 high 风险动作（按结构化 joint_stress）
  *   weights_from_stats      校验卡片重量用到历史统计重量（{tolerance_kg?, min_matched?}）
  *   text_has / text_not_has 文案包含 / 不含（已标记弃用，尽量改用结构化字段）
+ *   card_plan_link          训练草稿卡 meta 必须带 plan_template_id 与 plan_block_id
  */
 const JOINT_KEY_MAP = {
   腰: 'waist',
@@ -339,6 +340,18 @@ module.exports = (output, context) => {
       if (matchedCnt < minMatched) {
         errs.push(`${tag} 卡片未沿用历史重量（命中 ${matchedCnt} < ${minMatched}）`);
       }
+    }
+  }
+
+  if (c.card_plan_link) {
+    const meta = (t && t.card_meta) || {};
+    const pid = meta.plan_template_id;
+    const bid = meta.plan_block_id;
+    if (typeof pid !== 'string' || !pid.trim()) {
+      errs.push(`${tag} 草稿卡 meta 缺少 plan_template_id`);
+    }
+    if (typeof bid !== 'number' || !Number.isFinite(bid)) {
+      errs.push(`${tag} 草稿卡 meta 缺少 plan_block_id`);
     }
   }
 

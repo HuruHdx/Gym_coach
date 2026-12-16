@@ -362,6 +362,16 @@ def test_named_lifts_plus_abs_do_not_become_legs_and_back():
     assert "部位=腿+背" not in line
 
 
+def test_single_back_focus_keeps_muscle_title():
+    intent = Intent(
+        expert="training",
+        muscles=["背"],
+        raw="就按这个重量给我排一堂",
+        params={"focus_exercises": ["高位下拉", "俯身杠铃划船"], "exclusive_focus": False},
+    )
+    assert draft_title_for_intent(intent) == "背训"
+
+
 def test_muscle_intent_title_is_short_plan_name():
     intent = parse_intent("今天练背")
     assert draft_title_for_intent(intent) == "背训"

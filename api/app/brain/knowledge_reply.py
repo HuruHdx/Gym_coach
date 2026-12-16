@@ -24,7 +24,7 @@ KNOWLEDGE_SYSTEM = f"""【知识问答】
    - 问「练哪里」只答主肌群与协同肌；问「能不能做/适不适合」只答结论和核心原因；仅问「怎么做/要领/发力」才拆 2～4 条可执行小点。
    - 动作对比（区别/哪个好）：前端支持 Markdown 表格；多维度并列对比时极简表格最直观，简单差异用短分点即可，按内容复杂度自选，最后 1 句总结怎么选。
    - 多问句（一句两问）：用 `1. / 2.` 全部答全，绝不吞问。
-2) 按动作本身回答，不列库内变体名单或编号；给了动作段落时目标肌以中文段落为准，不整句抄英文。
+2) 按动作本身回答，不列库内变体名单或编号；给了动作段落时目标肌以中文段落为准，不整句抄英文。多个近似变体时，先把共性要点答清；只有做法确实不同才用口语顺带确认，不要用固定菜单句。
 3) 伤病问答：先正面回答原问题；关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停（禁止刚劝停某动作又推同平面变式）；替代只选避开触发平面、低关节压力或稳定激活类，并明确附带「全程无痛范围、轻负荷、一痛就停」前提；对比两动作且均对伤痛部位有负荷时须点明共同风险（绝不说毫无负担）；不做医学诊断。
 4) 查数与跟练：有【训练统计】就准报数字并给调重/调次建议；无记录时亲和说明暂未查到。有当前跟练且问「今天练什么好」，顺着下一板块推荐。
 
@@ -752,7 +752,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     branch = grounding.get("branch")
     question = state.get("user_text") or ""
 
-    from app.brain.memory import Intent, build_profile_summary
+    from app.brain.memory import Intent, build_profile_summary, profile_should_include_nutrition
     from app.brain.memory_context import build_worker_context
 
     session = _session()
@@ -766,29 +766,43 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
 
     session_injuries = [str(x).strip() for x in (state.get("session_injuries") or []) if str(x or "").strip()]
 
-    if branch == "ask":
-        text = str(grounding.get("answer") or "").strip() or "你说的是哪一个动作？"
-        # 消歧：挂静态多候选卡，不内联视频
-        return _with_exercise_card(
-            _finish_reply(
-                started,
-                grounding,
-                text,
-                suggestions=list(grounding.get("suggestions") or []),
-                node="knowledge_reply",
-            ),
-            session,
-            grounding,
-            intent,
-            allow_inline_video=False,
-            session_injuries=session_injuries,
-        )
+    kb_reason = str((grounding.get("kb") or {}).get("reason") or "")
+    if branch == "ask" or kb_reason == "multi_variant":
+        # 多候选交模型写人话；胶囊仍留在 grounding.suggestions，由收尾逻辑原样带出。
+        labels = [
+            str(s.get("label") or "").strip()
+            for s in (grounding.get("suggestions") or [])
+            if isinstance(s, dict) and str(s.get("label") or "").strip() not in ("", "都不是")
+        ]
+        if branch == "ask":
+            grounding["branch"] = "knowledge"
+            branch = "knowledge"
+        if not str(grounding.get("passage") or "").strip() and labels:
+            grounding["passage"] = "近似动作候选：" + "、".join(labels[:6])
+        kept = []
+        none_row = None
+        for item in grounding.get("suggestions") or []:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()
+            prompt = str(item.get("prompt") or "").strip()
+            if not label or not prompt:
+                continue
+            if label == "都不是":
+                none_row = {"label": label, "prompt": prompt}
+            else:
+                kept.append({"label": label, "prompt": prompt})
+        grounding["suggestions"] = (kept[:3] + [none_row]) if none_row else kept[:4]
 
     # kb「练哪里」也走模型：库只供 passage，不再回固定句。
     # search 无摘要时同样走模型（knowledge_extra 已写明按教练知识答），不回 NO_SOURCE。
 
     profile = get_current_profile(session)
-    profile_text = build_profile_summary(profile, session=session)
+    profile_text = build_profile_summary(
+        profile,
+        session=session,
+        include_nutrition=profile_should_include_nutrition(intent),
+    )
     if branch == "llm":
         is_medical = (
             (grounding.get("kb") or {}).get("reason") == "medical_red_flag"

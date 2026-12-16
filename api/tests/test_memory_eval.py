@@ -233,6 +233,66 @@ def test_injury_merges_once_and_can_be_removed():
     assert profile.injuries == []
 
 
+def test_one_off_tightness_with_remember_does_not_write_injury():
+    session = _db()
+    effect = apply_user_memory(session, "今天右肩前侧有点紧，先帮我记一下")
+    profile = session.exec(select(Profile).limit(1)).one()
+    session.close()
+    assert "肩" not in (profile.injuries or [])
+    assert "已记上伤痛" not in (effect.note or "")
+
+
+def test_diagnosed_injury_with_remember_is_saved():
+    session = _db()
+    effect = apply_user_memory(session, "我左膝半月板旧伤，帮我记一下")
+    profile = session.exec(select(Profile).limit(1)).one()
+    session.close()
+    assert "膝盖" in (profile.injuries or [])
+    assert "已记上伤痛：膝盖" in (effect.note or "")
+
+
+def test_pending_days_fact_and_training_omits_calories():
+    from app.brain.memory import Intent, format_profile_for_llm, profile_should_include_nutrition
+    from app.brain.memory_context import build_worker_context
+    from app.brain.memory_write import format_pending_profile_facts
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).one()
+    profile.days_per_week = 4
+    profile.gender = "男"
+    profile.birth_date = "1995-06-01"
+    profile.height_cm = 175
+    profile.weight_kg = 72
+    session.add(profile)
+    session.commit()
+    effect = apply_user_memory(session, "我现在每周五练了")
+    profile = session.exec(select(Profile).limit(1)).one()
+    assert profile.days_per_week == 4
+    assert effect.proposals
+    fact = format_pending_profile_facts(session)
+    assert fact == "【待确认档案变更】每周天数：每周 4 天 → 每周 5 天（未落库）"
+    assert "严禁" not in fact and "禁止" not in fact
+    worker = build_worker_context(
+        session,
+        "我现在每周五练了",
+        [],
+        None,
+        [],
+        "【学员档案】每周训练 4 天",
+        "意图=改频次",
+    )
+    assert "【待确认档案变更】每周天数：每周 4 天 → 每周 5 天（未落库）" in worker
+    training = Intent(expert="training", muscles=[], raw="我现在每周五练了", params={"domain": "training"})
+    assert profile_should_include_nutrition(training) is False
+    training_profile = format_profile_for_llm(profile, session=session, include_nutrition=False)
+    assert "大卡" not in training_profile
+    full = format_profile_for_llm(profile, session=session, include_nutrition=True)
+    assert "大卡" in full
+    fat = Intent(expert="training", muscles=[], raw="我想减脂", params={"goal": "减脂"})
+    assert profile_should_include_nutrition(fat) is True
+    session.close()
+
+
 def test_today_missing_equipment_does_not_enter_profile():
     session = _db()
     effect = apply_user_memory(session, "不行健身房没有划船机呢")

@@ -100,6 +100,7 @@ class ChatState(TypedDict, total=False):
     stats_fixture: list[dict[str, Any]]
     stats: dict[str, Any]
     langfuse: dict[str, Any]
+    tool_names: list[str]
     steps: Annotated[list[dict[str, Any]], operator.add]
 
 
@@ -465,7 +466,10 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
                     **dict(intent.params or {}),
                     "ready": True,
                     "following_plan_title": follow["plan_title"],
+                    "following_plan_id": follow.get("plan_id"),
                     "following_next_block": follow["next_block_title"],
+                    "following_next_block_id": follow.get("next_block_id"),
+                    "following_block_muscles": list(follow.get("next_block_muscles") or []),
                 },
             )
             route = "plan"
@@ -886,6 +890,7 @@ async def draft_plan_node(state: ChatState) -> dict[str, Any]:
         "raw": raw,
         "parse_ok": parse_ok,
         "error": error,
+        "tool_names": [str(t.get("tool") or "") for t in tool_trace if t.get("tool")],
         **_step(
             "draft_plan",
             started,
@@ -1021,30 +1026,50 @@ def _should_bypass_ask_short_circuit(intent: Any, question: str) -> bool:
     return False
 
 
-def _ask_to_llm_grounding(decided: Any) -> Any:
-    """把 ask 短路改成把候选列表交给模型，由模型决定是否自然追问。"""
+def _cap_variant_suggestions(suggestions: list[Any], limit: int = 4) -> list[dict[str, str]]:
+    """候选胶囊最多 4 个，给「都不是」留一个位置。"""
+    rows: list[dict[str, str]] = []
+    none_row: dict[str, str] | None = None
+    for item in suggestions or []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if not label or not prompt:
+            continue
+        if label == "都不是":
+            none_row = {"label": label, "prompt": prompt}
+        else:
+            rows.append({"label": label, "prompt": prompt})
+    if none_row:
+        return rows[: limit - 1] + [none_row]
+    return rows[:limit]
+
+
+def _ask_to_llm_grounding(decided: Any, *, keep_suggestions: bool = True) -> Any:
+    """多候选不再用固定反问句短路；候选名单当客观事实交给模型组织人话。"""
     from app.brain.knowledge import Grounding
 
     labels = [str(h.get("name") or "") for h in (decided.hits or []) if h.get("name")]
     near = [str(h.get("name") or "") for h in (decided.near_miss or []) if h.get("name")]
     names = list(dict.fromkeys([*labels, *near]))[:6]
-    passage_bits = [
-        "检索到多个近似动作候选，仅供参考；请用真人私教口吻回答用户原问题。",
-        "若确实分不清用户指哪一个，再用口语自然追问，不要说『库里有几种』或抛固定反问模板。",
-    ]
-    if names:
-        passage_bits.append("候选：" + "、".join(names))
+    passage = ("近似动作候选：" + "、".join(names)) if names else "检索到多个近似动作候选。"
+    suggestions = (
+        _cap_variant_suggestions(list(getattr(decided, "suggestions", None) or []))
+        if keep_suggestions
+        else []
+    )
     return Grounding(
         branch="knowledge",
-        reason="ask_deferred_to_llm",
+        reason="multi_variant",
         queried=True,
         hit=False,
         top_score=float(getattr(decided, "top_score", 0.0) or 0.0),
         margin=float(getattr(decided, "margin", 0.0) or 0.0),
         hits=list(getattr(decided, "hits", None) or []),
         near_miss=list(getattr(decided, "near_miss", None) or []),
-        suggestions=[],
-        passage="\n".join(passage_bits),
+        suggestions=suggestions,
+        passage=passage,
     )
 
 
@@ -1069,9 +1094,10 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
         decided = Grounding(branch="knowledge", reason=reason, queried=True, hit=False)
     else:
         decided = ground_question(question, state.get("history"))
-        # Phase A：decide/nutrition/减脂泛咨询不再被 ask 硬截胡，交 LLM 组织人话
-        if decided.branch == "ask" and _should_bypass_ask_short_circuit(intent, question):
-            decided = _ask_to_llm_grounding(decided)
+        # 多候选不再用固定反问句短路。饮食/决策类不挂动作胶囊，具体要点追问保留候选胶囊。
+        if decided.branch == "ask":
+            keep_chips = not _should_bypass_ask_short_circuit(intent, question)
+            decided = _ask_to_llm_grounding(decided, keep_suggestions=keep_chips)
         mode = state.get("search_mode") or "off"
         if decided.branch == "search" and mode != "off":
             decided.search_called = True
@@ -1249,6 +1275,90 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     }
 
 
+def _plan_link_from_items(items: list[Any]) -> tuple[str, int] | None:
+    for raw in items or []:
+        meta = raw.get("meta") if isinstance(raw, dict) else getattr(raw, "meta", None)
+        if not isinstance(meta, dict):
+            continue
+        pid = meta.get("plan_template_id")
+        bid = meta.get("plan_block_id")
+        if isinstance(pid, str) and pid.strip() and bid is not None:
+            try:
+                return pid.strip(), int(bid)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _write_plan_link(block: dict[str, Any], plan_id: str, block_id: int) -> None:
+    meta = dict(block.get("meta") or {})
+    meta["plan_template_id"] = plan_id
+    meta["plan_block_id"] = int(block_id)
+    block["meta"] = meta
+    for item in block.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        item_meta = dict(item.get("meta") or {})
+        item_meta["plan_template_id"] = plan_id
+        item_meta["plan_block_id"] = int(block_id)
+        item["meta"] = item_meta
+
+
+def _clear_plan_link(block: dict[str, Any]) -> None:
+    meta = dict(block.get("meta") or {})
+    meta.pop("plan_template_id", None)
+    meta.pop("plan_block_id", None)
+    block["meta"] = meta
+    for item in block.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        item_meta = dict(item.get("meta") or {})
+        item_meta.pop("plan_template_id", None)
+        item_meta.pop("plan_block_id", None)
+        item["meta"] = item_meta
+
+
+def _apply_following_card_link(dumped: list[dict[str, Any]], intent: Intent, state: ChatState) -> None:
+    """顺着跟练下一板块的草稿写入计划溯源；局部改稿保留，换部位重排清除。"""
+    from app.brain.tools import build_tool_context, resolve_plan_scene
+
+    params = intent.params or {}
+    ctx = build_tool_context(
+        _session(),
+        intent,
+        get_current_profile(_session()),
+        draft_title=state.get("draft_title"),
+        draft_items=state.get("draft_items") or [],
+    )
+    scene = resolve_plan_scene(ctx)
+    follow_muscles = {str(m) for m in (params.get("following_block_muscles") or []) if str(m).strip()}
+    want = {m for m in (intent.muscles or []) if m and m != "全身"}
+    unrelated = bool(want and follow_muscles and not (want & follow_muscles))
+    link: tuple[str, int] | None = None
+    clear = scene == "plan_switch" or unrelated
+    if not clear and params.get("following_next_block"):
+        pid = params.get("following_plan_id")
+        bid = params.get("following_next_block_id")
+        if isinstance(pid, str) and pid.strip() and bid is not None:
+            try:
+                link = (pid.strip(), int(bid))
+            except (TypeError, ValueError):
+                link = None
+    if not clear and link is None and scene == "plan_revise":
+        link = _plan_link_from_items(list(state.get("draft_items") or []))
+    if link is None and not clear:
+        return
+    for block in dumped:
+        if block.get("kind") != "card" or block.get("card_type") not in (None, "training_draft"):
+            continue
+        if str(block.get("card_type") or "training_draft") != "training_draft":
+            continue
+        if clear or link is None:
+            _clear_plan_link(block)
+        else:
+            _write_plan_link(block, link[0], link[1])
+
+
 async def validate_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
     intent = _intent(state["intent"])
@@ -1299,9 +1409,18 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
         if getattr(block, "kind", None) == "card"
         for name in ((block.meta or {}).get("dropped") or [])
     ]
+    # 局部改稿保留原标题；用户没点名改标题时，不用意图课名覆盖。
+    tool_names = [str(n) for n in (state.get("tool_names") or [])]
+    is_revise = intent.params.get("draft_relation") == "revise" or "draft_patch" in tool_names
+    wants_rename = any(k in raw_text for k in ("改名", "改标题", "换标题", "换个标题", "重命名"))
     # 改草稿换掉不可用动作时，保留模型沿用的原标题，不要用排除项当标题。
     # 点名动作已被伤痛拿掉时，也不要把课名改成这个动作。
-    if titled and not intent.params.get("exclude_exercises") and not title_matches_dropped(titled, dropped_names):
+    if (
+        titled
+        and not (is_revise and not wants_rename)
+        and not intent.params.get("exclude_exercises")
+        and not title_matches_dropped(titled, dropped_names)
+    ):
         blocks = [
             block.model_copy(update={"title": titled}) if getattr(block, "kind", None) == "card" else block
             for block in blocks
@@ -1338,6 +1457,8 @@ async def validate_node(state: ChatState) -> dict[str, Any]:
                 break
         if not prefixed:
             dumped.insert(0, {"kind": "text", "text": note})
+    _apply_following_card_link(dumped, intent, state)
+
     # 明日排课标：透出给前端草稿卡，按钮切换为「设为明日待练」
     target_offset = int(intent.params.get("target_date_offset") or 0)
     if target_offset == 1:
@@ -1453,7 +1574,13 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
     caps = list(intent.params.get("capabilities") or [])
     profile = get_current_profile(_session())
     question = state.get("user_text") or intent.raw or ""
-    profile_text = build_profile_summary(profile, session=_session())
+    from app.brain.memory import profile_should_include_nutrition
+
+    profile_text = build_profile_summary(
+        profile,
+        session=_session(),
+        include_nutrition=profile_should_include_nutrition(intent),
+    )
     ctx = build_tool_context(
         _session(),
         intent,

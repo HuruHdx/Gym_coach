@@ -346,6 +346,8 @@ class EvalTurnOut(BaseModel):
     card_item_count: int = 0
     selected_count: int = 0
     dropped: list[str] = Field(default_factory=list)
+    # 训练草稿卡级 meta（跟练溯源 plan_template_id / plan_block_id）
+    card_meta: dict[str, Any] = Field(default_factory=dict)
     text_block: str = ""
     # 多轮评测里的档案确认卡；没有则为空，旧客户端可忽略
     profile_confirm_card: Optional[dict[str, Any]] = None
