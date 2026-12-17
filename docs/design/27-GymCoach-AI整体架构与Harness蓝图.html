@@ -634,7 +634,7 @@
         <div class="step-title">极简 COACH_CORE + 自主决策</div>
         <ul class="step-list">
           <li><strong>统一真人私教核心准则</strong>：<code>COACH_CORE</code>（≤15 行原则驱动，去黑话原文清单、答完即收去正文 CTA）+ 全局唯一 <code>PLAN_REP_RANGE_GUIDE</code>（与裁判同源）。</li>
-          <li><strong>模糊度由模型判断</strong>：问建议/热量绕过 <code>ask</code> 关键词截胡，真模糊由模型自然追问；<code>DECIDE</code> 允许空 <code>basis</code> 不强凑档案。</li>
+          <li><strong>模糊度由模型判断</strong>：问建议/热量绕过 <code>ask</code> 关键词截胡，真模糊由模型自然追问；<code>DECIDE</code> 只输出 <code>{"text"}</code>，档案作隐性背景、不先吐依据字段。</li>
           <li><strong>原生多意图发包</strong>：模型单轮可同时发出多个互不依赖的 <code>tool_calls</code>。</li>
           <li><strong>三维预算看门</strong>：分场景步数上限 / 总超时 / Token 预算。</li>
         </ul>

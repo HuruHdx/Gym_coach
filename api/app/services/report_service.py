@@ -264,6 +264,7 @@ async def get_or_build_period_report(
     period: str = "week",
     offset: int = 0,
     retry: bool = False,
+    sync_ai: bool = False,
 ) -> dict[str, Any]:
     clean_period = "month" if period == "month" else "week"
     clean_offset = max(-12, min(0, int(offset)))
@@ -398,8 +399,12 @@ async def get_or_build_period_report(
         "muscle_pulse": pulse_30d,
         "key_lifts": lifts[:4],
     }
-    # 无真实模型时仍同步落规则摘要，保证旧调用立刻拿到文案。有模型则先返回指标。
-    defer = llm is not None and type(llm).__name__ not in ("MockLLM",)
+    # 无真实模型时仍同步落规则摘要。有模型时 H5 先回 pending；评测等直调传 sync_ai 同步出文案。
+    defer = (
+        not sync_ai
+        and llm is not None
+        and type(llm).__name__ not in ("MockLLM",)
+    )
     if defer:
         job_key = _report_job_key(uid, clean_period, pkey)
         kicked = _try_begin_report_job(job_key)

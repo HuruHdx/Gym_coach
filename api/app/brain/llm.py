@@ -127,6 +127,7 @@ def _extract_json(content: str) -> dict[str, Any]:
 
 def _mock_dialogue_reply(system: str, user: str) -> dict[str, Any]:
     """知识问答 / 个人决策的确定性替身：只复述提示词里已有的数字，没有记录就不编重量。"""
+    del system
     question = ""
     if "用户本句：" in user:
         question = user.split("用户本句：", 1)[1].split("\n", 1)[0].strip()
@@ -159,15 +160,6 @@ def _mock_dialogue_reply(system: str, user: str) -> dict[str, Any]:
         else:
             text = "按你这句问的，先把核心结论说清楚。"
 
-    if "【个人决策】" in system:
-        basis: list[str] = []
-        if "长期目标：" in user:
-            basis.append("长期目标")
-        if "训练经验：" in user and len(basis) < 2:
-            basis.append("训练经验")
-        if not basis:
-            basis = ["训练经验"]
-        return {"basis": basis[:2], "text": text}
     return {"text": text}
 
 

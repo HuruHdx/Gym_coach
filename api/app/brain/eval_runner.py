@@ -571,6 +571,7 @@ async def run_eval_qa_inprocess(
                         session,
                         period=str(raw.get("period") or "week"),
                         offset=int(raw.get("offset") or 0),
+                        sync_ai=True,
                     )
             ai_sum = report.get("ai_summary") if isinstance(report.get("ai_summary"), dict) else {}
             parts = [

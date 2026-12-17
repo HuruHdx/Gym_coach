@@ -229,6 +229,62 @@ def test_period_report_cold_start_and_caching(monkeypatch):
     asyncio.run(_run())
 
 
+def test_period_report_sync_ai_versus_async_pending(monkeypatch):
+    """真实模型默认先回 pending；sync_ai 同步落完整摘要。"""
+    import asyncio
+    from app.services import report_service
+
+    class _LiveLLM:
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {
+                "headline": "这周练得挺稳",
+                "volume_comment": "三场都完成了，时长也够",
+                "balance_comment": "胸背腿都碰到了",
+                "progress_comment": "卧推 60 公斤有记录，先把动作稳住",
+                "next_period_focus": "下次在动作不变形时小幅加次数",
+            }
+
+    monkeypatch.setattr(report_service, "get_llm", lambda: _LiveLLM())
+
+    async def _run() -> None:
+        engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(engine)
+        with Session(engine) as db:
+            db.add(Profile(user_id=1, weight_kg=72, days_per_week=4))
+            db.commit()
+            set_current_user_id(1)
+            pending: dict = {}
+            try:
+                for days, label, name, muscle, kg in (
+                    (0, "胸训", "杠铃卧推", "胸", 60.0),
+                    (1, "背训", "高位下拉", "背", 50.0),
+                    (2, "腿训", "杠铃深蹲", "腿", 80.0),
+                ):
+                    _seed_done_session(
+                        db,
+                        uid=1,
+                        days_ago=days,
+                        split_label=label,
+                        exercises=[(name, muscle, [(kg, 10, False, "合适", None)])],
+                    )
+                pending = await get_or_build_period_report(db, period="week", offset=0)
+                assert pending["ai_status"] == "pending"
+                assert pending["ai_summary"] is None
+
+                ready = await get_or_build_period_report(db, period="month", offset=0, sync_ai=True)
+                assert ready["ai_status"] == "ready"
+                assert ready["ai_summary"]["headline"] == "这周练得挺稳"
+                assert ready["ai_summary"]["source"] == "llm"
+            finally:
+                kick = pending.get("_kick") if isinstance(pending, dict) else None
+                job_key = str((kick or {}).get("job_key") or "")
+                if job_key:
+                    report_service._end_report_job(job_key)
+                set_current_user_id(None)
+
+    asyncio.run(_run())
+
+
 def test_period_report_ai_summary_feeds_objective_lift_facts(monkeypatch):
     """给 LLM 只喂客观事实，不塞前端话术 delta_label（避免照抄「较30天前持平」）。"""
     import asyncio

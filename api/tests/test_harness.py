@@ -1327,6 +1327,7 @@ def test_is_corrupted_coach_reply_and_safe_fallback():
     assert is_corrupted_coach_reply("ok")
     assert not is_corrupted_coach_reply("先坐下休息，别硬撑。")
     assert not is_corrupted_coach_reply("动作不错，继续保持节奏。")
+    assert not is_corrupted_coach_reply("组次可以落在 {8-12} 这个区间里练。")
 
     red = safe_coach_fallback(safety_risk="medical_red_flag")
     assert "停止训练" in red or "停" in red
@@ -1342,6 +1343,27 @@ def test_is_corrupted_coach_reply_and_safe_fallback():
 
     soft = safe_coach_fallback()
     assert "再发一次" in soft or "卡顿" in soft
+
+
+def test_produce_usable_coach_text_strips_leading_json_residue():
+    """孤立前导闭括号洗掉；成对括号和正常中文/Markdown 保留。"""
+    import asyncio
+
+    from app.brain.harness import peel_stray_json_edges, produce_usable_coach_text
+
+    assert peel_stray_json_edges("} 你现在马上停下，坐下休息。") == "你现在马上停下，坐下休息。"
+    assert peel_stray_json_edges("]] 先停下来，别硬撑着继续。") == "先停下来，别硬撑着继续。"
+    kept = peel_stray_json_edges("下次可以 **小幅** 多推 1～2 次，动作别变形。")
+    assert kept.startswith("下次可以")
+    assert "{8-12}" in peel_stray_json_edges("组次参考 {8-12} 就可以。")
+
+    async def _ok() -> str:
+        return "} 你现在马上停下，坐下休息。"
+
+    text, err = asyncio.run(produce_usable_coach_text(_ok))
+    assert err is None
+    assert text.startswith("你现在马上停下")
+    assert not text.startswith("}")
 
 
 def test_harness_plain_text_corrupted_retries_then_fallback():

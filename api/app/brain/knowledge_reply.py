@@ -9,6 +9,7 @@ from sqlmodel import select
 
 from app.brain.harness import (
     is_corrupted_coach_reply,
+    peel_stray_json_edges,
     produce_usable_coach_text,
     safe_coach_fallback,
 )
@@ -25,7 +26,7 @@ KNOWLEDGE_SYSTEM = f"""【知识问答】
    - 动作对比（区别/哪个好）：前端支持 Markdown 表格；多维度并列对比时极简表格最直观，简单差异用短分点即可，按内容复杂度自选，最后 1 句总结怎么选。
    - 多问句（一句两问）：用 `1. / 2.` 全部答全，绝不吞问。
 2) 按动作本身回答，不列库内变体名单或编号；给了动作段落时目标肌以中文段落为准，不整句抄英文。多个近似变体时，先把共性要点答清；只有做法确实不同才用口语顺带确认，不要用固定菜单句。
-3) 伤病问答：先正面回答原问题；关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停（禁止刚劝停某动作又推同平面变式）；替代只选避开触发平面、低关节压力或稳定激活类，并明确附带「全程无痛范围、轻负荷、一痛就停」前提；对比两动作且均对伤痛部位有负荷时须点明共同风险（绝不说毫无负担）；不做医学诊断。
+3) 伤病问答：先正面回答原问题；关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停（禁止刚劝停某动作又推同平面变式）；替代只选避开触发平面、低关节压力或稳定激活类，并明确附带「全程无痛范围、轻负荷、一痛就停」前提；对比两动作且均对伤痛部位有负荷时须点明共同风险（绝不说毫无负担），并给出低压力替代动作或明确降载控幅方案（如空杆/极轻重量、缩小动作幅度）；不做医学诊断。
 4) 查数与跟练：有【训练统计】就准报数字并给调重/调次建议；无记录时亲和说明暂未查到。有当前跟练且问「今天练什么好」，顺着下一板块推荐。
 
 严格只输出 JSON：{{"text":"你的中文回复"}}
@@ -68,37 +69,16 @@ DECIDE_SYSTEM = f"""【个人决策】
 {COACH_CORE}
 
 【本路由规则】
-1) 紧扣用户这句要你拍板的事给明确可执行策略（不只说「都行/看你自己」），不排成套课表。
-2) `basis` 只填真正决定当前结论的 1～2 个档案字段名（可选：训练经验、长期目标、每周、伤痛、训练记录、体重、身高、器械偏好、每日热量参考）；**如果没有需要引用的档案字段，直接输出空数组 `[]`，绝不为了凑字段硬塞无关档案信息**。
-3) 跟练推进：有当前跟练且问「今天练什么好」，直接干脆推荐下一板块并说明衔接即可，不必从头说教整套分化或每周天数。
-3b) 看到【今日已练】时按已完成场次的部位、组数和时长判断，不要写死时长：只完成 1 场且用户没指定内容时，大肌群高负荷后优先考虑拉伸放松或不冲突的小肌群/核心，减脂目标可配低中强度有氧，增肌可补不冲突部位或留到明天，前序很轻则正常补；已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，先肯定今天的投入，温和建议把下一练留给明天或只做轻度拉伸放松。减脂不等于练核心。
-4) 减脂 / 瘦肚子 / 热量：
+1) 紧扣用户这句要你拍板的事给明确可执行策略（不只说「都行/看你自己」），不排成套课表（不要列出多个具体动作及其组数/重量清单）。
+2) 跟练推进：有当前跟练且问「今天练什么好」，直接干脆推荐下一板块并说明衔接即可，不必从头说教整套分化或每周天数。
+2b) 看到【今日已练】时按已完成场次的部位、组数和时长判断，不要写死时长：只完成 1 场且用户没指定内容时，大肌群高负荷后优先考虑拉伸放松或不冲突的小肌群/核心，减脂目标可配低中强度有氧，增肌可补不冲突部位或留到明天，前序很轻则正常补；已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，先肯定今天的投入，温和建议把下一练留给明天或只做轻度拉伸放松。减脂不等于练核心。
+3) 减脂 / 瘦肚子 / 热量：
    - 问「瘦肚子/局部减脂/每天100个卷腹有用吗」：先温和破除局部减脂误区，说明靠整体控热量与全身运动；用户没提卷腹就别凭空扯卷腹；**用户未问具体吃多少热量时，禁止强行罗列一整套每日热量/蛋白数字**。
    - 问「减脂不知道从哪开始」等泛诉求：从吃（控缺口+够蛋白）+ 练（力量保肌+有氧增耗）两半答；本轮问减脂而档案为增肌时，以每日大概总消耗为基准扣约 300～500 大卡，不套增肌盈余。
    - 明确问热量/蛋白时才对齐档案热量数字（缺项用大白话说缺哪几项）；纯训练动作或频率问题不提热量；不编精细三餐食谱。
 
-严格只输出 JSON：{{"basis":[],"text":"你的中文回复"}}
+严格只输出 JSON：{{"text":"你的中文回复"}}
 """
-
-_BASIS_ALIASES = {
-    "训练经验": "训练经验",
-    "经验": "训练经验",
-    "长期目标": "长期目标",
-    "目标": "长期目标",
-    "每周": "每周",
-    "每周几天": "每周",
-    "伤痛": "伤痛",
-    "伤": "伤痛",
-    "训练记录": "训练记录",
-    "记录": "训练记录",
-    "体重": "体重",
-    "身高": "身高",
-    "器械偏好": "器械偏好",
-    "每日热量参考": "每日热量参考",
-    "热量参考": "每日热量参考",
-    "TDEE": "每日热量参考",
-    "热量": "每日热量参考",
-}
 
 _FAT_LOSS_DECIDE_CUES = ("减脂", "瘦肚子", "瘦腰", "燃脂", "瘦身", "掉秤", "减重", "局部减脂")
 _CALORIE_ASK_CUES = ("热量", "吃多少", "蛋白", "饮食", "卡路里", "kcal", "千卡")
@@ -210,22 +190,6 @@ def recall_followup_suggestions(stats_payload: dict[str, Any], *, safety_risk: s
     ]
 
 
-def normalize_basis(raw: Any) -> list[str]:
-    """把模型填的依据收成档案字段名。不看用户原句。"""
-    if isinstance(raw, str):
-        raw = [part.strip() for part in raw.replace("、", ",").split(",") if part.strip()]
-    if not isinstance(raw, list):
-        return []
-    out: list[str] = []
-    for item in raw:
-        if not isinstance(item, str):
-            continue
-        name = _BASIS_ALIASES.get(item.strip())
-        if name and name not in out:
-            out.append(name)
-    return out
-
-
 def _chat_llm() -> LLMClient:
     """Resolve chat-role LLM while staying compatible with 0-arg test monkeypatches."""
     try:
@@ -240,10 +204,9 @@ async def _complete_decision(
     profile_present: bool,
     safety_risk: str = "none",
 ) -> tuple[str, dict[str, Any]]:
-    """决策问答允许 basis 为空；正文为空/敷衍/乱码或抛错时静默重试一次，仍异常走友好兜底。"""
+    """正文为空/敷衍/乱码或抛错时静默重试一次，仍异常走友好兜底。"""
     del profile_present
     llm = _chat_llm()
-    basis: list[str] = []
     text = ""
     user_prompt = prompt
     for attempt in range(2):
@@ -251,11 +214,10 @@ async def _complete_decision(
             raw = await llm.complete_json(
                 DECIDE_SYSTEM, user_prompt, temperature=TEMPERATURE_COPY
             )
-            basis = normalize_basis(raw.get("basis"))
-            text = str(raw.get("text") or "").strip()
+            text = peel_stray_json_edges(str(raw.get("text") or "").strip())
             vague = text in ("都行", "看你自己", "都可以", "随便")
             if text and not vague and not is_corrupted_coach_reply(text):
-                return text, {"basis": basis, "text": text}
+                return text, {"text": text}
             if attempt == 0 and vague:
                 user_prompt = (
                     prompt
@@ -267,7 +229,7 @@ async def _complete_decision(
                 continue
             raise
     text = safe_coach_fallback(safety_risk=safety_risk)
-    return text, {"basis": basis, "text": text}
+    return text, {"text": text}
 
 
 def collect_training_stats(session: Any, intent: Any, question: str, stats_fixture: list[dict] | None = None) -> tuple[str, dict[str, Any]]:
@@ -902,7 +864,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             parse_ok = False
             error = str(exc)
             text = safe_coach_fallback(safety_risk=risk_now)
-            raw = {"basis": [], "text": text}
+            raw = {"text": text}
         decide_chips: list[dict[str, str]] | None = None
         # 仅本句点名的 goal（utterance）可触发减脂胶囊；档案回填的 profile goal 不算
         utterance_goal = (

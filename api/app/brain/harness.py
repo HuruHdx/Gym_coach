@@ -269,9 +269,25 @@ def friendly_error_message(error_kind: str | None, *, scene: SceneName) -> str:
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
+def peel_stray_json_edges(text: str) -> str:
+    """去掉不成对的前导/尾随 JSON 闭括号。成对的 `{...}` 原样留下交给破损判定。"""
+    s = (text or "").strip()
+    while s and s[0] in "}]":
+        s = s[1:].lstrip()
+    if s[:1] in "{[":
+        return s
+    while s and s[-1] in "}]":
+        opens = s.count("{") + s.count("[")
+        closes = s.count("}") + s.count("]")
+        if closes <= opens:
+            break
+        s = s[:-1].rstrip()
+    return s
+
+
 def is_corrupted_coach_reply(text: str) -> bool:
     """判定明显抽风/不可用回复：空串、中文过少、乱码替代符、未闭合/破损 JSON 碎片泄漏。"""
-    s = (text or "").strip()
+    s = peel_stray_json_edges(text)
     if not s:
         return True
     if len(_CJK_CHAR_RE.findall(s)) < 4:
@@ -314,7 +330,7 @@ async def produce_usable_coach_text(
     last_err: str | None = None
     for attempt in range(2):
         try:
-            text = str(await produce() or "").strip()
+            text = peel_stray_json_edges(str(await produce() or ""))
             if not is_corrupted_coach_reply(text):
                 return text, None
             log.warning(
@@ -998,7 +1014,9 @@ async def run_agent_harness(
                             }
                         )
                         continue
-                    final_text = sanitize_coach_text(content) if expr_hits else content
+                    final_text = peel_stray_json_edges(
+                        sanitize_coach_text(content) if expr_hits else content
+                    )
                     # 乱码/抽风：静默重试 1 次，仍异常则友好兜底（不泄漏异常）
                     if is_corrupted_coach_reply(final_text):
                         result.corrupted_retry = True
@@ -1022,7 +1040,7 @@ async def run_agent_harness(
                                 if cfg.check_expression
                                 else []
                             )
-                            final_text = (
+                            final_text = peel_stray_json_edges(
                                 sanitize_coach_text(retry_content)
                                 if retry_hits
                                 else retry_content
@@ -1407,7 +1425,7 @@ async def run_agent_harness(
                     }
                 )
                 if not cfg.finish_tools:
-                    final_text = content
+                    final_text = peel_stray_json_edges(content)
                     if is_corrupted_coach_reply(final_text):
                         result.corrupted_retry = True
                         log.warning(
@@ -1424,7 +1442,7 @@ async def run_agent_harness(
                             manual_tokens += _extract_manual_tokens(
                                 retry_turn, usage_bucket, prev_retry
                             )
-                            final_text = str(retry_turn.get("content") or "")
+                            final_text = peel_stray_json_edges(str(retry_turn.get("content") or ""))
                         except Exception as retry_exc:  # noqa: BLE001
                             log.warning(
                                 "harness force plain-text retry error: %s", retry_exc
