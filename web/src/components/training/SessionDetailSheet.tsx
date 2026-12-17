@@ -1,9 +1,6 @@
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { MessageSquare, X } from "lucide-react";
-import { startReviewSessionChat } from "../../lib/api";
-import { feedbackError, toast } from "../../feedback";
 import type { SetLog, TrainingSession } from "../../types";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -25,23 +22,13 @@ export function SessionDetailSheet({
   onOpenExercise: (name: string) => void;
 }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const [openingChat, setOpeningChat] = useState(false);
+  const location = useLocation();
   const groups = useMemo(() => groupSets(session.sets), [session.sets]);
 
-  async function openDeepReview() {
-    if (!session.id || openingChat) return;
-    setOpeningChat(true);
-    try {
-      const next = await startReviewSessionChat(session.id);
-      qc.setQueriesData({ queryKey: ["chat-conversation"] }, next);
-      onClose();
-      navigate("/coach");
-    } catch (e) {
-      toast.err(feedbackError(e));
-    } finally {
-      setOpeningChat(false);
-    }
+  function openDeepReview() {
+    if (!session.id) return;
+    onClose();
+    navigate(`/coach/review/${session.id}`, { state: { from: location.pathname } });
   }
 
   return (
@@ -150,12 +137,11 @@ export function SessionDetailSheet({
           {session.status === "done" && session.id > 0 && (
             <button
               type="button"
-              disabled={openingChat}
-              onClick={() => void openDeepReview()}
-              className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-accent py-2.5 font-display text-sm font-extrabold text-accent-ink disabled:opacity-50"
+              onClick={openDeepReview}
+              className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-accent py-2.5 font-display text-sm font-extrabold text-accent-ink"
             >
               <MessageSquare size={14} />
-              {openingChat ? "正在进入深聊…" : "找教练深聊这场"}
+              找教练深聊这场
             </button>
           )}
           {session.status === "active" ? (

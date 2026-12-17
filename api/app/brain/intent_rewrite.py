@@ -72,6 +72,7 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 - equipment：`["杠铃"|"哑铃"|"壶铃"|"史密斯"|"固定器械"|"绳索"|"自重"|"弹力带与小器械"|"有氧器械"]`。
 - fatigue：`true`（表达累/没劲/状态差）；minutes：本句明示的整数分钟数；intensity：`"low"|"high"`。
 - focus_exercises / exclude_exercises：具体动作名列表（解剖词勿入 focus；被排除项勿入 focus）；exclusive_focus：`true`（只做点名动作）；has_focus_detail：`true`（已说细化侧重如上胸/后链/泵感/自由深蹲为主）。
+- recovery_request：`true`（本轮只要拉伸、放松、灵活或恢复，不要抗阻/HIIT 主项）。
 - insist：`true`（用户在被提醒伤痛或劝阻后明确坚持原动作或加重）。
 - excessive_volume：`true`（用户提出明显过量的单次动作数或超长时长，如单次 ≥10 个动作或 ≥2.5 小时力量课）。
 - heavy_limit_attempt：`true`（用户明确要求冲击大重量极限或测 1RM）。
@@ -614,6 +615,8 @@ def intent_from_model_json(raw: dict[str, Any], user_text: str) -> Intent:
         params["exclusive_focus"] = True
     if raw.get("has_focus_detail") is True:
         params["has_focus_detail"] = True
+    if raw.get("recovery_request") is True:
+        params["recovery_request"] = True
     if raw.get("insist") is True:
         params["insist"] = True
     if raw.get("excessive_volume") is True:
@@ -731,6 +734,7 @@ def merge_intents(rules: Intent, model: Intent) -> Intent:
         "has_focus_detail",
         "draft_relation",
         "session_target",
+        "recovery_request",
         "insist",
         "excessive_volume",
         "heavy_limit_attempt",

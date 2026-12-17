@@ -40,7 +40,8 @@ PLAN_TOOL_SYSTEM = f"""【PLAN_TOOLS】
 4) 排序与容量：按 `main`（自由重量复合主项）→ `assist`（辅助复合）→ `isolation`（孤立收尾）排序；常规单部位 ≤6 个动作，限时 ≤35 分钟或疲劳降阶时精简为 3～4 个动作。本场临时焦点优先于长期档案目标。
 5) 定负荷（重要）：有历史记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片直接给保守起步重量即可，**正文绝不提「没查到历史重量 / 暂无记录」**，也无需长篇复述试重说明。
 6) 伤病与跟练：只处理与本场部位直接相关的伤病，无关旧伤绝不提；首次点名高危动作不放入卡片并在正文说明原因与替代方向；当结构化意图 `insist=true` 或用户明确坚持加重时，按要求排入并仅提醒不适就停。若有当前跟练且未点其他部位，顺着下一板块排。
-7) 图文一致：正文对本课结构的说明必须严格忠实于最终卡片动作与课型（勿嘴上说力量打底、卡片却全是有氧）。"""
+7) 图文一致：正文对本课结构的说明必须严格忠实于最终卡片动作与课型（勿嘴上说力量打底、卡片却全是有氧）。
+8) 看到【今日已练】时，按已完成场次的部位、组数和时长自行判断：已完成 1 场且用户没指定内容，大肌群高负荷后优先考虑拉伸放松、不冲突的小肌群/核心，或留到明天；前序很轻则可以补不冲突部位。已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，否则先肯定今日投入，把下一练排到明天或只排轻度拉伸，不要再默认上高强度。减脂不等于练核心。"""
 
 _RENAME_CUES = ("改名", "改标题", "换标题", "换个标题", "重命名")
 _MULTI_DROP_RE = re.compile(r"(?:和|、|以及|(?<!第)[两三四五六几多]\s*个|都删|全删|都去掉)")
@@ -373,12 +374,81 @@ def _verify_plan_submission(
     weight_jump_hits = _weight_hallucination_jumps(items, ctx, raw_text)
     if weight_jump_hits:
         violations.append(
-            "卡片重量相对历史记录出现幻觉级跳变（"
+            "[weight_jump] 卡片重量相对历史记录出现幻觉级跳变（"
             + "；".join(weight_jump_hits)
             + "），请按上次重量附近小幅调整或同重加次数，勿大幅跳变。"
         )
 
+    violations.extend(_today_load_guard(items, ctx))
     return violations
+
+
+def _item_modality_and_roles(it: dict[str, Any]) -> tuple[str, list[str], str]:
+    raw_name = str(it.get("title") or "").strip()
+    canon = _canon_title(raw_name)
+    detail = EXERCISE_BY_NAME.get(canon) or {}
+    meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+    modality = str(meta.get("modality") or detail.get("modality") or "").strip()
+    roles = [str(r) for r in (detail.get("slot_roles") or meta.get("slot_roles") or []) if r]
+    muscle = str(meta.get("muscle") or detail.get("muscle") or "").strip()
+    return modality, roles, muscle
+
+
+def _today_load_guard(items: list[Any], ctx: ToolContext) -> list[str]:
+    """3A 柔性兜底：拉伸纯净度、当日多练保守容量、同日大肌群防复炸。只信库字段与今日汇总。"""
+    params = ctx.intent.params or {}
+    today = ctx.today_done if isinstance(getattr(ctx, "today_done", None), dict) else {}
+    count = int(today.get("count") or 0)
+    resist = int(today.get("resistance_sets") or 0)
+    offset = int(params.get("target_date_offset") or 0)
+    planning_today = offset != 1
+    out: list[str] = []
+
+    if params.get("recovery_request") is True:
+        bad: list[str] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            modality, roles, _muscle = _item_modality_and_roles(it)
+            if modality == "灵活性" or "warmup" in roles:
+                continue
+            title = str(it.get("title") or "").strip() or "未命名"
+            bad.append(title)
+        if bad:
+            out.append(
+                "[recovery_purity] 这次要的是拉伸放松，"
+                f"「{'、'.join(bad)}」不是灵活性或热身拉伸，请换成低冲击灵活类动作后重新交卷。"
+            )
+
+    named = {str(m).strip() for m in (ctx.intent.muscles or []) if str(m).strip()}
+    if count >= 2 and resist >= 12 and planning_today and params.get("recovery_request") is not True:
+        action_count = len([it for it in items if isinstance(it, dict)])
+        total_sets = _sum_item_sets(items)
+        if action_count > 4 or total_sets > 12:
+            out.append(
+                "[volume_limit] 今日已完成多场且抗阻组数已经不低，这张今日加练超过保守上限"
+                f"（当前 {action_count} 个动作 / {total_sets} 组，上限 4 个动作 / 12 组）。"
+                "请压成轻容量后再交卷。"
+            )
+
+    big = today.get("big_muscles") if isinstance(today.get("big_muscles"), dict) else {}
+    hot = {str(k) for k, v in big.items() if int(v or 0) >= 8}
+    if count >= 1 and planning_today and hot and params.get("recovery_request") is not True:
+        muscle_counts: dict[str, int] = {}
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            _mod, _roles, muscle = _item_modality_and_roles(it)
+            if muscle:
+                muscle_counts[muscle] = muscle_counts.get(muscle, 0) + 1
+        if muscle_counts:
+            primary = max(muscle_counts.items(), key=lambda kv: kv[1])[0]
+            if primary in hot and primary not in named:
+                out.append(
+                    f"[same_day_overlap] 今日已对「{primary}」做过高组数训练，这张今日加练又以{primary}为主。"
+                    "请换成互补部位，或改成轻恢复。"
+                )
+    return out
 
 
 def _user_explicit_weight_or_breakthrough(raw_text: str) -> bool:

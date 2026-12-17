@@ -14,6 +14,8 @@ export type HistPoint = {
   reps: number | null;
   setsDone: number;
   sets: HistSet[];
+  /** 已完成且有重量、次数的正式组容量；徒手为 null */
+  volume: number | null;
 };
 
 export function fmtWeight(w: number | null | undefined) {
@@ -47,6 +49,17 @@ export function exerciseHistory(sessions: TrainingSession[], name: string): Hist
     const weight = bestWeight(sets);
     const bestSet =
       weight == null ? sets[0] : sets.find((x) => x.actual_weight === weight) || sets[0];
+    let volume = 0;
+    let hasVolume = false;
+    for (const set of sets) {
+      if (set.is_warmup) continue;
+      const w = set.actual_weight;
+      const r = set.actual_reps;
+      if (w != null && w > 0 && r != null && r > 0) {
+        volume += w * r;
+        hasVolume = true;
+      }
+    }
     rows.push({
       sessionId: s.id,
       date: s.session_date.slice(5),
@@ -54,6 +67,7 @@ export function exerciseHistory(sessions: TrainingSession[], name: string): Hist
       weight,
       reps: bestSet.actual_reps ?? parseReps(bestSet.target_reps),
       setsDone: sets.length,
+      volume: hasVolume ? Math.round(volume) : null,
       sets: sets.map((x) => ({
         weight: x.actual_weight ?? x.target_weight ?? null,
         reps: x.actual_reps ?? parseReps(x.target_reps),

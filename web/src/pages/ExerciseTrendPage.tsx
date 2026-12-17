@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight } from "lucide-react";
@@ -29,14 +29,22 @@ export function ExerciseTrendPage() {
 
   const stat = exercises.find((e) => e.name === name) ?? null;
   const history = useMemo(() => exerciseHistory(sessions, name), [sessions, name]);
-  const chartPoints = useMemo(
-    () =>
-      [...history]
-        .reverse()
-        .filter((p): p is HistPoint & { weight: number } => p.weight != null)
-        .map((p) => ({ date: p.date, weight: p.weight, reps: p.reps })),
-    [history],
-  );
+  const hasVolume = history.some((p) => p.volume != null && p.volume > 0);
+  const [metric, setMetric] = useState<"weight" | "volume">("weight");
+  const hasWeight = history.some((p) => p.weight != null);
+  const chartMetric =
+    metric === "volume" && hasVolume ? "volume" : !hasWeight && hasVolume ? "volume" : "weight";
+  const chartPoints = useMemo(() => {
+    const rows = [...history].reverse();
+    if (chartMetric === "volume") {
+      return rows
+        .filter((p) => p.volume != null && p.volume > 0)
+        .map((p) => ({ date: p.date, weight: p.weight ?? 0, reps: p.reps, volume: p.volume }));
+    }
+    return rows
+      .filter((p): p is HistPoint & { weight: number } => p.weight != null)
+      .map((p) => ({ date: p.date, weight: p.weight, reps: p.reps, volume: p.volume }));
+  }, [history, chartMetric]);
 
   const verdict = useMemo(() => buildVerdict(history, stat), [history, stat]);
   const advice = useMemo(() => buildAdvice(history), [history]);
@@ -78,12 +86,35 @@ export function ExerciseTrendPage() {
 
       {chartPoints.length > 0 && (
         <section className="mt-4">
-          <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">重量走势</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">
+              {chartMetric === "volume" ? "单场容量" : "重量走势"}
+            </p>
+            {hasVolume && (
+              <div className="flex items-center gap-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setMetric("weight")}
+                  className={chartMetric === "weight" ? "text-accent-text" : "text-muted"}
+                >
+                  最大重量
+                </button>
+                <span className="text-muted">｜</span>
+                <button
+                  type="button"
+                  onClick={() => setMetric("volume")}
+                  className={chartMetric === "volume" ? "text-accent-text" : "text-muted"}
+                >
+                  单场容量
+                </button>
+              </div>
+            )}
+          </div>
           <div className="mt-2 rounded-2xl border border-line bg-elevated px-1 pb-2 pt-2">
             {isLoading ? (
               <p className="px-3 py-8 text-sm text-muted">加载中…</p>
             ) : (
-              <WeightTrendChart points={chartPoints} />
+              <WeightTrendChart points={chartPoints} metric={chartMetric} />
             )}
           </div>
         </section>
@@ -120,7 +151,13 @@ export function ExerciseTrendPage() {
                     <div>
                       <p className="font-num text-sm font-bold">{p.date}</p>
                       <p className="mt-0.5 text-[11px] text-muted">
-                        {p.split || "训练"} · {p.setsDone} 组
+                        {p.split || "训练"} · <span className="num">{p.setsDone}</span> 组
+                        {p.volume != null && p.volume > 0 ? (
+                          <>
+                            {" "}
+                            · 容量 <span className="num">{p.volume.toLocaleString("zh-CN")}</span> kg
+                          </>
+                        ) : null}
                       </p>
                     </div>
                     <div className="text-right">

@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 from app.auth import AuthContext, bind_auth
 from app.brain.memory_context import (
     get_or_create_active_conversation_id,
+    get_or_create_review_conversation,
     load_conversation_messages,
     mark_card_adopted,
     start_new_conversation,
@@ -74,24 +75,35 @@ async def chat(
     auth: AuthContext = Depends(bind_auth),
 ):
     _bind_chat_user(auth)
-    # 确保有活跃段；短期记忆以库为准，history 仅作评测回落
+    # 日常主会话始终在；深聊只在请求显式带 conversation_id 时写入那一条
     get_or_create_active_conversation_id(session)
+    cid = (body.conversation_id or "").strip() or None
     return await run_chat_pipeline(
         session,
         body.text,
         draft_items=body.draft_items,
         draft_title=body.draft_title,
         history=body.history,
+        conversation_id=cid,
     )
 
 
 @router.get("/chat/conversation")
 def get_conversation(
+    mode: str = "coach",
+    conversation_id: str | None = None,
+    session_id: int | None = None,
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    """当前活跃对话段（今天）的气泡，供前端进页渲染。"""
+    """默认只拉日常 coach。深聊须显式传 conversation_id 或 session_id。"""
     _bind_chat_user(auth)
+    if conversation_id:
+        return load_conversation_messages(session, conversation_id=conversation_id)
+    if mode == "review_session":
+        if session_id is None:
+            raise HTTPException(status_code=400, detail="review_session 模式必须提供 session_id")
+        return load_conversation_messages(session, session_id=session_id)
     return load_conversation_messages(session)
 
 
@@ -111,8 +123,8 @@ def new_conversation(
         sess = session.get(TrainingSession, ctx_sid)
         if not sess or (sess.user_id is not None and sess.user_id != uid):
             raise HTTPException(status_code=404, detail="训练场次不存在")
-        start_new_conversation(session, mode="review_session", context_session_id=ctx_sid)
-        return load_conversation_messages(session)
+        cid = get_or_create_review_conversation(session, ctx_sid)
+        return load_conversation_messages(session, conversation_id=cid)
     cid = start_new_conversation(session, mode="coach", context_session_id=None)
     return {
         "conversation_id": cid,

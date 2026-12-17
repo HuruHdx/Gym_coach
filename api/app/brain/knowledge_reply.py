@@ -71,6 +71,7 @@ DECIDE_SYSTEM = f"""【个人决策】
 1) 紧扣用户这句要你拍板的事给明确可执行策略（不只说「都行/看你自己」），不排成套课表。
 2) `basis` 只填真正决定当前结论的 1～2 个档案字段名（可选：训练经验、长期目标、每周、伤痛、训练记录、体重、身高、器械偏好、每日热量参考）；**如果没有需要引用的档案字段，直接输出空数组 `[]`，绝不为了凑字段硬塞无关档案信息**。
 3) 跟练推进：有当前跟练且问「今天练什么好」，直接干脆推荐下一板块并说明衔接即可，不必从头说教整套分化或每周天数。
+3b) 看到【今日已练】时按已完成场次的部位、组数和时长判断，不要写死时长：只完成 1 场且用户没指定内容时，大肌群高负荷后优先考虑拉伸放松或不冲突的小肌群/核心，减脂目标可配低中强度有氧，增肌可补不冲突部位或留到明天，前序很轻则正常补；已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，先肯定今天的投入，温和建议把下一练留给明天或只做轻度拉伸放松。减脂不等于练核心。
 4) 减脂 / 瘦肚子 / 热量：
    - 问「瘦肚子/局部减脂/每天100个卷腹有用吗」：先温和破除局部减脂误区，说明靠整体控热量与全身运动；用户没提卷腹就别凭空扯卷腹；**用户未问具体吃多少热量时，禁止强行罗列一整套每日热量/蛋白数字**。
    - 问「减脂不知道从哪开始」等泛诉求：从吃（控缺口+够蛋白）+ 练（力量保肌+有氧增耗）两半答；本轮问减脂而档案为增肌时，以每日大概总消耗为基准扣约 300～500 大卡，不套增肌盈余。
@@ -909,8 +910,20 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             if intent.params.get("goal_source") == "utterance"
             else None
         )
+        from app.brain.memory_context import build_today_done_snapshot
+
+        today_snap = build_today_done_snapshot(session)
         if is_fat_loss_decide_question(question, goal=utterance_goal):
             decide_chips = fat_loss_decide_suggestions(question)
+        elif (
+            risk_now not in ("medical_caution", "medical_red_flag")
+            and int(today_snap.get("count") or 0) >= 2
+            and not today_snap.get("all_recovery")
+        ):
+            decide_chips = [
+                {"label": "排明天的训练", "prompt": "今天先到这，帮我把下一练排到明天"},
+                {"label": "做轻度拉伸放松", "prompt": "今天不再上强度，帮我排一组轻度拉伸放松"},
+            ]
         else:
             from app.brain.memory import get_following_context
 

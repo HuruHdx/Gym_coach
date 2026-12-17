@@ -92,6 +92,7 @@ class ProfileUpdate(BaseModel):
     # 绝对覆盖（前端整表编辑时用；与 add/remove 二选一优先本字段）
     preferences: Optional[list[str]] = None
     injuries: Optional[list[str]] = None
+    avoid_exercises: Optional[list[str]] = None
     avoid_foods_add: list[str] = Field(default_factory=list)
     avoid_foods_remove: list[str] = Field(default_factory=list)
     protein_target_g: Optional[float] = None
@@ -300,6 +301,8 @@ class ChatRequest(BaseModel):
     draft_items: list[ChatDraftItem] = Field(default_factory=list)
     # 当前句之前的近几轮；不含本句 text
     history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=24)
+    # 深聊页显式带上自己的会话，避免写进日常教练主会话
+    conversation_id: Optional[str] = None
 
 
 # ---------- 长对话评测（/api/eval/thread） ----------
@@ -496,10 +499,13 @@ class InsightPointOut(BaseModel):
 class SessionInsightOut(BaseModel):
     status: Literal["pending", "ready", "failed"] = "ready"
     headline: str = ""
+    # 短评必须进响应模型，否则 Pydantic 会丢掉库里的 comment，前端只能反复看到同一句 headline
+    comment: str = ""
     points: list[InsightPointOut] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
-    source: str = "rule"  # llm | rule | pending
+    source: str = "rule"  # llm | rule | pending | failed
     generated_at: Optional[str] = None
+    regenerate_count: int = 0
 
 
 class SessionOut(BaseModel):

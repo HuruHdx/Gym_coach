@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { api, expandPlan, fetchFollowing, fetchPlanDetail, unfollowPlan } from "../lib/api";
 import { toast } from "../feedback";
 import { getExerciseWeightMode } from "../lib/exerciseWeightRule";
+import { toDateKey } from "../lib/trainingAnalytics";
 import type {
   CardBlock,
   PlanBlockDetail,
@@ -48,7 +49,6 @@ export function TodayPage() {
   const [needMinutes, setNeedMinutes] = useState(false);
   const [minuteDraft, setMinuteDraft] = useState("45");
   const [openName, setOpenName] = useState<string | null>(null);
-  const [pickedOpen, setPickedOpen] = useState(false);
   const [doneExercisesOpen, setDoneExercisesOpen] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const orderRef = useRef<string[]>([]);
@@ -101,20 +101,13 @@ export function TodayPage() {
     }
   }, [local?.id, local?.status]);
 
-  useEffect(() => {
-    if (pickedOpen) return;
-    if (local?.status === "done") return;
-    // 全打完时全部收起，勿回退展开第一项
-    const firstOpen = groups.find((g) => g.sets.some((s) => !s.completed))?.name ?? null;
-    setOpenName(firstOpen);
-  }, [groups, pickedOpen, local?.status]);
 
   const { data: historySessions = [] } = useQuery({
     queryKey: ["training-sessions"],
     queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=40"),
   });
   const todayDoneCount = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toDateKey(new Date());
     return historySessions.filter(
       (s) =>
         s.status === "done" &&
@@ -322,10 +315,7 @@ export function TodayPage() {
           const groupDone =
             Boolean(name) && sets.filter((s) => s.exercise_name === name).every((s) => s.completed);
           if (groupDone && name) {
-            const ordered = sortGroups(groupByExercise(sets), orderRef.current);
-            const next = ordered.find((group) => group.sets.some((s) => !s.completed));
-            // 勾完最后一组：收起当前卡（含此前手动展开），保持收尾清爽
-            setOpenName(next?.name ?? null);
+            setOpenName(null);
           }
         }
         return { ...prev, sets, progress: { done, total: sets.length } };
@@ -478,7 +468,6 @@ export function TodayPage() {
       (currentSet.target_weight == null || currentSet.target_weight <= 0)
     ) {
       if (currentGroup?.name) {
-        setPickedOpen(true);
         setOpenName(currentGroup.name);
       }
       toast.info(`请先在下方填写「${currentGroup?.name || "当前动作"}」重量再打卡`);
@@ -600,20 +589,35 @@ export function TodayPage() {
               <Link to="/recap" className="text-[12px] font-bold text-accent-text">
                 查看战绩海报 ›
               </Link>
+              {todayDoneCount >= 2 ? (
+                <Link
+                  to="/coach"
+                  onClick={() => {
+                    try {
+                      sessionStorage.setItem("coach_prefill", "__INPUT__:帮我把下一练排到明天");
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                  className="text-[12px] font-bold text-accent-text"
+                >
+                  排明日计划 ›
+                </Link>
+              ) : null}
               {following?.active_plan_id ? (
                 <button
                   type="button"
                   onClick={() => setBlockPickerOpen(true)}
                   className="text-[12px] font-bold text-ink underline-offset-2 hover:underline"
                 >
-                  再练一场 ›
+                  {todayDoneCount >= 2 ? "仍要再练一场 ›" : "再练一场 ›"}
                 </button>
               ) : (
                 <Link
                   to="/coach"
                   className="text-[12px] font-bold text-ink underline-offset-2 hover:underline"
                 >
-                  再练一场 · 去教练 ›
+                  {todayDoneCount >= 2 ? "仍要再练一场 · 去教练 ›" : "再练一场 · 去教练 ›"}
                 </Link>
               )}
             </div>
@@ -813,13 +817,6 @@ export function TodayPage() {
               setLocal(next);
               qc.setQueryData(["training-today"], next);
             }}
-            onRegenerate={async () => {
-              const next = await api<TrainingSession>(`/api/training/sessions/${local.id}/resummarize`, {
-                method: "POST",
-              });
-              setLocal(next);
-              qc.setQueryData(["training-today"], next);
-            }}
           />
           <TodayBentoGrid
             profile={profile}
@@ -845,16 +842,7 @@ export function TodayPage() {
             )}
           </div>
           {groups.length > 1 && !locked && (
-            <button
-              type="button"
-              className="text-[11.5px] font-bold text-accent-text"
-              onClick={() => {
-                setPickedOpen(true);
-                setOpenName(openName ? null : (groups[0]?.name ?? null));
-              }}
-            >
-              排序 ›
-            </button>
+            <span className="text-[11.5px] font-semibold text-muted">长按拖动调序</span>
           )}
         </div>
       ) : (
@@ -895,7 +883,6 @@ export function TodayPage() {
                   historySessions={historySessions}
                   excludeSessionId={local.id}
                   onToggle={() => {
-                    setPickedOpen(true);
                     setOpenName(openName === g.name ? null : g.name);
                   }}
                   onPatch={patchSet}
@@ -921,7 +908,6 @@ export function TodayPage() {
                 historySessions={historySessions}
                 excludeSessionId={local.id}
                 onToggle={() => {
-                  setPickedOpen(true);
                   setOpenName(openName === g.name ? null : g.name);
                 }}
                 onPatch={patchSet}

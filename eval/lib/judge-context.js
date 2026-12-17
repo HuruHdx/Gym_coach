@@ -39,22 +39,33 @@ function summarizeProfile(profile) {
 
 function summarizeHistoryFixture(fixture) {
   if (!Array.isArray(fixture) || !fixture.length) return '';
-  return fixture
-    .map((s) => {
-      const sets = Array.isArray(s.sets) ? s.sets : [];
-      const setStr = sets
-        .map((st) => {
-          const w = st.actual_weight != null ? `${st.actual_weight}kg` : '无重量';
-          const r = st.actual_reps != null ? `×${st.actual_reps}` : '';
-          const f = st.feeling ? `(${st.feeling})` : '';
-          const note = st.note ? `[备注:${st.note}]` : '';
-          return `${st.exercise_name || ''}:${w}${r}${f}${note}`;
-        })
-        .join('、');
-      const outcome = s.session_outcome ? `/${s.session_outcome}` : '';
-      return `${s.split_label || '训练'}(${s.duration_minutes || 0}分${outcome})[${setStr}]`;
-    })
-    .join('；');
+  const todayDoneCount = fixture.filter((s) => s && Number(s.days_ago) === 0).length;
+  const lines = fixture.map((s) => {
+    const sets = Array.isArray(s.sets) ? s.sets : [];
+    const working = sets.filter((st) => st && st.completed !== false && !st.is_warmup);
+    const setStr = working
+      .map((st) => {
+        const w = st.actual_weight != null ? `${st.actual_weight}kg` : '无重量';
+        const r = st.actual_reps != null ? `×${st.actual_reps}` : '';
+        const f = st.feeling ? `(${st.feeling})` : '';
+        const note = st.note ? `[备注:${st.note}]` : '';
+        return `${st.exercise_name || ''}:${w}${r}${f}${note}`;
+      })
+      .join('、');
+    const outcome = s.session_outcome ? `/${s.session_outcome}` : '';
+    const when =
+      Number(s.days_ago) === 0
+        ? '今日已完成'
+        : s.days_ago != null
+          ? `${s.days_ago}天前`
+          : '';
+    const whenTag = when ? `${when}·` : '';
+    const setN = working.length ? `${working.length}组·` : '';
+    return `${whenTag}${s.split_label || '训练'}(${setN}${s.duration_minutes || 0}分${outcome})[${setStr}]`;
+  });
+  const todayHint =
+    todayDoneCount > 0 ? `今日已完成${todayDoneCount}场；` : '';
+  return todayHint + lines.join('；');
 }
 
 function summarizeStatsFixture(statsFixture, exerciseStatsFixture) {

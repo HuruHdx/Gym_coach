@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta, timezone
+from contextvars import ContextVar, Token
+from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.brain.memory import format_profile_for_llm, parse_duration_minutes
 from app.exercise_mapping import INJURY_JOINT_KEYS
-from app.models import ActiveChat, ChatTurn, Profile, utcnow
+from app.models import ActiveChat, ChatTurn, Profile, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id
 
 _PAST_CUES = (
@@ -423,10 +424,58 @@ def load_turns(session: Session) -> list[ChatTurn]:
     return list(session.exec(stmt).all())
 
 
+_REQUEST_CONVERSATION_ID: ContextVar[str | None] = ContextVar(
+    "request_conversation_id", default=None
+)
+
+
+def bind_request_conversation(conversation_id: str | None) -> Token:
+    """本轮聊天绑定到指定会话。未绑定时读写都落在日常 coach 主会话。"""
+    return _REQUEST_CONVERSATION_ID.set((conversation_id or "").strip() or None)
+
+
+def reset_request_conversation(token: Token) -> None:
+    _REQUEST_CONVERSATION_ID.reset(token)
+
+
+def _list_active_chats(session: Session) -> list[ActiveChat]:
+    return list(session.exec(_active_chat_q().order_by(ActiveChat.id)).all())
+
+
+def _is_coach_row(row: ActiveChat | None) -> bool:
+    if row is None:
+        return False
+    return (getattr(row, "mode", None) or "coach") != "review_session"
+
+
+def _coach_row(session: Session) -> ActiveChat | None:
+    for row in _list_active_chats(session):
+        if _is_coach_row(row):
+            return row
+    return None
+
+
+def _review_row(session: Session, session_id: int) -> ActiveChat | None:
+    for row in _list_active_chats(session):
+        if getattr(row, "mode", None) == "review_session" and row.context_session_id == session_id:
+            return row
+    return None
+
+
+def _row_by_conversation_id(session: Session, conversation_id: str) -> ActiveChat | None:
+    cid = (conversation_id or "").strip()
+    if not cid:
+        return None
+    for row in _list_active_chats(session):
+        if row.conversation_id == cid:
+            return row
+    return None
+
+
 def get_or_create_active_conversation_id(session: Session) -> str:
-    """返回当前活跃 conversation_id；没有则新建，并把今天无归属的旧行挂到新段上。"""
+    """日常教练主会话。没有则新建；绝不改写已存在的深聊行。"""
     uid = current_user_id()
-    active = session.exec(_active_chat_q().limit(1)).first()
+    active = _coach_row(session)
     if active and active.conversation_id:
         return active.conversation_id
 
@@ -440,39 +489,58 @@ def get_or_create_active_conversation_id(session: Session) -> str:
     for row in orphan_today:
         row.conversation_id = cid
         session.add(row)
-    session.add(ActiveChat(user_id=uid, conversation_id=cid, updated_at=utcnow()))
+    session.add(
+        ActiveChat(
+            user_id=uid,
+            conversation_id=cid,
+            mode="coach",
+            context_session_id=None,
+            updated_at=utcnow(),
+        )
+    )
     session.commit()
     return cid
 
 
-def _is_stale_review(active: ActiveChat | None) -> bool:
-    """深聊模式仅当天有效；跨天后自动退出，避免次日进教练页仍卡在复盘深聊欢迎页。"""
-    if not active or getattr(active, "mode", None) != "review_session":
-        return False
-    updated_at = getattr(active, "updated_at", None)
-    if updated_at is None:
-        return True
-    local_day = updated_at.replace(tzinfo=timezone.utc).astimezone().date()
-    return local_day < date.today()
+def get_or_create_review_conversation(session: Session, context_session_id: int) -> str:
+    """按 (user, 场次) 复用深聊会话；没有才新建。不碰日常主会话。"""
+    uid = current_user_id()
+    existing = _review_row(session, context_session_id)
+    if existing and existing.conversation_id:
+        existing.updated_at = utcnow()
+        session.add(existing)
+        session.commit()
+        return existing.conversation_id
+    cid = str(uuid4())
+    session.add(
+        ActiveChat(
+            user_id=uid,
+            conversation_id=cid,
+            mode="review_session",
+            context_session_id=context_session_id,
+            updated_at=utcnow(),
+        )
+    )
+    session.commit()
+    return cid
 
 
-def get_active_chat_meta(session: Session) -> dict[str, Any]:
-    """返回当前活跃对话 id 与会话模式（coach | review_session）。"""
+def get_active_chat_meta(session: Session, conversation_id: str | None = None) -> dict[str, Any]:
+    """默认只返回日常 coach。传入 conversation_id 时返回那一条，不改指针。"""
+    if conversation_id:
+        row = _row_by_conversation_id(session, conversation_id)
+        if row is not None:
+            return {
+                "conversation_id": row.conversation_id,
+                "mode": (row.mode or "coach"),
+                "context_session_id": row.context_session_id if row.mode == "review_session" else None,
+            }
     cid = get_or_create_active_conversation_id(session)
-    active = session.exec(_active_chat_q().limit(1)).first()
-    if _is_stale_review(active):
-        cid = start_new_conversation(session, mode="coach", context_session_id=None)
-        return {
-            "conversation_id": cid,
-            "mode": "coach",
-            "context_session_id": None,
-        }
-    mode = (getattr(active, "mode", None) or "coach") if active else "coach"
-    ctx_sid = getattr(active, "context_session_id", None) if active else None
+    active = _coach_row(session)
     return {
         "conversation_id": cid,
-        "mode": mode,
-        "context_session_id": ctx_sid,
+        "mode": "coach",
+        "context_session_id": None if active is None else None,
     }
 
 
@@ -482,17 +550,21 @@ def start_new_conversation(
     mode: str = "coach",
     context_session_id: int | None = None,
 ) -> str:
-    """开新对话段：旧流水保留，活跃指针切到新 id（可绑定单场深聊模式）。"""
+    """coach：只轮换日常主会话。review_session：查找或复用该场深聊，不覆盖日常主会话。"""
+    clean_mode = mode if mode in ("coach", "review_session") else "coach"
+    if clean_mode == "review_session":
+        if context_session_id is None:
+            raise ValueError("review_session 需要 context_session_id")
+        return get_or_create_review_conversation(session, context_session_id)
+
     uid = current_user_id()
     cid = str(uuid4())
-    active = session.exec(_active_chat_q().limit(1)).first()
+    active = _coach_row(session)
     now = utcnow()
-    clean_mode = mode if mode in ("coach", "review_session") else "coach"
-    ctx_id = context_session_id if clean_mode == "review_session" else None
     if active:
         active.conversation_id = cid
-        active.mode = clean_mode
-        active.context_session_id = ctx_id
+        active.mode = "coach"
+        active.context_session_id = None
         active.updated_at = now
         session.add(active)
     else:
@@ -500,8 +572,8 @@ def start_new_conversation(
             ActiveChat(
                 user_id=uid,
                 conversation_id=cid,
-                mode=clean_mode,
-                context_session_id=ctx_id,
+                mode="coach",
+                context_session_id=None,
                 updated_at=now,
             )
         )
@@ -509,9 +581,23 @@ def start_new_conversation(
     return cid
 
 
-def load_conversation_messages(session: Session, conversation_id: str | None = None) -> dict[str, Any]:
-    """当前段里、今天的气泡（给前端渲染）。"""
-    meta = get_active_chat_meta(session)
+def _conversation_id_for_request(session: Session) -> str:
+    bound = _REQUEST_CONVERSATION_ID.get()
+    if bound:
+        return bound
+    return get_or_create_active_conversation_id(session)
+
+
+def load_conversation_messages(
+    session: Session,
+    conversation_id: str | None = None,
+    *,
+    session_id: int | None = None,
+) -> dict[str, Any]:
+    """日常教练只读今天的 coach 气泡。深聊按场次复用，并带上该会话已有气泡。"""
+    if session_id is not None and not conversation_id:
+        conversation_id = get_or_create_review_conversation(session, session_id)
+    meta = get_active_chat_meta(session, conversation_id=conversation_id)
     cid = conversation_id or meta["conversation_id"]
     mode = meta["mode"]
     ctx_sid = meta["context_session_id"]
@@ -534,8 +620,10 @@ def load_conversation_messages(session: Session, conversation_id: str | None = N
     rows = [
         row
         for row in load_turns(session)
-        if row.conversation_id == cid and row.session_day == today
+        if row.conversation_id == cid and (mode == "review_session" or row.session_day == today)
     ]
+    if mode == "review_session" and len(rows) > 40:
+        rows = rows[-40:]
     messages: list[dict[str, Any]] = []
     for row in rows:
         created = row.created_at.isoformat() if row.created_at else None
@@ -620,7 +708,7 @@ def split_turns(
     """
     today = date.today()
     stored = load_turns(session)
-    cid = get_or_create_active_conversation_id(session)
+    cid = _conversation_id_for_request(session)
     today_rows = [
         row
         for row in stored
@@ -665,6 +753,122 @@ def split_turns(
     return today_turns, past
 
 
+_BIG_MUSCLES = frozenset({"胸", "背", "肩", "臀", "腿"})
+_RECOVERY_MODALITIES = frozenset({"灵活性"})
+_NON_RESISTANCE = frozenset({"灵活性", "有氧", "HIIT"})
+
+
+def _exercise_struct(session: Session, name: str, exercise_id: int | None) -> tuple[str, list[str], str]:
+    """只读库字段：modality / slot_roles / muscle。"""
+    from app.models import Exercise
+
+    ex = session.get(Exercise, exercise_id) if exercise_id else None
+    if ex is None and name:
+        ex = session.exec(select(Exercise).where(Exercise.name_zh == name)).first()
+    modality = str(getattr(ex, "modality", "") or "")
+    roles = [str(r) for r in (getattr(ex, "slot_roles", None) or []) if r]
+    muscle = str(getattr(ex, "muscle", "") or "")
+    return modality, roles, muscle
+
+
+def build_today_done_snapshot(session: Session) -> dict[str, Any]:
+    """当日已完成场次的客观摘要。0 场返回空行，不占 token。"""
+    empty = {
+        "count": 0,
+        "sessions": [],
+        "resistance_sets": 0,
+        "total_sets": 0,
+        "all_recovery": True,
+        "big_muscles": {},
+        "line": "",
+    }
+    if session is None or not hasattr(session, "exec"):
+        return empty
+    uid = current_user_id()
+    today = date.today()
+    stmt = (
+        select(TrainingSession)
+        .where(TrainingSession.status == "done")
+        .where(TrainingSession.source != "rest")
+        .where(TrainingSession.session_date == today)
+        .order_by(TrainingSession.id)
+    )
+    if uid is not None:
+        stmt = stmt.where(TrainingSession.user_id == uid)
+    else:
+        stmt = stmt.where(TrainingSession.user_id == None)  # noqa: E711
+    rows = list(session.exec(stmt).all())
+    if not rows:
+        return empty
+
+    sessions_out: list[dict[str, Any]] = []
+    big: dict[str, int] = {}
+    resistance_total = 0
+    set_total = 0
+    all_recovery = True
+    for sess in rows:
+        sets = list(
+            session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all()
+        )
+        working = [s for s in sets if s.completed and not s.is_warmup]
+        resist = 0
+        recovery_sets = 0
+        muscle_counts: dict[str, int] = {}
+        for s in working:
+            modality, roles, muscle = _exercise_struct(session, s.exercise_name or "", s.exercise_id)
+            logged_muscle = (s.muscle or muscle or "").strip()
+            is_recovery = modality in _RECOVERY_MODALITIES or ("warmup" in roles and modality not in ("抗阻",))
+            is_resist = modality == "抗阻" or (
+                modality not in _NON_RESISTANCE and not is_recovery and bool(logged_muscle)
+            )
+            if is_resist:
+                resist += 1
+                if logged_muscle in _BIG_MUSCLES:
+                    big[logged_muscle] = big.get(logged_muscle, 0) + 1
+            elif is_recovery or modality in _NON_RESISTANCE:
+                recovery_sets += 1
+            if logged_muscle and logged_muscle != "全身":
+                muscle_counts[logged_muscle] = muscle_counts.get(logged_muscle, 0) + 1
+        recovery_only = len(working) > 0 and resist == 0 and recovery_sets == len(working)
+        if not recovery_only:
+            all_recovery = False
+        label = (sess.split_label or "").strip()
+        if not label and muscle_counts:
+            label = max(muscle_counts.items(), key=lambda kv: kv[1])[0]
+        label = label or "训练"
+        minutes = int(sess.duration_minutes or 0)
+        set_n = len(working)
+        set_total += set_n
+        resistance_total += resist
+        sessions_out.append(
+            {
+                "id": sess.id,
+                "label": label,
+                "sets": set_n,
+                "minutes": minutes,
+                "resistance_sets": resist,
+                "recovery_only": recovery_only,
+                "primary_muscle": label if label in _BIG_MUSCLES or label in muscle_counts else None,
+            }
+        )
+    parts = []
+    for item in sessions_out:
+        if item["minutes"] >= 1:
+            parts.append(f"{item['label']}（{item['sets']}组，约{item['minutes']}分钟）")
+        else:
+            parts.append(f"{item['label']}（{item['sets']}组）")
+    line = f"【今日已练】{len(sessions_out)}场：" + "、".join(parts) + f"，累计{set_total}组"
+    return {
+        "count": len(sessions_out),
+        "sessions": sessions_out,
+        "resistance_sets": resistance_total,
+        "total_sets": set_total,
+        "all_recovery": all_recovery and len(sessions_out) > 0,
+        "big_muscles": big,
+        "line": line,
+    }
+
+
 def build_intent_context(
     session: Session,
     user_text: str,
@@ -679,6 +883,9 @@ def build_intent_context(
     parts: list[str] = []
     if include_profile:
         parts.append("【长期记忆】\n" + format_profile_for_llm(profile, session=session))
+    today_line = str(build_today_done_snapshot(session).get("line") or "")
+    if today_line:
+        parts.append(today_line)
     past_block = format_past(past)
     if past_block:
         parts.append(past_block)
@@ -718,6 +925,9 @@ def build_worker_context(
     )
     if constraints_block:
         parts.append(constraints_block)
+    today_line = str(build_today_done_snapshot(session).get("line") or "")
+    if today_line:
+        parts.append(today_line)
     past_block = format_past(past)
     if past_block:
         parts.append(past_block)
@@ -779,7 +989,7 @@ def save_exchange(
 ) -> int | None:
     """一轮来回追加入当前 conversation，不覆盖旧记录。"""
     today = date.today()
-    cid = get_or_create_active_conversation_id(session)
+    cid = _conversation_id_for_request(session)
     uid = current_user_id()
     session.add(
         ChatTurn(
@@ -844,7 +1054,7 @@ def save_exchange(
         trace_id=trace_id,
     )
     session.add(assistant)
-    active = session.exec(_active_chat_q().limit(1)).first()
+    active = _row_by_conversation_id(session, cid) or _coach_row(session)
     if active:
         active.updated_at = utcnow()
         session.add(active)

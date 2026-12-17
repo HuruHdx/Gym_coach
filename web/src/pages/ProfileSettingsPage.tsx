@@ -13,11 +13,15 @@ import {
   inferActivityLevel,
   type EquipmentTag,
 } from "../lib/profileOptions";
-import { formatBirthDateLabel } from "../lib/profileView";
+import { AVOID_PARTS, formatBirthDateLabel } from "../lib/profileView";
 import type { ActivityLevel, Profile } from "../types";
 import { feedbackError, toast } from "../feedback";
 
 type Props = { profile: Profile; onUpdated: () => void; onResetOnboarding: () => void };
+
+function injuryPartOn(injuries: string[], stored: string, label: string): boolean {
+  return injuries.includes(stored) || injuries.includes(label);
+}
 
 function currentEquipment(profile: Profile): string[] {
   const prefs = profile.preferences || [];
@@ -38,6 +42,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
   const [activityDraft, setActivityDraft] = useState<ActivityLevel>(
     (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
   );
+  const [injuryDraft, setInjuryDraft] = useState("");
   const equipment = currentEquipment(profile);
 
   useEffect(() => {
@@ -67,6 +72,43 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
     }
   }
 
+  function saveInjuries(next: string[]) {
+    void patch({ injuries: next }, "伤病记录已更新，后续排课将自动同步");
+  }
+
+  function toggleInjuryPart(stored: string, label: string) {
+    const injuries = profile.injuries || [];
+    const selected = AVOID_PARTS.filter((part) =>
+      injuryPartOn(injuries, part.stored, part.label),
+    ).map((part) => part.stored);
+    const on = injuryPartOn(injuries, stored, label);
+    const parts = on ? selected.filter((item) => item !== stored) : [...selected, stored];
+    const free = (profile.injuries || []).filter(
+      (tag) => !AVOID_PARTS.some((part) => part.stored === tag || part.label === tag),
+    );
+    saveInjuries([...parts, ...free]);
+  }
+
+  function removeInjury(tag: string) {
+    saveInjuries((profile.injuries || []).filter((item) => item !== tag));
+  }
+
+  function addInjuryNote() {
+    const text = injuryDraft.trim();
+    if (!text) return;
+    const next = [...(profile.injuries || [])];
+    if (!next.includes(text)) next.push(text);
+    setInjuryDraft("");
+    saveInjuries(next);
+  }
+
+  function removeAvoid(name: string) {
+    void patch(
+      { avoid_exercises: (profile.avoid_exercises || []).filter((item) => item !== name) },
+      "伤病记录已更新，后续排课将自动同步",
+    );
+  }
+
   function toggleEquipment(tag: EquipmentTag) {
     const cur = currentEquipment(profile);
     let next = cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag];
@@ -85,8 +127,84 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
         <p className="text-[11px] font-bold text-muted">你的画像</p>
         <p className="mt-1 text-sm font-bold">
           {profile.experience} · {profile.goal} · 每周 {profile.days_per_week} 练
+          {(profile.injuries || []).length > 0 ? ` · 避伤：${profile.injuries.join("、")}` : ""}
         </p>
         <p className="mt-1 text-[11px] text-muted">排课会按这套画像挑动作和容量</p>
+      </section>
+
+      <section className="mt-3 rounded-xl border border-line bg-elevated p-3.5">
+        <p className="text-[11px] font-bold text-muted">伤病与避练</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {AVOID_PARTS.map((part) => {
+            const on = injuryPartOn(profile.injuries || [], part.stored, part.label);
+            return (
+              <button
+                key={part.stored}
+                type="button"
+                disabled={busy}
+                onClick={() => toggleInjuryPart(part.stored, part.label)}
+                className={`rounded-full px-2.5 py-1 text-[12px] font-bold ${
+                  on ? "bg-tint text-[color:var(--warn)]" : "border border-line bg-bg text-muted"
+                }`}
+              >
+                {part.label}
+              </button>
+            );
+          })}
+        </div>
+        {(profile.injuries || []).filter(
+          (tag) => !AVOID_PARTS.some((part) => part.stored === tag || part.label === tag),
+        ).length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {(profile.injuries || [])
+              .filter((tag) => !AVOID_PARTS.some((part) => part.stored === tag || part.label === tag))
+              .map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => removeInjury(tag)}
+                  className="rounded-full bg-tint px-2 py-0.5 text-[12px] font-bold text-[color:var(--warn)]"
+                >
+                  {tag} ×
+                </button>
+              ))}
+          </div>
+        )}
+        <div className="mt-2 flex gap-2">
+          <input
+            value={injuryDraft}
+            onChange={(e) => setInjuryDraft(e.target.value)}
+            placeholder="补充伤病说明"
+            className="min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-2 text-[16px] text-ink"
+          />
+          <button
+            type="button"
+            disabled={busy || !injuryDraft.trim()}
+            onClick={addInjuryNote}
+            className="rounded-md bg-accent px-3 py-2 text-[12px] font-bold text-accent-ink disabled:opacity-50"
+          >
+            添加
+          </button>
+        </div>
+        {(profile.avoid_exercises || []).length > 0 && (
+          <div className="mt-3 border-t border-line pt-2.5">
+            <p className="text-[11px] text-muted">避练动作</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {(profile.avoid_exercises || []).map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => removeAvoid(name)}
+                  className="rounded-full border border-line px-2 py-0.5 text-[12px] text-muted"
+                >
+                  {name} ×
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="mt-3 rounded-xl border border-line bg-elevated p-3.5">

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, clearAuth, getToken, isAuthed, subscribeAuthInvalidated } from "./lib/api";
+import { useChatPendingStore } from "./store/chatPending";
 import type { Profile } from "./types";
 import { AppShell } from "./components/AppShell";
 import { LoginPage } from "./pages/LoginPage";
@@ -38,6 +39,7 @@ export default function App() {
 
   useEffect(() => {
     return subscribeAuthInvalidated(() => {
+      useChatPendingStore.getState().resetAll();
       void qc.clear();
       setAuthed(false);
     });
@@ -50,6 +52,7 @@ export default function App() {
     } catch {
       /* ignore */
     }
+    useChatPendingStore.getState().resetAll();
     void qc.clear();
     setAuthed(true);
   }
@@ -63,6 +66,7 @@ export default function App() {
       });
     }
     clearAuth();
+    useChatPendingStore.getState().resetAll();
     void qc.clear();
     setAuthed(false);
   }
@@ -119,6 +123,7 @@ export default function App() {
       <Route element={<AppShell />}>
         <Route path="/" element={<TodayPage />} />
         <Route path="/coach" element={<CoachPage profile={data} />} />
+        <Route path="/coach/review/:sessionId" element={<CoachPage profile={data} />} />
         <Route path="/training" element={<TrainingPage />} />
         <Route path="/training/report" element={<TrainingReportPage />} />
         <Route path="/training/records" element={<TrainingRecordsPage />} />

@@ -115,22 +115,6 @@ export function RecapPage() {
     }
   }
 
-  async function regenerate() {
-    if (!current || busy) return;
-    setBusy(true);
-    try {
-      const next = await api<TrainingSession>(`/api/training/sessions/${current.id}/resummarize`, {
-        method: "POST",
-      });
-      setLocal(next);
-      qc.setQueryData(["training-today"], next);
-    } catch (error) {
-      toast.err(feedbackError(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div data-theme="dark" className="recap-poster relative flex min-h-full flex-col px-5 pb-8 pt-4 text-ink">
       <button
@@ -190,12 +174,10 @@ export function RecapPage() {
           <div className="mt-4">
             <SessionInsightCard
               session={current}
-              busy={busy}
               onSessionUpdated={(next) => {
                 setLocal(next);
                 qc.setQueryData(["training-today"], next);
               }}
-              onRegenerate={regenerate}
             />
           </div>
 

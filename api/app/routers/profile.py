@@ -204,6 +204,9 @@ def update_profile(
             )
             setattr(p, field, new)
 
+    if body.avoid_exercises is not None:
+        p.avoid_exercises = _clean_tags(body.avoid_exercises)
+
     if body.injuries is not None:
         p.injuries = _clean_tags(body.injuries)
     else:

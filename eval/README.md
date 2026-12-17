@@ -5,9 +5,9 @@ L1 精简核心集（由 25 题校秤底座持续迭代生长，旧全量/意图
 | 套件 | 文件 | 条数 | 作用 |
 |---|---|---|---|
 | **精简核心（单轮）** | `cases-core.yaml` / `promptfooconfig-core.yaml` | 16 | 单轮核心场景（意图路由/安全红线/动作问答/查数记忆/跟练/分析守门，1～2 分钟快速回归） |
-| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 16 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据与重量回流/防失忆/落库闭环/分析转排课/防串戏与确认卡 `CL12` + 追问兜底 `CL13`，另含采纳与画像确认） |
+| **精简核心（多轮）** | `cases-core-long.yaml` / `promptfooconfig-core-long.yaml` | 17 | 多轮长对话（跟练/伤病冲突三档/局部精改/跨轮数据与重量回流/防失忆/落库闭环/分析转排课/防串戏与确认卡 `CL12` + 追问兜底 `CL13` + 今日两场劝退/拉伸/明日避肩 `CL14`，另含采纳与画像确认） |
 | **减脂回归（真实库）** | `cases-fat-loss-regression.yaml` / `promptfooconfig-fat-loss.yaml` | 4 | F01 / F03b / F04 / F05（强制进 LLM、真实动作库防截胡、去裸术语与内部黑话） |
-| **上线前全量（后台默认）** | `promptfooconfig-v2-single.yaml` + `promptfooconfig-core-long.yaml` | 74 | 后台套件 `full_release`：单轮 58 题与多轮 16 题顺序跑完，合并成一张成绩单（含 `domain_groups` 10 大一级域汇总）。单轮快速检查仍用 `v2_single` |
+| **上线前全量（后台默认）** | `promptfooconfig-v2-single.yaml` + `promptfooconfig-core-long.yaml` | 75 | 后台套件 `full_release`：单轮 58 题与多轮 17 题顺序跑完，合并成一张成绩单（含 `domain_groups` 10 大一级域汇总）。单轮快速检查仍用 `v2_single` |
 | **跨能力多意图并行** | `cases-multi-intent.yaml` / `promptfooconfig-multi-intent.yaml` | 4 | M01–M04（问答+排课、热量+荐计划、查历史+排课、动作对比+腰伤建议，专治单意图吞问） |
 | **裁判校准基准** | `judges/calibration.yaml` / `scripts/run-judge-calibration.mjs` | 16 | 8 已知坏回答 + 8 已知好回答，用于验证 4 份公共裁判的一致率（`--check` 可 0 Token 静态自检） |
 | **L2 badcase** | `cases/badcase/*.yaml` / `promptfooconfig-badcase.yaml` | 一题一文件 | 黄金回归。空目录用 `scripts/run-badcase.mjs` 跳过，不要直接对空 glob 跑 promptfoo |

@@ -127,6 +127,7 @@ export type TrainingPeriodReport = {
   };
   muscle_pulse: MusclePulse[];
   key_lifts: KeyLift[];
+  ai_status?: "ready" | "pending" | "failed" | "locked";
   ai_summary?: {
     headline: string;
     volume_comment: string;
@@ -182,6 +183,7 @@ export type SessionInsight = {
   metrics?: SessionInsightMetrics;
   source?: string;
   generated_at?: string | null;
+  regenerate_count?: number;
 };
 
 export type TrainingSession = {

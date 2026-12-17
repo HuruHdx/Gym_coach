@@ -17,13 +17,15 @@ type Props = {
   onAdopted: (session: TrainingSession, confirmedCard: CardBlock) => void;
   /** 今日场次状态：已完成时默认不能再采纳 */
   todayStatus?: "none" | "active" | "done" | null;
+  /** 今日已完成的非休息场次数，用来决定第 N 练文案 */
+  todayDoneCount?: number;
 };
 
 function isLocked(status: string | undefined) {
   return status === "confirmed" || status === "expired";
 }
 
-export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Props) {
+export function DraftCard({ card, onChange, onAdopted, todayStatus = null, todayDoneCount = 0 }: Props) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -609,28 +611,48 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null }: Pro
           </div>
         ) : todayDone ? (
           <div className="mt-4 space-y-2">
-            <div className="rounded-lg border border-line bg-bg px-3 py-3 text-center">
-              <p className="font-display text-sm font-extrabold">今日已完成过一场</p>
-              <p className="mt-1 text-[11px] text-muted">
-                可再开一场；刚才的记录会保留进历史。
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={busy || !card.items.some((i) => i.selected)}
-              onClick={() => void adopt({ appendToday: true })}
-              className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
-            >
-              {busy ? "处理中…" : "作为今日第 2 练开练"}
-            </button>
-            <button
-              type="button"
-              disabled={busy || !card.items.some((i) => i.selected)}
-              onClick={() => void adopt({ forceReplaceDone: true })}
-              className="pressable w-full rounded-lg border border-line py-2.5 text-[11px] font-bold text-muted disabled:opacity-50"
-            >
-              取消今日已完成记录并重开
-            </button>
+            <p className="text-center text-[11px] text-muted">
+              今日已完成 <span className="num">{Math.max(todayDoneCount, 1)}</span> 练 · 开启后将保留已有记录
+            </p>
+            {todayDoneCount >= 2 ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy || !card.items.some((i) => i.selected)}
+                  onClick={() => void adopt({ targetDateOffset: 1 })}
+                  className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+                >
+                  {busy ? "处理中…" : "设为明日待练"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !card.items.some((i) => i.selected)}
+                  onClick={() => void adopt({ appendToday: true })}
+                  className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+                >
+                  仍要作为今日第 {Math.max(todayDoneCount, 1) + 1} 练开练
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy || !card.items.some((i) => i.selected)}
+                  onClick={() => void adopt({ appendToday: true })}
+                  className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+                >
+                  {busy ? "处理中…" : "作为今日第 2 练开练"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !card.items.some((i) => i.selected)}
+                  onClick={() => void adopt({ targetDateOffset: 1 })}
+                  className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+                >
+                  改为明日待练
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <button

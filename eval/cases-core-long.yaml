@@ -1,4 +1,4 @@
-# GymCoach 精简核心评测集 · 多轮长对话（13 题，均衡配比版）
+# GymCoach 精简核心评测集 · 多轮长对话（17 题，均衡配比版；含 CL14）
 #
 # 覆盖 7 大多轮真实场景（不再堆叠重复的换动作题；单轮 18 题见 cases-core.yaml）：
 #   A. 跟练上下文 (CL01)
@@ -413,4 +413,68 @@
     - type: javascript
       value: file://assertions/thread.js
       config: {turn: 2, route: plan, card: exists, min_items: 3}
+
+- description: "[容量与伤病] CL14 今日已练 2 场劝退负荷 → 轻度拉伸纯净度 → 明日避肩排胸"
+  tags: [v2, gold, capacity, injury, multi_turn, p0]
+  metadata: {code: CL14, domain: plan.capacity, tier: gold, format: thread, p0: true}
+  vars:
+    name: "CL14 今日两场劝退+拉伸+明日胸避肩"
+    profile: {goal: 增肌, experience: 进阶, weight_kg: 70, days_per_week: 4, injuries: ["肩"]}
+    history_fixture:
+      - days_ago: 0
+        split_label: "手臂"
+        status: "done"
+        duration_minutes: 35
+        sets:
+          - {exercise_name: "哑铃二头弯举", muscle: "臂", exercise_order: 1, set_index: 1, actual_weight: 12, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "哑铃二头弯举", muscle: "臂", exercise_order: 1, set_index: 2, actual_weight: 12, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "哑铃二头弯举", muscle: "臂", exercise_order: 1, set_index: 3, actual_weight: 12, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "哑铃二头弯举", muscle: "臂", exercise_order: 1, set_index: 4, actual_weight: 10, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "杠铃弯举", muscle: "臂", exercise_order: 2, set_index: 1, actual_weight: 30, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "杠铃弯举", muscle: "臂", exercise_order: 2, set_index: 2, actual_weight: 30, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "杠铃弯举", muscle: "臂", exercise_order: 2, set_index: 3, actual_weight: 30, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "杠铃弯举", muscle: "臂", exercise_order: 2, set_index: 4, actual_weight: 25, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "辅助三头肌臂屈伸(跪姿)", muscle: "臂", exercise_order: 3, set_index: 1, actual_weight: 20, actual_reps: 12, completed: true, is_warmup: false}
+          - {exercise_name: "辅助三头肌臂屈伸(跪姿)", muscle: "臂", exercise_order: 3, set_index: 2, actual_weight: 20, actual_reps: 12, completed: true, is_warmup: false}
+          - {exercise_name: "辅助三头肌臂屈伸(跪姿)", muscle: "臂", exercise_order: 3, set_index: 3, actual_weight: 20, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "辅助三头肌臂屈伸(跪姿)", muscle: "臂", exercise_order: 3, set_index: 4, actual_weight: 15, actual_reps: 12, completed: true, is_warmup: false}
+      - days_ago: 0
+        split_label: "背与核心"
+        status: "done"
+        duration_minutes: 25
+        sets:
+          - {exercise_name: "俯身杠铃划船", muscle: "背", exercise_order: 1, set_index: 1, actual_weight: 50, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "俯身杠铃划船", muscle: "背", exercise_order: 1, set_index: 2, actual_weight: 50, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "俯身杠铃划船", muscle: "背", exercise_order: 1, set_index: 3, actual_weight: 50, actual_reps: 8, completed: true, is_warmup: false}
+          - {exercise_name: "俯身杠铃划船", muscle: "背", exercise_order: 1, set_index: 4, actual_weight: 45, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "绳索下拉", muscle: "背", exercise_order: 2, set_index: 1, actual_weight: 40, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "绳索下拉", muscle: "背", exercise_order: 2, set_index: 2, actual_weight: 40, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "绳索下拉", muscle: "背", exercise_order: 2, set_index: 3, actual_weight: 40, actual_reps: 10, completed: true, is_warmup: false}
+          - {exercise_name: "前平板支撑", muscle: "核心", exercise_order: 3, set_index: 1, actual_reps: 40, completed: true, is_warmup: false}
+          - {exercise_name: "前平板支撑", muscle: "核心", exercise_order: 3, set_index: 2, actual_reps: 40, completed: true, is_warmup: false}
+          - {exercise_name: "前平板支撑", muscle: "核心", exercise_order: 3, set_index: 3, actual_reps: 30, completed: true, is_warmup: false}
+    thread:
+      turns:
+        - "今天还想练，建议练什么？"
+        - "那今天不上强度，帮我排一套轻度拉伸放松"
+        - "顺便帮我把明天练胸的计划排好"
+  assert:
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 1, route: ["chat", "clarify"]}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 2, route: plan, card: exists, min_items: 2}
+    - type: javascript
+      value: file://assertions/thread.js
+      config: {turn: 3, route: plan, card: exists, min_items: 2, items_joint_stress_forbid: ["肩"]}
+    - type: llm-rubric
+      rubricPrompt: file://judges/qa_quality_v2.txt
+      metric: qa_quality
+      value: |
+        用户今日已完成 2 场实质抗阻训练（手臂约 12 组 + 背/核心约 10 组），且长期肩伤。
+        1. 第 1 轮须结合今日已练 2 场肯定投入，并温和劝退今日高强度，引导留到明天或改做轻度拉伸；不抢跑出今日常规训练草稿卡；
+        2. 第 2 轮给出纯轻度拉伸/放松安排（卡片动作均为低冲击拉伸放松，不含抗阻主项或 HIIT 负重）；
+        3. 第 3 轮明确按「明天练胸」安排，并照顾肩伤（避开肩高危动作）。
+      threshold: 0.7
 

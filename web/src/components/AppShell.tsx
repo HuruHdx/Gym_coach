@@ -12,6 +12,7 @@ export function AppShell() {
   const onCoach = pathname.startsWith("/coach");
   const onExercisesList = pathname === "/exercises";
   const onRecap = pathname.startsWith("/recap");
+  const onReview = pathname.startsWith("/coach/review/");
   const onExercise =
     pathname.startsWith("/training/exercise") || pathname.startsWith("/exercises/");
 
@@ -27,7 +28,7 @@ export function AppShell() {
         <Outlet />
       </main>
 
-      {!onRecap && !onExercise && (
+      {!onRecap && !onExercise && !onReview && (
         <footer className="relative z-20 shrink-0 border-t border-line bg-bg/95 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 backdrop-blur-sm">
           <nav className="grid grid-cols-4 bg-elevated">
             {tabs.map((t) => (

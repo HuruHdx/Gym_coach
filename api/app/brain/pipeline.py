@@ -311,12 +311,42 @@ async def run_chat_pipeline(
     draft_items: list[Any] | None = None,
     draft_title: str | None = None,
     history: list[Any] | None = None,
+    conversation_id: str | None = None,
+) -> AgentReply:
+    from app.brain.memory_context import (
+        bind_request_conversation,
+        get_active_chat_meta,
+        reset_request_conversation,
+    )
+
+    chat_meta = get_active_chat_meta(session, conversation_id=conversation_id)
+    conv_token = bind_request_conversation(chat_meta.get("conversation_id"))
+    try:
+        return await _run_chat_pipeline_bound(
+            session,
+            user_text,
+            draft_items=draft_items,
+            draft_title=draft_title,
+            history=history,
+            chat_meta=chat_meta,
+        )
+    finally:
+        reset_request_conversation(conv_token)
+
+
+async def _run_chat_pipeline_bound(
+    session: Session,
+    user_text: str,
+    *,
+    draft_items: list[Any] | None,
+    draft_title: str | None,
+    history: list[Any] | None,
+    chat_meta: dict[str, Any],
 ) -> AgentReply:
     from app.brain.graph import invoke_chat_graph
-    from app.brain.memory_context import get_active_chat_meta, save_exchange
+    from app.brain.memory_context import save_exchange
     from app.brain.memory_write import apply_user_memory
 
-    chat_meta = get_active_chat_meta(session)
     effect = apply_user_memory(
         session,
         user_text,
@@ -340,16 +370,20 @@ async def run_chat_pipeline(
                 pending_ids=effect.dismissed_pending_ids,
                 conversation_id=chat_meta.get("conversation_id"),
             )
-    state = await invoke_chat_graph(
-        session,
-        user_text=user_text,
-        draft_title=draft_title,
-        draft_items=draft_items or [],
-        history=history or [],
-        chat_mode=chat_meta["mode"],
-        context_session_id=chat_meta["context_session_id"],
-        conversation_id=chat_meta.get("conversation_id"),
-    )
+    from app.brain.llm import model_usage_rows, track_llm_usage
+
+    with track_llm_usage():
+        state = await invoke_chat_graph(
+            session,
+            user_text=user_text,
+            draft_title=draft_title,
+            draft_items=draft_items or [],
+            history=history or [],
+            chat_mode=chat_meta["mode"],
+            context_session_id=chat_meta["context_session_id"],
+            conversation_id=chat_meta.get("conversation_id"),
+        )
+        measured_tokens = model_usage_rows()
     blocks = _blocks_from_state(state.get("blocks") or [])
     # 有 profile_confirm 卡时不再把确认句硬拼进正文，避免与正文追问冲突
     if effect.proposals:
@@ -413,6 +447,16 @@ async def run_chat_pipeline(
         capture=capture,
     )
 
+    summary, token_rows, tool_rows = _observability_from_state(state)
+    if measured_tokens:
+        token_rows = measured_tokens
+    payload["harness_summary"] = summary
+    payload["token_usage_by_model"] = token_rows
+    if tool_rows:
+        payload["tool_calls"] = tool_rows
+    elif "tool_calls" not in payload:
+        payload["tool_calls"] = []
+
     trace = DebugTrace(user_text=user_text, payload=payload)
     session.add(trace)
     session.commit()
@@ -432,6 +476,38 @@ async def run_chat_pipeline(
         confirmed_pending_ids=list(effect.confirmed_pending_ids),
         dismissed_pending_ids=list(effect.dismissed_pending_ids),
     )
+
+
+def _observability_from_state(state: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """从本轮 state 取出 Harness 摘要、分模型 token 与工具明细。缺数据时给安全默认值。"""
+    summary = state.get("harness_summary") if isinstance(state.get("harness_summary"), dict) else None
+    tokens = state.get("token_usage_by_model") if isinstance(state.get("token_usage_by_model"), list) else None
+    grounding = state.get("grounding") if isinstance(state.get("grounding"), dict) else {}
+    tool_rows = grounding.get("tool_calls") if isinstance(grounding.get("tool_calls"), list) else []
+    harness_blobs: list[dict[str, Any]] = []
+    for step in reversed(state.get("steps") or []):
+        if isinstance(step, dict) and isinstance(step.get("harness"), dict):
+            harness_blobs.append(step["harness"])
+    if isinstance(grounding.get("harness"), dict):
+        harness_blobs.append(grounding["harness"])
+    if summary is None or tokens is None:
+        for harness in harness_blobs:
+            if summary is None and isinstance(harness.get("harness_summary"), dict):
+                summary = harness["harness_summary"]
+            if tokens is None and isinstance(harness.get("token_usage_by_model"), list):
+                tokens = harness["token_usage_by_model"]
+            if summary is not None and tokens is not None:
+                break
+    if summary is None:
+        summary = {
+            "verify_reject_count": 0,
+            "verify_reject_reasons": [],
+            "repair_3b_triggered": False,
+            "fallback_level": "none",
+            "corrupted_retry": False,
+            "total_steps": len(state.get("steps") or []),
+        }
+    return summary, list(tokens or []), list(tool_rows)
 
 
 def _append_memory_note(blocks: list[Any], note: str) -> list[Any]:

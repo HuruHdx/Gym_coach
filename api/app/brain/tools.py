@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
@@ -46,6 +47,7 @@ class ToolContext:
     draft_items: list[dict[str, Any]] = field(default_factory=list)
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
     harness_meta: dict[str, Any] = field(default_factory=dict)
+    today_done: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1305,6 +1307,7 @@ def execute_tool(
 ) -> dict[str, Any]:
     spec = TOOL_REGISTRY.get(name)
     payload = args if isinstance(args, dict) else {}
+    started = time.perf_counter()
     if spec is None:
         result: dict[str, Any] = {"ok": False, "error": f"unknown tool: {name}"}
     elif allowed_names is not None and name not in allowed_names:
@@ -1317,7 +1320,23 @@ def execute_tool(
     from app.brain.replay_fixture import note_tool_call
 
     note_tool_call(name, payload, result)
-    ctx.tool_trace.append({"tool": name, "args": payload, "result_keys": list(result.keys())})
+    ok = result.get("ok") is not False
+    error_kind = "none"
+    if not ok:
+        err = str(result.get("error") or "")
+        error_kind = "invalid_args" if ("禁止" in err or err.startswith("unknown tool")) else "runtime_error"
+    ctx.tool_trace.append(
+        {
+            "tool": name,
+            "tool_name": name,
+            "args": payload,
+            "result_keys": list(result.keys()),
+            "ok": ok,
+            "error_kind": error_kind,
+            "reject_reason": "",
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+        }
+    )
     return result
 
 
@@ -1344,6 +1363,8 @@ def build_tool_context(
         it.model_dump(mode="json") if hasattr(it, "model_dump") else dict(it)
         for it in (draft_items or [])
     ]
+    from app.brain.memory_context import build_today_done_snapshot
+
     return ToolContext(
         session=session,
         profile=profile,
@@ -1353,4 +1374,5 @@ def build_tool_context(
         allow_exercises=[str(x) for x in (allow_exercises or []) if x],
         draft_title=draft_title,
         draft_items=norm_draft,
+        today_done=build_today_done_snapshot(session),
     )

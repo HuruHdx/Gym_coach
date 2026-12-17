@@ -128,8 +128,22 @@ class HarnessResult:
     llm_calls: int = 0
     steps: list[dict[str, Any]] = field(default_factory=list)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
+    verify_reject_count: int = 0
+    verify_reject_reasons: list[str] = field(default_factory=list)
+    corrupted_retry: bool = False
+    token_usage_by_model: list[dict[str, Any]] = field(default_factory=list)
 
     def to_trace_dict(self) -> dict[str, Any]:
+        level = self.degrade_level
+        fallback = "none" if not level else f"L{level}"
+        summary = {
+            "verify_reject_count": self.verify_reject_count,
+            "verify_reject_reasons": list(self.verify_reject_reasons),
+            "repair_3b_triggered": self.expression_repairs > 0,
+            "fallback_level": fallback,
+            "corrupted_retry": self.corrupted_retry,
+            "total_steps": len(self.steps),
+        }
         return {
             "scene": self.scene,
             "ok": self.ok,
@@ -146,7 +160,62 @@ class HarnessResult:
             "llm_calls": self.llm_calls,
             "steps": list(self.steps),
             "artifacts": list(self.artifacts),
+            "harness_summary": summary,
+            "token_usage_by_model": list(self.token_usage_by_model),
         }
+
+
+def classify_reject_reason(violations: list[str]) -> str:
+    """把 3A 打回收成短原因码。优先认显式 [code]，再按已有校验文案归类。"""
+    blob = " ".join(str(v) for v in violations)
+    for code in (
+        "injury_conflict",
+        "order_violation",
+        "volume_limit",
+        "weight_jump",
+        "same_day_overlap",
+        "recovery_purity",
+    ):
+        if f"[{code}]" in blob:
+            return code
+    if any(k in blob for k in ("高危", "避伤", "伤病")):
+        return "injury_conflict"
+    if "排序" in blob or "isolation" in blob or "孤立" in blob:
+        return "order_violation"
+    if "重量" in blob and ("跳变" in blob or "kg" in blob):
+        return "weight_jump"
+    if "超限" in blob or "动作数" in blob or "总组数" in blob:
+        return "volume_limit"
+    return "verify_reject"
+
+
+def note_verify_reject(ctx: Any, tool_name: str, violations: list[str], result: HarnessResult) -> str:
+    reason = classify_reject_reason(violations)
+    result.verify_reject_count += 1
+    if reason not in result.verify_reject_reasons:
+        result.verify_reject_reasons.append(reason)
+    trace = getattr(ctx, "tool_trace", None)
+    if isinstance(trace, list):
+        for entry in reversed(trace):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("tool") == tool_name or entry.get("tool_name") == tool_name:
+                entry["ok"] = False
+                entry["error_kind"] = "verify_reject"
+                entry["reject_reason"] = reason
+                return reason
+        trace.append(
+            {
+                "tool": tool_name,
+                "tool_name": tool_name,
+                "ok": False,
+                "error_kind": "verify_reject",
+                "reject_reason": reason,
+                "duration_ms": 0,
+                "args": {},
+            }
+        )
+    return reason
 
 
 def classify_llm_error(exc: Exception) -> str:
@@ -750,6 +819,21 @@ async def _run_read_tool_with_timeout(
     timeout_sec: float,
 ) -> dict[str, Any]:
     """单路只读工具独立 Session + 独立超时；超时/异常局部降级，不炸整轮。"""
+    started = time.monotonic()
+
+    def _trace_failure(error_kind: str) -> None:
+        ctx.tool_trace.append(
+            {
+                "tool": name,
+                "tool_name": name,
+                "args": args if isinstance(args, dict) else {},
+                "ok": False,
+                "error_kind": error_kind,
+                "reject_reason": "",
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            }
+        )
+
     try:
         result, traces = await asyncio.wait_for(
             asyncio.to_thread(
@@ -766,9 +850,11 @@ async def _run_read_tool_with_timeout(
         return result
     except asyncio.TimeoutError:
         log.warning("harness tool %s timed out after %.1fs", name, timeout_sec)
+        _trace_failure("timeout")
         return _degraded_tool_result(name, timed_out=True)
     except Exception as exc:  # noqa: BLE001
         log.warning("harness tool %s failed: %s", name, exc)
+        _trace_failure("runtime_error")
         return _degraded_tool_result(name, exc)
 
 
@@ -915,6 +1001,7 @@ async def run_agent_harness(
                     final_text = sanitize_coach_text(content) if expr_hits else content
                     # 乱码/抽风：静默重试 1 次，仍异常则友好兜底（不泄漏异常）
                     if is_corrupted_coach_reply(final_text):
+                        result.corrupted_retry = True
                         log.warning(
                             "harness plain-text corrupted reply: %r",
                             (final_text or "")[:96],
@@ -970,6 +1057,8 @@ async def run_agent_harness(
                         result.steps.append(step_record)
                         break
                     result.violations = violations
+                    if violations:
+                        note_verify_reject(ctx, "raw_json", violations, result)
                     if repairs_used < cfg.max_repairs:
                         repairs_used += 1
                         step_record["repair"] = True
@@ -1159,6 +1248,7 @@ async def run_agent_harness(
                             step_record["repair"] = True
                             step_record["violations"] = list(violations)
                             result.violations = violations
+                            note_verify_reject(ctx, name, violations, result)
                             tool_res = {
                                 "ok": False,
                                 "error": "草稿未通过质检，请按 violations 原地修正后重新提交",
@@ -1166,6 +1256,7 @@ async def run_agent_harness(
                             }
                         else:
                             result.violations = violations
+                            note_verify_reject(ctx, name, violations, result)
                             result.stop_reason = "repair_exhausted"
                             should_break_loop = True
                     elif not tool_res.get("dedup"):
@@ -1318,6 +1409,7 @@ async def run_agent_harness(
                 if not cfg.finish_tools:
                     final_text = content
                     if is_corrupted_coach_reply(final_text):
+                        result.corrupted_retry = True
                         log.warning(
                             "harness force plain-text corrupted: %r",
                             (final_text or "")[:96],
@@ -1360,6 +1452,8 @@ async def run_agent_harness(
                                 else []
                             )
                             result.violations = violations
+                            if violations:
+                                note_verify_reject(ctx, name, violations, result)
                             if not violations:
                                 result.ok = True
                                 result.submission = plan
@@ -1375,6 +1469,8 @@ async def run_agent_harness(
                                 else []
                             )
                             result.violations = violations
+                            if violations:
+                                note_verify_reject(ctx, "raw_json", violations, result)
                             if not violations:
                                 result.ok = True
                                 result.submission = parsed
@@ -1397,6 +1493,9 @@ async def run_agent_harness(
         result.elapsed_ms = int((time.monotonic() - started) * 1000)
         result.llm_calls = usage_bucket["calls"]
         result.tokens_used = usage_bucket["total"] + manual_tokens
+        from app.brain.llm import model_usage_rows
+
+        result.token_usage_by_model = model_usage_rows()
         if not result.ok and result.degrade_level == 0:
             result.degrade_level = 3 if result.best_submission is not None else 4
         lf_agent.set_output(result.to_trace_dict())

@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, RefreshCw } from "lucide-react";
-import { api, startReviewSessionChat } from "../../lib/api";
+import { api } from "../../lib/api";
 import { feedbackError, toast } from "../../feedback";
 import type { InsightPoint, TrainingSession } from "../../types";
 
@@ -37,28 +37,50 @@ function renderCoachComment(text: string): ReactNode[] {
 export function SessionInsightCard({
   session,
   onSessionUpdated,
-  onRegenerate,
   busy = false,
 }: Props) {
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const insight = session.insight;
   const isPending = insight?.status === "pending";
   const [polling, setPolling] = useState(false);
-  const [openingChat, setOpeningChat] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const showSkeleton = busy || regenerating || isPending || polling;
 
-  async function openDeepReview() {
-    if (!session.id || openingChat) return;
-    setOpeningChat(true);
+  function publish(next: TrainingSession) {
+    onSessionUpdated?.(next);
+    qc.setQueryData<TrainingSession | null>(["training-today"], (old) =>
+      old && old.id === next.id ? next : old,
+    );
+    qc.setQueryData<TrainingSession[]>(["training-sessions"], (old) =>
+      old?.map((row) => (row.id === next.id ? next : row)),
+    );
+  }
+
+  async function regenerate() {
+    if (!session.id || regenerating || polling) return;
+    setRegenerating(true);
     try {
-      const next = await startReviewSessionChat(session.id);
-      qc.setQueriesData({ queryKey: ["chat-conversation"] }, next);
-      navigate("/coach");
+      const next = await api<TrainingSession>(`/api/training/sessions/${session.id}/resummarize`, {
+        method: "POST",
+      });
+      publish(next);
+      if (next.insight?.status === "failed") {
+        toast.err("这次没写成新的复盘，请再试一次");
+        setRegenerating(false);
+      } else if (next.insight?.status !== "pending") {
+        setRegenerating(false);
+      }
     } catch (e) {
       toast.err(feedbackError(e));
-    } finally {
-      setOpeningChat(false);
+      setRegenerating(false);
     }
+  }
+
+  function openDeepReview() {
+    if (!session.id) return;
+    navigate(`/coach/review/${session.id}`, { state: { from: location.pathname } });
   }
 
   useEffect(() => {
@@ -77,7 +99,8 @@ export function SessionInsightCard({
         if (stopped) return;
         if (latest.insight && latest.insight.status !== "pending") {
           setPolling(false);
-          onSessionUpdated?.(latest);
+          setRegenerating(false);
+          publish(latest);
           window.clearInterval(id);
           return;
         }
@@ -86,6 +109,7 @@ export function SessionInsightCard({
       }
       if (attempts >= 8) {
         setPolling(false);
+        setRegenerating(false);
         window.clearInterval(id);
       }
     }, 1500);
@@ -137,18 +161,16 @@ export function SessionInsightCard({
           )}
         </div>
 
-        {onRegenerate && (
-          <button
-            type="button"
-            disabled={busy || polling}
-            onClick={() => void onRegenerate()}
-            className="pressable inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-[10.5px] font-semibold text-muted disabled:opacity-50"
-            aria-label="重新生成复盘"
-          >
-            <RefreshCw size={11} className={busy || polling ? "animate-spin" : ""} />
-            {busy ? "生成中" : "重写"}
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={showSkeleton}
+          onClick={() => void regenerate()}
+          className="pressable inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-[10.5px] font-semibold text-muted disabled:opacity-50"
+          aria-label="重新生成复盘"
+        >
+          <RefreshCw size={11} className={showSkeleton ? "animate-spin" : ""} />
+          {showSkeleton ? "生成中" : "重写"}
+        </button>
       </div>
 
       {headline && (
@@ -157,7 +179,7 @@ export function SessionInsightCard({
         </h3>
       )}
 
-      {isPending || busy ? (
+      {showSkeleton ? (
         <div className="mt-3 space-y-2" aria-busy="true">
           <div className="h-3.5 w-11/12 animate-pulse rounded bg-line" />
           <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
@@ -198,12 +220,11 @@ export function SessionInsightCard({
         <div className="mt-3 border-t border-line pt-2.5">
           <button
             type="button"
-            disabled={openingChat}
-            onClick={() => void openDeepReview()}
-            className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-bg py-2 text-[12px] font-bold text-accent-text disabled:opacity-50"
+            onClick={openDeepReview}
+            className="pressable inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-bg py-2 text-[12px] font-bold text-accent-text"
           >
             <MessageSquare size={13} />
-            {openingChat ? "正在进入深聊…" : "找教练深聊这场 ›"}
+            找教练深聊这场 ›
           </button>
         </div>
       )}

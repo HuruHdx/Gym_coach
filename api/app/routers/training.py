@@ -234,10 +234,14 @@ async def resummarize(
     session: Session = Depends(get_session),
     _: AuthContext = Depends(bind_auth),
 ):
-    """用现有打卡记录重跑总结，不改组数、重量和备注。"""
+    """强制跳过旧文案，走 LLM 重写 insight。不调用 complete_session，避免规则兜底盖掉上一版。"""
+    from app.services.insight_service import begin_insight_rewrite
+
     try:
-        svc.complete_session(session, session_id)
-        await generate_session_insight(session, session_id, uid=current_user_id())
+        begin_insight_rewrite(session, session_id)
+        await generate_session_insight(
+            session, session_id, uid=current_user_id(), rewrite=True
+        )
     except KeyError:
         raise HTTPException(404, "session not found") from None
     return svc.get_session_detail(session, session_id)
@@ -257,17 +261,34 @@ def training_dashboard(
 
 @router.get("/report")
 async def training_period_report(
+    background_tasks: BackgroundTasks,
     period: str = "week",
     offset: int = 0,
+    retry: bool = False,
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    """Keep 风格周/月周期训练报告（封板永久缓存，当前周期按天缓存）。"""
+    """指标立刻返回；已解锁且无缓存时后台写 LLM 诊断。"""
+    from app.services.report_service import run_period_report_background
+
     if auth.user_id is not None:
         set_current_user_id(auth.user_id)
     if period not in ("week", "month"):
         period = "week"
-    return await get_or_build_period_report(session, period=period, offset=offset)
+    payload = await get_or_build_period_report(
+        session, period=period, offset=offset, retry=retry
+    )
+    kick = payload.pop("_kick", None) if isinstance(payload, dict) else None
+    if kick and background_tasks is not None:
+        background_tasks.add_task(
+            run_period_report_background,
+            session.get_bind(),
+            current_user_id(),
+            period=str(kick.get("period") or period),
+            offset=int(kick.get("offset") or offset),
+            job_key=str(kick.get("job_key") or ""),
+        )
+    return payload
 
 
 @router.get("/sessions", response_model=list[SessionOut])

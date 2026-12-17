@@ -1,16 +1,15 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { FeedbackHost } from "./feedback";
+import { queryClient } from "./lib/queryClient";
 import "../../gym-ui/tokens.css";
 import "../../gym-ui/base.css";
 import "../../gym-ui/components.css";
 import "./index.css";
 import { useSkinStore } from "./store/skin";
-
-const qc = new QueryClient();
 
 function Root() {
   const skin = useSkinStore((s) => s.skin);
@@ -28,7 +27,7 @@ function Root() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <QueryClientProvider client={qc}>
+    <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Root />
       </BrowserRouter>

@@ -13,33 +13,70 @@ import httpx
 from app.config import settings
 
 _USAGE_STACK: ContextVar[tuple[dict[str, int], ...]] = ContextVar("llm_usage_stack", default=())
+_MODEL_ROWS: ContextVar[tuple[list[dict[str, Any]], ...]] = ContextVar("llm_model_rows", default=())
 
 
 @contextmanager
 def track_llm_usage() -> Iterator[dict[str, int]]:
     """评测/观测用：在当前协程内累计所有 LLM 调用的真实 Token 与次数（支持嵌套）。"""
     bucket = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
+    rows: list[dict[str, Any]] = []
     token = _USAGE_STACK.set((*_USAGE_STACK.get(), bucket))
+    rows_token = _MODEL_ROWS.set((*_MODEL_ROWS.get(), rows))
     try:
         yield bucket
     finally:
+        _MODEL_ROWS.reset(rows_token)
         _USAGE_STACK.reset(token)
 
 
-def _record_usage(data: dict[str, Any]) -> None:
+def model_usage_rows() -> list[dict[str, Any]]:
+    """把当前观测栈顶作用域的逐调用 token 按模型+角色合并。栈为空时返回空列表。
+
+    `_record_usage` 会向栈内每一层追加同一笔记录；此处只读栈顶，避免嵌套
+    `track_llm_usage()`（如 pipeline→harness / eval_runner→pipeline）重复累加。
+    """
+    stack = _MODEL_ROWS.get()
+    top = stack[-1] if stack else ()
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in top:
+        key = (str(row.get("model") or ""), str(row.get("role") or "default"))
+        cur = grouped.get(key)
+        if cur is None:
+            grouped[key] = {
+                "model": key[0],
+                "role": key[1],
+                "input_tokens": int(row.get("input_tokens") or 0),
+                "output_tokens": int(row.get("output_tokens") or 0),
+            }
+        else:
+            cur["input_tokens"] += int(row.get("input_tokens") or 0)
+            cur["output_tokens"] += int(row.get("output_tokens") or 0)
+    return list(grouped.values())
+
+
+def _record_usage(data: dict[str, Any], *, model: str = "", role: str = "default") -> None:
     stack = _USAGE_STACK.get()
-    if not stack:
-        return
     usage = data.get("usage")
     p = int(usage.get("prompt_tokens") or 0) if isinstance(usage, dict) else 0
     c = int(usage.get("completion_tokens") or 0) if isinstance(usage, dict) else 0
     t = int(usage.get("total_tokens") or (p + c)) if isinstance(usage, dict) else 0
-    for bucket in stack:
-        bucket["calls"] += 1
-        if isinstance(usage, dict):
-            bucket["prompt"] += p
-            bucket["completion"] += c
-            bucket["total"] += t
+    if stack:
+        for bucket in stack:
+            bucket["calls"] += 1
+            if isinstance(usage, dict):
+                bucket["prompt"] += p
+                bucket["completion"] += c
+                bucket["total"] += t
+    resolved_model = str(data.get("model") or model or "")
+    row = {
+        "model": resolved_model,
+        "role": role or "default",
+        "input_tokens": p,
+        "output_tokens": c,
+    }
+    for rows in _MODEL_ROWS.get():
+        rows.append(row)
 
 # 按用途分档。同一个数字喂给所有调用点是不对的：
 # - 意图提取是槽位/分类任务，要可复现，温度高会让同一句话两次给出不同 topic；
@@ -586,7 +623,11 @@ class OpenAICompatibleLLM(LLMClient):
                         continue
                     resp.raise_for_status()
                     data = resp.json()
-                    _record_usage(data)
+                    _record_usage(
+                        data,
+                        model=self._model or "",
+                        role=getattr(self, "_obs_role", "default"),
+                    )
                     return data
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
                     last_exc = exc
@@ -713,19 +754,27 @@ def supports_tool_loop(llm: LLMClient | None) -> bool:
 
 def get_llm(role: str = "default") -> LLMClient:
     """按场景返回模型客户端：default/plan 走主模型；chat 可走豆包等表达模型；judge 走异构裁判模型。"""
+    client: LLMClient
     if settings.llm_provider != "openai_compatible":
-        return MockLLM()
-    if role == "chat" and settings.llm_chat_model:
+        client = MockLLM()
+    elif role == "chat" and settings.llm_chat_model:
         key = settings.llm_chat_api_key or settings.llm_api_key
         base_url = settings.llm_chat_base_url or settings.llm_base_url
         if key:
-            return OpenAICompatibleLLM(api_key=key, base_url=base_url, model=settings.llm_chat_model)
-    if role == "judge" and settings.eval_judge_model and settings.eval_judge_api_key:
-        return OpenAICompatibleLLM(
+            client = OpenAICompatibleLLM(api_key=key, base_url=base_url, model=settings.llm_chat_model)
+        elif settings.llm_api_key:
+            client = OpenAICompatibleLLM()
+        else:
+            client = MockLLM()
+    elif role == "judge" and settings.eval_judge_model and settings.eval_judge_api_key:
+        client = OpenAICompatibleLLM(
             api_key=settings.eval_judge_api_key,
             base_url=settings.eval_judge_base_url or settings.llm_base_url,
             model=settings.eval_judge_model,
         )
-    if settings.llm_api_key:
-        return OpenAICompatibleLLM()
-    return MockLLM()
+    elif settings.llm_api_key:
+        client = OpenAICompatibleLLM()
+    else:
+        client = MockLLM()
+    setattr(client, "_obs_role", role)
+    return client

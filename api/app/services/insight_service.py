@@ -33,7 +33,9 @@ INSIGHT_SYSTEM_PROMPT = """你是一位靠谱、懂行、有温度、说人话�
 5. 按单个动作的数据状态区分重量（解决一类问题）：
    - 带「最高 Xkg」的动作（含自重外挂负重，如引体/双杠挂片）：正常按真实重量评进展或 PR；
    - 标「自重」或「无负重」的动作：天然无需重量，**严禁编造具体 kg、严禁建议加 X kg、严禁催促用户补录重量**；常规聊次数、幅度与体感控制。体感轻松时：新手侧重控节奏或增次；**进阶/老炮学员做纯自重且体感标「轻松」时，在肯定动作稳的同时，自然补一句进阶变式/加难度方向**（如单腿蹲、保加利亚分腿蹲、偏重/下斜俯卧撑或放慢离心控制，绝不编具体公斤数）；
-   - 标「未记重量」的器械动作：**严禁编造当前重量，也严禁给出任何具体 kg 建议（如加 2.5kg / 上 50kg）**，围绕动作质量、次数与体感点评（可温和提醒下次顺手记重，也可不提）。"""
+   - 标「未记重量」的器械动作：**严禁编造当前重量，也严禁给出任何具体 kg 建议（如加 2.5kg / 上 50kg）**，围绕动作质量、次数与体感点评（可温和提醒下次顺手记重，也可不提）。
+6. 标有「首次」时：先肯定起步，再必须点出本场至少一个具体事实（动作结构、完成组数、时长或体感里真实出现的那一项），并给一个下次可做的微小调整。不要只说「继续保持」这类空话。
+7. 若用户消息含【上一版复盘】，这是重写：换一个观察切入点与表述，避免复读上一版的句式；仍然只依据本场事实，不编造。"""
 
 _SAFE_COMMENT_NO_WEIGHT = (
     "本场重量还没记齐，先把 **动作节奏和体感** 稳住，下次把动作质量做扎实就行。"
@@ -451,9 +453,18 @@ def rule_fallback_insight(metrics: dict[str, Any], sess: TrainingSession) -> dic
     elif first_muscle or first_names:
         focus = first_names[0] if first_names else split
         headline = f"{split}开局很顺，给自己点个赞"
+        feel_bits = []
+        if int(feelings.get("轻松") or 0) > 0:
+            feel_bits.append("体感轻松")
+        elif int(feelings.get("力竭") or 0) > 0:
+            feel_bits.append("有组做到力竭")
+        elif int(feelings.get("合适") or 0) > 0:
+            feel_bits.append("体感合适")
+        fact = f"完成 **{done_sets} 组**" if done_sets else "动作结构已经立住"
+        feel = f"，{feel_bits[0]}" if feel_bits else ""
         comment = (
-            f"第一次就把 **{focus}** 稳稳拿下，开局很漂亮；"
-            f"先把动作节奏练熟，下次继续保持这份手感就很好。"
+            f"第一次把 **{focus}** 做下来了，{fact}{feel}；"
+            f"下次同一动作先把幅度做满，再多 **1 次** 就很好。"
         )
     elif exhausted >= 3:
         headline = f"{split}练到位了，记得好好恢复"
@@ -497,6 +508,7 @@ def rule_fallback_insight(metrics: dict[str, Any], sess: TrainingSession) -> dic
         "metrics": metrics,
         "source": "rule",
         "generated_at": utcnow().isoformat() + "Z",
+        "regenerate_count": int(metrics.get("regenerate_count") or 0),
     }
 
 
@@ -538,6 +550,7 @@ def _sanitize_llm_insight(
         "metrics": metrics,
         "source": "llm",
         "generated_at": utcnow().isoformat() + "Z",
+        "regenerate_count": int(metrics.get("regenerate_count") or 0),
     }
 
 
@@ -563,13 +576,57 @@ def prepare_pending_insight(session: Session, session_id: int, uid: int | None =
         "metrics": metrics,
         "source": "pending",
         "generated_at": None,
+        "regenerate_count": 0,
     }
+
+
+def _prior_insight_bits(sess: TrainingSession) -> tuple[int, str, str]:
+    """重写计数与上一版客观文案。pending 占位里的 previous_* 不算新一版。"""
+    prev = sess.insight_json if isinstance(sess.insight_json, dict) else {}
+    count = int(prev.get("regenerate_count") or 0)
+    if prev.get("status") == "pending" and prev.get("source") == "pending":
+        headline = str(prev.get("previous_headline") or "")
+        comment = str(prev.get("previous_comment") or "")
+        return count, headline, comment
+    return count, str(prev.get("headline") or ""), str(prev.get("comment") or "")
+
+
+def begin_insight_rewrite(session: Session, session_id: int) -> dict[str, Any]:
+    """重写入口：立刻盖成 pending，并记下上一版文案与次数。不重跑 complete_session。"""
+    sess = session.get(TrainingSession, session_id)
+    if not sess:
+        raise KeyError("session not found")
+    prev = sess.insight_json if isinstance(sess.insight_json, dict) else {}
+    count, prev_h, prev_c = _prior_insight_bits(sess)
+    if not (prev.get("status") == "pending" and prev.get("source") == "pending"):
+        count += 1
+        prev_h = str(prev.get("headline") or sess.summary or "")
+        prev_c = str(prev.get("comment") or "")
+    pending = {
+        "status": "pending",
+        "headline": "",
+        "comment": "",
+        "points": [],
+        "metrics": prev.get("metrics") if isinstance(prev.get("metrics"), dict) else {},
+        "source": "pending",
+        "generated_at": None,
+        "regenerate_count": count,
+        "previous_headline": prev_h,
+        "previous_comment": prev_c,
+    }
+    sess.insight_json = pending
+    session.add(sess)
+    session.commit()
+    session.refresh(sess)
+    return pending
 
 
 async def generate_session_insight(
     session: Session,
     session_id: int,
     uid: int | None = None,
+    *,
+    rewrite: bool = False,
 ) -> dict[str, Any]:
     """Generate structured insight via LLM (or rule fallback) and persist on TrainingSession."""
     from app.brain.llm import TEMPERATURE_COPY, get_llm
@@ -578,10 +635,26 @@ async def generate_session_insight(
     if not sess:
         raise KeyError("session not found")
 
+    regen_count, prev_headline, prev_comment = _prior_insight_bits(sess)
+    if rewrite and not (
+        isinstance(sess.insight_json, dict)
+        and sess.insight_json.get("status") == "pending"
+        and sess.insight_json.get("source") == "pending"
+    ):
+        regen_count += 1
+
     metrics, prompt_facts = build_session_insight_facts(session, session_id, uid=uid)
+    metrics = dict(metrics)
+    metrics["regenerate_count"] = regen_count
+    user_prompt = prompt_facts
+    if rewrite and (prev_headline or prev_comment):
+        user_prompt += (
+            f"\n【上一版复盘】headline：{prev_headline}\ncomment：{prev_comment}"
+        )
     has_real_llm = settings.llm_provider == "openai_compatible" and bool(settings.llm_api_key)
     insight: dict[str, Any] | None = None
     err: str | None = None
+    temperature = 0.7 if rewrite else TEMPERATURE_COPY
 
     if has_real_llm and prompt_facts:
         try:
@@ -591,8 +664,8 @@ async def generate_session_insight(
                 _llm = get_llm()
             raw = await _llm.complete_json(
                 INSIGHT_SYSTEM_PROMPT,
-                prompt_facts,
-                temperature=TEMPERATURE_COPY,
+                user_prompt,
+                temperature=temperature,
                 max_tokens=320,
             )
             insight = _sanitize_llm_insight(raw, metrics, sess)
@@ -603,10 +676,24 @@ async def generate_session_insight(
             err = str(exc)
 
     if insight is None:
-        insight = rule_fallback_insight(metrics, sess)
+        if rewrite and has_real_llm:
+            insight = {
+                "status": "failed",
+                "headline": prev_headline,
+                "comment": prev_comment,
+                "points": [],
+                "metrics": metrics,
+                "source": "failed",
+                "generated_at": utcnow().isoformat() + "Z",
+                "regenerate_count": regen_count,
+            }
+        else:
+            insight = rule_fallback_insight(metrics, sess)
+    insight["regenerate_count"] = regen_count
 
     sess.insight_json = insight
-    sess.summary = insight["headline"]
+    if insight.get("status") != "failed":
+        sess.summary = insight.get("headline") or sess.summary
     session.add(sess)
     session.add(
         DebugTrace(
@@ -614,7 +701,9 @@ async def generate_session_insight(
             payload={
                 "kind": "session_insight",
                 "session_id": session_id,
-                "facts": prompt_facts,
+                "rewrite": rewrite,
+                "regenerate_count": regen_count,
+                "facts": user_prompt,
                 "insight": insight,
                 "error": err,
             },

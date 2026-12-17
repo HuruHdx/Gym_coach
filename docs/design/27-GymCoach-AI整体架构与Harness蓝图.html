@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Agent Harness 蓝图（v2.3）</title>
+<title>GymCoach · AI 整体架构与全链路 Agent Harness 蓝图（v2.3.3）</title>
 <style>
   :root {
     --bg: #f6f8fb;
@@ -498,8 +498,8 @@
   <!-- Header -->
   <div class="header">
     <div class="title-group">
-      <h1>GymCoach · 全链路 Agent Harness 蓝图（v2.3 · Phase A + 评测校秤与安全闸门已落地）</h1>
-      <p>从「六选一硬路由 + 规则硬截胡」升级为「极薄安全/排课前容量闸门 → 系统规则与纯数据上下文严格分层 → 统一 COACH_CORE 人设 + 独立 Session 并行工具容错 → 事实与表达双护栏 → 主卡仲裁 + 74 题精细化异构裁判校准飞轮」（2026-12-15 v2.3.1 收口）</p>
+      <h1>GymCoach · 全链路 Agent Harness 蓝图（v2.3.3 · Phase A + 评测校秤与安全闸门已落地）</h1>
+      <p>从「六选一硬路由 + 规则硬截胡」升级为「极薄安全/排课前容量闸门 → 系统规则与纯数据上下文严格分层 → 统一 COACH_CORE 人设 + 独立 Session 并行工具容错 → 事实与表达双护栏 → 主卡仲裁 + 75 题精细化异构裁判校准飞轮」。2026-12-17 v2.3.4：H5 切 Tab 保留思考态 + 聊天 60s 超时重发；沉淀 <code>CL14</code>；v2.3.3 起 3A 交卷增加拉伸纯净度 / 当日保守容量 / 同日大肌群防复炸；DebugTrace 记录工具成败与整轮 token；周期诊断失败 30 秒内停止轮询，超时或显式重试后再生成。</p>
     </div>
     <div class="legend">
       <span class="badge b-done"><span class="dot"></span>已落地运行</span>
@@ -827,7 +827,7 @@
       </div>
       <div class="card">
         <div class="card-top"><h3>堵漏 3：校秤飞轮 &amp; v2.3 评测引擎</h3><span class="tag t-done">已上线运行</span></div>
-        <p>已收口 4 份统一公共裁判（Qwen 异构 <code>qwen3.7-plus</code> 强同步 <code>pass</code> + 16 条 <code>calibration.yaml</code> 校准基准 + <code>judge-context.js</code> 全量上下文）、结构化 <code>items_joint_stress_forbid</code> / <code>weights_from_stats</code> 断言、<code>domain_groups</code> 10 大一级域与 L0 表驱动单测；Admin <code>/eval</code> 支持 74 题精细化 <code>full_release</code> 批量跑分、取消、k 次采样、<code>qwen4-max</code> 复判与运行对比。</p>
+        <p>已收口 4 份统一公共裁判（Qwen 异构 <code>qwen3.7-plus</code> 强同步 <code>pass</code> + 16 条 <code>calibration.yaml</code> 校准基准 + <code>judge-context.js</code> 全量上下文）、结构化 <code>items_joint_stress_forbid</code> / <code>weights_from_stats</code> 断言、<code>domain_groups</code> 10 大一级域与 L0 表驱动单测；Admin <code>/eval</code> 支持 75 题精细化 <code>full_release</code> 批量跑分、取消、k 次采样、<code>qwen4-max</code> 复判与运行对比。</p>
       </div>
     </div>
 
@@ -837,7 +837,7 @@
         1. 语义净化 + <code>COACH_CORE</code>（≤15 行）与唯一 <code>PLAN_REP_RANGE_GUIDE</code>；<br/>
         2. 9 工具注册表 + 排课前高危/容量闸门 + <code>filter_relevant_injuries</code>；<br/>
         3. 独立 Session 只读并行 + 真超时降级 + 3B 自修 + 合并正文 + 主卡仲裁；<br/>
-        4. 评测体系 v2.3.1（L0 表驱动 + L1 精细化 <strong>74 题</strong> + 4 份统一异构裁判 + 16 条校准集 + 结构化避伤/重量断言 + Admin <code>/eval</code> 大盘）全部落地。
+        4. 评测体系 v2.3.4（L0 表驱动 + L1 精细化 <strong>75 题</strong>含 <code>CL14</code> + 4 份统一异构裁判 + 16 条校准集 + 结构化避伤/重量断言 + Admin <code>/eval</code> 大盘；H5 切 Tab 保留思考态 + 60s 超时重发）全部落地。
       </div>
       <div class="evo-card active">
         <h4><span>Phase B · 撤掉六选一硬路由</span><span class="tag t-now">下一阶段</span></h4>

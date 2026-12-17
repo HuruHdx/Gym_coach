@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Apple,
@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, resetCoachChat } from "../lib/api";
+import { toDateKey } from "../lib/trainingAnalytics";
 import { COACH_NAME } from "../lib/brand";
 import { ChatRichText } from "../components/ChatRichText";
 import { CoachMark } from "../components/CoachMark";
@@ -22,9 +23,13 @@ import { MessageFeedback } from "../components/MessageFeedback";
 import { PlanRecommendCard } from "../components/PlanRecommendCard";
 import { ProfileConfirmCard } from "../components/ProfileConfirmCard";
 import { feedbackError, toast } from "../feedback";
+import {
+  coachScopeKey,
+  reviewScopeKey,
+  useChatPendingStore,
+  type ChatDraftSnapshot,
+} from "../store/chatPending";
 import type {
-  AgentReply,
-  Block,
   CardBlock,
   ConversationMessage,
   ConversationState,
@@ -138,34 +143,6 @@ function pickProfileConfirm(
     }
   }
   return { main, companions: rest, profileConfirm };
-}
-
-function collectPendingIds(card: CardBlock): number[] {
-  const metaIds = card.meta?.pending_ids;
-  const fromMeta = Array.isArray(metaIds)
-    ? metaIds.map((id) => Number(id)).filter((id) => Number.isFinite(id))
-    : [];
-  const fromItems = (card.items || [])
-    .map((it) => Number(it.meta?.pending_id))
-    .filter((id) => Number.isFinite(id));
-  return fromMeta.length ? fromMeta : fromItems;
-}
-
-function nextProfileConfirmStatus(
-  card: CardBlock,
-  confirmedIds: number[],
-  dismissedIds: number[],
-): "confirmed" | "dismissed" | null {
-  if (!confirmedIds.length && !dismissedIds.length) return null;
-  const ids = collectPendingIds(card);
-  if (!ids.length) {
-    if (confirmedIds.length) return "confirmed";
-    if (dismissedIds.length) return "dismissed";
-    return null;
-  }
-  if (ids.some((id) => confirmedIds.includes(id))) return "confirmed";
-  if (ids.some((id) => dismissedIds.includes(id))) return "dismissed";
-  return null;
 }
 
 function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
@@ -297,6 +274,9 @@ type Props = { profile: Profile };
 
 export function CoachPage({ profile }: Props) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const params = useParams();
+  const reviewSessionId = params.sessionId ? Number(params.sessionId) : undefined;
   const qc = useQueryClient();
   const scrollRef = useRef<HTMLDivElement>(null);
   const { data: todaySession } = useQuery({
@@ -307,10 +287,31 @@ export function CoachPage({ profile }: Props) {
     queryKey: ["me"],
     queryFn: () => api<{ id: number }>("/api/auth/me"),
   });
+  const { data: historySessions = [] } = useQuery({
+    queryKey: ["training-sessions"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=20"),
+  });
+  const todayDoneCount = historySessions.filter((s) => {
+    const today = toDateKey(new Date());
+    return (
+      s.status === "done" &&
+      s.source !== "rest" &&
+      String(s.session_date || "").slice(0, 10) === today
+    );
+  }).length;
+  const convQueryKey = reviewSessionId
+    ? ["chat-review", me?.id, reviewSessionId]
+    : ["chat-conversation", me?.id];
   const { data: conversation, isLoading: conversationLoading } = useQuery({
-    queryKey: ["chat-conversation", me?.id],
-    queryFn: () => api<ConversationState>("/api/chat/conversation"),
-    enabled: me?.id != null,
+    queryKey: convQueryKey,
+    queryFn: () =>
+      reviewSessionId
+        ? api<ConversationState>("/api/chat/conversation", {
+            method: "POST",
+            body: JSON.stringify({ mode: "review_session", session_id: reviewSessionId }),
+          })
+        : api<ConversationState>("/api/chat/conversation?mode=coach"),
+    enabled: me?.id != null && (!reviewSessionId || Number.isFinite(reviewSessionId)),
   });
   const todayStatus: "none" | "active" | "done" = !todaySession
     ? "none"
@@ -325,38 +326,106 @@ export function CoachPage({ profile }: Props) {
   const secondaryActions = actions.filter((item) => item.kind !== "prompt");
   const promptChips = primaryActions;
   const [inputVal, setInputVal] = useState("");
-  const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [thinkingTick, setThinkingTick] = useState(0);
   const convIdRef = useRef<string | null>(null);
+  const syncedSigRef = useRef<string>("");
 
-  // 换账号后必须重新灌库，不能沿用上一用户的 hydrated 气泡
+  const scopeKey =
+    me?.id != null
+      ? reviewSessionId
+        ? reviewScopeKey(me.id, reviewSessionId)
+        : coachScopeKey(me.id)
+      : null;
+  const pending = useChatPendingStore((s) => (scopeKey ? s.byScope[scopeKey] : undefined));
+  const busy = pending?.status === "pending";
+  const sendPending = useChatPendingStore((s) => s.send);
+  const retryPending = useChatPendingStore((s) => s.retry);
+  const clearError = useChatPendingStore((s) => s.clearError);
+  const clearScope = useChatPendingStore((s) => s.clearScope);
+
+  // 换账号 / 深聊切换后必须重新灌库，不能沿用上一会话的 hydrated 气泡
   useEffect(() => {
     convIdRef.current = null;
+    syncedSigRef.current = "";
     setMessages([]);
     setHydrated(false);
-  }, [me?.id]);
+  }, [me?.id, reviewSessionId]);
 
   useEffect(() => {
     if (!conversation) return;
-    if (hydrated && convIdRef.current === conversation.conversation_id) return;
+    const rows = conversation.messages || [];
+    const lastId = rows.length ? rows[rows.length - 1].id : "";
+    const sig = `${conversation.conversation_id}|${rows.length}|${lastId}`;
+    if (hydrated && convIdRef.current === conversation.conversation_id && syncedSigRef.current === sig) {
+      return;
+    }
     convIdRef.current = conversation.conversation_id;
-    setMessages(fromApiMessages(conversation.messages || []));
+    syncedSigRef.current = sig;
+    setMessages(fromApiMessages(rows));
     setHydrated(true);
   }, [conversation, hydrated]);
 
+  // 思考秒数：基于 store.startedAt 续算，切 Tab 回来不归零
+  useEffect(() => {
+    if (pending?.status !== "pending") return;
+    const id = window.setInterval(() => setThinkingTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [pending?.status, pending?.requestId]);
+
+  const thinkingElapsedSec =
+    pending?.status === "pending"
+      ? Math.max(0, Math.floor((Date.now() - pending.startedAt) / 1000))
+      : 0;
+  const thinkingStep =
+    THINKING_STEPS[Math.floor(thinkingElapsedSec / 1.2) % THINKING_STEPS.length];
+  void thinkingTick; // 驱动重渲染
+
+  const displayMessages: ChatMessage[] = (() => {
+    if (!pending) return messages;
+    const last = messages[messages.length - 1];
+    const alreadyHasUser =
+      last?.role === "user" && last.text.trim() === pending.userText.trim();
+    const overlay: ChatMessage[] = [];
+    if (!alreadyHasUser) {
+      overlay.push({
+        id: `pending-user-${pending.requestId}`,
+        role: "user",
+        text: pending.userText,
+        createdAt: pending.startedAt,
+      });
+    }
+    if (pending.status === "pending") {
+      overlay.push({
+        id: `pending-thinking-${pending.requestId}`,
+        role: "thinking",
+        step: thinkingStep,
+        elapsedSec: thinkingElapsedSec,
+      });
+    } else if (pending.status === "error") {
+      overlay.push({
+        id: `pending-error-${pending.requestId}`,
+        role: "assistant",
+        text: pending.errorText || "发送失败，请稍后重试",
+        createdAt: Date.now(),
+      });
+    }
+    return overlay.length ? [...messages, ...overlay] : messages;
+  })();
+
   const prevMsgCountRef = useRef(0);
   useEffect(() => {
-    const count = messages.length;
-    if (count !== prevMsgCountRef.current || busy) {
+    const count = displayMessages.length;
+    if (count !== prevMsgCountRef.current || busy || pending?.status === "error") {
       prevMsgCountRef.current = count;
       scrollRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages.length, busy]);
+  }, [displayMessages.length, busy, pending?.status]);
 
   // 今日页胶囊带话术进来：普通前缀自动发送；__INPUT__: 只填入输入框不自动发送
   useEffect(() => {
-    if (!hydrated || busy) return;
+    if (!hydrated || busy || pending?.status === "error") return;
     let raw = "";
     try {
       raw = sessionStorage.getItem("coach_prefill") || "";
@@ -378,178 +447,63 @@ export function CoachPage({ profile }: Props) {
     toast.info(message);
   }
 
+  function pickLatestDraft(): ChatDraftSnapshot {
+    const lastDraftMsg = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ChatMessage, { role: "assistant" }> =>
+          m.role === "assistant" &&
+          m.card?.card_type === "training_draft" &&
+          Boolean(m.card?.items?.length),
+      );
+    const latestDraft =
+      lastDraftMsg &&
+      !isDraftLocked(lastDraftMsg.card?.status) &&
+      !(
+        Number(lastDraftMsg.card?.meta?.target_date_offset || 0) !== 1 &&
+        cardMatchesToday(lastDraftMsg.card!, todaySession)
+      )
+        ? lastDraftMsg
+        : undefined;
+    return {
+      title: latestDraft?.card?.title ?? null,
+      items:
+        latestDraft?.card?.items.map((it) => ({
+          title: it.title,
+          selected: it.selected,
+          meta: it.meta,
+        })) ?? [],
+    };
+  }
+
   async function handleSend(textToSend?: string) {
     const text = (textToSend ?? inputVal).trim();
-    if (!text || busy) return;
-
-    const userMsgId = `user-${Date.now()}`;
-    const thinkingId = `thinking-${Date.now()}`;
-
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, role: "user", text, createdAt: Date.now() },
-      { id: thinkingId, role: "thinking", step: THINKING_STEPS[0], elapsedSec: 0 },
-    ]);
-    setInputVal("");
-    setBusy(true);
-
-    const startTime = Date.now();
-    let stepIdx = 0;
-
-    const timer = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startTime) / 1000);
-      stepIdx = (stepIdx + 1) % THINKING_STEPS.length;
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === thinkingId && m.role === "thinking"
-            ? { ...m, step: THINKING_STEPS[stepIdx], elapsedSec: elapsed }
-            : m,
-        ),
-      );
-    }, 1200);
-
-    try {
-      const lastDraftMsg = [...messages]
-        .reverse()
-        .find(
-          (m): m is Extract<ChatMessage, { role: "assistant" }> =>
-            m.role === "assistant" &&
-            m.card?.card_type === "training_draft" &&
-            Boolean(m.card?.items?.length),
-        );
-      const latestDraft =
-        lastDraftMsg &&
-        !isDraftLocked(lastDraftMsg.card?.status) &&
-        !(
-          Number(lastDraftMsg.card?.meta?.target_date_offset || 0) !== 1 &&
-          cardMatchesToday(lastDraftMsg.card!, todaySession)
-        )
-          ? lastDraftMsg
-          : undefined;
-      const reply = await api<AgentReply>("/api/chat", {
-        method: "POST",
-        body: JSON.stringify({
-          text,
-          draft_title: latestDraft?.card?.title ?? null,
-          draft_items:
-            latestDraft?.card?.items.map((it) => ({
-              title: it.title,
-              selected: it.selected,
-              meta: it.meta,
-            })) ?? [],
-        }),
-      });
-
-      const totalElapsed = Math.max(1, Math.round((Date.now() - startTime) / 1000));
-      const textBlock = reply.blocks.find(
-        (b): b is Extract<Block, { kind: "text" }> => b.kind === "text",
-      );
-      const draftCard = reply.blocks.find(
-        (b): b is CardBlock => b.kind === "card" && b.card_type === "training_draft",
-      );
-      const planRecommendCards = reply.blocks.filter(
-        (b): b is CardBlock => b.kind === "card" && b.card_type === "plan_recommend",
-      );
-      const exerciseCard = reply.blocks.find(
-        (b): b is CardBlock => b.kind === "card" && b.card_type === "exercise_ref",
-      );
-      const profileConfirmCard = reply.blocks.find(
-        (b): b is CardBlock => b.kind === "card" && b.card_type === "profile_confirm",
-      );
-      // 草稿为主；可同条附模板卡。无草稿时模板/动作卡作主卡。profile_confirm 进气泡内嵌。
-      const cardBlock = draftCard || planRecommendCards[0] || exerciseCard;
-      const companionCards = draftCard
-        ? planRecommendCards
-        : planRecommendCards.slice(1);
-
-      clearInterval(timer);
-
-      const hasNewDraft = cardBlock?.card_type === "training_draft";
-      const replyText = textBlock?.text || "";
-      const confirmedIds = reply.confirmed_pending_ids ?? [];
-      const dismissedIds = reply.dismissed_pending_ids ?? [];
-      if (confirmedIds.length > 0) {
-        void qc.invalidateQueries({ queryKey: ["profile"] });
-      }
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id === thinkingId) {
-            return {
-              id: `ai-${Date.now()}`,
-              role: "assistant",
-              text: replyText || "训练计划已为你定制生成。",
-              card: cardBlock
-                ? { ...cardBlock, status: cardBlock.status || "draft" }
-                : undefined,
-              companionCards: companionCards.length
-                ? companionCards.map((c) => ({ ...c, status: c.status || "draft" }))
-                : undefined,
-              profileConfirm: profileConfirmCard
-                ? { ...profileConfirmCard, status: profileConfirmCard.status || "pending" }
-                : undefined,
-              suggestions: reply.suggestions,
-              awaitingConfirm:
-                Boolean(reply.suggestions?.length) && !draftCard,
-              elapsedSec: totalElapsed,
-              traceId: reply.trace_id,
-              turnId: reply.turn_id,
-              createdAt: Date.now(),
-            };
-          }
-          if (m.role !== "assistant") return m;
-          let nextMsg = m;
-          if (nextMsg.profileConfirm?.status === "pending") {
-            const nextStatus = nextProfileConfirmStatus(
-              nextMsg.profileConfirm,
-              confirmedIds,
-              dismissedIds,
-            );
-            if (nextStatus) {
-              nextMsg = {
-                ...nextMsg,
-                profileConfirm: {
-                  ...nextMsg.profileConfirm,
-                  status: nextStatus,
-                  actions: [],
-                },
-              };
-            }
-          }
-          if (
-            hasNewDraft &&
-            nextMsg.card?.card_type === "training_draft" &&
-            !isDraftLocked(nextMsg.card.status)
-          ) {
-            nextMsg = {
-              ...nextMsg,
-              card: {
-                ...nextMsg.card,
-                status: "expired",
-                actions: [],
-                meta: { ...(nextMsg.card.meta || {}), expired_reason: "superseded" },
-              },
-            };
-          }
-          return nextMsg;
-        }),
-      );
-      void qc.invalidateQueries({ queryKey: ["chat-conversation", me?.id] });
-    } catch (e) {
-      clearInterval(timer);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === thinkingId
-            ? {
-                id: `err-${Date.now()}`,
-                role: "assistant",
-                text: `抱歉，定制失败：${String(e)}`,
-              }
-            : m,
-        ),
-      );
-    } finally {
-      setBusy(false);
+    const reviewCid = reviewSessionId ? convIdRef.current || conversation?.conversation_id : undefined;
+    if (!text || busy || !me?.id || !scopeKey) return;
+    if (reviewSessionId && !reviewCid) return;
+    if (pending?.status === "error") {
+      clearScope(scopeKey);
     }
+
+    setInputVal("");
+    await sendPending({
+      scopeKey,
+      userId: me.id,
+      userText: text,
+      draft: pickLatestDraft(),
+      conversationId: reviewCid,
+      reviewSessionId: reviewSessionId,
+    });
+  }
+
+  function handleRetry() {
+    if (!scopeKey || !pending || pending.status !== "error") return;
+    void retryPending(scopeKey);
+  }
+
+  function handleClearError() {
+    if (!scopeKey) return;
+    clearError(scopeKey);
   }
 
   function handleCardChange(msgId: string, updatedCard: CardBlock) {
@@ -591,7 +545,7 @@ export function CoachPage({ profile }: Props) {
       });
     });
     const id = turnIdOf(msgId, turnId);
-    qc.setQueryData<ConversationState>(["chat-conversation", me?.id], (prev) => {
+    qc.setQueryData<ConversationState>(convQueryKey, (prev) => {
       if (!prev) return prev;
       const targetIdx = prev.messages.findIndex(
         (row) => row.id === msgId || (id != null && row.turn_id === id),
@@ -634,8 +588,17 @@ export function CoachPage({ profile }: Props) {
     navigate("/");
   }
 
+  function leaveReview() {
+    const from = (location.state as { from?: string } | null)?.from;
+    if (from) navigate(from);
+    else navigate(-1);
+  }
+
   async function startNewChat() {
     if (busy) return;
+    if (scopeKey && pending?.status === "error") {
+      clearError(scopeKey);
+    }
     try {
       const next = await resetCoachChat();
       convIdRef.current = next.conversation_id;
@@ -648,7 +611,7 @@ export function CoachPage({ profile }: Props) {
   }
 
   function runAction(action: CoachAction) {
-    if (busy) return;
+    if (busy || pending?.status === "error") return;
     if (action.kind === "prompt") {
       void handleSend(action.prompt);
       return;
@@ -664,33 +627,46 @@ export function CoachPage({ profile }: Props) {
     conversation?.mode === "review_session" && Boolean(conversation?.context_session);
   const reviewSession = conversation?.context_session ?? null;
   const reviewPrompts = conversation?.suggested_prompts ?? [];
-  const showThread = hydrated && messages.length > 0;
-  const showWelcome = hydrated && messages.length === 0 && !conversationLoading;
+  const showThread = hydrated && displayMessages.length > 0;
+  const showWelcome =
+    hydrated && displayMessages.length === 0 && !conversationLoading && !pending;
 
   const bottomChips = showWelcome ? actions : promptChips;
 
   return (
     <div className="flex h-full min-h-0 flex-col px-page pb-2 pt-3">
       <header className="flex shrink-0 items-center justify-between pb-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <CoachMark />
-          <div className="min-w-0">
-            <h1 className="font-display text-title font-semibold tracking-tight">{COACH_NAME}</h1>
-            <p className="mt-0.5 truncate text-micro text-muted">
-              {profile.goal} · {profile.experience} · 每周 {profile.days_per_week} 练
-            </p>
+        {reviewSessionId ? (
+          <button
+            type="button"
+            onClick={leaveReview}
+            className="pressable -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
+          >
+            ‹ 返回
+          </button>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <CoachMark />
+            <div className="min-w-0">
+              <h1 className="font-display text-title font-semibold tracking-tight">{COACH_NAME}</h1>
+              <p className="mt-0.5 truncate text-micro text-muted">
+                {profile.goal} · {profile.experience} · 每周 {profile.days_per_week} 练
+              </p>
+            </div>
           </div>
-        </div>
-        <button
-          type="button"
-          disabled={busy || (!showThread && !isReviewMode && !conversationLoading)}
-          onClick={() => void startNewChat()}
-          aria-label="新对话"
-          title="新对话"
-          className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md border border-line bg-elevated text-ink disabled:opacity-40"
-        >
-          <RefreshCw className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        )}
+        {!reviewSessionId && (
+          <button
+            type="button"
+            disabled={busy || (!showThread && !conversationLoading)}
+            onClick={() => void startNewChat()}
+            aria-label="新对话"
+            title="新对话"
+            className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md border border-line bg-elevated text-ink disabled:opacity-40"
+          >
+            <RefreshCw className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        )}
       </header>
 
       {isReviewMode && reviewSession && (
@@ -711,14 +687,16 @@ export function CoachPage({ profile }: Props) {
               <p className="mt-0.5 truncate text-[11px] text-muted">{reviewSession.headline}</p>
             ) : null}
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void startNewChat()}
-            className="pressable shrink-0 rounded-lg border border-line bg-bg px-2 py-1 text-[11px] font-bold text-muted hover:text-ink disabled:opacity-50"
-          >
-            退出深聊
-          </button>
+          {!reviewSessionId && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={leaveReview}
+              className="pressable shrink-0 rounded-lg border border-line bg-bg px-2 py-1 text-[11px] font-bold text-muted disabled:opacity-50"
+            >
+              返回
+            </button>
+          )}
         </div>
       )}
 
@@ -816,7 +794,7 @@ export function CoachPage({ profile }: Props) {
             </div>
           )}
 
-          {messages.map((m) => {
+          {displayMessages.map((m) => {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end rise-in">
@@ -844,6 +822,8 @@ export function CoachPage({ profile }: Props) {
             }
 
             if (m.role === "assistant") {
+              const isPendingError =
+                pending?.status === "error" && m.id === `pending-error-${pending.requestId}`;
               return (
                 <div key={m.id} className="flex flex-col gap-2 rise-in">
                   <div className="flex gap-2.5">
@@ -861,7 +841,25 @@ export function CoachPage({ profile }: Props) {
                                 : `${m.elapsedSec}s`}
                           </div>
                         )}
-                        <ChatRichText text={m.text} />
+                        <ChatRichText text={isPendingError ? `抱歉，定制失败：${m.text}` : m.text} />
+                        {isPendingError && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={handleRetry}
+                              className="pressable rounded-md bg-accent px-3 py-1.5 text-micro font-bold text-accent-ink"
+                            >
+                              重新发送
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearError}
+                              className="pressable rounded-md border border-line bg-bg px-3 py-1.5 text-micro font-semibold text-muted"
+                            >
+                              清除
+                            </button>
+                          </div>
+                        )}
                         {m.profileConfirm && (
                           <ProfileConfirmCard
                             card={m.profileConfirm}
@@ -892,7 +890,7 @@ export function CoachPage({ profile }: Props) {
                               <button
                                 key={s.prompt}
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || pending?.status === "error"}
                                 className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
                                 onClick={() => void handleSend(s.prompt)}
                               >
@@ -913,6 +911,7 @@ export function CoachPage({ profile }: Props) {
                                 : { ...m.card, status: "confirmed" }
                             }
                             todayStatus={todayStatus}
+                            todayDoneCount={todayDoneCount}
                             onChange={(newCard) => handleCardChange(m.id, newCard)}
                             onAdopted={(session, confirmedCard) =>
                               handleAdopted(session, confirmedCard, m.id, m.turnId)
@@ -931,7 +930,7 @@ export function CoachPage({ profile }: Props) {
                                   <button
                                     key={s.prompt}
                                     type="button"
-                                    disabled={busy}
+                                    disabled={busy || pending?.status === "error"}
                                     className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
                                     onClick={() => void handleSend(s.prompt)}
                                   >
@@ -1028,15 +1027,21 @@ export function CoachPage({ profile }: Props) {
           <div className="flex items-center gap-2 rounded-lg border border-line bg-elevated px-3 py-1.5 shadow-card">
             <input
               className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted"
-              placeholder={busy ? `${COACH_NAME}正在生成中…` : `问${COACH_NAME}，比如「练背」`}
+              placeholder={
+                busy
+                  ? `${COACH_NAME}正在生成中…`
+                  : pending?.status === "error"
+                    ? "先重发或清除失败消息"
+                    : `问${COACH_NAME}，比如「练背」`
+              }
               value={inputVal}
-              disabled={busy}
+              disabled={busy || pending?.status === "error"}
               onChange={(e) => setInputVal(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void handleSend()}
             />
             <button
               type="button"
-              disabled={busy || !inputVal.trim()}
+              disabled={busy || pending?.status === "error" || !inputVal.trim()}
               onClick={() => void handleSend()}
               className="pressable rounded-md bg-accent px-3 py-2 font-display text-label font-semibold text-accent-ink disabled:opacity-40"
             >

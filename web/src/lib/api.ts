@@ -49,32 +49,78 @@ function notifyAuthInvalidated() {
   authInvalidatedListeners.forEach((fn) => fn());
 }
 
+export type ApiInit = RequestInit & {
+  /** 可选超时（毫秒）；超时后 abort，并抛出 timeoutMessage 或默认中文提示 */
+  timeoutMs?: number;
+  timeoutMessage?: string;
+};
+
 /**
  * 业务请求：自动带 Authorization: Bearer <jwt>。
  * 401 清本地登录态，交给上层回登录页。
+ * 支持 timeoutMs（AbortController；与调用方传入的 init.signal 兼容）。
  */
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { timeoutMs, timeoutMessage, signal: userSignal, ...rest } = init;
+  const headers = new Headers(rest.headers);
   const token = getToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (init.body && !headers.has("Content-Type")) {
+  if (rest.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const res = await fetch(path, { ...init, headers });
-  if (res.status === 401) {
-    clearAuth();
-    notifyAuthInvalidated();
-    const text = await res.text();
-    throw new Error(`401: ${text || "unauthorized"}`);
+
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let signal = userSignal;
+
+  if (timeoutMs != null && timeoutMs > 0) {
+    controller = new AbortController();
+    if (userSignal) {
+      if (userSignal.aborted) {
+        controller.abort(userSignal.reason);
+      } else {
+        userSignal.addEventListener(
+          "abort",
+          () => controller?.abort(userSignal.reason),
+          { once: true },
+        );
+      }
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller?.abort("timeout");
+    }, timeoutMs);
+    signal = controller.signal;
   }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`${res.status}: ${text}`);
+
+  try {
+    const res = await fetch(path, { ...rest, headers, signal });
+    if (res.status === 401) {
+      clearAuth();
+      notifyAuthInvalidated();
+      const text = await res.text();
+      throw new Error(`401: ${text || "unauthorized"}`);
+    }
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`${res.status}: ${text}`);
+    }
+    if (res.status === 204) return undefined as T;
+    return res.json() as Promise<T>;
+  } catch (e) {
+    if (timedOut || (controller?.signal.aborted && timedOut)) {
+      throw new Error(timeoutMessage || "请求超时，请检查网络后重试");
+    }
+    if (e instanceof DOMException && e.name === "AbortError" && timedOut) {
+      throw new Error(timeoutMessage || "请求超时，请检查网络后重试");
+    }
+    throw e;
+  } finally {
+    if (timer != null) clearTimeout(timer);
   }
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
 }
 
 export type PlanListQuery = {
@@ -133,8 +179,9 @@ export function resetCoachChat() {
   });
 }
 
-export function fetchPeriodReport(period: "week" | "month", offset = 0) {
+export function fetchPeriodReport(period: "week" | "month", offset = 0, retry = false) {
+  const retryQ = retry ? "&retry=1" : "";
   return api<import("../types").TrainingPeriodReport>(
-    `/api/training/report?period=${period}&offset=${offset}`,
+    `/api/training/report?period=${period}&offset=${offset}${retryQ}`,
   );
 }

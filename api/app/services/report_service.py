@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+import threading
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlmodel import Session, col, or_, select
@@ -22,6 +23,53 @@ from app.services.analytics_service import (
 from app.tenancy import current_user_id, get_current_profile
 
 log = logging.getLogger("gym.report")
+
+_REPORT_GUARD = threading.Lock()
+_REPORT_INFLIGHT: set[str] = set()
+
+
+def _report_job_key(uid: int | None, period: str, period_key: str) -> str:
+    return f"{uid}|{period}|{period_key}"
+
+
+def _try_begin_report_job(key: str) -> bool:
+    with _REPORT_GUARD:
+        if key in _REPORT_INFLIGHT:
+            return False
+        _REPORT_INFLIGHT.add(key)
+        return True
+
+
+def _end_report_job(key: str) -> None:
+    with _REPORT_GUARD:
+        _REPORT_INFLIGHT.discard(key)
+
+
+def _failed_stamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _failed_is_cooling(summary: dict[str, Any], *, window_sec: int = 30) -> bool:
+    """失败写入后的短冷却。没有 failed_at 视为已过期，避免封板周期被一次失败永久锁死。"""
+    raw = str(summary.get("failed_at") or "").strip()
+    if not raw:
+        return False
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+    return age < window_sec
+
+
+def _mark_failed(summary: dict[str, Any]) -> dict[str, Any]:
+    out = dict(summary)
+    out["status"] = "failed"
+    out.setdefault("source", "failed")
+    out["failed_at"] = str(out.get("failed_at") or _failed_stamp())
+    return out
 
 REPORT_SYSTEM_PROMPT = """你是一位专业、克制的私人健身教练，正在为学员生成阶段训练报告诊断。
 严格只输出 JSON：
@@ -215,6 +263,7 @@ async def get_or_build_period_report(
     *,
     period: str = "week",
     offset: int = 0,
+    retry: bool = False,
 ) -> dict[str, Any]:
     clean_period = "month" if period == "month" else "week"
     clean_offset = max(-12, min(0, int(offset)))
@@ -261,9 +310,17 @@ async def get_or_build_period_report(
         cached_cnt = int((cached.metrics_json or {}).get("stats", {}).get("sessions") or 0)
         if cached.is_sealed or (cached.report_date == today and cached_cnt == completed_count):
             payload = dict(cached.metrics_json or {})
-            payload["ai_summary"] = dict(cached.ai_summary_json or {})
+            summary = dict(cached.ai_summary_json or {})
+            status = str(summary.get("status") or "")
             payload["is_sealed"] = bool(is_sealed)
-            return payload
+            if summary.get("headline") and status != "failed":
+                payload["ai_summary"] = summary
+                payload["ai_status"] = "ready"
+                return payload
+            if status == "failed" and _failed_is_cooling(summary) and not retry:
+                payload["ai_summary"] = None
+                payload["ai_status"] = "failed"
+                return payload
 
     # 计算周期详细统计
     snaps: list[SessionSnap] = []
@@ -319,15 +376,13 @@ async def get_or_build_period_report(
             "muscle_pulse": pulse_30d,
             "key_lifts": lifts[:4],
             "ai_summary": None,
+            "ai_status": "locked",
         }
 
-    ai_summary = await _generate_ai_summary(
-        profile=profile,
-        period_label=plabel,
-        stats=stats,
-        pulse=pulse_30d,
-        key_lifts=lifts,
-    )
+    try:
+        llm = get_llm("chat")  # type: ignore[call-arg]
+    except TypeError:
+        llm = get_llm()
     metrics_payload = {
         "period": clean_period,
         "offset": clean_offset,
@@ -343,7 +398,49 @@ async def get_or_build_period_report(
         "muscle_pulse": pulse_30d,
         "key_lifts": lifts[:4],
     }
+    # 无真实模型时仍同步落规则摘要，保证旧调用立刻拿到文案。有模型则先返回指标。
+    defer = llm is not None and type(llm).__name__ not in ("MockLLM",)
+    if defer:
+        job_key = _report_job_key(uid, clean_period, pkey)
+        kicked = _try_begin_report_job(job_key)
+        payload = {**metrics_payload, "ai_summary": None, "ai_status": "pending"}
+        if kicked:
+            payload["_kick"] = {"period": clean_period, "offset": clean_offset, "job_key": job_key}
+        return payload
 
+    ai_summary = await _generate_ai_summary(
+        profile=profile,
+        period_label=plabel,
+        stats=stats,
+        pulse=pulse_30d,
+        key_lifts=lifts,
+    )
+    _save_period_cache(
+        session,
+        cached=cached,
+        uid=uid,
+        period=clean_period,
+        pkey=pkey,
+        is_sealed=is_sealed,
+        today=today,
+        metrics_payload=metrics_payload,
+        ai_summary=ai_summary,
+    )
+    return {**metrics_payload, "ai_summary": ai_summary, "ai_status": "ready"}
+
+
+def _save_period_cache(
+    session: Session,
+    *,
+    cached: TrainingPeriodReport | None,
+    uid: int | None,
+    period: str,
+    pkey: str,
+    is_sealed: bool,
+    today: date,
+    metrics_payload: dict[str, Any],
+    ai_summary: dict[str, Any],
+) -> None:
     if cached:
         cached.is_sealed = is_sealed
         cached.report_date = today
@@ -355,7 +452,7 @@ async def get_or_build_period_report(
         session.add(
             TrainingPeriodReport(
                 user_id=uid,
-                period_type=clean_period,
+                period_type=period,
                 period_key=pkey,
                 is_sealed=is_sealed,
                 report_date=today,
@@ -365,4 +462,60 @@ async def get_or_build_period_report(
         )
     session.commit()
 
-    return {**metrics_payload, "ai_summary": ai_summary}
+
+async def run_period_report_background(
+    bind: Any,
+    uid: int | None,
+    *,
+    period: str,
+    offset: int,
+    job_key: str,
+) -> None:
+    """后台写周期诊断。同一 job_key 已在跑时由调用方不要重复调度。"""
+    from app.tenancy import set_current_user_id
+
+    set_current_user_id(uid)
+    try:
+        with Session(bind) as db:
+            report = await get_or_build_period_report(
+                db, period=period, offset=offset, retry=True
+            )
+            # 若再次进入仍是 pending（锁还在），直接生成并落库
+            if report.get("ai_status") == "pending" or report.get("_kick"):
+                report.pop("_kick", None)
+                profile = get_current_profile(db)
+                try:
+                    summary = await _generate_ai_summary(
+                        profile=profile,
+                        period_label=str(report.get("period_label") or ""),
+                        stats=dict(report.get("stats") or {}),
+                        pulse=list(report.get("muscle_pulse") or []),
+                        key_lifts=list(report.get("key_lifts") or []),
+                    )
+                except Exception:
+                    log.exception("period report background failed")
+                    summary = _mark_failed({})
+                if not summary.get("headline"):
+                    summary = _mark_failed(summary if isinstance(summary, dict) else {})
+                cached = db.exec(
+                    select(TrainingPeriodReport)
+                    .where(TrainingPeriodReport.user_id == uid)
+                    .where(TrainingPeriodReport.period_type == report.get("period"))
+                    .where(TrainingPeriodReport.period_key == report.get("period_key"))
+                    .limit(1)
+                ).first()
+                metrics = {k: v for k, v in report.items() if k not in ("ai_summary", "ai_status", "_kick")}
+                _save_period_cache(
+                    db,
+                    cached=cached,
+                    uid=uid,
+                    period=str(report.get("period") or period),
+                    pkey=str(report.get("period_key") or ""),
+                    is_sealed=bool(report.get("is_sealed")),
+                    today=date.today(),
+                    metrics_payload=metrics,
+                    ai_summary=summary if summary.get("headline") else summary,
+                )
+    finally:
+        _end_report_job(job_key)
+        set_current_user_id(None)

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react";
@@ -14,12 +14,43 @@ export function TrainingReportPage() {
   const [offset, setOffset] = useState(0);
   const [face, setFace] = useState<BodyFace>("front");
   const [saving, setSaving] = useState(false);
+  const [polls, setPolls] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
 
-  const { data: report, isLoading } = useQuery({
+  const { data: report, isLoading, isFetching, dataUpdatedAt } = useQuery({
     queryKey: ["training-report", period, offset],
     queryFn: () => fetchPeriodReport(period, offset),
+    staleTime: 60_000,
+    refetchInterval: (query) => {
+      const status = query.state.data?.ai_status;
+      if (status === "pending" && polls < 12) return 1500;
+      return false;
+    },
   });
+
+  useEffect(() => {
+    setPolls(0);
+  }, [period, offset]);
+
+  useEffect(() => {
+    if (report?.ai_status === "pending") setPolls((n) => n + 1);
+  }, [dataUpdatedAt, report?.ai_status]);
+
+  async function regenerateDiagnosis() {
+    setRetrying(true);
+    setPolls(0);
+    try {
+      const next = await fetchPeriodReport(period, offset, true);
+      qc.setQueryData(["training-report", period, offset], next);
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  const diagnosisStalled = report?.ai_status === "failed" || (report?.ai_status === "pending" && polls >= 12);
 
   const levels = useMemo(() => {
     const out: Partial<Record<BodyMuscle, number>> = {};
@@ -131,7 +162,8 @@ export function TrainingReportPage() {
       </div>
 
       {isLoading ? (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 space-y-3" aria-busy="true">
+          <p className="text-[12px] text-muted">正在汇总本期训练数据…</p>
           <div className="h-36 animate-pulse rounded-2xl bg-line/60" />
           <div className="h-44 animate-pulse rounded-2xl bg-line/60" />
         </div>
@@ -252,11 +284,15 @@ export function TrainingReportPage() {
             </div>
 
             {/* AI 周期诊断 */}
-            {report.ai_summary && (
-              <div className="rounded-[20px] border border-line bg-elevated p-4">
-                <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
-                  教练周期诊断
-                </span>
+            <div className="rounded-[20px] border border-line bg-elevated p-4">
+              <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
+                教练周期诊断
+              </span>
+              {report.ai_status === "failed" && !report.ai_summary ? (
+                <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
+                  这次周期诊断没有写完。
+                </p>
+              ) : report.ai_summary ? (
                 <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed">
                   <li className="flex items-start gap-2">
                     <span className="mt-0.5 shrink-0 rounded bg-done-bg px-1.5 py-0.5 text-[10px] font-extrabold text-ok">
@@ -285,8 +321,27 @@ export function TrainingReportPage() {
                     <span className="text-ink">{report.ai_summary.next_period_focus}</span>
                   </li>
                 </ul>
-              </div>
-            )}
+              ) : (
+                <div className="mt-3 space-y-2" aria-busy="true">
+                  <div className="h-3.5 w-11/12 animate-pulse rounded bg-line" />
+                  <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
+                  <div className="h-3.5 w-3/5 animate-pulse rounded bg-line" />
+                  <p className="text-[11px] text-muted">
+                    {isFetching ? "教练正在结合本期训练数据撰写周期诊断…" : "正在准备周期诊断…"}
+                  </p>
+                </div>
+              )}
+              {diagnosisStalled && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => void regenerateDiagnosis()}
+                  className="pressable mt-3 text-[12px] font-bold text-accent-text disabled:opacity-50"
+                >
+                  {retrying ? "正在重新生成…" : "重新生成诊断"}
+                </button>
+              )}
+            </div>
 
             {/* 主力动作表现 */}
             {report.key_lifts.length > 0 && (

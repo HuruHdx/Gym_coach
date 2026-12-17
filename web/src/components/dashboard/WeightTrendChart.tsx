@@ -10,6 +10,7 @@ export type TrendPoint = {
   date: string;
   weight: number;
   reps: number | null;
+  volume?: number | null;
 };
 
 function cssVar(name: string, fallback: string) {
@@ -17,8 +18,14 @@ function cssVar(name: string, fallback: string) {
   return v || fallback;
 }
 
-/** 重量走势：纵轴公斤、横轴日期、面积填充。 */
-export function WeightTrendChart({ points }: { points: TrendPoint[] }) {
+/** 重量或单场容量走势。纵轴单位都是 kg。 */
+export function WeightTrendChart({
+  points,
+  metric = "weight",
+}: {
+  points: TrendPoint[];
+  metric?: "weight" | "volume";
+}) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
 
@@ -47,7 +54,7 @@ export function WeightTrendChart({ points }: { points: TrendPoint[] }) {
     const bg = cssVar("--surface", cssVar("--bg-elevated", "transparent"));
 
     const labels = points.map((p) => p.date.slice(5));
-    const values = points.map((p) => p.weight);
+    const values = points.map((p) => (metric === "volume" ? p.volume ?? 0 : p.weight));
 
     inst.setOption({
       animationDuration: 480,
@@ -62,6 +69,10 @@ export function WeightTrendChart({ points }: { points: TrendPoint[] }) {
           const idx = (item as { dataIndex?: number }).dataIndex ?? 0;
           const p = points[idx];
           if (!p) return "";
+          if (metric === "volume") {
+            const vol = p.volume ?? 0;
+            return `${p.date}<br/><b>容量 ${vol.toLocaleString("zh-CN")} kg</b>`;
+          }
           const reps = p.reps != null ? ` × ${p.reps}` : "";
           return `${p.date}<br/><b>${p.weight} kg${reps}</b>`;
         },
@@ -116,7 +127,7 @@ export function WeightTrendChart({ points }: { points: TrendPoint[] }) {
         },
       ],
     });
-  }, [points]);
+  }, [points, metric]);
 
   if (points.length === 0) return null;
   return <div ref={host} className="h-[220px] w-full" />;

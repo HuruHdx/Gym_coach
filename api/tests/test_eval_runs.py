@@ -328,9 +328,9 @@ class _LiveTask:
 
 
 def test_estimate_suite_case_count_matches_release_set():
-    assert run_svc.estimate_suite_case_count("full_release") == 74
+    assert run_svc.estimate_suite_case_count("full_release") == 75
     assert run_svc.estimate_suite_case_count("smoke") == 46
-    assert run_svc.estimate_suite_case_count("core_long") == 16
+    assert run_svc.estimate_suite_case_count("core_long") == 17
 
 
 def test_start_eval_run_sets_total_and_rejects_concurrent(monkeypatch):
@@ -345,7 +345,7 @@ def test_start_eval_run_sets_total_and_rejects_concurrent(monkeypatch):
     try:
         first = run_svc.start_eval_run(sess, suite="full_release", repeat_count=1)
         assert first["status"] == "queued"
-        assert first["total_cases"] == 74
+        assert first["total_cases"] == 75
         with pytest.raises(HTTPException) as exc_info:
             run_svc.start_eval_run(sess, suite="smoke")
         assert exc_info.value.status_code == 409

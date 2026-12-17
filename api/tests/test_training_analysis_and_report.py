@@ -7,7 +7,12 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.brain.analysis import build_recent_period_overview, format_compact_session_detail
 from app.brain.graph import _pick_route, _wants_explicit_plan_in_review
 from app.brain.memory import Intent
-from app.brain.memory_context import get_active_chat_meta, load_conversation_messages, start_new_conversation
+from app.brain.memory_context import (
+    get_active_chat_meta,
+    get_or_create_review_conversation,
+    load_conversation_messages,
+    start_new_conversation,
+)
 from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
 from app.models import Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog
 from app.services.report_service import get_or_build_period_report
@@ -120,34 +125,28 @@ def test_session_review_context_isolation_and_read_only_tools():
             assert good["ok"] is True
             assert "杠铃卧推" in good["text"]
 
-            # 绑定深聊会话并加载状态，切回 coach 后清空
-            start_new_conversation(db, mode="review_session", context_session_id=s1)
+            # 深聊与日常主会话双轨：进入深聊不覆盖 coach，默认加载仍是 coach
+            coach_before = get_active_chat_meta(db)
+            review_cid = get_or_create_review_conversation(db, s1)
             meta = get_active_chat_meta(db)
-            assert meta["mode"] == "review_session"
-            assert meta["context_session_id"] == s1
-            loaded = load_conversation_messages(db)
+            assert meta["mode"] == "coach"
+            assert meta["conversation_id"] == coach_before["conversation_id"]
+            assert meta["context_session_id"] is None
+            loaded = load_conversation_messages(db, session_id=s1)
             assert loaded["mode"] == "review_session"
+            assert loaded["conversation_id"] == review_cid
             assert loaded["context_session"]["id"] == s1
             assert len(loaded["suggested_prompts"]) >= 2
+            assert get_or_create_review_conversation(db, s1) == review_cid
 
             start_new_conversation(db, mode="coach")
             meta2 = get_active_chat_meta(db)
             assert meta2["mode"] == "coach"
-            assert meta2["context_session_id"] is None
-
-            # 跨天残留的 review_session 应自动退回 coach，避免次日进教练页仍卡在深聊
-            from app.models import ActiveChat
-
-            start_new_conversation(db, mode="review_session", context_session_id=s1)
-            ac = db.exec(select(ActiveChat).where(ActiveChat.user_id == 1)).first()
-            assert ac is not None
-            ac.updated_at = ac.updated_at - timedelta(days=2)
-            db.add(ac)
-            db.commit()
-            loaded_stale = load_conversation_messages(db)
-            assert loaded_stale["mode"] == "coach"
-            assert loaded_stale["context_session_id"] is None
-            assert loaded_stale["context_session"] is None
+            assert meta2["conversation_id"] != coach_before["conversation_id"]
+            assert get_or_create_review_conversation(db, s1) == review_cid
+            loaded_coach = load_conversation_messages(db)
+            assert loaded_coach["mode"] == "coach"
+            assert loaded_coach["context_session_id"] is None
         finally:
             set_current_user_id(None)
 

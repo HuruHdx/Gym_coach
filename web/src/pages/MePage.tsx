@@ -152,6 +152,28 @@ export function MePage({ profile, onLogout }: Props) {
           {profile.height_cm != null ? ` · 身高 ${profile.height_cm} cm` : ""}
           {weightDays != null ? ` · 上次记录 ${weightDays} 天前` : " · 还没有体重记录"}
         </p>
+        <div className="mt-2.5 border-t border-line pt-2.5">
+          <p className="text-[11px] font-bold text-muted">伤病与避练</p>
+          {(profile.injuries || []).length > 0 || (profile.avoid_exercises || []).length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {(profile.injuries || []).map((item) => (
+                <span
+                  key={item}
+                  className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-bold text-[color:var(--warn)]"
+                >
+                  {item}
+                </span>
+              ))}
+              {(profile.avoid_exercises || []).map((item) => (
+                <span key={item} className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+                  避练 {item}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-1 text-[11px] text-muted">无伤病限制</p>
+          )}
+        </div>
       </Link>
 
       {/* 训练条件只读 */}
