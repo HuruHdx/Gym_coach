@@ -19,6 +19,9 @@ import { ExerciseDetailPage } from "./pages/ExerciseDetailPage";
 import { PlansPage } from "./pages/PlansPage";
 import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { MePage } from "./pages/MePage";
+import { BodyDataPage } from "./pages/BodyDataPage";
+import { RmCalculatorPage } from "./pages/RmCalculatorPage";
+import { PreferencesPage } from "./pages/PreferencesPage";
 import { ProfileEditPage } from "./pages/ProfileEditPage";
 import { ProfileSettingsPage } from "./pages/ProfileSettingsPage";
 import { FormCheckPage } from "./pages/FormCheckPage";
@@ -141,6 +144,15 @@ export default function App() {
           element={
             <MePage profile={data} onUpdated={() => refetch()} onLogout={leaveAuthed} />
           }
+        />
+        <Route
+          path="/me/body"
+          element={<BodyDataPage profile={data} onUpdated={() => refetch()} />}
+        />
+        <Route path="/me/rm-calc" element={<RmCalculatorPage />} />
+        <Route
+          path="/me/preferences"
+          element={<PreferencesPage onResetOnboarding={() => refetch()} />}
         />
         <Route
           path="/me/edit"

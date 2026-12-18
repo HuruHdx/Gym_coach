@@ -55,6 +55,7 @@ from app.brain.validate import (
     apply_heavy_demand_text,
     apply_injury_insist,
     carry_forward_weights,
+    injuries_relevant_to_session,
     injury_advice_suggestions,
     injury_confirm,
     intensity_advice,
@@ -536,19 +537,26 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
             intent.raw or state["user_text"],
             list(intent.params.get("focus_exercises") or []),
             state.get("draft_title"),
+            list(intent.muscles),
         )
     elif route == "plan":
         dismissal = ambiguous_injury_dismissal(raw_text, injuries, list(intent.muscles))
         if dismissal is not None:
             route = "clarify"
             intent.params["injury_confirm"] = dismissal
-        elif (
-            injuries
-            and is_intensity_raise(raw_text)
-            and not intent.params.get("intensity_demand")
-        ):
-            route = "clarify"
-            intent.params["intensity_advice"] = intensity_advice(injuries)
+        else:
+            relevant = injuries_relevant_to_session(
+                injuries,
+                list(intent.muscles),
+                state.get("draft_items"),
+            )
+            if (
+                relevant
+                and is_intensity_raise(raw_text)
+                and not intent.params.get("intensity_demand")
+            ):
+                route = "clarify"
+                intent.params["intensity_advice"] = intensity_advice(relevant)
     payload = {
         "expert": intent.expert,
         "muscles": list(intent.muscles),

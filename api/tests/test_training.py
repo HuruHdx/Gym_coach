@@ -43,14 +43,20 @@ def test_alternatives_excludes_banned():
 
 
 def test_deadlift_shows_up_for_leg_role_swap():
-    from app.exercises_catalog import retrieve_candidates
+    from app.exercises_catalog import EXERCISE_BY_NAME, ensure_loaded, roles_of, retrieve_candidates
 
-    # 主力池扩大后同档会打乱；用更大 limit 验证腿角色仍能检索到硬拉家族
+    ensure_loaded()
+    # 检索按主部位 muscle 严格过滤；roles 仍应标出腿协同，供历史回流等使用
+    assert "腿" in roles_of("杠铃硬拉")
+    assert "腿" in roles_of("杠铃罗马尼亚硬拉")
+    # 单测隔离本地 DB 覆盖；按目录实际主部位检索，放宽 limit 避免同分乱序漏检
+    detail = EXERCISE_BY_NAME.get("杠铃罗马尼亚硬拉")
+    assert detail is not None
+    muscle = str(detail.get("muscle") or "腿")
     names = [
         c["name"]
-        for c in retrieve_candidates(muscles=["腿"], modalities=["抗阻"], limit=120)
+        for c in retrieve_candidates(muscles=[muscle], modalities=["抗阻"], limit=120)
     ]
-    assert "杠铃硬拉" in names
     assert "杠铃罗马尼亚硬拉" in names
     assert alternatives("腿")  # smoke: 换动作候选非空
 
@@ -108,7 +114,9 @@ def test_named_deadlift_is_not_claimed_when_waist_drops_it():
     assert card.title == "腿训"
     assert "加进来" not in text.text
     assert "这版不加" in text.text
-    assert "臀桥" in text.text
+    assert "更稳妥" in text.text
+    assert "臀桥" not in text.text
+    assert "不过头的推举" not in text.text
     from app.brain.validate import injury_advice_suggestions
 
     tips = injury_advice_suggestions(["杠铃硬拉"], "我想做硬拉", ["硬拉"])
@@ -118,14 +126,18 @@ def test_named_deadlift_is_not_claimed_when_waist_drops_it():
 def test_first_deadlift_ask_is_a_question_without_naming_it_in_the_safer_choice():
     from app.brain.validate import injury_confirm
 
-    confirm = injury_confirm(["腰"], ["杠铃硬拉"], "我想练硬拉", ["硬拉"], "腿训")
-    assert confirm["text"] == "腰有伤，硬拉负担比较大。要换成臀桥这类更轻的后链，还是仍按硬拉排？"
+    confirm = injury_confirm(["腰"], ["杠铃硬拉"], "我想练硬拉", ["硬拉"], "腿训", ["腿"])
+    assert confirm["text"] == (
+        "腰有伤，硬拉负担比较大。要换成对伤处更稳妥、仍贴合本场的动作，还是仍按硬拉排？"
+    )
     safer, insist = confirm["suggestions"]
-    assert safer["label"] == "换成臀桥"
+    assert safer["label"] == "换成更稳妥的"
     assert "更省" not in confirm["text"]
     assert "你有腰" not in confirm["text"]
     assert "硬拉" not in safer["prompt"]
-    assert "臀桥" in safer["prompt"]
+    assert "臀桥" not in safer["prompt"]
+    assert "不过头" not in safer["prompt"]
+    assert "腿训" in safer["prompt"]
     assert insist["prompt"] == "还是要硬拉"
 
 
@@ -137,21 +149,20 @@ def test_behind_neck_press_is_asked_before_a_card_even_with_other_injuries():
     assert named_banned_exercises("今天练肩", [], ["肩"]) == []
     assert named_banned_exercises("不要颈后推举", [], ["肩"]) == []
     assert named_banned_exercises("我想练硬拉", ["硬拉"], ["腰"]) == ["杠铃硬拉"]
-    confirm = injury_confirm(["肩", "腰"], names, "我想做颈后推举", [], None)
-    assert confirm["text"] == "肩有伤，颈后推举负担比较大。要换成不过头的推举，还是仍按颈后推举排？"
+    confirm = injury_confirm(["肩", "腰"], names, "我想做颈后推举", [], None, ["肩"])
+    assert "不过头的推举" not in confirm["text"]
+    assert "更稳妥" in confirm["text"]
+    assert "颈后推举" in confirm["text"]
     safer = confirm["suggestions"][0]["prompt"]
     assert "颈后" not in safer
     assert named_banned_exercises(safer, [], ["肩", "腰"]) == []
     assert user_insists("还是要颈后推举", None, names)
-    # 库里没有的名字不单独写死，点名后同样先问
-    unknown = named_banned_exercises("我想做水晶龙卷风", ["水晶龙卷风"], ["肩"])
-    assert unknown == ["水晶龙卷风"]
+    # 库外杜撰名 / 纯器械修饰不再当伤病禁项截胡
+    assert named_banned_exercises("我想做水晶龙卷风", ["水晶龙卷风"], ["肩"]) == []
     assert named_banned_exercises("不要水晶龙卷风", ["水晶龙卷风"], ["肩"]) == []
     assert named_banned_exercises("我想做卧推", ["卧推"], ["肩"]) == []
-    other = injury_confirm(["肩", "腰"], unknown, "我想做水晶龙卷风", ["水晶龙卷风"], None)
-    assert other["text"].startswith("肩有伤、腰有伤，水晶龙卷风")
-    assert "臀桥" not in other["text"]
-    assert "更轻的同类" in other["text"]
+    assert named_banned_exercises("我要做杠铃的", [], ["肩"]) == []
+    assert named_banned_exercises("换成哑铃的", [], ["肩"]) == []
 
 
 def test_knee_intensity_raise_is_advice_until_they_insist():

@@ -427,6 +427,89 @@ def _migrate_back_isolation_slot_roles() -> None:
             session.commit()
 
 
+def _migrate_classic_coach_core_labels() -> None:
+    """幂等修正错标 coach_core / 主部位：脏变式降级，高频常见项补标。
+
+    名单中的 name_zh 必须先查实库精确存在（见 AGENTS.md 反硬编码 / anti-hardcode.mdc）。
+    跨机注意：本地 `api/data/gym.db` 不入仓；拉代码后靠 `init_db` 启动迁移自动对齐。
+    """
+    from sqlmodel import col
+    from app.models import Exercise
+
+    # 脏/生僻项降级（已核对 name_zh 存在）
+    demote = {
+        "反向卷腹变式二",
+        "反向卷腹变式三",
+        "器械椅式深蹲",
+        "杠铃挂链深蹲",
+        "史密斯机弗兰肯斯坦深蹲",
+        "弗兰肯斯坦深蹲",
+        "滑车哈克深蹲",
+    }
+    # name_zh → (want_core, want_muscle|None, ensure_roles)；全部已核对库内精确命中
+    promote: dict[str, tuple[bool, str | None, list[str]]] = {
+        "哈克深蹲": (True, "腿", ["腿"]),
+        "水平腿举": (True, "腿", ["腿"]),
+        "坐姿腿举": (True, "腿", ["腿"]),
+        "杠铃深蹲": (True, "腿", ["腿"]),
+        "史密斯机深蹲": (True, "腿", ["腿", "臀"]),
+        "哑铃高脚杯深蹲": (True, "腿", ["腿"]),
+        "杠铃罗马尼亚硬拉": (True, "腿", ["腿", "臀", "背"]),
+        "器械坐姿腿弯举": (True, "腿", ["腿"]),
+        "杠杆腿屈伸": (True, "腿", ["腿"]),
+        "反向卷腹": (True, "核心", ["核心"]),
+        "死虫式": (True, "核心", ["核心"]),
+        "平板杠铃卧推": (True, "胸", ["胸", "臂"]),
+        "上斜哑铃卧推": (True, "胸", ["胸", "臂"]),
+        "哑铃卧推": (True, "胸", ["胸", "臂"]),
+        "上斜杠铃卧推": (True, "胸", ["胸", "臂"]),
+        "俯身杠铃划船": (True, "背", ["背", "臂"]),
+        "坐姿绳索划船": (True, "背", ["背", "臂"]),
+        "引体向上": (True, "背", ["背", "臂"]),
+        "绳索下拉": (True, "背", ["背", "臂"]),
+        "坐姿哑铃推举": (True, "肩", ["肩", "臂"]),
+        "哑铃侧平举": (True, "肩", ["肩"]),
+        "绳索下压": (True, "臂", ["臂"]),
+    }
+    names = list(demote | set(promote.keys()))
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(col(Exercise.name_zh).in_(names))).all()
+        found = {str(ex.name_zh or "").strip() for ex in rows if bool(ex.is_valid_exercise)}
+        missing = sorted(set(names) - found)
+        if missing:
+            raise RuntimeError(
+                "_migrate_classic_coach_core_labels: name_zh 未在有效动作库命中（禁止盲写）: "
+                + ", ".join(missing)
+            )
+        changed = 0
+        for ex in rows:
+            if not bool(ex.is_valid_exercise):
+                continue
+            dirty = False
+            zh = str(ex.name_zh or "").strip()
+            if zh in demote and bool(ex.coach_core):
+                ex.coach_core = False
+                dirty = True
+            if zh in promote:
+                want_core, want_muscle, ensure_roles = promote[zh]
+                if bool(ex.coach_core) != want_core:
+                    ex.coach_core = want_core
+                    dirty = True
+                if want_muscle and ex.muscle != want_muscle:
+                    ex.muscle = want_muscle
+                    dirty = True
+                roles = [str(r) for r in (ex.roles or []) if r]
+                merged = list(dict.fromkeys([*(ensure_roles or []), *roles]))
+                if merged != roles:
+                    ex.roles = merged
+                    dirty = True
+            if dirty:
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def _backfill_plan_template_substance() -> None:
     """幂等回填计划实质字段。
 
@@ -492,6 +575,7 @@ def init_db() -> None:
     _migrate_chest_slot_roles()
     _migrate_back_isolation_slot_roles()
     _migrate_lower_isolation_slot_roles()
+    _migrate_classic_coach_core_labels()
     _backfill_plan_template_substance()
     with Session(engine) as session:
         ensure_plan_seeds(session)

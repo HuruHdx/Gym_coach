@@ -402,7 +402,7 @@ def _resolve_patch_idx(items: list[dict[str, Any]], op: dict[str, Any]) -> int |
 
 
 def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """局部 Patch 改草稿：不重排整张表，保留原标题与未改动动作/重量。"""
+    """局部 Patch 改草稿：不重排整张表；保留原标题与未改动项重量；换动作不静默继承旧重。"""
     if not ctx.draft_items:
         return {"ok": False, "error": "当前没有可修改的草稿，请改用 catalog_search_exercises + draft_create。"}
     items: list[dict[str, Any]] = []
@@ -467,13 +467,23 @@ def tool_draft_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             if _draft_has_title(items, new_title, skip_idx=idx):
                 errors.append(f"「{new_title}」已在草稿其他项里，请换一个不同的动作，不要重复。")
                 continue
+            old_title = str(items[idx].get("title") or "").strip()
             old_meta = dict(items[idx].get("meta") or {})
+            title_changed = canonicalize_exercise(new_title) != canonicalize_exercise(old_title)
+            if title_changed:
+                # 换动作不静默继承旧器械重量；仅当 op 显式传 weight 才写入
+                old_meta.pop("weight", None)
+                old_meta.pop("bodyweight", None)
+                detail = EXERCISE_BY_NAME.get(canonicalize_exercise(new_title))
+                if detail and detail.get("category") == "自重":
+                    old_meta["bodyweight"] = True
             if op.get("sets") is not None:
                 old_meta["sets"] = int(op["sets"])
             if op.get("reps"):
                 old_meta["reps"] = str(op["reps"])
             if op.get("weight") is not None:
                 old_meta["weight"] = float(op["weight"])
+                old_meta.pop("bodyweight", None)
             if op.get("muscle"):
                 old_meta["muscle"] = str(op["muscle"])
             items[idx] = {
@@ -1170,7 +1180,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "name": "draft_patch",
                 "description": (
                     "在「当前屏幕已有草稿」上原地做局部微调（删除/替换/新增/改组数）并直接结束排课，"
-                    "自动保留原标题、未改动动作顺序与既有重量。"
+                    "自动保留原标题与未改动动作顺序；未改动项保留既有重量。"
+                    "replace 换成新动作时不会沿用原动作重量：请结合新动作器械与学员水平显式填写合理 weight"
+                    "（用户指定保持原重则显式传原值；无历史且不好估时可省略留空）。"
                     "【何时调用】已有草稿且用户只做删项、改组数、或局部替换/新增动作时，必须调用本工具（用户让删 1 项就只传 1 条 remove，勿误删其余项）。"
                     "【何时禁用】当前没有草稿、或用户明确要求换部位/整套推倒重排时禁止调用，应改用 draft_create；单场分析禁止调用。"
                 ),
@@ -1201,7 +1213,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                                     },
                                     "sets": {"type": "integer", "description": "新组数"},
                                     "reps": {"type": "string", "description": "新次数区间"},
-                                    "weight": {"type": "number", "description": "新建议重量 kg"},
+                                    "weight": {
+                                        "type": "number",
+                                        "description": (
+                                            "新建议重量 kg。"
+                                            "replace 换动作时未传则清空旧重量，不会静默继承；"
+                                            "用户要求保持原重或你已估出合理负荷时请显式传入。"
+                                        ),
+                                    },
                                     "muscle": {"type": "string", "description": "肌群标签"},
                                 },
                                 "required": ["action"],

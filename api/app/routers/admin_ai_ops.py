@@ -14,7 +14,7 @@ from sqlmodel import Session
 from app.auth import require_admin
 from app.db import engine, get_session
 from app.models import EvalRun
-from app.services import ai_ops_service, eval_case_service, eval_run_service
+from app.services import ai_ops_service, eval_case_service, eval_run_service, runtime_monitor_service
 
 router = APIRouter(prefix="/api/admin/ai-ops", tags=["admin-ai-ops"])
 
@@ -70,6 +70,30 @@ class CandidatePromoteIn(BaseModel):
 class AliasIn(BaseModel):
     exercise_id: str = Field(min_length=1, max_length=32)
     alias: str = Field(min_length=1, max_length=120)
+
+
+@router.get("/runtime-overview")
+def get_runtime_overview(
+    days: int = Query(default=7, ge=1, le=30),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    """H5 对话主链运行监控概览（KPI / 趋势 / 模型费用 / 工具健康）。"""
+    return runtime_monitor_service.get_runtime_overview(session, days=days)
+
+
+@router.get("/anomalies")
+def get_runtime_anomalies(
+    days: int = Query(default=7, ge=1, le=30),
+    kind: str = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=200),
+    session: Session = Depends(get_session),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    """H5 对话主链工程异常雷达（工具错误 / 3A 打回 / 降级 / 慢请求）。"""
+    return runtime_monitor_service.get_runtime_anomalies(
+        session, days=days, kind=kind, limit=limit
+    )
 
 
 @router.get("/misses")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 from sqlmodel import Session
@@ -371,8 +372,10 @@ async def _run_chat_pipeline_bound(
                 conversation_id=chat_meta.get("conversation_id"),
             )
     from app.brain.llm import model_usage_rows, track_llm_usage
+    from app.tenancy import current_user_id
 
     with track_llm_usage():
+        t0 = time.perf_counter()
         state = await invoke_chat_graph(
             session,
             user_text=user_text,
@@ -383,6 +386,7 @@ async def _run_chat_pipeline_bound(
             context_session_id=chat_meta["context_session_id"],
             conversation_id=chat_meta.get("conversation_id"),
         )
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
         measured_tokens = model_usage_rows()
     blocks = _blocks_from_state(state.get("blocks") or [])
     # 有 profile_confirm 卡时不再把确认句硬拼进正文，避免与正文追问冲突
@@ -456,6 +460,8 @@ async def _run_chat_pipeline_bound(
         payload["tool_calls"] = tool_rows
     elif "tool_calls" not in payload:
         payload["tool_calls"] = []
+    payload["elapsed_ms"] = elapsed_ms
+    payload["user_id"] = current_user_id()
 
     trace = DebugTrace(user_text=user_text, payload=payload)
     session.add(trace)

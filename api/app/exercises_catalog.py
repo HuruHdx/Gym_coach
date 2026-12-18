@@ -170,14 +170,54 @@ def _load_curated_sets() -> tuple[set[str], set[str]]:
     return zh_set, en_set
 
 
-def _is_curated_item(item: ExerciseDetail) -> bool:
-    if item.get("coach_core"):
-        return True
+def _is_curated_json_hit(item: ExerciseDetail) -> bool:
+    """仅命中 curated_exercises.json 兜底（不含 DB coach_core）。"""
     name = canonicalize_exercise(item["name"])
     if name in _curated_zh:
         return True
     en = str(item.get("name_en") or "").strip().lower()
     return bool(en and en in _curated_en)
+
+
+def _is_curated_item(item: ExerciseDetail) -> bool:
+    """兼容旧调用：DB coach_core 或 curated JSON 命中。分层打分请用字段拆分，勿当唯一梯队。"""
+    if item.get("coach_core"):
+        return True
+    return _is_curated_json_hit(item)
+
+
+# 非正常训练展示名：数据格式清洗（不是业务动作白名单）；常规排课候选池硬过滤，显式点名可放行
+_DIRTY_DISPLAY_MARKERS = (
+    "(动作检查)",
+    "（动作检查）",
+    "(检查)",
+    "（检查）",
+    "v. 2",
+    "v.2",
+    "v. 3",
+    "v.3",
+    "结束姿势",
+    "中间姿势",
+    "开始姿势",
+    "变式二",
+    "变式三",
+)
+_LONG_NAME_CHARS = 8  # 过长偏生僻名轻量降权阈值（按展示字数，非白名单）
+
+
+def _is_dirty_display_name(name: str) -> bool:
+    text = str(name or "")
+    return any(marker in text for marker in _DIRTY_DISPLAY_MARKERS)
+
+
+def _name_cleanliness_penalty(name: str) -> int:
+    """括号变体说明或过长展示名轻量降权；不维护任何动作名名单。"""
+    text = str(name or "").strip()
+    if not text:
+        return 0
+    if "(" in text or "（" in text or len(text) > _LONG_NAME_CHARS:
+        return -8
+    return 0
 
 
 def _tips_from(row: dict[str, Any]) -> str:
@@ -629,6 +669,10 @@ def retrieve_candidates(
             continue
         if name in exclude_set:
             continue
+        focused = any(f and (f in item["name"] or item["name"] in f) for f in focus_set)
+        # 脏展示名默认踢出常规候选池；仅用户显式点名时放行
+        if _is_dirty_display_name(item["name"]) and not focused:
+            continue
         if want_mods and not any(m in modalities_of(detail=item) for m in want_mods):
             continue
         if not allow_core and _is_core_item(item):
@@ -645,23 +689,29 @@ def retrieve_candidates(
         primary_hit = bool(want_muscles) and any(m == item.get("muscle") for m in want_muscles)
         synergy_only = False
 
-        curated = _is_curated_item(item)
+        db_core = bool(item.get("coach_core"))
+        curated_json = _is_curated_json_hit(item)
         in_history = name in boost_set
 
         score = 0
         # 1. 用户本句点名（模型给出）最高优先级
-        if any(f and (f in item["name"] or item["name"] in f) for f in focus_set):
+        if focused:
             score += 200
         # 2. 主练肌群严格优先于协同肌
         if primary_muscle_first and want_muscles:
             if primary_hit:
                 score += 120
-        # 3. 分层推荐：个人练过 > 精选标准常用 > 冷门长尾
+        # 3. 分层：个人历史 > DB coach_core（后台可维护 SSOT）> curated JSON 兜底 > 长尾
         if in_history:
             score += 60
-        if curated:
-            score += 30
-        if len(item["name"]) <= 2 and not curated and not in_history:
+        if db_core:
+            score += 50
+        elif curated_json:
+            score += 20
+        # 4. 展示名干净度：括号变体/过长名轻量降权（格式启发式，非动作白名单）
+        if not focused:
+            score += _name_cleanliness_penalty(item["name"])
+        if len(item["name"]) <= 2 and not db_core and not curated_json and not in_history:
             score -= 15
         scored.append((score, item, synergy_only))
 
@@ -671,18 +721,19 @@ def retrieve_candidates(
         if primary_n >= drop_synergy_if_primary_ge:
             scored = [(s, it, syn) for s, it, syn in scored if not syn]
 
-    # 精选/历史/点名动作已足够排课时，不为了凑满 limit 硬混冷门长尾
+    # coach_core / curated / 历史 / 点名已足够排课时，不为了凑满 limit 硬混冷门长尾
     strong = [
         (s, it, syn)
         for s, it, syn in scored
-        if _is_curated_item(it)
+        if it.get("coach_core")
+        or _is_curated_json_hit(it)
         or it["name"] in boost_set
         or any(f and (f in it["name"] or it["name"] in f) for f in focus_set)
     ]
     if len(strong) >= 12:
         scored = strong
 
-    # 同档内打乱，避免每次都同一套「最热」动作，保留定制随机感
+    # 同梯队（同分）内适度打乱；DB coach_core 分高于 curated JSON 兜底
     by_band: dict[int, list[ExerciseDetail]] = {}
     for score, item, _ in scored:
         by_band.setdefault(score, []).append(item)

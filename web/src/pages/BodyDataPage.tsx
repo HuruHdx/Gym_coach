@@ -1,0 +1,744 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft, Sparkles, Trash2 } from "lucide-react";
+import { api } from "../lib/api";
+import { BodySilhouette } from "../components/BodySilhouette";
+import {
+  CIRCUMFERENCE_GROUPS,
+  KEY_LABELS,
+  deleteBodyEntry,
+  estimateNavyBodyFat,
+  loadBodyMetrics,
+  recordMeasurements,
+  updateBodyFat,
+  updateTargetWeight,
+  type CircumferenceGroup,
+  type CircumferenceKey,
+  type UserBodyMetrics,
+} from "../lib/bodyMetricsStore";
+import { daysSince, type AuthUser } from "../lib/profileView";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
+import { feedbackError, toast } from "../feedback";
+import type { Profile } from "../types";
+
+type WeightPoint = { weight_kg: number; recorded_at: string };
+type BodyTab = "data" | "charts" | "records";
+
+type Props = {
+  profile: Profile;
+  onUpdated: () => void;
+};
+
+export function BodyDataPage({ profile, onUpdated }: Props) {
+  const qc = useQueryClient();
+  const { weightUnit, setWeightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
+
+  const { data: me } = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<AuthUser>("/api/auth/me"),
+  });
+  const { data: weightHistory = [] } = useQuery({
+    queryKey: ["weight-history", me?.id, "body-page"],
+    queryFn: () => api<WeightPoint[]>("/api/profile/weight-history?limit=30"),
+    enabled: Boolean(me?.id),
+  });
+
+  const [tab, setTab] = useState<BodyTab>("data");
+  const [metrics, setMetrics] = useState<UserBodyMetrics>(() => loadBodyMetrics(me?.id));
+
+  // 当 me?.id 晚于首帧到达时同步读取对应 userId 数据
+  const [loadedUid, setLoadedUid] = useState<number | undefined>(me?.id);
+  if (me?.id !== loadedUid) {
+    setLoadedUid(me?.id);
+    setMetrics(loadBodyMetrics(me?.id));
+  }
+
+  // 弹窗状态
+  const [weightModalOpen, setWeightModalOpen] = useState(false);
+  const [weightInput, setWeightInput] = useState("");
+  const [savingWeight, setSavingWeight] = useState(false);
+
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+  const [targetInput, setTargetInput] = useState("");
+
+  const [fatModalOpen, setFatModalOpen] = useState(false);
+  const [fatInput, setFatInput] = useState("");
+
+  const [activeGroup, setActiveGroup] = useState<CircumferenceGroup | null>(null);
+  const [groupDraft, setGroupDraft] = useState<Record<string, string>>({});
+
+  // 图表 Tab 选中的围度
+  const [chartMeasure, setChartMeasure] = useState<CircumferenceKey>("waist");
+
+  const nutrition = profile.nutrition ?? null;
+
+  const weightDelta = useMemo(() => {
+    if (weightHistory.length < 2) return null;
+    const last = weightHistory[weightHistory.length - 1].weight_kg;
+    const prev = weightHistory[weightHistory.length - 2].weight_kg;
+    return Math.round((last - prev) * 10) / 10;
+  }, [weightHistory]);
+
+  const lastWeightDays = useMemo(() => {
+    if (!weightHistory.length) return null;
+    return daysSince(weightHistory[weightHistory.length - 1].recorded_at);
+  }, [weightHistory]);
+
+  function openWeightModal() {
+    const cur = profile.weight_kg;
+    setWeightInput(cur != null ? formatDisplayWeight(cur, weightUnit) : "");
+    setWeightModalOpen(true);
+  }
+
+  async function saveWeight() {
+    const num = Number(weightInput);
+    if (!Number.isFinite(num) || num <= 0) {
+      toast.err("请输入有效体重");
+      return;
+    }
+    const kg = weightUnit === "jin" ? Math.round((num / 2) * 10) / 10 : Math.round(num * 10) / 10;
+    if (kg < 25 || kg > 250) {
+      toast.err("体重范围需在 25～250 kg 之间");
+      return;
+    }
+    setSavingWeight(true);
+    try {
+      await api("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ weight_kg: kg }),
+      });
+      await qc.invalidateQueries({ queryKey: ["weight-history"] });
+      onUpdated();
+      setWeightModalOpen(false);
+      toast.ok("体重已记录");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingWeight(false);
+    }
+  }
+
+  function openTargetModal() {
+    const cur = metrics.targetWeightKg;
+    setTargetInput(cur != null ? formatDisplayWeight(cur, weightUnit) : "");
+    setTargetModalOpen(true);
+  }
+
+  function saveTarget() {
+    if (!targetInput.trim()) {
+      setMetrics(updateTargetWeight(me?.id, null));
+      setTargetModalOpen(false);
+      toast.ok("已清除目标体重");
+      return;
+    }
+    const num = Number(targetInput);
+    if (!Number.isFinite(num) || num <= 0) {
+      toast.err("请输入有效目标体重");
+      return;
+    }
+    const kg = weightUnit === "jin" ? Math.round((num / 2) * 10) / 10 : Math.round(num * 10) / 10;
+    setMetrics(updateTargetWeight(me?.id, kg));
+    setTargetModalOpen(false);
+    toast.ok("目标体重已更新");
+  }
+
+  function openFatModal() {
+    setFatInput(metrics.bodyFatPct != null ? String(metrics.bodyFatPct) : "");
+    setFatModalOpen(true);
+  }
+
+  function saveFat() {
+    if (!fatInput.trim()) {
+      setMetrics(updateBodyFat(me?.id, null, false));
+      setFatModalOpen(false);
+      toast.ok("已清除体脂率");
+      return;
+    }
+    const num = Number(fatInput);
+    if (!Number.isFinite(num) || num <= 2 || num >= 70) {
+      toast.err("体脂率范围需在 3%～69% 之间");
+      return;
+    }
+    setMetrics(updateBodyFat(me?.id, num, false));
+    setFatModalOpen(false);
+    toast.ok("体脂率已记录");
+  }
+
+  function handleEstimateBodyFat() {
+    const res = estimateNavyBodyFat({
+      gender: profile.gender,
+      heightCm: profile.height_cm,
+      neckCm: metrics.latest.neck,
+      waistCm: metrics.latest.waist,
+      hipCm: metrics.latest.hip,
+    });
+    if (!res.ok) {
+      toast.err(`估算体脂需先填写：${res.missing}`);
+      return;
+    }
+    setFatInput(String(res.value));
+    setMetrics(updateBodyFat(me?.id, res.value, true));
+    setFatModalOpen(false);
+    toast.ok(`已按围度估算体脂约 ${res.value}%`);
+  }
+
+  function openGroupModal(group: CircumferenceGroup) {
+    const init: Record<string, string> = {};
+    for (const k of group.keys) {
+      init[k] = metrics.latest[k] != null ? String(metrics.latest[k]) : "";
+    }
+    setGroupDraft(init);
+    setActiveGroup(group);
+  }
+
+  function saveGroup() {
+    if (!activeGroup) return;
+    const payload: Partial<Record<CircumferenceKey, number>> = {};
+    let hasValid = false;
+    for (const k of activeGroup.keys) {
+      const raw = (groupDraft[k] || "").trim();
+      if (!raw) continue;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num <= 0 || num > 300) {
+        toast.err(`${KEY_LABELS[k]}请输入有效厘米数`);
+        return;
+      }
+      payload[k] = num;
+      hasValid = true;
+    }
+    if (!hasValid) {
+      toast.err("请至少填写一项围度");
+      return;
+    }
+    setMetrics(recordMeasurements(me?.id, payload));
+    setActiveGroup(null);
+    toast.ok(`${activeGroup.label}已记录`);
+  }
+
+  const measureSeries = useMemo(() => {
+    return metrics.entries
+      .filter((e) => e.key === chartMeasure)
+      .slice(0, 20)
+      .reverse()
+      .map((e) => ({ value: e.value, recorded_at: e.recorded_at }));
+  }, [metrics.entries, chartMeasure]);
+
+  return (
+    <div className="flex min-h-full flex-col px-4 pb-8 pt-3">
+      {/* 顶栏 */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Link
+            to="/me"
+            aria-label="返回"
+            className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Link>
+          <h1 className="font-display text-lg font-bold tracking-tight">身体数据</h1>
+        </div>
+
+        {/* 公斤 / 斤 切换 */}
+        <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+          {(["kg", "jin"] as const).map((u) => (
+            <button
+              key={u}
+              type="button"
+              onClick={() => setWeightUnit(u)}
+              className={`pressable rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
+                weightUnit === u ? "bg-elevated text-ink shadow-sm" : "text-muted"
+              }`}
+            >
+              {u === "kg" ? "公斤" : "斤"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 三段 Tab */}
+      <div className="mt-3.5 grid grid-cols-3 rounded-[12px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+        {(
+          [
+            { id: "data", label: "数据" },
+            { id: "charts", label: "图表" },
+            { id: "records", label: "记录" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`pressable rounded-[9px] py-1.5 text-[12px] font-bold ${
+              tab === item.id ? "bg-elevated text-ink shadow-sm" : "text-muted"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 顶部三指标卡片 */}
+      <div className="mt-3.5 grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={openWeightModal}
+          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+        >
+          <p className="text-[11px] font-semibold text-muted">当前体重</p>
+          <p className="num mt-1.5 text-lg font-bold leading-none text-accent-text">
+            {formatDisplayWeight(profile.weight_kg, weightUnit)}
+            <small className="ml-1 text-[10.5px] font-medium text-muted">{unitLabel}</small>
+          </p>
+          <p className="mt-1.5 truncate text-[10px] text-muted">
+            {weightDelta != null && weightDelta !== 0
+              ? `较上次 ${weightDelta > 0 ? "+" : ""}${formatDisplayWeight(weightDelta, weightUnit)}`
+              : lastWeightDays != null
+                ? `${lastWeightDays === 0 ? "今天" : `${lastWeightDays}天前`}更新`
+                : "点此记录"}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={openTargetModal}
+          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+        >
+          <p className="text-[11px] font-semibold text-muted">目标体重</p>
+          <p className="num mt-1.5 text-lg font-bold leading-none text-ink">
+            {formatDisplayWeight(metrics.targetWeightKg, weightUnit)}
+            <small className="ml-1 text-[10.5px] font-medium text-muted">{unitLabel}</small>
+          </p>
+          <p className="mt-1.5 truncate text-[10px] text-muted">
+            {metrics.targetWeightKg != null && profile.weight_kg != null
+              ? `还差 ${formatDisplayWeight(
+                  Math.abs(profile.weight_kg - metrics.targetWeightKg),
+                  weightUnit,
+                )} ${unitLabel}`
+              : "点击设定"}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={openFatModal}
+          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+        >
+          <p className="text-[11px] font-semibold text-muted">体脂率</p>
+          <p className="num mt-1.5 text-lg font-bold leading-none text-ink">
+            {metrics.bodyFatPct != null ? metrics.bodyFatPct.toFixed(1) : "—"}
+            <small className="ml-0.5 text-[10.5px] font-medium text-muted">%</small>
+          </p>
+          <p className="mt-1.5 truncate text-[10px] text-muted">
+            {metrics.bodyFatPct != null
+              ? metrics.bodyFatEstimated
+                ? "围度估算"
+                : "手动记录"
+              : "记录 / 估算"}
+          </p>
+        </button>
+      </div>
+
+      {/* Tab 1: 人体围度 + 热量参考 */}
+      {tab === "data" && (
+        <>
+          <section className="mt-3.5 rounded-xl border border-line bg-elevated px-3 py-3">
+            <div className="flex items-center justify-between px-1">
+              <p className="text-[11px] font-bold text-muted">身体围度（cm）</p>
+              <p className="text-[10.5px] text-muted">点击部位记录</p>
+            </div>
+            <BodySilhouette
+              gender={profile.gender}
+              latest={metrics.latest}
+              onSelectGroup={openGroupModal}
+            />
+          </section>
+
+          {/* 每日热量与蛋白参考 */}
+          <section className="mt-3.5 rounded-xl border border-line bg-elevated p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold text-muted">每日热量与营养参考</p>
+              <span className="rounded-md bg-tint px-2 py-0.5 text-[10.5px] font-bold text-accent-text">
+                {profile.goal}
+              </span>
+            </div>
+
+            {nutrition ? (
+              <>
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <p className="num text-2xl font-bold leading-none text-ink">
+                    {nutrition.target_kcal}
+                    <small className="ml-1 text-[12px] font-medium text-muted">kcal / 天</small>
+                  </p>
+                  <p className="num text-[11px] text-muted">
+                    总消耗约 {nutrition.tdee} kcal
+                  </p>
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                    <p className="text-[10.5px] text-muted">蛋白质</p>
+                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.protein_g} g</p>
+                  </div>
+                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                    <p className="text-[10.5px] text-muted">碳水</p>
+                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.carbs_g} g</p>
+                  </div>
+                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                    <p className="text-[10.5px] text-muted">脂肪</p>
+                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.fat_g} g</p>
+                  </div>
+                </div>
+                <p className="mt-2 text-[10.5px] text-muted">
+                  按基础信息与「{nutrition.activity_label}」估算，供日常饮食参考。
+                </p>
+              </>
+            ) : (
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <p className="text-[12px] text-muted">
+                  补全身高、性别与出生日期后，自动估算每日建议热量与蛋白。
+                </p>
+                <Link
+                  to="/me/settings"
+                  className="shrink-0 text-[12px] font-bold text-accent-text"
+                >
+                  去补全 ›
+                </Link>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* Tab 2: 图表 */}
+      {tab === "charts" && (
+        <div className="mt-3.5 space-y-3.5">
+          <section className="rounded-xl border border-line bg-elevated p-3.5">
+            <div className="flex items-center justify-between">
+              <p className="text-[12px] font-bold text-ink">体重趋势（{unitLabel}）</p>
+              <span className="text-[11px] text-muted">近 {weightHistory.length} 次</span>
+            </div>
+            {weightHistory.length ? (
+              <TrendChart
+                points={weightHistory.map((p) => ({
+                  value:
+                    weightUnit === "jin"
+                      ? Math.round(p.weight_kg * 20) / 10
+                      : Math.round(p.weight_kg * 10) / 10,
+                  recorded_at: p.recorded_at,
+                }))}
+                unit={unitLabel}
+              />
+            ) : (
+              <p className="py-6 text-center text-[12px] text-muted">暂无体重记录</p>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-line bg-elevated p-3.5">
+            <p className="text-[12px] font-bold text-ink">围度趋势（cm）</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {CIRCUMFERENCE_GROUPS.flatMap((g) => g.keys).map((k) => {
+                const on = chartMeasure === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setChartMeasure(k)}
+                    className={`pressable rounded-md px-2.5 py-1 text-[11px] font-bold ${
+                      on ? "bg-tint text-accent-text" : "border border-line bg-bg text-muted"
+                    }`}
+                  >
+                    {KEY_LABELS[k]}
+                  </button>
+                );
+              })}
+            </div>
+            {measureSeries.length ? (
+              <TrendChart points={measureSeries} unit="cm" />
+            ) : (
+              <p className="py-6 text-center text-[12px] text-muted">
+                暂无「{KEY_LABELS[chartMeasure]}」记录，去「数据」页点击人体即可记录
+              </p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Tab 3: 记录 */}
+      {tab === "records" && (
+        <div className="mt-3.5 space-y-3.5">
+          <section className="rounded-xl border border-line bg-elevated p-3.5">
+            <p className="text-[12px] font-bold text-ink">围度与体脂记录</p>
+            {metrics.entries.length ? (
+              <div className="mt-2 divide-y divide-line">
+                {metrics.entries.slice(0, 40).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 py-2.5"
+                  >
+                    <div>
+                      <p className="text-[13px] font-semibold text-ink">
+                        {entry.key === "body_fat" ? "体脂率" : KEY_LABELS[entry.key]}
+                      </p>
+                      <p className="text-[11px] text-muted">{formatDateTime(entry.recorded_at)}</p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="num text-[14px] font-bold text-ink">
+                        {entry.value} {entry.key === "body_fat" ? "%" : "cm"}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="删除记录"
+                        onClick={() => setMetrics(deleteBodyEntry(me?.id, entry.id))}
+                        className="pressable rounded-md p-1 text-muted"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="py-5 text-center text-[12px] text-muted">还没有围度或体脂记录</p>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-line bg-elevated p-3.5">
+            <p className="text-[12px] font-bold text-ink">体重记录</p>
+            {weightHistory.length ? (
+              <div className="mt-2 divide-y divide-line">
+                {[...weightHistory].reverse().map((w, idx) => (
+                  <div
+                    key={`${w.recorded_at}-${idx}`}
+                    className="flex items-center justify-between py-2.5"
+                  >
+                    <span className="text-[12px] text-muted">{formatDateTime(w.recorded_at)}</span>
+                    <span className="num text-[14px] font-bold text-ink">
+                      {formatDisplayWeight(w.weight_kg, weightUnit)} {unitLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="py-5 text-center text-[12px] text-muted">暂无体重历史</p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* 弹窗：记体重 */}
+      {weightModalOpen &&
+        createPortal(
+          <BottomSheet title={`记录体重（${unitLabel}）`} onClose={() => setWeightModalOpen(false)}>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={weightInput}
+              onChange={(e) => setWeightInput(e.target.value)}
+              placeholder={weightUnit === "jin" ? "例如 140" : "例如 70.5"}
+              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              autoFocus
+            />
+            <button
+              type="button"
+              disabled={savingWeight}
+              onClick={() => void saveWeight()}
+              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink disabled:opacity-50"
+            >
+              {savingWeight ? "保存中…" : "保存"}
+            </button>
+          </BottomSheet>,
+          document.body,
+        )}
+
+      {/* 弹窗：目标体重 */}
+      {targetModalOpen &&
+        createPortal(
+          <BottomSheet title={`设定目标体重（${unitLabel}）`} onClose={() => setTargetModalOpen(false)}>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={targetInput}
+              onChange={(e) => setTargetInput(e.target.value)}
+              placeholder={weightUnit === "jin" ? "例如 130" : "例如 65"}
+              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={saveTarget}
+              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+            >
+              保存
+            </button>
+          </BottomSheet>,
+          document.body,
+        )}
+
+      {/* 弹窗：体脂率 */}
+      {fatModalOpen &&
+        createPortal(
+          <BottomSheet title="体脂率（%）" onClose={() => setFatModalOpen(false)}>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={fatInput}
+              onChange={(e) => setFatInput(e.target.value)}
+              placeholder="例如 18.5"
+              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={handleEstimateBodyFat}
+              className="pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-bg py-2.5 text-[12.5px] font-bold text-accent-text"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              按围度估算体脂（需身高 + 脖围 + 腰围）
+            </button>
+            <button
+              type="button"
+              onClick={saveFat}
+              className="pressable mt-3 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+            >
+              保存
+            </button>
+          </BottomSheet>,
+          document.body,
+        )}
+
+      {/* 弹窗：记录身体围度 */}
+      {activeGroup &&
+        createPortal(
+          <BottomSheet title={`记录${activeGroup.label}（cm）`} onClose={() => setActiveGroup(null)}>
+            <div className="mt-3 space-y-2.5">
+              {activeGroup.keys.map((k) => (
+                <div key={k}>
+                  <label className="text-[11px] font-bold text-muted">{KEY_LABELS[k]}</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={groupDraft[k] || ""}
+                    onChange={(e) => setGroupDraft((prev) => ({ ...prev, [k]: e.target.value }))}
+                    placeholder="输入厘米数，如 36.5"
+                    className="num mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
+                  />
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={saveGroup}
+              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+            >
+              保存记录
+            </button>
+          </BottomSheet>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function BottomSheet({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-3" onClick={onClose}>
+      <div
+        className="w-full max-w-md rounded-2xl border border-line bg-elevated p-4 pb-[max(16px,env(safe-area-inset-bottom))]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-ink">{title}</h3>
+          <button type="button" onClick={onClose} className="text-sm font-semibold text-muted">
+            关闭
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function TrendChart({
+  points,
+  unit,
+}: {
+  points: { value: number; recorded_at: string }[];
+  unit: string;
+}) {
+  const width = 320;
+  const height = 110;
+  const series = points.length === 1 ? [points[0], points[0]] : points;
+  const vals = series.map((p) => p.value);
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+
+  const coords = series.map((p, idx) => {
+    const x = (idx / (series.length - 1)) * (width - 28) + 14;
+    const y = 16 + (1 - (p.value - min) / span) * (height - 34);
+    return { x, y, value: p.value };
+  });
+
+  const latest = points[points.length - 1];
+  const first = points[0];
+  const diff = Math.round((latest.value - first.value) * 10) / 10;
+
+  return (
+    <div className="mt-2">
+      <div className="flex items-baseline justify-between text-[11px] text-muted">
+        <span className="num">
+          区间 {min} ~ {max} {unit}
+        </span>
+        <span className="num font-semibold text-ink">
+          最新 {latest.value} {unit}
+          {points.length >= 2 && diff !== 0 ? ` (${diff > 0 ? "+" : ""}${diff})` : ""}
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 h-28 w-full">
+        <polyline
+          points={coords.map((c) => `${c.x},${c.y}`).join(" ")}
+          fill="none"
+          stroke="var(--accent-text)"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {coords.map((c, idx) => (
+          <circle
+            key={idx}
+            cx={c.x}
+            cy={c.y}
+            r={idx === coords.length - 1 ? 4.2 : 2.6}
+            fill={idx === coords.length - 1 ? "var(--accent)" : "var(--surface)"}
+            stroke="var(--accent-text)"
+            strokeWidth="1.5"
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${m}-${day} ${hh}:${mm}`;
+}

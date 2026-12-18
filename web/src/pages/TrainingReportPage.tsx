@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react";
 import { toPng } from "html-to-image";
 import { BODY_MUSCLES, BodyAnatomySvg, type BodyFace, type BodyMuscle } from "../components/BodyAnatomySvg";
-import { fetchPeriodReport, resetCoachChat } from "../lib/api";
+import { api, fetchPeriodReport, resetCoachChat } from "../lib/api";
 import { feedbackError, toast } from "../feedback";
+import type { TrainingSession } from "../types";
 
 export function TrainingReportPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const qc = useQueryClient();
-  const [period, setPeriod] = useState<"week" | "month">("week");
+  const initialPeriod = searchParams.get("period") === "month" ? "month" : "week";
+  const [period, setPeriod] = useState<"week" | "month">(initialPeriod);
   const [offset, setOffset] = useState(0);
   const [face, setFace] = useState<BodyFace>("front");
   const [saving, setSaving] = useState(false);
@@ -49,6 +52,45 @@ export function TrainingReportPage() {
       setRetrying(false);
     }
   }
+
+  const { data: sessions = [] } = useQuery({
+    queryKey: ["training-sessions", "records-150"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=150"),
+  });
+
+  const periodVolumeKg = useMemo(() => {
+    if (!report) return 0;
+    let total = 0;
+    for (const s of sessions) {
+      if (s.status !== "done" && s.status !== "active") continue;
+      if (s.session_date < report.start_date || s.session_date > report.end_date) continue;
+      for (const set of s.sets) {
+        if (!set.completed) continue;
+        const w = set.actual_weight ?? set.target_weight ?? 0;
+        const r = set.actual_reps ?? 0;
+        if (w > 0 && r > 0) total += w * r;
+      }
+    }
+    return Math.round(total);
+  }, [report, sessions]);
+
+  const sortedMuscles = useMemo(() => {
+    const rows = report?.muscle_pulse || [];
+    const list = BODY_MUSCLES.map((m) => {
+      const hit = rows.find((r) => r.muscle === m);
+      const count = hit
+        ? ((hit as unknown as { count_period?: number }).count_period ?? hit.count_30d ?? 0)
+        : 0;
+      return { muscle: m, count };
+    });
+    const maxCount = Math.max(1, ...list.map((i) => i.count));
+    return list
+      .sort((a, b) => b.count - a.count)
+      .map((item) => ({
+        ...item,
+        pct: item.count > 0 ? Math.max(10, Math.round((item.count / maxCount) * 100)) : 0,
+      }));
+  }, [report?.muscle_pulse]);
 
   const diagnosisStalled = report?.ai_status === "failed" || (report?.ai_status === "pending" && polls >= 12);
 
@@ -219,14 +261,15 @@ export function TrainingReportPage() {
               </h1>
               <p className="mt-1 text-[11.5px] font-semibold text-muted">
                 {report.start_date} 至 {report.end_date}
+                {report.stats.total_minutes > 0 ? ` · ${report.stats.total_minutes} 分钟` : ""}
               </p>
 
               <div className="mt-4 grid grid-cols-4 gap-2 border-t border-line pt-3 text-center">
                 <StatBox label="完成" value={String(report.stats.sessions)} unit="场" />
                 <StatBox
-                  label="时长"
-                  value={report.stats.total_minutes > 0 ? String(report.stats.total_minutes) : "—"}
-                  unit={report.stats.total_minutes > 0 ? "分" : ""}
+                  label="总容量"
+                  value={periodVolumeKg > 0 ? periodVolumeKg.toLocaleString("zh-CN") : "—"}
+                  unit={periodVolumeKg > 0 ? "kg" : ""}
                 />
                 <StatBox label="组数" value={String(report.stats.total_sets)} unit="组" />
                 <StatBox label="PR" value={String(report.stats.pr_count)} unit="个" highlight />
@@ -257,28 +300,31 @@ export function TrainingReportPage() {
                   ))}
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-3">
+              <div className="mt-3 flex items-center gap-3.5">
                 <BodyAnatomySvg mode="heatmap" face={face} levels={levels} />
-                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {BODY_MUSCLES.map((m) => {
-                    const row = report.muscle_pulse.find((r) => r.muscle === m);
-                    const cnt =
-                      ((row as unknown as { count_period?: number } | undefined)?.count_period ??
-                        row?.count_30d ??
-                        0);
-                    return (
+                <div className="min-w-0 flex-1 space-y-2">
+                  {sortedMuscles.map((item) => (
+                    <div key={item.muscle} className="flex items-center gap-2">
+                      <span className="w-7 shrink-0 text-[11.5px] font-bold text-ink">
+                        {item.muscle}
+                      </span>
+                      <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-bg">
+                        {item.count > 0 && (
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-text)] transition-all"
+                            style={{ width: `${item.pct}%` }}
+                          />
+                        )}
+                      </div>
                       <span
-                        key={m}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
-                          cnt > 0
-                            ? "border-accent bg-tint text-accent-text"
-                            : "border-line bg-bg text-muted"
+                        className={`num w-7 shrink-0 text-right text-[11px] font-bold ${
+                          item.count > 0 ? "text-ink" : "text-muted/60"
                         }`}
                       >
-                        {m} <span className="num">{cnt}</span>
+                        {item.count}场
                       </span>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -343,30 +389,35 @@ export function TrainingReportPage() {
               )}
             </div>
 
-            {/* 主力动作表现 */}
+            {/* 核心动作表现 */}
             {report.key_lifts.length > 0 && (
               <div className="rounded-[20px] border border-line bg-elevated p-4">
-                <p className="text-[13px] font-extrabold text-ink">主力动作表现</p>
+                <p className="text-[13px] font-extrabold text-ink">核心动作表现</p>
                 <ul className="mt-2.5 divide-y divide-line">
                   {report.key_lifts.map((lift) => (
-                    <li
-                      key={lift.exercise_name}
-                      className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-bold text-ink">
-                          {lift.exercise_name}
-                        </p>
-                        <p className="text-[11px] text-muted">{lift.load}</p>
-                      </div>
-                      <span
-                        className={`shrink-0 text-[11.5px] font-extrabold ${
-                          lift.is_pr ? "text-ok" : "text-accent-text"
-                        }`}
+                    <li key={lift.exercise_name}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(`/training/exercise/${encodeURIComponent(lift.exercise_name)}`)
+                        }
+                        className="pressable flex w-full items-center justify-between gap-2 py-2 text-left"
                       >
-                        {lift.is_pr ? "PR · " : ""}
-                        {lift.delta_label}
-                      </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-bold text-ink">
+                            {lift.exercise_name}
+                          </p>
+                          <p className="text-[11px] text-muted">{lift.load}</p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[11.5px] font-extrabold ${
+                            lift.is_pr ? "text-ok" : "text-accent-text"
+                          }`}
+                        >
+                          {lift.is_pr ? "PR · " : ""}
+                          {lift.delta_label} ›
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>

@@ -11,6 +11,7 @@ export type TrendPoint = {
   weight: number;
   reps: number | null;
   volume?: number | null;
+  oneRm?: number | null;
 };
 
 function cssVar(name: string, fallback: string) {
@@ -18,13 +19,15 @@ function cssVar(name: string, fallback: string) {
   return v || fallback;
 }
 
-/** 重量或单场容量走势。纵轴单位都是 kg。 */
+/** 重量、估算 1RM 或单场容量走势。 */
 export function WeightTrendChart({
   points,
   metric = "weight",
+  unit = "kg",
 }: {
   points: TrendPoint[];
-  metric?: "weight" | "volume";
+  metric?: "weight" | "1rm" | "volume";
+  unit?: "kg" | "jin";
 }) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -51,30 +54,45 @@ export function WeightTrendChart({
     const muted = cssVar("--text-2", cssVar("--ink-muted", "currentColor"));
     const line = cssVar("--line", "currentColor");
     const accent = cssVar("--accent", "currentColor");
+    const accentText = cssVar("--accent-text", ink);
     const bg = cssVar("--surface", cssVar("--bg-elevated", "transparent"));
 
+    const mul = unit === "jin" ? 2 : 1;
+    const unitLabel = unit === "jin" ? "斤" : "kg";
     const labels = points.map((p) => p.date.slice(5));
-    const values = points.map((p) => (metric === "volume" ? p.volume ?? 0 : p.weight));
+    const values = points.map((p) => {
+      const raw =
+        metric === "volume"
+          ? p.volume ?? 0
+          : metric === "1rm"
+            ? p.oneRm ?? p.weight
+            : p.weight;
+      return Math.round(raw * mul * 10) / 10;
+    });
 
     inst.setOption({
-      animationDuration: 480,
+      animationDuration: 420,
       grid: { left: 8, right: 12, top: 28, bottom: 8, containLabel: true },
       tooltip: {
         trigger: "axis",
         backgroundColor: ink,
         borderWidth: 0,
+        padding: [8, 10],
         textStyle: { color: bg, fontSize: 12 },
         formatter: (raw: unknown) => {
           const item = Array.isArray(raw) ? raw[0] : raw;
           const idx = (item as { dataIndex?: number }).dataIndex ?? 0;
           const p = points[idx];
+          const val = values[idx];
           if (!p) return "";
           if (metric === "volume") {
-            const vol = p.volume ?? 0;
-            return `${p.date}<br/><b>容量 ${vol.toLocaleString("zh-CN")} kg</b>`;
+            return `${p.date}<br/><b>容量 ${val.toLocaleString("zh-CN")} ${unitLabel}</b>`;
+          }
+          if (metric === "1rm") {
+            return `${p.date}<br/><b>估算 1RM ${val} ${unitLabel}</b>`;
           }
           const reps = p.reps != null ? ` × ${p.reps}` : "";
-          return `${p.date}<br/><b>${p.weight} kg${reps}</b>`;
+          return `${p.date}<br/><b>${val} ${unitLabel}${reps}</b>`;
         },
       },
       xAxis: {
@@ -102,17 +120,17 @@ export function WeightTrendChart({
           data: values,
           smooth: 0.25,
           symbol: "circle",
-          symbolSize: 9,
+          symbolSize: 8,
           showSymbol: true,
-          lineStyle: { width: 2.5, color: ink },
+          lineStyle: { width: 2.5, color: accentText },
           itemStyle: {
             color: accent,
-            borderColor: ink,
+            borderColor: accentText,
             borderWidth: 2,
           },
           areaStyle: {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: hexAlpha(accent, 0.45) },
+              { offset: 0, color: hexAlpha(accent, 0.35) },
               { offset: 1, color: hexAlpha(accent, 0.02) },
             ]),
           },
@@ -127,7 +145,7 @@ export function WeightTrendChart({
         },
       ],
     });
-  }, [points, metric]);
+  }, [points, metric, unit]);
 
   if (points.length === 0) return null;
   return <div ref={host} className="h-[220px] w-full" />;

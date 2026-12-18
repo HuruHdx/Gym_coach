@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -299,11 +299,15 @@ export function CoachPage({ profile }: Props) {
       String(s.session_date || "").slice(0, 10) === today
     );
   }).length;
-  const convQueryKey = reviewSessionId
-    ? ["chat-review", me?.id, reviewSessionId]
-    : ["chat-conversation", me?.id];
+  const convQueryKey = useMemo(
+    () =>
+      reviewSessionId
+        ? (["chat-review", me?.id, reviewSessionId] as const)
+        : (["chat-conversation", me?.id] as const),
+    [me?.id, reviewSessionId],
+  );
   const { data: conversation, isLoading: conversationLoading } = useQuery({
-    queryKey: convQueryKey,
+    queryKey: [...convQueryKey],
     queryFn: () =>
       reviewSessionId
         ? api<ConversationState>("/api/chat/conversation", {
@@ -357,7 +361,21 @@ export function CoachPage({ profile }: Props) {
     if (!conversation) return;
     const rows = conversation.messages || [];
     const lastId = rows.length ? rows[rows.length - 1].id : "";
-    const sig = `${conversation.conversation_id}|${rows.length}|${lastId}`;
+    // 条数/lastId 不变时，卡片 status 也可能已从 draft→expired/confirmed，必须纳入签名
+    const statusSig = rows
+      .map((row) => {
+        const cardSt = row.card?.status || "";
+        const companions = Array.isArray(row.card?.meta?.companion_cards)
+          ? (row.card?.meta?.companion_cards as Array<{ status?: string; card_type?: string }>)
+          : [];
+        const pc =
+          row.card?.card_type === "profile_confirm"
+            ? row.card.status || ""
+            : companions.find((c) => c?.card_type === "profile_confirm")?.status || "";
+        return `${row.id}:${cardSt}:${pc}`;
+      })
+      .join(",");
+    const sig = `${conversation.conversation_id}|${rows.length}|${lastId}|${statusSig}`;
     if (hydrated && convIdRef.current === conversation.conversation_id && syncedSigRef.current === sig) {
       return;
     }
@@ -366,6 +384,24 @@ export function CoachPage({ profile }: Props) {
     setMessages(fromApiMessages(rows));
     setHydrated(true);
   }, [conversation, hydrated]);
+
+  // 切回前台时兜底刷新会话，避免多张草稿 status 滞后
+  useEffect(() => {
+    const refreshIfIdle = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") return;
+      if (pending?.status === "pending") return;
+      void qc.invalidateQueries({ queryKey: convQueryKey });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshIfIdle();
+    };
+    window.addEventListener("focus", refreshIfIdle);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", refreshIfIdle);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [qc, convQueryKey, pending?.status]);
 
   // 思考秒数：基于 store.startedAt 续算，切 Tab 回来不归零
   useEffect(() => {
@@ -794,7 +830,20 @@ export function CoachPage({ profile }: Props) {
             </div>
           )}
 
-          {displayMessages.map((m) => {
+          {(() => {
+            let lastDraftIdx = -1;
+            displayMessages.forEach((row, i) => {
+              if (row.role === "assistant" && row.card?.card_type === "training_draft") {
+                lastDraftIdx = i;
+              }
+            });
+            const supersedeDraft = (card: CardBlock): CardBlock => ({
+              ...card,
+              status: "expired",
+              actions: [],
+              meta: { ...(card.meta || {}), expired_reason: "superseded" },
+            });
+            return displayMessages.map((m, msgIdx) => {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end rise-in">
@@ -824,6 +873,13 @@ export function CoachPage({ profile }: Props) {
             if (m.role === "assistant") {
               const isPendingError =
                 pending?.status === "error" && m.id === `pending-error-${pending.requestId}`;
+              const draftCard =
+                m.card?.card_type === "training_draft"
+                  ? msgIdx < lastDraftIdx && !isDraftLocked(m.card.status)
+                    ? supersedeDraft(m.card)
+                    : m.card
+                  : undefined;
+              const draftLocked = draftCard ? isDraftLocked(draftCard.status) : false;
               return (
                 <div key={m.id} className="flex flex-col gap-2 rise-in">
                   <div className="flex gap-2.5">
@@ -900,15 +956,15 @@ export function CoachPage({ profile }: Props) {
                           </div>
                         )}
 
-                      {m.card && m.card.card_type === "training_draft" && (
+                      {draftCard && (
                         <div className="mt-2.5">
                           <DraftCard
                             card={
-                              isDraftLocked(m.card.status) ||
-                              Number(m.card.meta?.target_date_offset || 0) === 1 ||
-                              !cardMatchesToday(m.card, todaySession)
-                                ? m.card
-                                : { ...m.card, status: "confirmed" }
+                              draftLocked ||
+                              Number(draftCard.meta?.target_date_offset || 0) === 1 ||
+                              !cardMatchesToday(draftCard, todaySession)
+                                ? draftCard
+                                : { ...draftCard, status: "confirmed" }
                             }
                             todayStatus={todayStatus}
                             todayDoneCount={todayDoneCount}
@@ -917,11 +973,11 @@ export function CoachPage({ profile }: Props) {
                               handleAdopted(session, confirmedCard, m.id, m.turnId)
                             }
                           />
-                          {/* 草稿下方挂微调胶囊；已采纳/锁定后隐藏，避免过时按钮残留 */}
+                          {/* 草稿下方挂微调胶囊；已采纳/锁定/被新草稿顶替后隐藏 */}
                           {!(
-                            isDraftLocked(m.card.status) ||
-                            (Number(m.card.meta?.target_date_offset || 0) !== 1 &&
-                              cardMatchesToday(m.card, todaySession))
+                            draftLocked ||
+                            (Number(draftCard.meta?.target_date_offset || 0) !== 1 &&
+                              cardMatchesToday(draftCard, todaySession))
                           ) &&
                             m.suggestions &&
                             m.suggestions.length > 0 && (
@@ -949,10 +1005,10 @@ export function CoachPage({ profile }: Props) {
                       )}
 
                       {!(
-                        m.card?.card_type === "training_draft" &&
-                        (isDraftLocked(m.card.status) ||
-                          (Number(m.card.meta?.target_date_offset || 0) !== 1 &&
-                            cardMatchesToday(m.card, todaySession)))
+                        draftCard &&
+                        (draftLocked ||
+                          (Number(draftCard.meta?.target_date_offset || 0) !== 1 &&
+                            cardMatchesToday(draftCard, todaySession)))
                       ) &&
                         (m.companionCards || []).map((extra, idx) =>
                           extra.card_type === "plan_recommend" ? (
@@ -973,7 +1029,8 @@ export function CoachPage({ profile }: Props) {
             }
 
             return null;
-          })}
+          });
+          })()}
 
           <div ref={scrollRef} />
         </div>

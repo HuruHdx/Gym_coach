@@ -389,19 +389,11 @@ def _phrase_refused(text: str, phrase: str) -> bool:
     return not _keyword_requested(text, phrase)
 
 
-def _in_library(phrase: str) -> bool:
-    canon = canonicalize_exercise(phrase)
-    if canon in EXERCISE_BY_NAME:
-        return True
-    if len(phrase) < 2:
-        return False
-    return any(phrase in name for name in EXERCISE_BY_NAME)
-
-
 def named_banned_exercises(raw: str, focus: list[str], injuries: list[str]) -> list[str]:
-    """这句点到、且要先问的动作。没点名的不在这里。
+    """这句点到、且因伤痛要先问的动作。没点名的不在这里。
 
-    库里的伤痛动作要问。用户点了名、但动作库里没有的，也按同样优先级先问，不写死某一个名字。
+    仅当明确匹配到动作库真实动作、且该动作触发 is_banned_for_injuries 时才拦截。
+    纯器械/修饰词（如「杠铃的」「哑铃的」）与库外杜撰名不截胡，交排课 Harness / LLM。
     「不过头」「不要硬拉」这种否定不算。
     """
     if not injuries:
@@ -443,8 +435,6 @@ def named_banned_exercises(raw: str, focus: list[str], injuries: list[str]) -> l
         banned = is_banned_for_injuries(canon, injuries) or is_banned_for_injuries(phrase, injuries)
         if banned:
             _remember(found, canon if canon in EXERCISE_BY_NAME or canon != phrase else phrase)
-        elif not _in_library(phrase):
-            _remember(found, phrase)
     return found
 
 
@@ -508,22 +498,24 @@ def _injury_spoken(injuries: list[str]) -> str:
     return "、".join(parts) or "有伤处"
 
 
-def _safer_offer(injuries: list[str]) -> tuple[str, str]:
-    """按钮文案，以及问句里要换成的具体做法。"""
-    joined = "".join(injuries or [])
-    if any(key in joined for key in ("腰", "背", "脊椎")):
-        return "换成臀桥", "臀桥这类更轻的后链"
-    if any(key in joined for key in ("膝", "髌", "半月板")):
-        return "换成少冲击的", "少冲击、少屈膝的动作"
-    if "肩" in joined:
-        return "换成不过头的", "不过头的推举"
-    if any(key in joined for key in ("腕", "肘")):
-        return "换成更轻的", "对腕肘负担更小的动作"
-    return "换成更轻的同类", "对伤处更轻的同类动作"
+_INJURY_MUSCLE_MAP = {
+    "膝": ("腿", "臀", "全身"),
+    "腰": ("背", "腿", "臀", "核心", "全身"),
+    "肩": ("肩", "胸", "背", "臂", "全身"),
+    "腕": ("胸", "背", "肩", "臂", "全身"),
+    "肘": ("胸", "背", "臂", "全身"),
+    "踝": ("腿", "全身"),
+}
 
 
-def _safer_direction(injuries: list[str]) -> str:
-    _label, offer = _safer_offer(injuries)
+def _safer_offer(muscles: list[str] | None = None) -> tuple[str, str]:
+    """通用安全确认文案：不跨部位硬塞具体替代动作名，也不把部位字写进可再被伤病关键词误杀的短句。"""
+    _ = muscles  # 部位语境由 draft_title / 排课 Harness 承接，此处只给中性方向
+    return "换成更稳妥的", "对伤处更稳妥、仍贴合本场的动作"
+
+
+def _safer_direction(muscles: list[str] | None = None) -> str:
+    _label, offer = _safer_offer(muscles)
     return f"可以换成{offer}。"
 
 
@@ -544,22 +536,66 @@ def _sites_for_named(injuries: list[str], names: list[str]) -> list[str]:
     return sites
 
 
+def _session_muscles(
+    muscles: list[str] | None = None,
+    draft_items: list[Any] | None = None,
+) -> list[str]:
+    out: list[str] = []
+    for m in muscles or []:
+        name = str(m or "").strip()
+        if name and name not in out:
+            out.append(name)
+    for row in draft_items or []:
+        meta = row.get("meta") if isinstance(row, dict) else getattr(row, "meta", None)
+        if not isinstance(meta, dict):
+            continue
+        name = str(meta.get("muscle") or "").strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def injuries_relevant_to_session(
+    injuries: list[str],
+    muscles: list[str] | None = None,
+    draft_items: list[Any] | None = None,
+) -> list[str]:
+    """仅返回与本场训练部位相关的伤病；无关旧伤不触发加重谨慎闸门。"""
+    session = _session_muscles(muscles, draft_items)
+    if not injuries:
+        return []
+    if not session:
+        # 部位未知时保守：仍视为相关，避免漏拦上肢加重
+        return [str(item).strip() for item in injuries if str(item).strip()]
+    matched: list[str] = []
+    for inj in injuries:
+        site = str(inj).strip()
+        if not site:
+            continue
+        hit = False
+        for key, target_muscles in _INJURY_MUSCLE_MAP.items():
+            if key in site and any(m in target_muscles for m in session):
+                hit = True
+                break
+        if hit:
+            matched.append(site)
+    return matched
+
+
 def injury_confirm(
     injuries: list[str],
     names: list[str],
     raw: str,
     focus: list[str],
     draft_title: str | None = None,
+    muscles: list[str] | None = None,
 ) -> dict[str, Any]:
     """第一次点名伤痛动作：只问一句，不出卡片。"""
     matched = _sites_for_named(injuries, names)
     sites = matched or [str(item).strip() for item in injuries or [] if str(item).strip()]
     shown = "、".join(spoken_name(name, raw, focus) for name in names)
     session = draft_title or "今天的课"
-    if matched or len(sites) <= 1:
-        label, offer = _safer_offer(sites)
-    else:
-        label, offer = "换成更轻的同类", "对伤处更轻的同类动作"
+    label, offer = _safer_offer(muscles)
     safer_prompt = f"继续排{session}，避开伤痛动作。可以换成{offer}。"
     insist_prompt = f"还是要{shown}"
     return {
@@ -673,7 +709,7 @@ def reconcile_requested_injury_drop(
         return blocks
     where = "、".join(injuries) if injuries else "伤痛"
     shown = "、".join(spoken_name(name, raw, focus) for name in asked)
-    text = f"{where}伤做{shown}负担大，这版不加。{_safer_direction(injuries)}"
+    text = f"{where}伤做{shown}负担大，这版不加。{_safer_direction()}"
     title = previous_title if previous_title and not title_matches_dropped(previous_title, asked) else None
     if title is None:
         card = next((block for block in blocks if getattr(block, "kind", None) == "card"), None)
@@ -729,14 +765,6 @@ def apply_injury_insist(
 
 _DISMISSAL_CUES = ("没什么问题", "没啥问题", "应该没事", "感觉还好", "问题不大", "没事吧", "影响不大", "能练吧")
 _RECOVERY_CLEAR_CUES = ("彻底好了", "完全好了", "完全不疼", "完全不痛", "痊愈", "已经好透", "早好了")
-_INJURY_MUSCLE_MAP = {
-    "膝": ("腿", "臀", "全身"),
-    "腰": ("背", "腿", "臀", "核心", "全身"),
-    "肩": ("肩", "胸", "背", "臂", "全身"),
-    "腕": ("胸", "背", "肩", "臂", "全身"),
-    "肘": ("胸", "背", "臂", "全身"),
-    "踝": ("腿", "全身"),
-}
 
 
 def ambiguous_injury_dismissal(
@@ -769,7 +797,7 @@ def ambiguous_injury_dismissal(
     if not matched_sites:
         return None
     spoken = "、".join(matched_sites)
-    safer_label, safer_offer = _safer_offer(matched_sites)
+    safer_label, safer_offer = _safer_offer(muscles)
     return {
         "text": (
             f"档案里还记着你{spoken}有伤，这次安排前想先跟你确认一下："

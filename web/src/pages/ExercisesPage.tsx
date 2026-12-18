@@ -148,6 +148,7 @@ export function ExercisesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const muscleFromUrl = searchParams.get("muscle");
+  const qFromUrl = searchParams.get("q")?.trim() || "";
   const validUrlMuscle =
     muscleFromUrl && (MUSCLE_OPTIONS as readonly string[]).includes(muscleFromUrl)
       ? muscleFromUrl
@@ -157,10 +158,18 @@ export function ExercisesPage() {
     validUrlMuscle && validUrlMuscle !== savedState.lastUrlMuscle,
   );
 
-  const [draftQ, setDraftQ] = useState(() => (isFreshUrlMuscle ? "" : savedState.draftQ));
-  const [q, setQ] = useState(() => (isFreshUrlMuscle ? "" : savedState.q));
+  const [draftQ, setDraftQ] = useState(() =>
+    qFromUrl ? qFromUrl : isFreshUrlMuscle ? "" : savedState.draftQ,
+  );
+  const [q, setQ] = useState(() =>
+    qFromUrl ? qFromUrl : isFreshUrlMuscle ? "" : savedState.q,
+  );
   const [muscle, setMuscle] = useState(() =>
-    isFreshUrlMuscle && validUrlMuscle ? validUrlMuscle : savedState.muscle,
+    qFromUrl
+      ? "全部"
+      : isFreshUrlMuscle && validUrlMuscle
+        ? validUrlMuscle
+        : savedState.muscle,
   );
   const [subRegion, setSubRegion] = useState<string | null>(() =>
     isFreshUrlMuscle ? null : savedState.subRegion,
