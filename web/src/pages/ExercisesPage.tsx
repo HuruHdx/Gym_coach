@@ -90,6 +90,18 @@ const savedState: CatalogSessionState = {
   lastUrlMuscle: null,
 };
 
+export function clearExercisesSavedState() {
+  savedState.draftQ = "";
+  savedState.q = "";
+  savedState.muscle = "全部";
+  savedState.subRegion = null;
+  savedState.gear = null;
+  savedState.modality = null;
+  savedState.mainScrollTop = 0;
+  savedState.asideScrollTop = 0;
+  savedState.lastUrlMuscle = null;
+}
+
 function groupByGear(items: CatalogItem[]): { gear: string; items: CatalogItem[] }[] {
   const buckets = new Map<string, CatalogItem[]>();
   for (const item of items) {
@@ -554,7 +566,14 @@ export function ExercisesPage() {
                 )}
                 <Link
                   to="/coach"
-                  state={q ? { preset: `${q}怎么练` } : undefined}
+                  onClick={() => {
+                    if (!q) return;
+                    try {
+                      sessionStorage.setItem("coach_prefill", `__INPUT__:${q}怎么练`);
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
                   className="pressable rounded-full bg-tint px-3.5 py-1.5 text-[12px] font-bold text-accent-text"
                 >
                   去问燃教练

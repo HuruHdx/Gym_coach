@@ -43,8 +43,9 @@ def parse_target_reps_bounds(target_reps: str | None) -> tuple[int | None, int |
 
 
 def reference_set(sets: list[SetLike]) -> SetLike | None:
-    """下次参考用的那一组：已勾选里实际重量最高的一组。没有重量则取最后一组。"""
-    done = [s for s in sets if s.completed]
+    """下次参考用的那一组：已勾选正式组里实际重量最高的一组。没有重量则取最后一组。"""
+    working = [s for s in sets if not getattr(s, "is_warmup", False)] or sets
+    done = [s for s in working if s.completed]
     if not done:
         return None
     weighted = [s for s in done if s.actual_weight is not None]
@@ -54,7 +55,7 @@ def reference_set(sets: list[SetLike]) -> SetLike | None:
 
 
 def judge_performance(sets: list[SetLike]) -> str | None:
-    """先组数，再重量，再次数。
+    """先组数，再重量，再次数（热身组不计入正式表现）。
 
     - None: 一组都没勾，这次跳过
     - 没做完: 勾选组数少于计划
@@ -64,10 +65,12 @@ def judge_performance(sets: list[SetLike]) -> str | None:
     """
     if not sets:
         return None
-    done = [s for s in sets if s.completed]
+    working = [s for s in sets if not getattr(s, "is_warmup", False)]
+    target_sets = working or sets
+    done = [s for s in target_sets if s.completed]
     if not done:
         return None
-    if len(done) < len(sets):
+    if len(done) < len(target_sets):
         return "没做完"
 
     ref = reference_set(done)
@@ -99,9 +102,11 @@ def judge_performance(sets: list[SetLike]) -> str | None:
 
 
 def session_volume(sets: list[SetLike]) -> float:
-    """已勾选组的容量：实际重量 × 实际次数。没记重量或次数的组不计入。"""
+    """已勾选正式组的容量：实际重量 × 实际次数。热身组及没记重量/次数的组不计入。"""
     total = 0.0
     for s in sets:
+        if getattr(s, "is_warmup", False):
+            continue
         if not s.completed or s.actual_weight is None or s.actual_reps is None:
             continue
         total += float(s.actual_weight) * int(s.actual_reps)

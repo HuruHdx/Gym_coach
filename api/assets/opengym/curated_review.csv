@@ -1,0 +1,150 @@
+﻿seed_name_zh,seed_name_en,seed_muscle,seed_gear,seed_modality,slot_roles,match_status,matched_id,db_name_zh,db_name_en,db_muscle,db_gear,has_media,in_plans,approve
+平板杠铃卧推,barbell bench press,胸,杠铃,抗阻,"[""main""]",exact_en,0025,平板杠铃卧推,barbell bench press,胸,杠铃,1,0,1
+上斜杠铃卧推,barbell incline bench press,胸,杠铃,抗阻,"[""main""]",exact_en,0047,上斜杠铃卧推,barbell incline bench press,胸,杠铃,1,0,1
+下斜杠铃卧推,barbell decline bench press,胸,杠铃,抗阻,"[""main""]",exact_en,0033,杠铃下斜卧推,barbell decline bench press,胸,杠铃,0,0,1
+平板哑铃卧推,dumbbell bench press,胸,哑铃,抗阻,"[""main""]",exact_en,0289,哑铃卧推,dumbbell bench press,胸,哑铃,1,0,1
+上斜哑铃卧推,dumbbell incline bench press,胸,哑铃,抗阻,"[""main""]",exact_en,0314,上斜哑铃卧推,dumbbell incline bench press,胸,哑铃,1,1,1
+下斜哑铃卧推,dumbbell decline bench press,胸,哑铃,抗阻,"[""assist""]",exact_en,0301,哑铃下斜卧推,dumbbell decline bench press,胸,哑铃,0,0,1
+哑铃平板飞鸟,dumbbell fly,胸,哑铃,抗阻,"[""isolation""]",exact_en,0308,哑铃飞鸟,dumbbell fly,胸,哑铃,1,0,1
+哑铃上斜飞鸟,dumbbell incline fly,胸,哑铃,抗阻,"[""isolation""]",exact_en,0319,哑铃上斜飞鸟,dumbbell incline fly,胸,哑铃,0,0,1
+哑铃仰卧上拉,dumbbell pullover,胸,哑铃,抗阻,"[""assist""]",exact_en,0375,哑铃仰卧上拉,dumbbell pullover,胸,哑铃,1,0,1
+史密斯平板卧推,smith bench press,胸,史密斯,抗阻,"[""main""]",exact_en,0748,史密斯机卧推,smith bench press,胸,史密斯,0,0,1
+史密斯上斜卧推,smith incline bench press,胸,史密斯,抗阻,"[""main""]",exact_en,0757,史密斯机上斜卧推,smith incline bench press,胸,史密斯,0,0,1
+坐姿推胸机,lever chest press,胸,固定器械,抗阻,"[""main"", ""assist""]",exact_en,0576,杠杆推胸,lever chest press,胸,固定器械,0,0,1
+器械上斜推胸,lever incline chest press,胸,固定器械,抗阻,"[""assist""]",exact_en,1299,杠杆上斜胸推,lever incline chest press,胸,固定器械,0,0,1
+蝴蝶机夹胸,lever seated fly,胸,固定器械,抗阻,"[""isolation""]",exact_en,0596,杠杆坐姿飞鸟,lever seated fly,胸,固定器械,0,0,1
+绳索站姿夹胸,cable standing fly,胸,绳索,抗阻,"[""isolation""]",exact_en,0227,绳索站姿飞鸟,cable standing fly,胸,绳索,0,0,1
+绳索上斜夹胸(从下往上),cable low fly,胸,绳索,抗阻,"[""isolation""]",exact_en,0179,绳索低位飞鸟,cable low fly,胸,绳索,0,0,1
+绳索高位夹胸,cable middle fly,胸,绳索,抗阻,"[""isolation""]",exact_en,0188,绳索中位飞鸟,cable middle fly,胸,绳索,0,0,1
+俯卧撑,push-up,胸,自重,抗阻,"[""main"", ""assist""]",exact_en,0662,俯卧撑,push-up,胸,自重,1,0,1
+跪姿俯卧撑,kneeling push-up (male),胸,自重,抗阻,"[""assist""]",exact_en,3211,跪姿俯卧撑(男),kneeling push-up (male),胸,自重,0,0,1
+上斜俯卧撑,incline push-up,胸,自重,抗阻,"[""assist""]",exact_en,0493,上斜俯卧撑,incline push-up,胸,自重,1,0,1
+下斜俯卧撑,decline push-up,胸,自重,抗阻,"[""assist""]",exact_en,0279,下斜俯卧撑,decline push-up,胸,自重,1,0,1
+双杠臂屈伸(偏胸),chest dip,胸,自重,抗阻,"[""main"", ""assist""]",exact_en,0251,胸部双杠臂屈伸,chest dip,胸,自重,1,1,1
+引体向上,pull-up,背,自重,抗阻,"[""main""]",exact_en,0652,引体向上,pull-up,背,自重,1,0,1
+反手引体向上,chin-up,背,自重,抗阻,"[""main""]",exact_en,1326,反手引体向上,chin-up,背,自重,1,0,1
+器械辅助引体向上,assisted pull-up,背,固定器械,抗阻,"[""main"", ""assist""]",exact_en,0017,辅助引体向上,assisted pull-up,背,固定器械,1,0,1
+反向划船,inverted row,背,自重,抗阻,"[""assist""]",exact_en,0499,反向划船,inverted row,背,自重,1,0,1
+高位下拉,cable pulldown,背,绳索,抗阻,"[""main""]",exact_en,0198,绳索下拉,cable pulldown,背,绳索,1,0,1
+反握高位下拉,cable underhand pulldown,背,绳索,抗阻,"[""assist""]",exact_en,0245,绳索反握下拉,cable underhand pulldown,背,绳索,0,0,1
+直臂下压,cable straight arm pulldown,背,绳索,抗阻,"[""isolation""]",exact_en,0238,绳索直臂下拉,cable straight arm pulldown,背,绳索,1,0,1
+坐姿绳索划船,cable seated row,背,绳索,抗阻,"[""main"", ""assist""]",exact_en,0239,绳索直背坐姿划船,cable straight back seated row,背,绳索,0,0,1
+俯身杠铃划船,barbell bent over row,背,杠铃,抗阻,"[""main""]",exact_en,0027,俯身杠铃划船,barbell bent over row,背,杠铃,0,0,1
+硬拉,barbell deadlift,背,杠铃,抗阻,"[""main""]",exact_en,0032,杠铃硬拉,barbell deadlift,臀,杠铃,1,0,1
+杠铃耸肩,barbell shrug,背,杠铃,抗阻,"[""isolation""]",exact_en,0095,杠铃耸肩,barbell shrug,背,杠铃,1,0,1
+单臂哑铃划船,dumbbell one arm bent-over row,背,哑铃,抗阻,"[""main"", ""assist""]",exact_en,0292,哑铃单臂俯身划船,dumbbell one arm bent-over row,背,哑铃,0,0,1
+俯身哑铃划船,dumbbell bent over row,背,哑铃,抗阻,"[""assist""]",exact_en,0293,哑铃俯身划船,dumbbell bent over row,背,哑铃,0,0,1
+哑铃耸肩,dumbbell shrug,背,哑铃,抗阻,"[""isolation""]",exact_en,0406,哑铃耸肩,dumbbell shrug,背,哑铃,1,0,1
+坐姿器械划船,lever seated row,背,固定器械,抗阻,"[""main"", ""assist""]",exact_en,1350,杠杆坐姿划船,lever seated row,背,固定器械,0,0,1
+器械高位下拉,lever front pulldown,背,固定器械,抗阻,"[""main""]",exact_en,0579,杠杆前向下拉,lever front pulldown,背,固定器械,0,0,1
+T杠划船,lever reverse t-bar row,背,固定器械,抗阻,"[""main""]",exact_en,1349,杠杆反向T杠划船,lever reverse t-bar row,背,固定器械,0,0,1
+史密斯俯身划船,smith bent over row,背,史密斯,抗阻,"[""assist""]",exact_en,1359,史密斯机俯身划船,smith bent over row,背,史密斯,0,0,1
+山羊挺身,hyperextension,背,自重,抗阻,"[""assist""]",exact_en,0489,山羊挺身,hyperextension,背,自重,1,0,1
+站姿杠铃推举,barbell standing military press,肩,杠铃,抗阻,"[""main""]",exact_en,1162,杠铃站姿推举,barbell standing military press,肩,杠铃,1,0,1
+坐姿杠铃推举,barbell seated overhead press,肩,杠铃,抗阻,"[""main""]",exact_en,0091,杠铃坐姿过头推举,barbell seated overhead press,肩,杠铃,0,0,1
+杠铃后束划船,barbell rear delt row,肩,杠铃,抗阻,"[""assist""]",exact_en,0076,杠铃后束划船,barbell rear delt row,肩,杠铃,1,0,1
+坐姿哑铃推举,dumbbell seated shoulder press,肩,哑铃,抗阻,"[""main""]",exact_en,0405,坐姿哑铃推举,dumbbell seated shoulder press,肩,哑铃,0,0,1
+阿诺德推举,dumbbell arnold press,肩,哑铃,抗阻,"[""main"", ""assist""]",exact_en,2137,阿诺德推举,dumbbell arnold press,肩,哑铃,0,0,1
+哑铃侧平举,dumbbell lateral raise,肩,哑铃,抗阻,"[""isolation""]",exact_en,0334,哑铃侧平举,dumbbell lateral raise,肩,哑铃,1,1,1
+哑铃前平举,dumbbell front raise,肩,哑铃,抗阻,"[""isolation""]",exact_en,0310,哑铃前平举,dumbbell front raise,肩,哑铃,0,0,1
+俯身哑铃反向飞鸟,dumbbell reverse fly,肩,哑铃,抗阻,"[""isolation""]",exact_en,0383,哑铃反向飞鸟,dumbbell reverse fly,肩,哑铃,0,0,1
+史密斯推举,smith shoulder press,肩,史密斯,抗阻,"[""main""]",exact_en,0766,史密斯机肩部推举,smith shoulder press,肩,史密斯,0,0,1
+坐姿器械推肩,lever shoulder press,肩,固定器械,抗阻,"[""main""]",exact_en,0603,杠杆肩部推举,lever shoulder press,肩,固定器械,0,0,1
+器械侧平举,lever lateral raise,肩,固定器械,抗阻,"[""isolation""]",exact_en,0584,杠杆侧平举,lever lateral raise,肩,固定器械,0,0,1
+绳索侧平举,cable lateral raise,肩,绳索,抗阻,"[""isolation""]",exact_en,0178,绳索侧平举,cable lateral raise,肩,绳索,0,0,1
+绳索前平举,cable front raise,肩,绳索,抗阻,"[""isolation""]",exact_en,0162,绳索前平举,cable front raise,肩,绳索,0,0,1
+绳索面拉,cable standing face pull,肩,绳索,抗阻,"[""assist"", ""isolation""]",exact_en,5609,绳索站姿面拉,cable standing face pull,肩,绳索,1,0,1
+龙门架后束划船,cable rear delt row,肩,绳索,抗阻,"[""assist""]",exact_en,3914,龙门架后三角肌划船,cable rear delt row,肩,绳索,0,0,1
+壶铃站姿推举,kettlebell two arm military press,肩,壶铃,抗阻,"[""main""]",exact_en,0553,壶铃双臂军事推举,kettlebell two arm military press,肩,壶铃,0,0,1
+杠铃臀推,barbell hip thrust,臀,杠铃,抗阻,"[""main""]",exact_en,1060,杠铃臀推,barbell hip thrust,臀,杠铃,1,0,1
+杠铃臀桥,barbell glute bridge,臀,杠铃,抗阻,"[""main""]",exact_en,1409,杠铃臀桥,barbell glute bridge,臀,杠铃,1,0,1
+罗马尼亚硬拉,barbell romanian deadlift,臀,杠铃,抗阻,"[""main""]",exact_en,0085,杠铃罗马尼亚硬拉,barbell romanian deadlift,臀,杠铃,1,0,1
+相扑硬拉,barbell sumo deadlift,臀,杠铃,抗阻,"[""main""]",exact_en,0117,杠铃相扑硬拉,barbell sumo deadlift,臀,杠铃,1,0,1
+哑铃罗马尼亚硬拉,dumbbell romanian deadlift,臀,哑铃,抗阻,"[""main"", ""assist""]",exact_en,1459,哑铃罗马尼亚硬拉,dumbbell romanian deadlift,臀,哑铃,1,0,1
+哑铃相扑深蹲,dumbbell sumo squat,臀,哑铃,抗阻,"[""assist""]",exact_en,5121,哑铃相扑深蹲,dumbbell sumo squat,臀,哑铃,0,0,1
+哑铃臀桥,dumbbell glute bridge,臀,哑铃,抗阻,"[""assist""]",exact_en,3335,哑铃臀桥,dumbbell glute bridge,臀,哑铃,0,0,1
+史密斯臀推,smith hip thrust,臀,史密斯,抗阻,"[""main""]",exact_en,3110,史密斯机臀推,smith hip thrust,臀,史密斯,0,0,1
+器械臀推,lever hip thrust,臀,固定器械,抗阻,"[""main""]",exact_en,2146,杠杆臀推,lever hip thrust,臀,固定器械,0,0,1
+坐姿髋外展,lever seated hip abduction,臀,固定器械,抗阻,"[""isolation""]",exact_en,0597,杠杆坐姿髋外展,lever seated hip abduction,臀,固定器械,0,1,1
+绳索后踢腿,cable kickback v. 2,臀,绳索,抗阻,"[""isolation""]",exact_en,5120,绳索后踢 v. 2,cable kickback v. 2,臀,绳索,0,0,1
+绳索穿腿后拉,cable pull through,臀,绳索,抗阻,"[""assist""]",exact_en,1206,绳索穿腿拉,cable pull through,臀,绳索,1,0,1
+壶铃摇摆,kettlebell swing,臀,壶铃,抗阻,"[""main"", ""assist""]",exact_en,0549,壶铃摇摆,kettlebell swing,臀,壶铃,1,0,1
+自重臀桥,heel glute bridge,臀,自重,抗阻,"[""assist""]",exact_en,6435,脚跟臀桥,heel glute bridge,臀,自重,0,0,1
+侧卧髋外展(蚌式/抬腿),side hip abduction,臀,自重,抗阻,"[""isolation""]",exact_en,0710,侧向髋外展,side hip abduction,臀,自重,0,0,1
+杠铃深蹲,barbell full squat,腿,杠铃,抗阻,"[""main""]",exact_en,0043,杠铃全蹲,barbell full squat,臀,杠铃,1,0,1
+杠铃前蹲,barbell front squat,腿,杠铃,抗阻,"[""main""]",exact_en,0042,杠铃前蹲,barbell front squat,臀,杠铃,0,0,1
+杠铃弓步蹲,barbell lunge,腿,杠铃,抗阻,"[""assist""]",exact_en,0054,杠铃弓步蹲,barbell lunge,臀,杠铃,1,0,1
+史密斯深蹲,smith squat,腿,史密斯,抗阻,"[""main""]",exact_en,0770,史密斯机深蹲,smith squat,臀,史密斯,0,0,1
+哑铃高脚杯深蹲,dumbbell goblet squat,腿,哑铃,抗阻,"[""main"", ""assist""]",exact_en,1760,哑铃高脚杯深蹲,dumbbell goblet squat,腿,哑铃,1,0,1
+哑铃保加利亚分腿蹲,dumbbell bulgarian split squat,腿,哑铃,抗阻,"[""assist""]",exact_en,2290,哑铃保加利亚分腿蹲,dumbbell bulgarian split squat,腿,哑铃,1,0,1
+哑铃弓步蹲,dumbbell lunge,腿,哑铃,抗阻,"[""assist""]",exact_en,0336,哑铃弓步蹲,dumbbell lunge,臀,哑铃,1,0,1
+哑铃直腿/罗马尼亚硬拉,dumbbell deadlift,腿,哑铃,抗阻,"[""assist""]",exact_en,0300,哑铃硬拉,dumbbell deadlift,臀,哑铃,1,0,1
+45度倒蹬腿举,sled 45° leg press,腿,固定器械,抗阻,"[""main""]",exact_en,0739,滑车45度腿举,sled 45° leg press,臀,固定器械,1,0,1
+哈克深蹲,lever hack squat,腿,固定器械,抗阻,"[""main""]",exact_en,5516,哈克深蹲,lever hack squat,腿,固定器械,1,0,1
+坐姿腿屈伸,lever leg extension,腿,固定器械,抗阻,"[""isolation""]",exact_en,0585,杠杆腿屈伸,lever leg extension,腿,固定器械,0,0,1
+俯卧腿弯举,lever lying leg curl,腿,固定器械,抗阻,"[""isolation""]",exact_en,0586,杠杆俯卧腿弯举,lever lying leg curl,腿,固定器械,0,1,1
+坐姿腿弯举,lever seated leg curl,腿,固定器械,抗阻,"[""isolation""]",exact_en,0599,器械坐姿腿弯举,lever seated leg curl,腿,固定器械,1,0,1
+站姿器械提踵,lever standing calf raise,腿,固定器械,抗阻,"[""isolation""]",exact_en,0605,杠杆站姿提踵,lever standing calf raise,腿,固定器械,0,0,1
+坐姿提踵,lever seated calf raise,腿,固定器械,抗阻,"[""isolation""]",exact_en,0594,器械坐姿提踵,lever seated calf raise,腿,固定器械,1,0,1
+徒手深蹲,squat,腿,自重,抗阻,"[""main"", ""assist""]",exact_en,1197,徒手深蹲,squat,腿,自重,1,0,1
+徒手弓步蹲,lunge,腿,自重,抗阻,"[""assist""]",exact_en,0612,弓步蹲,lunge,腿,自重,1,0,1
+站姿提踵(自重),standing calf raise,腿,自重,抗阻,"[""isolation""]",exact_en,3018,站姿提踵,standing calf raise,腿,自重,1,0,1
+农夫行走,farmers walk,腿,哑铃,抗阻,"[""assist""]",exact_en,2133,农夫行走,farmers walk,腿,哑铃,0,0,1
+杠铃弯举,barbell curl,臂,杠铃,抗阻,"[""main"", ""assist""]",exact_en,0031,杠铃弯举,barbell curl,臂,杠铃,1,0,1
+EZ杆弯举,ez barbell curl,臂,杠铃,抗阻,"[""main"", ""assist""]",exact_en,0447,EZ杠铃弯举,ez barbell curl,臂,杠铃,1,0,1
+杠铃仰卧臂屈伸(碎颅式),barbell lying triceps extension skull crusher,臂,杠铃,抗阻,"[""assist""]",exact_en,0060,杠铃仰卧三头肌伸展(颅骨粉碎者),barbell lying triceps extension skull crusher,臂,杠铃,0,0,1
+哑铃二头弯举,dumbbell biceps curl,臂,哑铃,抗阻,"[""assist""]",exact_en,0294,哑铃二头弯举,dumbbell biceps curl,臂,哑铃,0,0,1
+哑铃锤式弯举,dumbbell hammer curl,臂,哑铃,抗阻,"[""assist""]",exact_en,0313,哑铃锤式弯举,dumbbell hammer curl,臂,哑铃,0,0,1
+哑铃上斜弯举,dumbbell incline curl,臂,哑铃,抗阻,"[""isolation""]",exact_en,0318,哑铃上斜弯举,dumbbell incline curl,臂,哑铃,0,0,1
+哑铃集中弯举,dumbbell concentration curl,臂,哑铃,抗阻,"[""isolation""]",exact_en,0297,哑铃集中弯举,dumbbell concentration curl,臂,哑铃,0,0,1
+哑铃颈后臂屈伸,dumbbell standing triceps extension,臂,哑铃,抗阻,"[""isolation""]",exact_en,0430,哑铃站姿三头肌伸展,dumbbell standing triceps extension,臂,哑铃,0,0,1
+哑铃俯身臂屈伸,dumbbell kickback,臂,哑铃,抗阻,"[""isolation""]",exact_en,0333,哑铃俯身臂屈伸,dumbbell kickback,臂,哑铃,1,0,1
+绳索下压,cable pushdown,臂,绳索,抗阻,"[""isolation""]",exact_en,0201,绳索下压,cable pushdown,臂,绳索,0,0,1
+绳索弯举,cable curl,臂,绳索,抗阻,"[""isolation""]",exact_en,0868,绳索弯举,cable curl,臂,绳索,1,0,1
+绳索锤式弯举,cable hammer curl,臂,绳索,抗阻,"[""isolation""]",exact_en,0166,绳索锤式弯举,cable hammer curl,臂,绳索,1,0,1
+牧师凳弯举(器械),lever preacher curl,臂,固定器械,抗阻,"[""isolation""]",exact_en,0592,器械牧师凳弯举,lever preacher curl,臂,固定器械,1,0,1
+钻石俯卧撑,diamond push-up,臂,自重,抗阻,"[""assist""]",exact_en,0283,钻石俯卧撑,diamond push-up,臂,自重,0,0,1
+双杠臂屈伸(偏三头),triceps dip,臂,自重,抗阻,"[""assist""]",exact_en,0814,三头肌臂屈伸,triceps dip,臂,自重,0,0,1
+卷腹,crunch floor,核心,自重,抗阻,"[""isolation""]",exact_en,0274,地面卷腹,crunch floor,核心,自重,0,0,1
+平板支撑,front plank,核心,自重,抗阻,"[""isolation""]",exact_en,0463,前平板支撑,front plank,核心,自重,1,0,1
+侧平板支撑,side plank,核心,自重,抗阻,"[""isolation""]",exact_en,0715,侧平板支撑,side plank,核心,自重,1,0,1
+仰卧抬腿,lying leg raise,核心,自重,抗阻,"[""isolation""]",exact_en,1163,仰卧抬腿,lying leg raise,核心,自重,1,0,1
+悬垂举腿,hanging leg raise,核心,自重,抗阻,"[""assist"", ""isolation""]",exact_en,0472,悬垂抬腿,hanging leg raise,核心,自重,1,0,1
+悬垂屈膝抬腿,hanging knee raise,核心,自重,抗阻,"[""isolation""]",exact_en,9819,悬垂屈膝抬腿,hanging knee raise,核心,自重,0,0,1
+俄罗斯转体,russian twist,核心,自重,抗阻,"[""isolation""]",exact_en,0687,俄罗斯转体,russian twist,核心,自重,1,0,1
+空中自行车卷腹,bicycle crunch,核心,自重,抗阻,"[""isolation""]",exact_en,6211,自行车卷腹,bicycle crunch,核心,自重,0,0,1
+死虫式,dead bug,核心,自重,抗阻,"[""isolation"", ""warmup""]",exact_en,0276,死虫式,dead bug,核心,自重,1,0,1
+鸟狗式,bird dog,核心,自重,抗阻,"[""isolation"", ""warmup""]",exact_en,1241,鸟狗式,bird dog,背,自重,0,0,1
+跪姿绳索卷腹,cable kneeling crunch,核心,绳索,抗阻,"[""isolation""]",exact_en,0175,绳索跪姿卷腹,cable kneeling crunch,核心,绳索,0,0,1
+腹肌轮前推,wheel rollerout,核心,弹力带与小器械,抗阻,"[""assist"", ""isolation""]",exact_en,0857,腹轮前推,wheel rollerout,核心,弹力带与小器械,0,0,1
+跑步机跑步,run on treadmill,全身,有氧器械,有氧,"[""assist""]",exact_en,2197,跑步机跑步,run on treadmill,全身,有氧器械,0,0,1
+坡度爬坡走,walking on incline treadmill,全身,有氧器械,有氧,"[""assist""]",exact_en,3666,坡度跑步机行走,walking on incline treadmill,全身,固定器械,0,0,1
+椭圆机,elliptical machine walk,全身,有氧器械,有氧,"[""assist""]",exact_en,2192,椭圆机步行,elliptical machine walk,全身,有氧器械,0,0,1
+动感/固定单车,stationary bike run v. 3,全身,有氧器械,有氧,"[""assist""]",exact_en,2138,固定自行车骑行 v. 3,stationary bike run v. 3,全身,有氧器械,0,0,1
+楼梯机爬楼,walking on stepmill,全身,有氧器械,有氧,"[""assist""]",exact_en,2311,踏步机步行,walking on stepmill,全身,有氧器械,0,0,1
+划船机,rowing (with rowing machine),全身,有氧器械,有氧,"[""assist""]",exact_en,1161,划船(划船机),rowing (with rowing machine),全身,固定器械,0,0,1
+跳绳,jump rope,全身,弹力带与小器械,有氧,"[""assist""]",exact_en,2612,跳绳,jump rope,全身,绳索,0,0,1
+波比跳,burpee,全身,自重,HIIT,"[""assist""]",exact_en,1160,波比跳,burpee,全身,自重,0,0,1
+开合跳,jumping jack,全身,自重,HIIT,"[""assist"", ""warmup""]",exact_en,3094,开合跳,jumping jack,全身,自重,0,0,1
+登山跑,mountain climber,全身,自重,HIIT,"[""assist""]",exact_en,0630,登山跑,mountain climber,全身,自重,1,0,1
+深蹲跳,jump squat,腿,自重,HIIT,"[""assist""]",exact_en,0514,深蹲跳,jump squat,臀,自重,1,0,1
+战绳,battling ropes,全身,弹力带与小器械,HIIT,"[""assist""]",exact_en,0128,战绳,battling ropes,肩,绳索,1,0,1
+猫牛式拉伸,cat cow stretch,背,自重,灵活性,"[""warmup""]",exact_en,4580,猫牛式,cat cow stretch,背,自重,0,0,1
+泡沫轴滚背,lying thoracic extensions on foam roller,背,弹力带与小器械,灵活性,"[""warmup""]",exact_en,11572,泡沫轴仰卧胸椎伸展,lying thoracic extensions on foam roller,背,弹力带与小器械,0,0,1
+壶铃高脚杯深蹲,kettlebell goblet squat,腿,壶铃,抗阻,"[""main"", ""assist""]",exact_en,0534,壶铃高脚杯深蹲,kettlebell goblet squat,臀,壶铃,1,0,1
+壶铃俯卧撑,kettlebell press up,胸,壶铃,抗阻,"[""assist""]",exact_en,4521,壶铃俯卧撑,kettlebell press up,胸,壶铃,0,0,1
+分腿蹲(自重),split squat,腿,自重,抗阻,"[""assist""]",exact_en,0781,分腿蹲,split squat,腿,自重,1,0,1
+哑铃单腿臀桥,dumbbell single leg glute bridge,臀,哑铃,抗阻,"[""assist""]",exact_en,4291,哑铃单腿臀桥,dumbbell single leg glute bridge,臀,哑铃,1,0,1
+自重单腿臀桥,single leg glute bridge (arms on chest),臀,自重,抗阻,"[""assist""]",exact_en,4791,单腿臀桥(双臂抱胸),single leg glute bridge (arms on chest),臀,自重,1,0,1
+弹力带侧平举,band lateral raise,肩,弹力带与小器械,抗阻,"[""isolation""]",exact_en,0907,弹力带侧平举,band lateral raise,肩,绳索,0,0,1
+弹力带俯身飞鸟,band reverse fly,肩,弹力带与小器械,抗阻,"[""isolation""]",exact_en,0993,弹力带反向飞鸟,band reverse fly,肩,绳索,0,0,1
+弹力带夹胸,band chest fly,胸,弹力带与小器械,抗阻,"[""isolation""]",exact_en,4075,弹力带胸部飞鸟,band chest fly,胸,绳索,0,0,1
+弹力带深蹲,band squat,腿,弹力带与小器械,抗阻,"[""assist""]",exact_en,1004,弹力带深蹲,band squat,臀,绳索,0,0,1
+弹力带三头下压,resistance band triceps pushdown,臂,弹力带与小器械,抗阻,"[""isolation""]",exact_en,4688,弹力带三头肌下压,resistance band triceps pushdown,臂,绳索,1,0,1
+弹力带二头弯举,band hammer curl,臂,弹力带与小器械,抗阻,"[""isolation""]",exact_en,0897,弹力带锤式弯举,band hammer curl,臂,绳索,0,0,1
+弹力带面拉,band face pull,肩,弹力带与小器械,抗阻,"[""assist""]",exact_en,5607,弹力带面拉,band face pull,肩,绳索,1,0,1
+胸部拉伸,reverse chest stretch,胸,自重,灵活性,"[""warmup""]",exact_en,1782,反向胸部拉伸,reverse chest stretch,胸,自重,0,0,1
+肩部拉伸,bent arm shoulder stretch,肩,自重,灵活性,"[""warmup""]",exact_en,1981,屈臂肩部拉伸,bent arm shoulder stretch,肩,自重,1,0,1
+股四头肌拉伸,all fours squad stretch,腿,自重,灵活性,"[""warmup""]",exact_en,1512,四点跪姿股四头肌拉伸,all fours squad stretch,腿,自重,1,0,1
+腘绳肌拉伸,hamstring stretch,腿,自重,灵活性,"[""warmup""]",exact_en,1511,腘绳肌拉伸,hamstring stretch,腿,自重,1,0,1
+跪姿髋屈肌拉伸,kneeling hip flexor stretch,腿,自重,灵活性,"[""warmup""]",exact_en,1053,跪姿髋屈肌拉伸,kneeling hip flexor stretch,腿,自重,1,0,1

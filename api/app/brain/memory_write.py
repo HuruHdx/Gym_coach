@@ -136,7 +136,15 @@ def _list_pending(
 ) -> list[PendingMemory]:
     stmt = _uid_filter(select(PendingMemory).where(PendingMemory.status == "pending"))
     if conversation_id is not None:
-        stmt = stmt.where(PendingMemory.conversation_id == conversation_id)
+        from sqlalchemy import or_
+
+        stmt = stmt.where(
+            or_(
+                PendingMemory.conversation_id == conversation_id,
+                PendingMemory.conversation_id == None,  # noqa: E711
+                PendingMemory.conversation_id == "",
+            )
+        )
     return list(session.exec(stmt.order_by(PendingMemory.id.asc())).all())
 
 
@@ -443,19 +451,25 @@ def _parse_stated_goal(text: str) -> Goal | None:
     return _GOAL_BY_WORD.get(m2.group(1))
 
 
+_LIFT_WEIGHT_CONTEXT_RE = re.compile(
+    r"(?:卧推|深蹲|硬拉|哑铃|杠铃|史密斯|绳索|器械|推举|划船|下拉|弯举|臂屈伸|腿举|腿屈伸|腿弯举|飞鸟|夹胸|侧平举|配重|杠片|片|组|次|热身|极限|1RM)"
+)
+
+
 def _collect_proposals(text: str, profile: Profile) -> list[tuple[str, str, str]]:
     """返回 [(field, old, new), ...]；多字段同轮可合并。"""
     out: list[tuple[str, str, str]] = []
 
-    weight = re.search(r"(?:体重|重了|现在是?)\s*(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|千克)?", text, re.I)
-    if weight is None:
+    weight = re.search(r"(?:体重|重了|瘦到|涨到|掉到|现在体重)\s*(?:是|到|为)?\s*(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|千克)?", text, re.I)
+    if weight is None and not _LIFT_WEIGHT_CONTEXT_RE.search(text):
         weight = re.search(r"(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|千克)", text, re.I)
-    if weight and any(mark in text for mark in ("体重", "公斤", "千克", "kg", "KG")):
+    if weight and (any(mark in text for mark in ("体重", "公斤", "千克", "kg", "KG")) or "体重" in weight.group(0)):
         new = float(weight.group(1))
-        old = profile.weight_kg
-        if old is None or abs(new - float(old)) > 0.05:
-            old_s = f"{old:g}" if old is not None else ""
-            out.append(("weight_kg", old_s, f"{new:g}"))
+        if 30.0 < new < 300.0:
+            old = profile.weight_kg
+            if old is None or abs(new - float(old)) > 0.05:
+                old_s = f"{old:g}" if old is not None else ""
+                out.append(("weight_kg", old_s, f"{new:g}"))
 
     chosen_goal = _parse_stated_goal(text)
     if chosen_goal is not None and chosen_goal != profile.goal:
@@ -496,9 +510,6 @@ def apply_user_memory(
     text = user_text.strip()
     cid = conversation_id if conversation_id is not None else _active_conversation_id(session)
     pending_rows = _list_pending(session, conversation_id=cid if cid else None)
-    # 无 conversation 过滤时仍取当前用户全部 pending（兼容旧数据）
-    if not pending_rows and cid:
-        pending_rows = _list_pending(session)
 
     if pending_rows and _is_reject(text):
         return _dismiss_pending_rows(session, pending_rows)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { toast } from "../../feedback";
+import { feedbackError, toast } from "../../feedback";
 import { getExerciseWeightMode, isTimedTarget } from "../../lib/exerciseWeightRule";
 import type { SetLog, TrainingSession } from "../../types";
 
@@ -94,6 +94,10 @@ export function ExerciseCheckCard({
     .join(" · ");
 
   const workingSets = group.sets.filter((s) => !s.is_warmup);
+  const isMinutes = useMemo(
+    () => group.sets.some((s) => /分钟|\bmin\b/i.test(s.target_reps || "")),
+    [group.sets],
+  );
   const isTimed = useMemo(
     () => group.sets.some((s) => isTimedTarget(s.target_reps)),
     [group.sets],
@@ -115,6 +119,14 @@ export function ExerciseCheckCard({
     setNoteDraft(existingNote);
     if (existingNote) setNoteOpen(true);
   }, [existingNote]);
+
+  async function safeFeedback(payload: { feeling?: string | null; note?: string | null }) {
+    try {
+      await onExerciseFeedback(group.name, payload);
+    } catch (e) {
+      toast.err(feedbackError(e));
+    }
+  }
 
   let workingSeq = 0;
 
@@ -163,7 +175,7 @@ export function ExerciseCheckCard({
             <span>组</span>
             <span>上次</span>
             {!hideWeight && <span className="text-center">重量kg</span>}
-            <span className="text-center">{isTimed ? "秒数" : "次数"}</span>
+            <span className="text-center">{isMinutes ? "分钟" : isTimed ? "秒数" : "次数"}</span>
             <span className="text-center">完成</span>
           </div>
 
@@ -219,7 +231,7 @@ export function ExerciseCheckCard({
                       type="button"
                       disabled={locked}
                       onClick={() =>
-                        void onExerciseFeedback(group.name, {
+                        void safeFeedback({
                           feeling: on ? null : tag,
                         })
                       }
@@ -236,7 +248,15 @@ export function ExerciseCheckCard({
               {!locked && (
                 <button
                   type="button"
-                  onClick={() => setNoteOpen((v) => !v)}
+                  onClick={() => {
+                    if (noteOpen) {
+                      const trimmed = noteDraft.trim();
+                      if (trimmed !== existingNote) {
+                        void safeFeedback({ note: trimmed || null });
+                      }
+                    }
+                    setNoteOpen((v) => !v);
+                  }}
                   className="text-[11px] font-bold text-accent-text"
                 >
                   {noteOpen ? "收起备注" : existingNote ? "改备注" : "+ 备注"}
@@ -254,7 +274,7 @@ export function ExerciseCheckCard({
                 onBlur={() => {
                   const trimmed = noteDraft.trim();
                   if (trimmed === existingNote) return;
-                  void onExerciseFeedback(group.name, { note: trimmed || null });
+                  void safeFeedback({ note: trimmed || null });
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -319,12 +339,32 @@ function FlatSetRow({
     setRepsInput(String(repsVal));
   }, [repsVal]);
 
+  async function safePatch(
+    id: number,
+    body: Record<string, unknown>,
+    options?: { propagateWeight?: boolean },
+  ) {
+    try {
+      await onPatch(id, body, options);
+    } catch (e) {
+      toast.err(feedbackError(e));
+    }
+  }
+
+  function parseRepsInput(): number | null {
+    const raw = repsInput.trim();
+    if (raw === "") return null;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0 || num > 600) return null;
+    return Math.round(num);
+  }
+
   async function commitWeight() {
     if (disabled) return;
     const raw = weightInput.trim();
     if (raw === "") {
       if (weightVal != null) {
-        await onPatch(set.id, { actual_weight: null }, { propagateWeight: !set.is_warmup && !set.completed });
+        await safePatch(set.id, { actual_weight: null }, { propagateWeight: !set.is_warmup && !set.completed });
       }
       return;
     }
@@ -335,20 +375,19 @@ function FlatSetRow({
     }
     const rounded = Math.round(num * 10) / 10;
     if (rounded !== weightVal) {
-      await onPatch(set.id, { actual_weight: rounded }, { propagateWeight: !set.is_warmup && !set.completed });
+      await safePatch(set.id, { actual_weight: rounded }, { propagateWeight: !set.is_warmup && !set.completed });
     }
   }
 
   async function commitReps() {
     if (disabled) return;
-    const num = Number(repsInput.trim());
-    if (!Number.isFinite(num) || num < 0 || num > 600) {
+    const rounded = parseRepsInput();
+    if (rounded == null) {
       setRepsInput(String(repsVal));
       return;
     }
-    const rounded = Math.round(num);
     if (rounded !== set.actual_reps) {
-      await onPatch(set.id, { actual_reps: rounded });
+      await safePatch(set.id, { actual_reps: rounded });
     }
   }
 
@@ -366,8 +405,9 @@ function FlatSetRow({
           typedWeight = Math.round(parsed * 10) / 10;
         }
       }
+      const clearedWeight = rawWeight === "" && !weightRequired;
       const effectiveWeight =
-        typedWeight ?? (weightVal != null && weightVal > 0 ? weightVal : null);
+        typedWeight ?? (!clearedWeight && weightVal != null && weightVal > 0 ? weightVal : null);
       if (weightRequired && effectiveWeight == null) {
         setWeightWarn(true);
         window.setTimeout(() => setWeightWarn(false), 1600);
@@ -375,15 +415,23 @@ function FlatSetRow({
         toast.info("请先填上重量再打卡");
         return;
       }
-      if (set.actual_reps == null) body.actual_reps = repsVal;
-      if (typedWeight != null && typedWeight !== weightVal) {
+      const parsedReps = parseRepsInput();
+      if (parsedReps != null && parsedReps !== set.actual_reps) {
+        body.actual_reps = parsedReps;
+      } else if (set.actual_reps == null) {
+        body.actual_reps = repsVal;
+      }
+      if (clearedWeight && weightVal != null) {
+        body.actual_weight = null;
+        shouldPropagate = !set.is_warmup;
+      } else if (typedWeight != null && typedWeight !== weightVal) {
         body.actual_weight = typedWeight;
         shouldPropagate = !set.is_warmup;
-      } else if (set.actual_weight == null && weightVal != null) {
+      } else if (!clearedWeight && set.actual_weight == null && weightVal != null) {
         body.actual_weight = weightVal;
       }
     }
-    await onPatch(set.id, body, shouldPropagate ? { propagateWeight: true } : undefined);
+    await safePatch(set.id, body, shouldPropagate ? { propagateWeight: true } : undefined);
   }
 
   return (

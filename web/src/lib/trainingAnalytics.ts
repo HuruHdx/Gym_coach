@@ -69,7 +69,9 @@ export function buildWeekTraining(
 ): WeekTrainingSummary {
   const start = startOfWeekMonday(now);
   const todayKey = toDateKey(now);
-  const done = sessions.filter((s) => s.status === "done" || s.status === "active");
+  const done = sessions.filter(
+    (s) => (s.status === "done" || s.status === "active") && s.source !== "rest",
+  );
 
   const byDate = new Map<string, TrainingSession[]>();
   for (const s of done) {

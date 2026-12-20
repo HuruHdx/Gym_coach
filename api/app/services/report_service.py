@@ -21,6 +21,7 @@ from app.services.analytics_service import (
     muscles_from_session,
 )
 from app.tenancy import current_user_id, get_current_profile
+from app.time_utils import today_cn
 
 log = logging.getLogger("gym.report")
 
@@ -184,6 +185,7 @@ async def _generate_ai_summary(
     stats: dict[str, Any],
     pulse: list[dict[str, Any]],
     key_lifts: list[dict[str, Any]],
+    raise_on_error: bool = False,
 ) -> dict[str, Any]:
     fallback = _rule_period_summary(
         period_label=period_label,
@@ -255,6 +257,10 @@ async def _generate_ai_summary(
             }
     except Exception as exc:  # noqa: BLE001
         log.warning("period report llm failed: %s", exc)
+        if raise_on_error:
+            raise
+    if raise_on_error and type(llm).__name__ not in ("MockLLM",):
+        raise RuntimeError("period report llm returned incomplete json")
     return fallback
 
 
@@ -268,19 +274,24 @@ async def get_or_build_period_report(
 ) -> dict[str, Any]:
     clean_period = "month" if period == "month" else "week"
     clean_offset = max(-12, min(0, int(offset)))
-    today = date.today()
+    today = today_cn()
     anchor = _shifted_anchor(today, clean_period, clean_offset)
-    start, end, _prev_s, _prev_e, _cmp_lbl, _span = _period_bounds(anchor, clean_period)
+    start, end, _prev_s, _prev_e, _cmp_lbl, span = _period_bounds(anchor, clean_period)
     pkey = _period_key(start, clean_period)
     plabel = _period_label(start, end, clean_period, clean_offset)
     is_sealed = end < today
 
     uid = current_user_id()
     profile = get_current_profile(session)
-    target_days = profile.days_per_week if profile else 4
+    weekly_target = profile.days_per_week if profile else 4
+    target_days = (
+        max(1, round(weekly_target * span / 7))
+        if clean_period == "month"
+        else weekly_target
+    )
     body_weight = profile.weight_kg if profile else None
 
-    # 读用户近90天记录算周期内指标 + 近30天冷启动判断
+    # 读用户记录（拉大窗口以支持历史周期）
     sess_q = select(TrainingSession).where(TrainingSession.user_id == uid)
     rows = list(
         session.exec(
@@ -289,7 +300,7 @@ async def get_or_build_period_report(
             .where(TrainingSession.source != "rest")
             .where(TrainingSession.session_date <= today)
             .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
-            .limit(120)
+            .limit(300)
         ).all()
     )
 
@@ -297,9 +308,7 @@ async def get_or_build_period_report(
     recent_30d_rows = [r for r in rows if r.session_date >= (today - timedelta(days=29))]
     completed_count = len(period_rows)
     recent_30d_count = len(recent_30d_rows)
-    locked = completed_count == 0 or recent_30d_count < 3
 
-    # 缓存命中：已封板周期永久命中；当前周期当天且完成场数未变直接命中
     cached = session.exec(
         select(TrainingPeriodReport)
         .where(TrainingPeriodReport.user_id == uid)
@@ -307,25 +316,42 @@ async def get_or_build_period_report(
         .where(TrainingPeriodReport.period_key == pkey)
         .limit(1)
     ).first()
+    has_sealed_cache = bool(
+        cached
+        and cached.is_sealed
+        and completed_count > 0
+        and isinstance(cached.ai_summary_json, dict)
+        and cached.ai_summary_json.get("headline")
+        and cached.ai_summary_json.get("status") != "failed"
+    )
+    locked = completed_count == 0 or (recent_30d_count < 3 and not has_sealed_cache)
+
+    # 缓存命中：已封板周期永久命中；当前周期当天且完成场数未变直接命中
     if cached and not locked:
         cached_cnt = int((cached.metrics_json or {}).get("stats", {}).get("sessions") or 0)
         if cached.is_sealed or (cached.report_date == today and cached_cnt == completed_count):
             payload = dict(cached.metrics_json or {})
             summary = dict(cached.ai_summary_json or {})
             status = str(summary.get("status") or "")
+            payload["offset"] = clean_offset
+            payload["period_label"] = plabel
             payload["is_sealed"] = bool(is_sealed)
             if summary.get("headline") and status != "failed":
-                payload["ai_summary"] = summary
-                payload["ai_status"] = "ready"
-                return payload
+                if not (retry and summary.get("source") == "rule"):
+                    payload["ai_summary"] = summary
+                    payload["ai_status"] = "ready"
+                    return payload
             if status == "failed" and _failed_is_cooling(summary) and not retry:
                 payload["ai_summary"] = None
                 payload["ai_status"] = "failed"
                 return payload
 
-    # 计算周期详细统计
+    # 计算周期详细统计（历史周期按周期末 end 截断，不混入未来训练）
+    ref_day = end if is_sealed else today
     snaps: list[SessionSnap] = []
     for r in rows:
+        if r.session_date > ref_day:
+            continue
         sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == r.id)).all())
         snaps.append(_to_snap(r, sets))
 
@@ -334,7 +360,9 @@ async def get_or_build_period_report(
     total_minutes = sum(
         s.duration_minutes for s in period_snaps if s.duration_minutes is not None and s.duration_minutes >= 1
     )
-    total_sets = sum(sum(1 for st in s.sets if st.completed) for s in period_snaps)
+    total_sets = sum(
+        sum(1 for st in s.sets if st.completed and not st.is_warmup) for s in period_snaps
+    )
 
     # 每个部位在当前周期的出现场次
     period_muscle_cnt: dict[str, int] = {m: 0 for m in MUSCLES}
@@ -343,13 +371,13 @@ async def get_or_build_period_report(
             if m in period_muscle_cnt:
                 period_muscle_cnt[m] += 1
 
-    pulse_30d = build_muscle_pulse(snaps, today, body_weight=body_weight)
+    pulse_30d = build_muscle_pulse(snaps, ref_day, body_weight=body_weight)
     for row in pulse_30d:
         row["count_period"] = period_muscle_cnt.get(row["muscle"], 0)
 
     stats_rows = list(session.exec(select(ExerciseStats).where(ExerciseStats.user_id == uid)).all())
     mine = {m.name: m.muscle for m in session.exec(select(MyExercise)).all()}
-    lifts = build_key_lifts(snaps, stats_rows, mine, today)
+    lifts = build_key_lifts(snaps, stats_rows, mine, ref_day)
     pr_count = sum(1 for l in lifts if l.get("is_pr"))
 
     stats = {
@@ -496,6 +524,7 @@ async def run_period_report_background(
                         stats=dict(report.get("stats") or {}),
                         pulse=list(report.get("muscle_pulse") or []),
                         key_lifts=list(report.get("key_lifts") or []),
+                        raise_on_error=True,
                     )
                 except Exception:
                     log.exception("period report background failed")
@@ -517,7 +546,7 @@ async def run_period_report_background(
                     period=str(report.get("period") or period),
                     pkey=str(report.get("period_key") or ""),
                     is_sealed=bool(report.get("is_sealed")),
-                    today=date.today(),
+                    today=today_cn(),
                     metrics_payload=metrics,
                     ai_summary=summary if summary.get("headline") else summary,
                 )

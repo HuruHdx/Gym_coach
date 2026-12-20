@@ -225,8 +225,16 @@ export function updateBodyFat(
   estimated = false,
 ): UserBodyMetrics {
   const current = loadBodyMetrics(userId);
-  const valid = bodyFatPct != null && Number.isFinite(bodyFatPct) && bodyFatPct > 2 && bodyFatPct < 70;
-  const rounded = valid ? Math.round(bodyFatPct! * 10) / 10 : null;
+  if (bodyFatPct == null) {
+    return saveBodyMetrics(userId, {
+      ...current,
+      bodyFatPct: null,
+      bodyFatEstimated: false,
+      entries: current.entries.filter((e) => e.key !== "body_fat"),
+    });
+  }
+  const valid = Number.isFinite(bodyFatPct) && bodyFatPct > 2 && bodyFatPct < 70;
+  const rounded = valid ? Math.round(bodyFatPct * 10) / 10 : null;
   const added: BodyMeasureEntry[] =
     rounded != null
       ? [
@@ -280,6 +288,9 @@ export function estimateNavyBodyFat(params: {
   hipCm?: number | null;
 }): { ok: true; value: number } | { ok: false; missing: string } {
   const { gender, heightCm, neckCm, waistCm, hipCm } = params;
+  if (gender !== "female" && gender !== "女" && gender !== "male" && gender !== "男") {
+    return { ok: false, missing: "性别（在训练画像填写）" };
+  }
   const isFemale = gender === "female" || gender === "女";
   if (!heightCm || heightCm <= 0) return { ok: false, missing: "身高（在训练画像填写）" };
   if (!neckCm || neckCm <= 0) return { ok: false, missing: "脖围" };

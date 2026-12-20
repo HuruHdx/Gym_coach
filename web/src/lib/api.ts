@@ -21,6 +21,7 @@ export function clearAuth() {
   localStorage.removeItem(AUTH_FLAG);
   try {
     sessionStorage.removeItem("last_reply");
+    sessionStorage.removeItem("coach_prefill");
   } catch {
     /* ignore */
   }

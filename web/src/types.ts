@@ -329,6 +329,37 @@ export type ExerciseStat = {
   estimate_1rm?: number | null;
   best_estimate_1rm?: number | null;
   history?: number[];
+  last_date?: string | null;
+  session_count?: number;
+  delta_kg?: number | null;
+  is_new_pr?: boolean;
+  best_reps?: number | null;
+};
+
+export type ExerciseHistorySet = {
+  set_index: number;
+  weight?: number | null;
+  reps?: number | null;
+  feeling?: string | null;
+  is_warmup?: boolean;
+};
+
+export type ExerciseHistorySession = {
+  session_id: number;
+  session_date: string;
+  split_label?: string | null;
+  sets_done: number;
+  weight?: number | null;
+  reps?: number | null;
+  volume?: number | null;
+  sets: ExerciseHistorySet[];
+};
+
+export type ExerciseHistoryResponse = {
+  name: string;
+  muscle?: string | null;
+  stat?: ExerciseStat | null;
+  sessions: ExerciseHistorySession[];
 };
 
 export type WeekDayCell = {

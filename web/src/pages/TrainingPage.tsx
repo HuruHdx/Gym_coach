@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -17,17 +18,28 @@ import {
   PeriodBarChart,
   type DailyBarPoint,
 } from "../components/dashboard/PeriodBarChart";
+import { SessionDetailSheet } from "../components/training/SessionDetailSheet";
 import { toast } from "../feedback";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
 import type { TrainingDashboard as DashboardData, TrainingSession } from "../types";
 
 export function TrainingPage() {
   const navigate = useNavigate();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
+  const weightFactor = weightUnit === "jin" ? 2 : 1;
+
   const [period, setPeriod] = useState<DashboardPeriod>("week");
   const [chartMetric, setChartMetric] = useState<"volume" | "sets">("volume");
+  const [detailId, setDetailId] = useState<number | null>(null);
 
   const { data: sessions = [] } = useQuery({
-    queryKey: ["training-sessions"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=60"),
+    queryKey: ["training-sessions", "training-60"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=60&exclude_rest=true"),
   });
   const { data: dashboard } = useQuery({
     queryKey: ["training-dashboard", period],
@@ -45,6 +57,7 @@ export function TrainingPage() {
       sessions.filter(
         (item) =>
           (item.status === "done" || item.status === "active") &&
+          item.source !== "rest" &&
           periodDates.has(item.session_date),
       ),
     [sessions, periodDates],
@@ -52,7 +65,7 @@ export function TrainingPage() {
 
   const metrics = useMemo(() => {
     const doneSets = periodSessions.flatMap((item) =>
-      item.sets.filter((set) => set.completed),
+      item.sets.filter((set) => set.completed && !set.is_warmup),
     );
     const minutes = periodSessions.reduce(
       (sum, item) =>
@@ -62,7 +75,6 @@ export function TrainingPage() {
           : 0),
       0,
     );
-    const moves = new Set(doneSets.map((set) => set.exercise_name)).size;
     const prLifts = (dashboard?.key_lifts || []).filter((lift) => lift.is_pr);
     const computedVolume = doneSets.reduce((sum, s) => {
       const w = s.actual_weight ?? s.target_weight ?? 0;
@@ -73,10 +85,8 @@ export function TrainingPage() {
     return {
       minutes,
       sets: doneSets.length,
-      moves,
       sessionCount: periodSessions.filter((item) => item.status === "done").length,
       prCount: prLifts.length,
-      prLabel: prLifts[0] ? `${shortName(prLifts[0].exercise_name)} ${prLifts[0].load}` : null,
       volumeKg,
       volumeDeltaPct: dashboard?.week.volume_delta_pct ?? null,
     };
@@ -89,7 +99,7 @@ export function TrainingPage() {
     for (const s of periodSessions) {
       const prev = byDate.get(s.session_date) || { volume: 0, sets: 0 };
       for (const set of s.sets) {
-        if (!set.completed) continue;
+        if (!set.completed || set.is_warmup) continue;
         prev.sets += 1;
         const w = set.actual_weight ?? set.target_weight ?? 0;
         const r = set.actual_reps ?? 0;
@@ -111,18 +121,34 @@ export function TrainingPage() {
     });
   }, [dashboard, periodSessions]);
 
+  const detailSession = useMemo(
+    () => sessions.find((item) => item.id === detailId) ?? null,
+    [sessions, detailId],
+  );
+
+  function handleSelectBarDay(day: DailyBarPoint) {
+    const hit =
+      sessions.find(
+        (s) =>
+          s.session_date === day.date && (s.status === "done" || s.status === "active"),
+      ) ?? null;
+    if (hit) {
+      setDetailId(hit.id);
+    } else {
+      navigate("/training/records");
+    }
+  }
+
   const keyLifts = (dashboard?.key_lifts || []).slice(0, 4);
   const hasOverview = Boolean(
     dashboard &&
       (dashboard.week.trained_days > 0 || metrics.sets > 0 || metrics.minutes > 0),
   );
+  const displayVolume = formatVolume(metrics.volumeKg * weightFactor);
 
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
-      <p className="font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
-        Gym Coach
-      </p>
-      <div className="mt-1 flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-[26px] font-extrabold tracking-tight">训练</h1>
         <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
           {(["week", "month"] as const).map((item) => (
@@ -166,91 +192,94 @@ export function TrainingPage() {
         />
       </div>
 
-      {/* 本周/本月训练数据总览卡 */}
+      {/* 训记风数据总览卡 */}
       <section className="mt-3.5 overflow-hidden rounded-2xl border border-line bg-elevated">
         <div className="p-3.5">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-bold text-muted">
-              {period === "month" ? "本月训练数据" : "本周训练数据"}
-            </p>
-            {hasOverview && (
-              <div className="flex rounded-lg bg-bg p-0.5">
-                {(
-                  [
-                    ["volume", "容量"],
-                    ["sets", "组数"],
-                  ] as const
-                ).map(([k, text]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setChartMetric(k)}
-                    className={`pressable rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
-                      chartMetric === k ? "bg-elevated text-ink shadow-sm" : "text-muted"
-                    }`}
-                  >
-                    {text}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {dashboard && hasOverview ? (
             <>
-              <div className="mt-2.5 flex items-center gap-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="num text-[28px] font-extrabold leading-none tracking-tight text-ink">
+                      {displayVolume ?? "—"}
+                    </span>
+                    {displayVolume && (
+                      <span className="text-[12px] font-bold text-muted">{unitLabel}</span>
+                    )}
+                    {metrics.volumeDeltaPct != null && (
+                      <span
+                        className={`num ml-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${
+                          metrics.volumeDeltaPct > 0
+                            ? "bg-done-bg text-ok"
+                            : metrics.volumeDeltaPct < 0
+                              ? "bg-bg text-muted"
+                              : "bg-bg text-muted"
+                        }`}
+                      >
+                        {metrics.volumeDeltaPct > 0 ? "+" : ""}
+                        {metrics.volumeDeltaPct}%
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] font-semibold text-muted">
+                    {period === "month" ? "本月总容量" : "本周总容量"}
+                  </p>
+                </div>
+
                 <WeekRing
                   trained={dashboard.week.trained_days}
                   target={dashboard.week.target_days || 3}
                 />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-bold leading-snug text-ink">
-                    {dashboard.headline}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted">
-                    {metrics.sessionCount} 场完成 · {metrics.moves} 个动作
-                    {metrics.prCount > 0 && metrics.prLabel
-                      ? ` · ${metrics.prLabel} PR`
-                      : ""}
-                  </p>
+              </div>
+
+              <div className="mt-3 grid grid-cols-4 border-y border-line py-2 text-center">
+                <StatCell label="场次" value={String(metrics.sessionCount)} unit="场" />
+                <StatCell label="组数" value={String(metrics.sets)} unit="组" bordered />
+                <StatCell
+                  label="时长"
+                  value={metrics.minutes > 0 ? String(metrics.minutes) : null}
+                  unit="分"
+                  bordered
+                />
+                <StatCell
+                  label="突破"
+                  value={metrics.prCount > 0 ? String(metrics.prCount) : "0"}
+                  unit="PR"
+                  highlight={metrics.prCount > 0}
+                  bordered
+                />
+              </div>
+
+              <div className="mt-2.5 flex items-center justify-between">
+                <span className="text-[10.5px] text-muted">点柱子看当天明细</span>
+                <div className="flex rounded-lg bg-bg p-0.5">
+                  {(
+                    [
+                      ["volume", "容量"],
+                      ["sets", "组数"],
+                    ] as const
+                  ).map(([k, text]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setChartMetric(k)}
+                      className={`pressable rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                        chartMetric === k ? "bg-elevated text-ink shadow-sm" : "text-muted"
+                      }`}
+                    >
+                      {text}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="mt-3 grid grid-cols-3 border-y border-line py-2">
-                <Metric
-                  label="总容量"
-                  value={formatVolume(metrics.volumeKg)}
-                  unit="kg"
-                  sub={
-                    metrics.volumeDeltaPct != null
-                      ? `${metrics.volumeDeltaPct >= 0 ? "+" : ""}${metrics.volumeDeltaPct}%`
-                      : null
-                  }
-                  subTone={
-                    metrics.volumeDeltaPct != null && metrics.volumeDeltaPct > 0
-                      ? "up"
-                      : "flat"
-                  }
-                />
-                <Metric
-                  label="训练时长"
-                  value={metrics.minutes > 0 ? String(metrics.minutes) : null}
-                  unit="分钟"
-                />
-                <Metric
-                  label="完成组数"
-                  value={metrics.sets > 0 ? String(metrics.sets) : null}
-                  unit="组"
-                  sub={metrics.prCount > 0 ? `${metrics.prCount} 个 PR` : null}
-                  subTone="up"
-                />
-              </div>
-
-              <div className="mt-2">
+              <div className="mt-1">
                 <PeriodBarChart
                   days={dailyBars}
                   metric={chartMetric}
                   period={period}
+                  weightUnit={weightUnit}
+                  onSelectDay={handleSelectBarDay}
                 />
               </div>
             </>
@@ -265,36 +294,25 @@ export function TrainingPage() {
           )}
         </div>
 
-        {/* AI 教练周/月报高亮入口（随顶部周/月联动） */}
+        {/* 极简一行 AI 周/月报入口 */}
         <button
           type="button"
           onClick={() => navigate(`/training/report?period=${period}`)}
           className="pressable flex w-full items-center justify-between gap-2 border-t border-line bg-tint/60 px-3.5 py-2.5 text-left"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="h-4 w-4 shrink-0 text-accent-text" />
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-bold text-accent-text">
-                {period === "month" ? "查看 AI 教练月报" : "查看 AI 教练周报"}
-              </p>
-              <p className="truncate text-[10.5px] text-muted">
-                {period === "month"
-                  ? "整月总结 · 肌肉分布 · 周期诊断"
-                  : "部位平衡 · 负荷走势 · 下周建议"}
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-accent-text" />
+          <span className="flex items-center gap-1.5 text-[12.5px] font-bold text-accent-text">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            {period === "month" ? "AI 教练月报" : "AI 教练周报"}
+          </span>
+          <span className="flex items-center gap-0.5 text-[11px] font-semibold text-accent-text/85">
+            周期诊断
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
         </button>
       </section>
 
-      {/* 近期部位分布 */}
-      <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
-        <p className="text-[11px] font-bold text-muted">近期部位分布</p>
-        <div className="mt-2">
-          <MuscleHeatmapCard pulse={dashboard?.muscle_pulse} />
-        </div>
-      </section>
+      {/* 瘦身版部位热力分布 */}
+      <MuscleHeatmapCard pulse={dashboard?.muscle_pulse} />
 
       {/* 核心动作走势 */}
       <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
@@ -312,34 +330,54 @@ export function TrainingPage() {
         </div>
         {keyLifts.length > 0 ? (
           <div className="mt-2 divide-y divide-line">
-            {keyLifts.map((lift) => (
-              <button
-                key={lift.exercise_name}
-                type="button"
-                onClick={() =>
-                  navigate(
-                    `/training/exercise/${encodeURIComponent(lift.exercise_name)}`,
-                  )
-                }
-                className="pressable flex w-full items-center gap-3 py-2.5 text-left"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
-                    <span className="truncate">{lift.exercise_name}</span>
-                    {lift.is_pr && (
-                      <span className="rounded bg-ink px-1 py-0.5 text-[9px] font-extrabold text-[color:var(--accent-ink,#ece7fb)]">
-                        PR
-                      </span>
-                    )}
+            {keyLifts.map((lift) => {
+              const displayLoad =
+                lift.weight != null
+                  ? `${formatDisplayWeight(lift.weight, weightUnit)} ${unitLabel}${lift.reps != null ? ` × ${lift.reps}` : ""}`
+                  : lift.load;
+              const deltaTone =
+                lift.delta_kg > 0.01
+                  ? "text-ok"
+                  : lift.delta_kg < -0.01
+                    ? "text-danger"
+                    : "text-muted";
+              const deltaText =
+                lift.has_baseline === false
+                  ? "首次"
+                  : lift.delta_kg !== 0
+                    ? `${lift.delta_kg > 0 ? "+" : ""}${formatDisplayWeight(lift.delta_kg, weightUnit)}${unitLabel}`
+                    : lift.delta_label || "持平";
+              return (
+                <button
+                  key={lift.exercise_name}
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/training/exercise/${encodeURIComponent(lift.exercise_name)}`,
+                    )
+                  }
+                  className="pressable flex w-full items-center gap-3 py-2.5 text-left"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
+                      <span className="truncate">{lift.exercise_name}</span>
+                      {lift.is_pr && (
+                        <span className="rounded bg-accent px-1.5 py-0.5 text-[9px] font-extrabold text-accent-ink">
+                          PR
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-muted">
+                      {lift.muscle && <span>{lift.muscle}</span>}
+                      <span className="num font-semibold text-ink">{displayLoad}</span>
+                      <span className={`num font-bold ${deltaTone}`}>{deltaText}</span>
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-[10.5px] text-muted">
-                    {[lift.muscle, lift.load].filter(Boolean).join(" · ")}
-                  </p>
-                </div>
-                <Sparkline values={lift.history} />
-                <ChevronRight size={16} className="shrink-0 text-muted/50" />
-              </button>
-            ))}
+                  <Sparkline values={lift.history} />
+                  <ChevronRight size={16} className="shrink-0 text-muted/50" />
+                </button>
+              );
+            })}
           </div>
         ) : (
           <p className="mt-2 text-[12.5px] text-muted">
@@ -347,6 +385,20 @@ export function TrainingPage() {
           </p>
         )}
       </section>
+
+      {detailSession &&
+        createPortal(
+          <SessionDetailSheet
+            session={detailSession}
+            sessions={sessions}
+            onClose={() => setDetailId(null)}
+            onOpenExercise={(name) => {
+              setDetailId(null);
+              navigate(`/training/exercise/${encodeURIComponent(name)}`);
+            }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -385,38 +437,33 @@ function QuickEntry({
   );
 }
 
-function Metric({
+function StatCell({
   label,
   value,
   unit,
-  sub,
-  subTone = "flat",
+  highlight = false,
+  bordered = false,
 }: {
   label: string;
   value: string | null;
   unit: string;
-  sub?: string | null;
-  subTone?: "up" | "flat";
+  highlight?: boolean;
+  bordered?: boolean;
 }) {
   return (
-    <div className="min-w-0 border-l border-line px-2.5 py-1 first:border-l-0 first:pl-0">
-      <p className="text-[10.5px] font-semibold text-muted">{label}</p>
+    <div className={bordered ? "border-l border-line px-1" : "px-1"}>
+      <p className="text-[10px] font-semibold text-muted">{label}</p>
       {value != null ? (
-        <p className="num mt-0.5 text-[16px] font-extrabold tracking-tight">
-          {value}
-          <small className="ml-0.5 text-[10px] font-semibold text-muted">{unit}</small>
-        </p>
-      ) : (
-        <p className="mt-0.5 text-[13px] font-bold text-muted">—</p>
-      )}
-      {sub && (
         <p
-          className={`num mt-0.5 text-[10px] font-bold ${
-            subTone === "up" ? "text-ok" : "text-muted"
+          className={`num mt-0.5 text-[15px] font-extrabold leading-tight ${
+            highlight ? "text-ok" : "text-ink"
           }`}
         >
-          {sub}
+          {value}
+          <small className="ml-0.5 text-[9.5px] font-semibold text-muted">{unit}</small>
         </p>
+      ) : (
+        <p className="mt-0.5 text-[14px] font-bold leading-tight text-muted">—</p>
       )}
     </div>
   );
@@ -450,11 +497,7 @@ function WeekRing({ trained, target }: { trained: number; target: number }) {
   );
 }
 
-function formatVolume(kg: number): string | null {
-  if (!kg || kg <= 0) return null;
-  return Math.round(kg).toLocaleString("zh-CN");
-}
-
-function shortName(name: string) {
-  return name.length > 6 ? name.slice(0, 6) : name;
+function formatVolume(val: number): string | null {
+  if (!val || val <= 0) return null;
+  return Math.round(val).toLocaleString("zh-CN");
 }

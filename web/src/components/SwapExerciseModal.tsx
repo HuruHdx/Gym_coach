@@ -203,7 +203,7 @@ export function SwapExerciseModal({
                     ) : null}
                     <button
                       type="button"
-                      className="pressable rounded-md bg-accent/25 px-2.5 py-1 text-xs font-bold text-accent-ink"
+                      className="pressable rounded-md bg-tint px-2.5 py-1 text-xs font-bold text-accent-text"
                       onClick={() => {
                         onSelect(item.name, item.category);
                         onClose();

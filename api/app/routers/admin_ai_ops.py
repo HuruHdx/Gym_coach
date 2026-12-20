@@ -306,6 +306,14 @@ def post_candidate_reject(
     return eval_case_service.reject_candidate(session, candidate_id)
 
 
+@router.delete("/eval-suites/badcase")
+def delete_badcase_suite_case(
+    file: str = Query(..., min_length=1, max_length=240),
+    _: object = Depends(require_admin),
+) -> dict[str, Any]:
+    return eval_case_service.delete_badcase_suite_case(file)
+
+
 class SuiteRunIn(BaseModel):
     suite: Literal["l1_single", "l1_thread", "l2_badcase"]
     code: str = Field(min_length=1, max_length=120)

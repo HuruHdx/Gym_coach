@@ -119,7 +119,7 @@ function RefCardItem({
         >
           {blurBackdrop}
           {mediaNode}
-          <span className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-md bg-ink/55 px-1.5 py-0.5 text-[9px] font-bold text-white">
+          <span className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-md bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white">
             {badgeLabel}
           </span>
         </div>

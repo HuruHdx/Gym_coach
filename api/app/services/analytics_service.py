@@ -17,6 +17,7 @@ from sqlmodel import Session, col, select
 
 from app.models import ExerciseStats, MyExercise, TrainingSession, TrainingSetLog
 from app.tenancy import current_user_id, get_current_profile
+from app.time_utils import today_cn
 
 MUSCLES = ("胸", "背", "肩", "臀", "腿", "臂", "核心")
 WEEKDAY_LABELS = ("一", "二", "三", "四", "五", "六", "日")
@@ -31,6 +32,7 @@ class SetSnap:
     actual_reps: Optional[int]
     target_weight: Optional[float]
     completed: bool
+    is_warmup: bool = False
 
 
 @dataclass
@@ -154,7 +156,7 @@ def _period_bounds(today: date, period: str) -> tuple[date, date, date, date, st
 
 
 def _set_volume(s: SetSnap) -> float:
-    if not s.completed or s.actual_weight is None or s.actual_reps is None:
+    if s.is_warmup or not s.completed or s.actual_weight is None or s.actual_reps is None:
         return 0.0
     if s.actual_weight <= 0 or s.actual_reps <= 0:
         return 0.0
@@ -521,7 +523,7 @@ def build_key_lifts(
         trend = st.trend if st else (
             "↑" if delta > 0.01 else "→" if abs(delta) <= 0.01 else "↓"
         )
-        is_pr = bool(st and st.best_weight is not None and abs((st.best_weight or 0) - last_w) < 0.01)
+        is_pr = bool(has_baseline and last_w > max(p[1] for p in prior))
 
         # score: rising first, then absolute delta, then recency
         score = 0.0
@@ -630,6 +632,7 @@ def _to_snap(sess: TrainingSession, sets: list[TrainingSetLog]) -> SessionSnap:
                 actual_reps=s.actual_reps,
                 target_weight=s.target_weight,
                 completed=bool(s.completed),
+                is_warmup=bool(s.is_warmup),
             )
             for s in sets
         ],
@@ -685,7 +688,7 @@ def build_dashboard(
     today: date | None = None,
     period: str = "week",
 ) -> dict[str, Any]:
-    today = today or date.today()
+    today = today or today_cn()
     if period not in ("week", "month"):
         period = "week"
     profile = get_current_profile(session)
@@ -715,6 +718,8 @@ def build_dashboard(
                     TrainingSession.status == "active",
                 )
             )
+            .where(TrainingSession.source != "rest")
+            .where(TrainingSession.session_date <= today)
             .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
             .limit(60)
         ).all()
@@ -744,3 +749,222 @@ def build_dashboard(
         "session_compare": compare,
         "key_lifts": lifts,
     }
+
+
+def _parse_target_reps(raw: Optional[str]) -> Optional[int]:
+    if not raw:
+        return None
+    import re
+
+    text = str(raw).strip()
+    if re.search(r"(秒|分钟|分|sec|\bs\b|min)", text, re.IGNORECASE):
+        return None
+    m = re.search(r"(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def exercise_overview_metrics(
+    session: Session,
+    history_limit: int = 8,
+    exercise_name: Optional[str] = None,
+) -> dict[str, dict[str, Any]]:
+    """Aggregate per-exercise overview metrics for the current user."""
+    uid = current_user_id()
+    if uid is None:
+        return {}
+
+    today = today_cn()
+    sess_rows = list(
+        session.exec(
+            select(TrainingSession)
+            .where(TrainingSession.user_id == uid)
+            .where(TrainingSession.status == "done")
+            .where(TrainingSession.source != "rest")
+            .where(TrainingSession.session_date <= today)
+            .order_by(col(TrainingSession.session_date).asc(), col(TrainingSession.id).asc())
+        ).all()
+    )
+    if not sess_rows:
+        return {}
+
+    sess_map = {s.id: s for s in sess_rows if s.id is not None}
+    sids = list(sess_map.keys())
+    set_rows: list[TrainingSetLog] = []
+    for i in range(0, len(sids), 500):
+        chunk = sids[i : i + 500]
+        q = (
+            select(TrainingSetLog)
+            .where(col(TrainingSetLog.session_id).in_(chunk))
+            .where(TrainingSetLog.completed == True)  # noqa: E712
+        )
+        if exercise_name:
+            q = q.where(TrainingSetLog.exercise_name == exercise_name)
+        set_rows.extend(
+            session.exec(
+                q.order_by(col(TrainingSetLog.session_id).asc(), col(TrainingSetLog.set_index).asc())
+            ).all()
+        )
+
+    by_ex_sess: dict[str, dict[int, list[TrainingSetLog]]] = {}
+    muscle_hint: dict[str, str] = {}
+    for row in set_rows:
+        if row.session_id is None:
+            continue
+        by_ex_sess.setdefault(row.exercise_name, {}).setdefault(row.session_id, []).append(row)
+        if row.muscle and row.exercise_name not in muscle_hint:
+            muscle_hint[row.exercise_name] = row.muscle
+
+    out: dict[str, dict[str, Any]] = {}
+    for name, per_sess in by_ex_sess.items():
+        ordered_sids = sorted(
+            per_sess.keys(),
+            key=lambda sid: (sess_map[sid].session_date, sid),
+        )
+        weights: list[float] = []
+        session_count = 0
+        last_date: Optional[str] = None
+        best_reps: Optional[int] = None
+
+        for sid in ordered_sids:
+            sets = per_sess[sid]
+            working = [s for s in sets if not s.is_warmup]
+            if not working:
+                continue
+            session_count += 1
+            last_date = sess_map[sid].session_date.isoformat()
+
+            top_w: Optional[float] = None
+            for s in working:
+                r = s.actual_reps if s.actual_reps is not None else _parse_target_reps(s.target_reps)
+                if r is not None and r > 0 and (best_reps is None or r > best_reps):
+                    best_reps = r
+                w = s.actual_weight if s.actual_weight and s.actual_weight > 0 else (
+                    s.target_weight if s.target_weight and s.target_weight > 0 else None
+                )
+                if w is not None and (top_w is None or w > top_w):
+                    top_w = float(w)
+            if top_w is not None:
+                weights.append(top_w)
+
+        delta_kg: Optional[float] = None
+        is_new_pr = False
+        if len(weights) >= 2:
+            delta_kg = round(weights[-1] - weights[-2], 1)
+            is_new_pr = weights[-1] > max(weights[:-1])
+
+        out[name] = {
+            "history": weights[-history_limit:],
+            "last_date": last_date,
+            "session_count": session_count,
+            "delta_kg": delta_kg,
+            "is_new_pr": is_new_pr,
+            "best_reps": best_reps,
+            "muscle": muscle_hint.get(name),
+        }
+    return out
+
+
+def get_exercise_history(
+    session: Session,
+    exercise_name: str,
+) -> dict[str, Any]:
+    """Return full chronological (newest-first) session & set history for one exercise."""
+    uid = current_user_id()
+    if uid is None or not exercise_name.strip():
+        return {"name": exercise_name, "muscle": None, "sessions": []}
+
+    today = today_cn()
+    set_rows = list(
+        session.exec(
+            select(TrainingSetLog, TrainingSession)
+            .join(TrainingSession, col(TrainingSetLog.session_id) == col(TrainingSession.id))
+            .where(TrainingSession.user_id == uid)
+            .where(TrainingSession.status == "done")
+            .where(TrainingSession.source != "rest")
+            .where(TrainingSession.session_date <= today)
+            .where(TrainingSetLog.exercise_name == exercise_name)
+            .where(TrainingSetLog.completed == True)  # noqa: E712
+            .order_by(
+                col(TrainingSession.session_date).desc(),
+                col(TrainingSession.id).desc(),
+                col(TrainingSetLog.set_index).asc(),
+            )
+        ).all()
+    )
+
+    grouped: dict[int, tuple[TrainingSession, list[TrainingSetLog]]] = {}
+    muscle: Optional[str] = None
+    for set_row, sess_row in set_rows:
+        if sess_row.id is None:
+            continue
+        if set_row.muscle and not muscle:
+            muscle = set_row.muscle
+        if sess_row.id not in grouped:
+            grouped[sess_row.id] = (sess_row, [])
+        grouped[sess_row.id][1].append(set_row)
+
+    sessions_out: list[dict[str, Any]] = []
+    for sid, (sess_row, sets) in grouped.items():
+        working = [s for s in sets if not s.is_warmup]
+        if not working:
+            continue
+
+        top_w: Optional[float] = None
+        top_set: Optional[TrainingSetLog] = None
+        best_score: tuple[float, int, int] = (-1.0, -1, -1)
+        volume = 0.0
+        has_volume = False
+
+        for s in working:
+            w = s.actual_weight if s.actual_weight and s.actual_weight > 0 else (
+                s.target_weight if s.target_weight and s.target_weight > 0 else None
+            )
+            r_val = s.actual_reps if s.actual_reps is not None else (_parse_target_reps(s.target_reps) or 0)
+            score = (float(w) if w is not None else 0.0, int(r_val), -int(s.set_index or 0))
+            if top_set is None or score > best_score:
+                best_score = score
+                top_set = s
+            if w is not None and (top_w is None or float(w) > top_w):
+                top_w = float(w)
+            if s.actual_weight and s.actual_weight > 0 and s.actual_reps and s.actual_reps > 0:
+                volume += float(s.actual_weight) * int(s.actual_reps)
+                has_volume = True
+
+        assert top_set is not None
+        top_reps = (
+            top_set.actual_reps
+            if top_set.actual_reps is not None
+            else _parse_target_reps(top_set.target_reps)
+        )
+
+        sessions_out.append(
+            {
+                "session_id": sid,
+                "session_date": sess_row.session_date.isoformat(),
+                "split_label": sess_row.split_label,
+                "sets_done": len(working),
+                "weight": top_w,
+                "reps": top_reps,
+                "volume": round(volume) if has_volume else None,
+                "sets": [
+                    {
+                        "set_index": s.set_index,
+                        "weight": (
+                            float(s.actual_weight)
+                            if s.actual_weight is not None
+                            else (float(s.target_weight) if s.target_weight is not None else None)
+                        ),
+                        "reps": (
+                            s.actual_reps
+                            if s.actual_reps is not None
+                            else _parse_target_reps(s.target_reps)
+                        ),
+                        "feeling": s.feeling,
+                        "is_warmup": bool(s.is_warmup),
+                    }
+                    for s in sets
+                ],
+            }
+        )
+
+    return {"name": exercise_name, "muscle": muscle, "sessions": sessions_out}

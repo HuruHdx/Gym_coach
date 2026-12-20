@@ -46,6 +46,7 @@ export function TodayPage() {
   const [local, setLocal] = useState<TrainingSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [timerBusy, setTimerBusy] = useState(false);
+  const [completing, setCompleting] = useState(false);
   const [needMinutes, setNeedMinutes] = useState(false);
   const [minuteDraft, setMinuteDraft] = useState("45");
   const [openName, setOpenName] = useState<string | null>(null);
@@ -103,8 +104,8 @@ export function TodayPage() {
 
 
   const { data: historySessions = [] } = useQuery({
-    queryKey: ["training-sessions"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=40"),
+    queryKey: ["training-sessions", "today-40"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=40&exclude_rest=true"),
   });
   const todayDoneCount = useMemo(() => {
     const today = toDateKey(new Date());
@@ -318,7 +319,9 @@ export function TodayPage() {
             setOpenName(null);
           }
         }
-        return { ...prev, sets, progress: { done, total: sets.length } };
+        const nextLocal = { ...prev, sets, progress: { done, total: sets.length } };
+        qc.setQueryData(["training-today"], nextLocal);
+        return nextLocal;
       });
       try {
         const updated = await api<SetLog>(`/api/training/sets/${setId}`, {
@@ -343,7 +346,9 @@ export function TodayPage() {
           if (!prev) return prev;
           const sets = prev.sets.map((s) => updatedMap.get(s.id) ?? s);
           const done = sets.filter((s) => s.completed).length;
-          return { ...prev, sets, progress: { done, total: sets.length } };
+          const nextLocal = { ...prev, sets, progress: { done, total: sets.length } };
+          qc.setQueryData(["training-today"], nextLocal);
+          return nextLocal;
         });
         void qc.invalidateQueries({ queryKey: ["training-sessions"] });
       } catch (e) {
@@ -390,7 +395,7 @@ export function TodayPage() {
   }
 
   async function completeSession(manualMinutes?: number, forceAsIs?: boolean) {
-    if (!local) return;
+    if (!local || completing) return;
     const elapsed = elapsedSeconds(local, Date.now());
     const clockMinutes = Math.floor(elapsed / 60);
 
@@ -407,12 +412,11 @@ export function TodayPage() {
     // 全部打完直接提交；仅提前结束（仍有未完成组）才二次确认
     if (
       unfinished &&
-      manualMinutes == null &&
-      !forceAsIs &&
       !confirm(`还有 ${local.progress.total - local.progress.done} 组没打完，确定提前结束本场训练吗？`)
     ) {
       return;
     }
+    setCompleting(true);
     try {
       const done = await api<TrainingSession>(`/api/training/sessions/${local.id}/complete`, {
         method: "POST",
@@ -421,15 +425,42 @@ export function TodayPage() {
         ),
       });
       setLocal(done);
-      qc.invalidateQueries({ queryKey: ["training-today"] });
-      qc.invalidateQueries({ queryKey: ["training-sessions"] });
-      qc.invalidateQueries({ queryKey: ["training-dashboard"] });
-      qc.invalidateQueries({ queryKey: ["exercises"] });
+      qc.setQueryData(["training-today"], done);
+      void qc.invalidateQueries({ queryKey: ["training-today"] });
+      void qc.invalidateQueries({ queryKey: ["training-sessions"] });
+      void qc.invalidateQueries({ queryKey: ["training-dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["exercises"] });
+      void qc.invalidateQueries({ queryKey: ["plans-following"] });
+      void qc.invalidateQueries({ queryKey: ["training-report"] });
+      void qc.invalidateQueries({ queryKey: ["exercise-history"] });
       navigate("/recap");
     } catch (e) {
       alert(String(e));
+    } finally {
+      setCompleting(false);
     }
   }
+
+  const handleReorder = useCallback(
+    (nextOrder: string[]) => {
+      setOrder(nextOrder);
+      if (!local) return;
+      void api<TrainingSession>(`/api/training/sessions/${local.id}/reorder`, {
+        method: "POST",
+        body: JSON.stringify({ names: nextOrder }),
+      })
+        .then((updated) => {
+          setLocal(updated);
+          qc.setQueryData(["training-today"], updated);
+          void qc.invalidateQueries({ queryKey: ["training-sessions"] });
+        })
+        .catch(() => {
+          toast.err("保存动作顺序失败");
+          void refetch();
+        });
+    },
+    [local, qc, refetch],
+  );
 
   if (isLoading) {
     return <div className="px-4 pt-8 text-sm text-muted">加载今日…</div>;
@@ -865,7 +896,7 @@ export function TodayPage() {
           <ReorderList
             ids={groups.map((g) => g.name)}
             labelOf={(id) => id}
-            onReorder={setOrder}
+            onReorder={handleReorder}
             className="divide-y divide-line border-t border-line"
           >
             {groups.map((g, idx) => (
@@ -1643,7 +1674,7 @@ function TomorrowPreviewCard({ todayStatus }: { todayStatus: "none" | "active" |
         </button>
 
         {overlapMuscles.length > 0 ? (
-          <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+          <p className="mt-2 rounded-lg bg-[var(--tint)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--warn)]">
             今天刚练过「{overlapMuscles.join("·")}」，连续两天练同一部位不利于恢复，建议取消或换个部位。
           </p>
         ) : null}

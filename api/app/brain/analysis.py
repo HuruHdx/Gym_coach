@@ -94,7 +94,7 @@ def format_compact_session_detail(
     if not sess:
         return None, "", []
     owner = uid if uid is not None else current_user_id()
-    if owner is not None and sess.user_id is not None and sess.user_id != owner:
+    if owner is not None and sess.user_id != owner:
         return None, "", []
 
     sets = list(
@@ -227,7 +227,7 @@ def build_recent_period_overview(session: Session, *, uid: int | None = None) ->
     try:
         dash = build_dashboard(session, period="month")
         pulse = dash.get("muscle_pulse") or []
-        pulse_bits = [f"{p['muscle']}:{p.get('sessions_30d', 0)}次" for p in pulse if p.get("sessions_30d")]
+        pulse_bits = [f"{p['muscle']}:{p.get('count_30d', 0)}次" for p in pulse if p.get("count_30d")]
         if pulse_bits:
             lines.append("近30天各部位次数：" + "、".join(pulse_bits))
     except Exception:  # noqa: BLE001

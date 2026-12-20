@@ -1288,6 +1288,18 @@ async def run_agent_harness(
                     }
                 )
                 if result.ok or should_break_loop or pending_text_pass:
+                    # 满足 OpenAI tool_calls 协议：同轮未执行的其余 tool_call_id 也必须补齐 role="tool" 响应
+                    idx = prepared.index(e)
+                    for skipped in prepared[idx + 1 :]:
+                        skipped_id = str(skipped.get("call_id") or "")
+                        if skipped_id:
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": skipped_id,
+                                    "content": json.dumps({"ok": True, "skipped": True}, ensure_ascii=False),
+                                }
+                            )
                     break
 
             result.steps.append(step_record)

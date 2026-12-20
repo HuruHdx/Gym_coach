@@ -12,7 +12,7 @@ type Props = {
 };
 
 function isLoopVideo(url: string) {
-  return /\.(mp4|webm)(\?|$)/i.test(url);
+  return /\.(mp4|webm|mov)(\?|$)/i.test(url);
 }
 
 /**

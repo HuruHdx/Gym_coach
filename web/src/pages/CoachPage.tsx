@@ -288,8 +288,8 @@ export function CoachPage({ profile }: Props) {
     queryFn: () => api<{ id: number }>("/api/auth/me"),
   });
   const { data: historySessions = [] } = useQuery({
-    queryKey: ["training-sessions"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=20"),
+    queryKey: ["training-sessions", "coach-20"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=20&exclude_rest=true"),
   });
   const todayDoneCount = historySessions.filter((s) => {
     const today = toDateKey(new Date());

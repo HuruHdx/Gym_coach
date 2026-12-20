@@ -83,7 +83,6 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
                 face="front"
                 levels={levels}
                 slugLevels={slugLevels}
-                active={main}
                 compact
               />
               <p className="mt-1 text-[10.5px] font-bold text-muted">正面</p>
@@ -98,7 +97,6 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
                 face="back"
                 levels={levels}
                 slugLevels={slugLevels}
-                active={main}
                 compact
               />
               <p className="mt-1 text-[10.5px] font-bold text-muted">背面</p>

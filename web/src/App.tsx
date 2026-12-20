@@ -14,7 +14,7 @@ import { TrainingRecordsPage } from "./pages/TrainingRecordsPage";
 import { TrainingReportPage } from "./pages/TrainingReportPage";
 import { TrainingLiftsPage } from "./pages/TrainingLiftsPage";
 import { ExerciseTrendPage } from "./pages/ExerciseTrendPage";
-import { ExercisesPage } from "./pages/ExercisesPage";
+import { ExercisesPage, clearExercisesSavedState } from "./pages/ExercisesPage";
 import { ExerciseDetailPage } from "./pages/ExerciseDetailPage";
 import { PlansPage } from "./pages/PlansPage";
 import { PlanDetailPage } from "./pages/PlanDetailPage";
@@ -52,9 +52,11 @@ export default function App() {
     // 换账号必须清缓存，否则「我的」/教练会闪旧用户数据
     try {
       sessionStorage.removeItem("last_reply");
+      sessionStorage.removeItem("coach_prefill");
     } catch {
       /* ignore */
     }
+    clearExercisesSavedState();
     useChatPendingStore.getState().resetAll();
     void qc.clear();
     setAuthed(true);
@@ -69,6 +71,7 @@ export default function App() {
       });
     }
     clearAuth();
+    clearExercisesSavedState();
     useChatPendingStore.getState().resetAll();
     void qc.clear();
     setAuthed(false);
@@ -87,8 +90,8 @@ export default function App() {
   }
 
   if (isError) {
-    const msg = String(error);
-    const authFail = msg.startsWith("401") || msg.startsWith("403");
+    const msg = error instanceof Error ? error.message : String(error);
+    const authFail = /(^|:\s*)(401|403)\b/.test(msg);
     return (
       <div className="noise flex h-dvh flex-col items-center justify-center gap-3 bg-bg px-6 text-center">
         <p className="font-display text-xl text-ink">

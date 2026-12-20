@@ -9,6 +9,7 @@ from sqlmodel import Session, col, or_, select
 
 from app.models import Exercise, ExerciseStats, MyExercise, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id, get_current_profile
+from app.time_utils import today_cn, utc_iso
 from app.performance import (
     build_session_summary,
     judge_performance,
@@ -102,11 +103,7 @@ def minutes_from_seconds(seconds: int) -> int | None:
 
 
 def _utc_iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.isoformat() + "Z"
-    return value.isoformat()
+    return utc_iso(value)
 
 
 def _freeze_timer(sess: TrainingSession) -> int:
@@ -196,7 +193,7 @@ def _sessions_q():
 
 def get_today_active(session: Session, day: date | None = None) -> Optional[SessionOut]:
     """今日指针：优先最新 active（第 2 练进行中），否则最新 done。"""
-    day = day or date.today()
+    day = day or today_cn()
     sess = session.exec(
         _sessions_q()
         .where(TrainingSession.session_date == day)
@@ -218,7 +215,7 @@ def get_today_active(session: Session, day: date | None = None) -> Optional[Sess
 
 def mark_rest_today(session: Session, day: date | None = None) -> SessionOut:
     """记今天休息：source=rest、status=done、0 组。已有正式训练完成则拒绝。"""
-    day = day or date.today()
+    day = day or today_cn()
     existing = session.exec(
         _sessions_q()
         .where(TrainingSession.session_date == day)
@@ -274,11 +271,12 @@ def abandon_today_done(session: Session, day: date) -> None:
 
 
 def today_has_done(session: Session, day: date | None = None) -> bool:
-    day = day or date.today()
+    day = day or today_cn()
     row = session.exec(
         _sessions_q()
         .where(TrainingSession.session_date == day)
         .where(TrainingSession.status == "done")
+        .where(TrainingSession.source != "rest")
         .limit(1)
     ).first()
     return row is not None
@@ -297,7 +295,7 @@ def add_exercise_to_today(
     from app.models import Exercise
     from app.services.public_catalog import resolve_by_names
 
-    day = date.today()
+    day = today_cn()
 
     ex: Exercise | None = None
     if exercise_id:
@@ -373,7 +371,7 @@ def add_exercise_to_today(
 
 def adopt_draft(session: Session, body: AdoptRequest) -> SessionOut:
     offset = int(getattr(body, "target_date_offset", 0) or 0)
-    day = date.today() + timedelta(days=offset)
+    day = today_cn() + timedelta(days=offset)
     selected = [it for it in body.items if it.selected]
     if not selected:
         selected = list(body.items)
@@ -487,9 +485,7 @@ def adopt_draft(session: Session, body: AdoptRequest) -> SessionOut:
 
 
 def reorder_exercises(session: Session, session_id: int, names: list[str]) -> SessionOut:
-    sess = session.get(TrainingSession, session_id)
-    if not sess:
-        raise KeyError("session not found")
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
     rows = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
     rank: dict[str, int] = {}
     for index, name in enumerate(names):
@@ -519,9 +515,11 @@ def patch_set(session: Session, set_id: int, body: SetPatch) -> SetOut:
     row = session.get(TrainingSetLog, set_id)
     if not row:
         raise KeyError("set not found")
+    _assert_session_owner(session.get(TrainingSession, row.session_id))
     fields = body.model_fields_set
     if "completed" in fields and body.completed is not None:
         row.completed = body.completed
+        row.completed_at = utcnow() if body.completed else None
         if body.completed and row.actual_weight is None and row.target_weight is not None:
             row.actual_weight = row.target_weight
     # 允许显式写成 null（自重）；仅看字段是否出现在请求里
@@ -549,6 +547,8 @@ def recompute_stats_for_exercise(
     session: Session,
     exercise_name: str,
     session_sets: list[TrainingSetLog] | None = None,
+    *,
+    uid: int | None = None,
 ) -> None:
     name = canonicalize_exercise(exercise_name)
     if session_sets is not None:
@@ -561,9 +561,9 @@ def recompute_stats_for_exercise(
         outcome = None
         manual = None
 
-    uid = current_user_id()
+    uid = uid if uid is not None else current_user_id()
     rows_q = (
-        select(TrainingSetLog)
+        select(TrainingSetLog, TrainingSession.session_date)
         .join(TrainingSession, TrainingSetLog.session_id == TrainingSession.id)
         .where(TrainingSetLog.exercise_name == name)
         .where(TrainingSetLog.completed == True)  # noqa: E712
@@ -573,18 +573,45 @@ def recompute_stats_for_exercise(
     )
     if uid is not None:
         rows_q = rows_q.where(TrainingSession.user_id == uid)
-    rows = session.exec(rows_q.order_by(TrainingSetLog.id.desc()).limit(20)).all()
-    if not rows:
+    joined_rows = session.exec(
+        rows_q.order_by(
+            col(TrainingSession.session_date).desc(),
+            col(TrainingSession.id).desc(),
+            col(TrainingSetLog.id).desc(),
+        ).limit(200)
+    ).all()
+    if not joined_rows:
         return
+    rows = [r for r, _d in joined_rows]
     latest = rows[0]
-    weights = [r.actual_weight for r in rows if r.actual_weight is not None]
-    best = max(weights) if weights else None
-    prev = rows[1].actual_weight if len(rows) > 1 else None
+
+    # 按场次聚合每场的最高负重和最高 1RM，避免同场多组互比、以及轻重量冲掉历史 PR
+    sess_top_weights: list[float] = []
+    sess_top_1rms: list[float] = []
+    by_sess: dict[int, list[TrainingSetLog]] = {}
+    for r in rows:
+        by_sess.setdefault(r.session_id, []).append(r)
+    for _sid, s_rows in by_sess.items():
+        ws = [float(x.actual_weight) for x in s_rows if x.actual_weight is not None and x.actual_weight > 0]
+        if ws:
+            sess_top_weights.append(max(ws))
+        orms = [
+            round(float(x.actual_weight) * (1 + int(x.actual_reps) / 30), 1)
+            for x in s_rows
+            if x.actual_weight is not None
+            and x.actual_weight > 0
+            and x.actual_reps is not None
+            and x.actual_reps > 0
+        ]
+        if orms:
+            sess_top_1rms.append(max(orms))
+
+    best = max(sess_top_weights) if sess_top_weights else None
     trend = "→"
-    if latest.actual_weight is not None and prev is not None:
-        if latest.actual_weight > prev:
+    if len(sess_top_weights) >= 2:
+        if sess_top_weights[0] > sess_top_weights[1]:
             trend = "↑"
-        elif latest.actual_weight < prev:
+        elif sess_top_weights[0] < sess_top_weights[1]:
             trend = "↓"
 
     stats_q = select(ExerciseStats).where(ExerciseStats.exercise_name == name)
@@ -607,33 +634,17 @@ def recompute_stats_for_exercise(
         stats.last_outcome = outcome
     else:
         stats.last_feeling = latest.feeling
-    stats.best_weight = best
+    if best is not None:
+        stats.best_weight = max(best, stats.best_weight) if stats.best_weight is not None else best
     stats.trend = trend
 
-    # ── 1RM 估算（Epley 反推，自动算，不用用户填） ──
-    # 取最近5次有重量×次数的完成组，反推 1RM 后取平均
+    # ── 1RM 估算（按最近 5 个有负重的场次顶组 1RM 取平均） ──
     import json
-    recent_1rm: list[float] = []
-    for r in rows[:5]:
-        if r.actual_weight is None or r.actual_reps is None or r.actual_reps <= 0:
-            continue
-        # Epley 公式：1RM = weight × (1 + reps/30)
-        est = r.actual_weight * (1 + r.actual_reps / 30)
-        recent_1rm.append(round(est, 1))
 
+    recent_1rm = list(reversed(sess_top_1rms[:5]))
     if recent_1rm:
-        # 新反推值去重后保留最近5次，取平均作为动态基准
-        existing = []
-        if stats.recent_1rm_samples:
-            try:
-                existing = json.loads(stats.recent_1rm_samples)
-            except (json.JSONDecodeError, TypeError):
-                existing = []
-        # 合并新值（只保留最近5次）
-        merged = (existing + recent_1rm)[-5:]
-        stats.recent_1rm_samples = json.dumps(merged)
-        stats.estimate_1rm = round(sum(merged) / len(merged), 1)
-        # 进步锚点：只涨不跌
+        stats.recent_1rm_samples = json.dumps(recent_1rm)
+        stats.estimate_1rm = round(sum(recent_1rm) / len(recent_1rm), 1)
         if stats.best_estimate_1rm is None or stats.estimate_1rm > stats.best_estimate_1rm:
             stats.best_estimate_1rm = stats.estimate_1rm
 
@@ -642,9 +653,7 @@ def recompute_stats_for_exercise(
 
 
 def set_timer(session: Session, session_id: int, action: str) -> SessionOut:
-    sess = session.get(TrainingSession, session_id)
-    if not sess:
-        raise KeyError("session not found")
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
     if sess.status == "done":
         raise ValueError("session already done")
     now = utcnow()
@@ -664,9 +673,7 @@ def set_timer(session: Session, session_id: int, action: str) -> SessionOut:
 
 def set_recorded_duration(session: Session, session_id: int, duration_minutes: int) -> SessionOut:
     """改这场实际练了多久。完成之后也能改，重新生成总结不会覆盖它。"""
-    sess = session.get(TrainingSession, session_id)
-    if not sess:
-        raise KeyError("session not found")
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
     sess.duration_minutes = int(duration_minutes)
     sess.duration_seconds = int(duration_minutes) * 60
     sess.duration_source = "manual"
@@ -715,9 +722,10 @@ def complete_session(
     session_id: int,
     duration_minutes: int | None = None,
 ) -> SessionOut:
-    sess = session.get(TrainingSession, session_id)
-    if not sess:
-        raise KeyError("session not found")
+    sess = _assert_session_owner(session.get(TrainingSession, session_id))
+    if sess.status == "abandoned" or sess.source == "rest":
+        raise ValueError("cannot complete abandoned or rest session")
+    owner_uid = sess.user_id if sess.user_id is not None else current_user_id()
     sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
     by_name: dict[str, list[TrainingSetLog]] = {}
     for s in sets:
@@ -728,7 +736,7 @@ def complete_session(
         if outcome is None:
             continue
         outcomes.append((name, outcome))
-        recompute_stats_for_exercise(session, name, session_sets=group)
+        recompute_stats_for_exercise(session, name, session_sets=group, uid=owner_uid)
     volume = session_volume(sets)
     session_outcome = judge_session([o for _, o in outcomes])
     already_done = sess.status == "done"
@@ -749,7 +757,8 @@ def complete_session(
     session.add(sess)
     session.flush()
 
-    insight = prepare_pending_insight(session, session_id, uid=current_user_id())
+    owner_uid = sess.user_id if sess.user_id is not None else current_user_id()
+    insight = prepare_pending_insight(session, session_id, uid=owner_uid)
     sess.insight_json = insight
     headline = str(insight.get("headline") or "").strip() if isinstance(insight, dict) else ""
     sess.summary = headline or build_session_summary(sess.split_label, groups, recorded_minutes)
@@ -762,7 +771,7 @@ def complete_session(
 
 def get_tomorrow_active(session: Session) -> Optional[SessionOut]:
     """明日待练：返回明天的最新 active 场次（不干扰今日）。"""
-    day = date.today() + timedelta(days=1)
+    day = today_cn() + timedelta(days=1)
     sess = session.exec(
         _sessions_q()
         .where(TrainingSession.session_date == day)
@@ -786,7 +795,7 @@ def promote_session_to_today(
     sess = _assert_session_owner(session.get(TrainingSession, session_id))
     if sess.status != "active":
         raise HTTPException(status_code=400, detail="只能将待练场次提前到今天")
-    today = date.today()
+    today = today_cn()
     if sess.session_date != today:
         if append_today:
             abandon_today_active(session, today)
@@ -817,13 +826,21 @@ def abandon_session_by_id(session: Session, session_id: int) -> None:
     session.commit()
 
 
-def list_sessions(session: Session, limit: int = 20) -> list[SessionOut]:
-    rows = session.exec(
+def list_sessions(
+    session: Session,
+    limit: int = 20,
+    *,
+    exclude_rest: bool = False,
+) -> list[SessionOut]:
+    stmt = (
         _sessions_q()
-        .where(TrainingSession.session_date <= date.today())
+        .where(TrainingSession.session_date <= today_cn())
         .where(or_(TrainingSession.status == "active", TrainingSession.status == "done"))
-        .order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc())
-        .limit(limit)
+    )
+    if exclude_rest:
+        stmt = stmt.where(TrainingSession.source != "rest")
+    rows = session.exec(
+        stmt.order_by(col(TrainingSession.session_date).desc(), col(TrainingSession.id).desc()).limit(limit)
     ).all()
     out: list[SessionOut] = []
     for sess in rows:
@@ -836,7 +853,7 @@ def _assert_session_owner(sess: TrainingSession | None) -> TrainingSession:
     if not sess:
         raise KeyError("session not found")
     uid = current_user_id()
-    if uid is not None and sess.user_id is not None and sess.user_id != uid:
+    if uid is not None and sess.user_id != uid:
         raise KeyError("session not found")
     return sess
 

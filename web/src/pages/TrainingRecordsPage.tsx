@@ -1,20 +1,23 @@
-import { useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageSquare, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
-import { SessionDetailSheet } from "../components/training/SessionDetailSheet";
+import { SessionExerciseList } from "../components/training/SessionExerciseList";
 import {
-  sessionFacts,
+  primaryMuscle,
   sessionResultLine,
-  sessionTitle,
   volumeTrend,
 } from "../components/training/sessionStats";
 import { TrendMark } from "../components/training/TrendMark";
-import { MUSCLE_OPTIONS, type TrainingSession } from "../types";
+import {
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
+import type { TrainingSession } from "../types";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
+const DAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 
 function monthKeyOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -31,10 +34,16 @@ function formatMonthTitle(monthKey: string): string {
   return `${y}年${m}月`;
 }
 
+function formatWeekday(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  return DAY_NAMES[new Date(y, m - 1, d).getDay()] || "";
+}
+
 function sessionVolumeKg(s: TrainingSession): number {
   let vol = 0;
   for (const set of s.sets) {
-    if (!set.completed) continue;
+    if (!set.completed || set.is_warmup) continue;
     const w = set.actual_weight ?? set.target_weight ?? 0;
     const r = set.actual_reps ?? 0;
     if (w > 0 && r > 0) vol += w * r;
@@ -42,48 +51,82 @@ function sessionVolumeKg(s: TrainingSession): number {
   return Math.round(vol);
 }
 
-function sessionPreviewMoves(s: TrainingSession): string {
-  const names: string[] = [];
-  const seen = new Set<string>();
-  for (const set of s.sets) {
-    if (!set.exercise_name || seen.has(set.exercise_name)) continue;
-    seen.add(set.exercise_name);
-    names.push(set.exercise_name);
-    if (names.length >= 3) break;
-  }
-  return names.join(" · ");
+function shortCalendarTag(s: TrainingSession): string {
+  const label = (s.split_label || "").replace(/训$/, "").trim();
+  if (label.startsWith("热身")) return "热";
+  if (label.startsWith("全身")) return "全";
+  const m = primaryMuscle(s);
+  if (m === "核心") return "核";
+  if (m === "全身") return "全";
+  return m.slice(0, 1) || "练";
 }
 
-function sessionMatchesMuscle(s: TrainingSession, muscle: string): boolean {
-  if (muscle === "全部") return true;
-  if (sessionTitle(s).includes(muscle)) return true;
-  return s.sets.some((set) => (set.muscle || "").includes(muscle));
+function sessionHeadline(s: TrainingSession): string {
+  const label = (s.split_label || "").replace(/训$/, "").trim();
+  return label || primaryMuscle(s);
 }
 
 export function TrainingRecordsPage() {
   const navigate = useNavigate();
-  const currentMonthKey = useMemo(() => monthKeyOf(new Date()), []);
+  const location = useLocation();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
+  const weightFactor = weightUnit === "jin" ? 2 : 1;
+
+  const todayKey = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate(),
+    ).padStart(2, "0")}`;
+  }, []);
+  const currentMonthKey = useMemo(() => todayKey.slice(0, 7), [todayKey]);
+
   const [monthKey, setMonthKey] = useState(currentMonthKey);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [muscleFilter, setMuscleFilter] = useState("全部");
-  const [detailId, setDetailId] = useState<number | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [initialized, setInitialized] = useState(false);
 
   const { data: sessions = [], isLoading } = useQuery({
     queryKey: ["training-sessions", "records-150"],
     queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=150"),
   });
 
-  const trainedDateSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of sessions) {
-      if (s.status === "done" || s.status === "active") set.add(s.session_date);
+  const validSessions = useMemo(
+    () =>
+      sessions.filter(
+        (s) =>
+          (s.status === "done" || s.status === "active") && s.source !== "rest",
+      ),
+    [sessions],
+  );
+
+  // 按日期聚合当天的训练场次
+  const sessionsByDate = useMemo(() => {
+    const map = new Map<string, TrainingSession[]>();
+    for (const s of validSessions) {
+      const list = map.get(s.session_date);
+      if (list) list.push(s);
+      else map.set(s.session_date, [s]);
     }
-    return set;
-  }, [sessions]);
+    return map;
+  }, [validSessions]);
+
+  // 首次数据加载后：优先选中本月最近一个训练日；本月没练则留今天
+  useEffect(() => {
+    if (initialized || isLoading) return;
+    const latestInMonth = validSessions.find((s) =>
+      s.session_date.startsWith(currentMonthKey),
+    );
+    if (latestInMonth) {
+      setSelectedDate(latestInMonth.session_date);
+    }
+    setInitialized(true);
+  }, [initialized, isLoading, validSessions, currentMonthKey]);
+
+  const latestOverallDate = validSessions[0]?.session_date ?? null;
 
   const monthSessions = useMemo(
-    () => sessions.filter((s) => s.session_date.startsWith(monthKey)),
-    [sessions, monthKey],
+    () => validSessions.filter((s) => s.session_date.startsWith(monthKey)),
+    [validSessions, monthKey],
   );
 
   const monthOverview = useMemo(() => {
@@ -108,7 +151,6 @@ export function TrainingRecordsPage() {
     const [y, m] = monthKey.split("-").map(Number);
     const firstDay = new Date(y, m - 1, 1);
     const daysInMonth = new Date(y, m, 0).getDate();
-    // Monday=0 ... Sunday=6
     const offset = (firstDay.getDay() + 6) % 7;
     const cells: ({ day: number; date: string } | null)[] = [];
     for (let i = 0; i < offset; i += 1) cells.push(null);
@@ -119,32 +161,32 @@ export function TrainingRecordsPage() {
     return cells;
   }, [monthKey]);
 
-  const filteredList = useMemo(() => {
-    return monthSessions.filter((s) => {
-      if (selectedDate && s.session_date !== selectedDate) return false;
-      if (!sessionMatchesMuscle(s, muscleFilter)) return false;
-      return true;
-    });
-  }, [monthSessions, selectedDate, muscleFilter]);
-
-  const detailSession = useMemo(
-    () => sessions.find((item) => item.id === detailId) ?? null,
-    [sessions, detailId],
-  );
-
-  const todayKey = useMemo(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-      now.getDate(),
-    ).padStart(2, "0")}`;
-  }, []);
-
   function changeMonth(delta: number) {
     const next = shiftMonth(monthKey, delta);
     if (next > currentMonthKey) return;
     setMonthKey(next);
-    setSelectedDate(null);
+    const latestInNext = validSessions.find((s) => s.session_date.startsWith(next));
+    if (latestInNext) {
+      setSelectedDate(latestInNext.session_date);
+    } else if (next === currentMonthKey) {
+      setSelectedDate(todayKey);
+    } else {
+      setSelectedDate(`${next}-01`);
+    }
   }
+
+  function jumpToLatestMonth() {
+    if (!latestOverallDate) return;
+    setMonthKey(latestOverallDate.slice(0, 7));
+    setSelectedDate(latestOverallDate);
+  }
+
+  const daySessions = useMemo(
+    () => sessionsByDate.get(selectedDate) ?? [],
+    [sessionsByDate, selectedDate],
+  );
+
+  const selectedLabel = `${selectedDate.slice(5)} ${formatWeekday(selectedDate)}`;
 
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
@@ -153,26 +195,32 @@ export function TrainingRecordsPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+            onClick={() =>
+              window.history.length > 1 ? navigate(-1) : navigate("/training")
+            }
             aria-label="返回"
             className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <h1 className="font-display text-lg font-bold tracking-tight">训练记录</h1>
+          <h1 className="font-display text-lg font-bold tracking-tight">训练日历</h1>
         </div>
-        {selectedDate && (
+
+        {selectedDate !== todayKey && (
           <button
             type="button"
-            onClick={() => setSelectedDate(null)}
+            onClick={() => {
+              setMonthKey(currentMonthKey);
+              setSelectedDate(todayKey);
+            }}
             className="pressable rounded-lg bg-tint px-2.5 py-1 text-[11px] font-bold text-accent-text"
           >
-            看整月
+            回今天
           </button>
         )}
       </div>
 
-      {/* 训练月历卡片 */}
+      {/* 上半屏：带部位标签的紧凑训练月历 */}
       <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
         <div className="flex items-center justify-between">
           <button
@@ -183,7 +231,24 @@ export function TrainingRecordsPage() {
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <p className="text-[14px] font-bold text-ink">{formatMonthTitle(monthKey)}</p>
+          <div className="text-center">
+            <p className="text-[14.5px] font-extrabold text-ink">
+              {formatMonthTitle(monthKey)}
+            </p>
+            <p className="num mt-0.5 text-[10.5px] font-medium text-muted">
+              {monthOverview.sessions > 0 ? (
+                <>
+                  {monthOverview.sessions} 场
+                  {monthOverview.minutes > 0 ? ` · ${monthOverview.minutes} 分` : ""}
+                  {monthOverview.volumeKg > 0
+                    ? ` · ${Math.round(monthOverview.volumeKg * weightFactor).toLocaleString("zh-CN")} ${unitLabel}`
+                    : ""}
+                </>
+              ) : (
+                "本月暂无记录"
+              )}
+            </p>
+          </div>
           <button
             type="button"
             disabled={monthKey >= currentMonthKey}
@@ -202,178 +267,210 @@ export function TrainingRecordsPage() {
           ))}
         </div>
 
-        {/* 日期格子 */}
+        {/* 日期格子（带部位微标 & 多场角标） */}
         <div className="mt-1.5 grid grid-cols-7 gap-y-1 text-center">
           {calendarCells.map((cell, idx) => {
             if (!cell) return <span key={`empty-${idx}`} />;
-            const hasTrain = trainedDateSet.has(cell.date);
+            const list = sessionsByDate.get(cell.date);
+            const hasTrain = Boolean(list && list.length > 0);
             const isSelected = selectedDate === cell.date;
             const isToday = cell.date === todayKey;
+            const tag = list?.[0] ? shortCalendarTag(list[0]) : null;
+            const count = list?.length ?? 0;
+
             return (
               <button
                 key={cell.date}
                 type="button"
-                onClick={() =>
-                  setSelectedDate((prev) => (prev === cell.date ? null : cell.date))
-                }
-                className="pressable relative mx-auto flex h-8 w-8 flex-col items-center justify-center rounded-full"
+                onClick={() => setSelectedDate(cell.date)}
+                className="pressable relative mx-auto flex h-11 w-10 flex-col items-center justify-center rounded-xl"
               >
                 <span
-                  className={`num grid h-7 w-7 place-items-center rounded-full text-[12px] font-semibold ${
+                  className={`num relative grid h-7 w-7 place-items-center rounded-full text-[12px] font-semibold ${
                     isSelected
-                      ? "bg-accent text-accent-ink font-bold"
+                      ? "bg-accent font-bold text-accent-ink"
                       : hasTrain
-                        ? "bg-tint text-accent-text font-bold"
+                        ? "bg-tint font-bold text-accent-text"
                         : isToday
-                          ? "border border-line text-ink"
+                          ? "border border-line font-bold text-ink"
                           : "text-muted"
                   }`}
                 >
                   {cell.day}
+                  {count > 1 && (
+                    <span className="num absolute -right-1 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-ink px-0.5 text-[8px] font-extrabold text-bg">
+                      {count}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`mt-1 h-2.5 text-[9px] font-bold leading-none ${
+                    isSelected && hasTrain
+                      ? "text-accent-text"
+                      : hasTrain
+                        ? "text-accent-text/80"
+                        : "text-transparent"
+                  }`}
+                >
+                  {tag || "·"}
                 </span>
               </button>
             );
           })}
         </div>
-
-        {/* 本月 3 格统计 */}
-        <div className="mt-3 grid grid-cols-3 border-t border-line pt-2.5 text-center">
-          <div>
-            <p className="text-[10.5px] text-muted">本月训练</p>
-            <p className="num mt-0.5 text-[15px] font-bold text-ink">
-              {monthOverview.sessions}
-              <small className="ml-0.5 text-[10px] font-medium text-muted">场</small>
-            </p>
-          </div>
-          <div className="border-l border-line">
-            <p className="text-[10.5px] text-muted">总时长</p>
-            <p className="num mt-0.5 text-[15px] font-bold text-ink">
-              {monthOverview.minutes > 0 ? monthOverview.minutes : "—"}
-              {monthOverview.minutes > 0 && (
-                <small className="ml-0.5 text-[10px] font-medium text-muted">分</small>
-              )}
-            </p>
-          </div>
-          <div className="border-l border-line">
-            <p className="text-[10.5px] text-muted">总容量</p>
-            <p className="num mt-0.5 text-[15px] font-bold text-ink">
-              {monthOverview.volumeKg > 0
-                ? monthOverview.volumeKg.toLocaleString("zh-CN")
-                : "—"}
-              {monthOverview.volumeKg > 0 && (
-                <small className="ml-0.5 text-[10px] font-medium text-muted">kg</small>
-              )}
-            </p>
-          </div>
-        </div>
       </section>
 
-      {/* 部位筛选条 */}
-      <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
-        {["全部", ...MUSCLE_OPTIONS.filter((m) => m !== "全身")].map((item) => (
-          <button
-            key={item}
-            type="button"
-            onClick={() => setMuscleFilter(item)}
-            className={`pressable shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
-              muscleFilter === item
-                ? "bg-tint text-accent-text"
-                : "border border-line bg-elevated text-muted"
-            }`}
-          >
-            {item}
-          </button>
-        ))}
-      </div>
-
-      {/* 场次列表 */}
-      {isLoading && <p className="mt-6 text-center text-sm text-muted">加载中…</p>}
-      {!isLoading && filteredList.length === 0 && (
-        <div className="mt-4 rounded-2xl border border-line bg-elevated p-6 text-center">
-          <p className="text-sm text-muted">
-            {selectedDate
-              ? `${selectedDate.slice(5)} 没有符合条件的训练记录`
-              : `${formatMonthTitle(monthKey)}暂无符合条件的训练记录`}
-          </p>
-          {sessions.length === 0 && (
-            <Link
-              to="/"
-              className="pressable mt-2 inline-block text-sm font-bold text-accent-text"
-            >
-              去今日页开始第一场 ›
-            </Link>
+      {/* 下半屏：直接展开选中日期的训练详情 */}
+      <section className="mt-4 flex-1">
+        <div className="flex items-center justify-between px-0.5">
+          <p className="num text-[12.5px] font-extrabold text-ink">{selectedLabel}</p>
+          {daySessions.length > 1 && (
+            <span className="num text-[11px] font-semibold text-muted">
+              共 {daySessions.length} 场
+            </span>
           )}
         </div>
-      )}
 
-      {!isLoading && filteredList.length > 0 && (
-        <div className="mt-3 space-y-2.5">
-          {filteredList.map((session) => {
-            const result = sessionResultLine(session, sessions);
-            const vol = sessionVolumeKg(session);
-            const preview = sessionPreviewMoves(session);
-            const progress =
-              session.progress?.total != null
-                ? `${session.progress.done}/${session.progress.total} 组`
-                : null;
-            return (
-              <button
-                key={session.id}
-                type="button"
-                onClick={() => setDetailId(session.id)}
-                className="pressable w-full rounded-2xl border border-line bg-elevated p-3.5 text-left"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate text-[14.5px] font-bold text-ink">
-                      {sessionTitle(session)}
-                    </p>
-                    <span className="num shrink-0 text-[11.5px] text-muted">
-                      {session.session_date.slice(5)}
-                    </span>
-                  </div>
-                  {progress && (
-                    <span className="num shrink-0 rounded-md bg-bg px-2 py-0.5 text-[10.5px] font-bold text-muted">
-                      {progress}
-                    </span>
-                  )}
-                </div>
+        {isLoading ? (
+          <p className="mt-6 text-center text-sm text-muted">加载中…</p>
+        ) : daySessions.length === 0 ? (
+          <div className="mt-2.5 rounded-2xl border border-line bg-elevated px-4 py-6 text-center">
+            <p className="text-[13.5px] font-semibold text-muted">
+              {selectedDate === todayKey ? "今天还没开练" : "这天没有训练记录"}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {selectedDate === todayKey && (
+                <Link
+                  to="/"
+                  className="pressable rounded-xl bg-accent px-4 py-2 text-[12.5px] font-extrabold text-accent-ink"
+                >
+                  去今日页开练 ›
+                </Link>
+              )}
+              {monthSessions.length === 0 && latestOverallDate && (
+                <button
+                  type="button"
+                  onClick={jumpToLatestMonth}
+                  className="pressable rounded-xl border border-line bg-bg px-3.5 py-2 text-[12px] font-bold text-ink"
+                >
+                  跳到最近训练日（{latestOverallDate.slice(5)}）›
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="mt-2.5 space-y-3.5">
+            {daySessions.map((session) => {
+              const vol = sessionVolumeKg(session);
+              const moves = new Set(
+                session.sets
+                  .filter((s) => s.completed)
+                  .map((s) => s.exercise_name),
+              ).size;
+              const result = sessionResultLine(session, sessions, weightUnit);
+              const trend = volumeTrend(session, sessions);
+              const isActive = session.status === "active";
 
-                {preview && (
-                  <p className="mt-1 truncate text-[11.5px] text-muted">{preview}</p>
-                )}
+              return (
+                <div key={session.id} className="space-y-2.5">
+                  {/* 场次摘要卡 */}
+                  <div className="rounded-2xl border border-line bg-elevated px-4 py-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h2 className="truncate font-display text-[17px] font-extrabold text-ink">
+                            {sessionHeadline(session)}
+                          </h2>
+                          {isActive && (
+                            <span className="shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-bold text-accent-text">
+                              进行中 {session.progress.done}/{session.progress.total}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 whitespace-nowrap text-[11.5px] text-muted">
+                          <span className="num">{moves}</span> 个动作 ·{" "}
+                          <span className="num">{session.progress.done}</span> 组
+                          {vol > 0 &&
+                          session.duration_minutes != null &&
+                          session.duration_minutes >= 1
+                            ? ` · ${session.duration_minutes} 分钟`
+                            : ""}
+                        </p>
+                      </div>
 
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-[11px]">
-                  <div className="flex items-center gap-1.5 text-muted">
-                    <span>{sessionFacts(session)}</span>
-                    {vol > 0 && (
-                      <span className="num">· {vol.toLocaleString("zh-CN")} kg</span>
+                      <div className="shrink-0 text-right">
+                        {vol > 0 ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <span className="num text-[17px] font-extrabold text-ink">
+                              {Math.round(vol * weightFactor).toLocaleString("zh-CN")}
+                            </span>
+                            <span className="text-[11px] font-bold text-muted">
+                              {unitLabel}
+                            </span>
+                            {(trend === "up" || trend === "down") && (
+                              <TrendMark trend={trend} />
+                            )}
+                          </div>
+                        ) : (
+                          <span className="num text-[13px] font-bold text-muted">
+                            {session.duration_minutes != null && session.duration_minutes >= 1
+                              ? `${session.duration_minutes} 分钟`
+                              : `${session.progress.done} 组`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {result && (
+                      <div className="mt-2.5 flex items-center gap-1.5 rounded-xl bg-tint/70 px-3 py-1.5 text-[11.5px] font-bold text-accent-text">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{result}</span>
+                      </div>
                     )}
-                    <TrendMark trend={volumeTrend(session, sessions)} />
-                  </div>
-                  {result && (
-                    <span className="truncate font-bold text-accent-text">{result}</span>
-                  )}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
 
-      {detailSession &&
-        createPortal(
-          <SessionDetailSheet
-            session={detailSession}
-            sessions={sessions}
-            onClose={() => setDetailId(null)}
-            onOpenExercise={(name) => {
-              setDetailId(null);
-              navigate(`/training/exercise/${encodeURIComponent(name)}`);
-            }}
-          />,
-          document.body,
+                    {/* 动作与组次明细（无内框平铺） */}
+                    <div className="mt-2.5">
+                      <SessionExerciseList
+                        session={session}
+                        sessions={sessions}
+                        variant="flat"
+                        onOpenExercise={(exName) =>
+                          navigate(`/training/exercise/${encodeURIComponent(exName)}`)
+                        }
+                      />
+                    </div>
+
+                    {/* 底部操作 */}
+                    <div className="mt-2 flex items-center justify-end gap-2 border-t border-line pt-2.5">
+                      {isActive ? (
+                        <Link
+                          to="/"
+                          className="pressable rounded-lg bg-accent px-3 py-1.5 text-[12px] font-extrabold text-accent-ink"
+                        >
+                          回到今日继续打卡 ›
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(`/coach/review/${session.id}`, {
+                              state: { from: location.pathname },
+                            })
+                          }
+                          className="pressable inline-flex items-center gap-1.5 rounded-lg bg-tint px-3 py-1.5 text-[12px] font-bold text-accent-text"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          找教练深聊这场
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
+      </section>
     </div>
   );
 }

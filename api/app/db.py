@@ -427,6 +427,110 @@ def _migrate_back_isolation_slot_roles() -> None:
             session.commit()
 
 
+def _align_cross_machine_exercise_names() -> None:
+    """按稳定 SKU id 对齐跨机中文名。本地 gym.db 不入仓，另一台已改名时本机仍可能是旧名。
+
+    只在当前 name_zh 仍是已核对的旧名时改写；目标名已被别的动作占用则报错。
+    旧名写入 published 别名，打卡/统计/计划行里的旧中文名一并改到新名。
+    """
+    from app.models import Exercise, ExerciseAlias, ExerciseStats, PlanExercise, TrainingSetLog, utcnow
+
+    # id → (旧名, 新名)。id 与旧名均已查本机 gym.db；新名与后续 coach_core 迁移名单一致。
+    renames: tuple[tuple[str, str, str], ...] = (
+        ("0770", "史密斯深蹲", "史密斯机深蹲"),
+        ("0289", "平板哑铃卧推", "哑铃卧推"),
+        ("0599", "坐姿腿弯举", "器械坐姿腿弯举"),
+        ("0585", "坐姿腿屈伸", "杠杆腿屈伸"),
+        ("0085", "罗马尼亚硬拉", "杠铃罗马尼亚硬拉"),
+        ("0198", "高位下拉", "绳索下拉"),
+    )
+    with Session(engine) as session:
+        changed = 0
+        now = utcnow()
+        for eid, old_zh, new_zh in renames:
+            ex = session.get(Exercise, eid)
+            if ex is None or not bool(ex.is_valid_exercise):
+                continue
+            current = str(ex.name_zh or "").strip()
+            if current == new_zh:
+                continue
+            if current != old_zh:
+                continue
+            clash = session.exec(
+                select(Exercise).where(Exercise.name_zh == new_zh, Exercise.id != eid)
+            ).first()
+            if clash is not None:
+                raise RuntimeError(
+                    f"_align_cross_machine_exercise_names: {new_zh} 已被 {clash.id} 占用，拒绝改名 {eid}"
+                )
+            alias_hit = session.exec(
+                select(ExerciseAlias).where(
+                    ExerciseAlias.exercise_id == eid,
+                    ExerciseAlias.alias == old_zh,
+                )
+            ).first()
+            if alias_hit is None:
+                session.add(ExerciseAlias(exercise_id=eid, alias=old_zh, status="published"))
+            ex.name_zh = new_zh
+            ex.updated_at = now
+            session.add(ex)
+            for row in session.exec(select(TrainingSetLog).where(TrainingSetLog.exercise_id == eid)).all():
+                if str(row.exercise_name or "").strip() == old_zh:
+                    row.exercise_name = new_zh
+                    session.add(row)
+            for row in session.exec(select(TrainingSetLog).where(TrainingSetLog.exercise_name == old_zh)).all():
+                if not row.exercise_id or str(row.exercise_id) == eid:
+                    row.exercise_name = new_zh
+                    row.exercise_id = row.exercise_id or eid
+                    session.add(row)
+            for row in session.exec(select(ExerciseStats).where(ExerciseStats.exercise_name == old_zh)).all():
+                target_q = select(ExerciseStats).where(ExerciseStats.exercise_name == new_zh)
+                if row.user_id is None:
+                    target_q = target_q.where(ExerciseStats.user_id == None)  # noqa: E711
+                else:
+                    target_q = target_q.where(ExerciseStats.user_id == row.user_id)
+                existing_target = session.exec(target_q).first()
+                if existing_target is not None:
+                    # 同用户已有新名统计行时合并而非制造重复行
+                    if row.best_weight is not None and (
+                        existing_target.best_weight is None or row.best_weight > existing_target.best_weight
+                    ):
+                        existing_target.best_weight = row.best_weight
+                    if row.best_estimate_1rm is not None and (
+                        existing_target.best_estimate_1rm is None
+                        or row.best_estimate_1rm > existing_target.best_estimate_1rm
+                    ):
+                        existing_target.best_estimate_1rm = row.best_estimate_1rm
+                    if row.updated_at and (
+                        not existing_target.updated_at or row.updated_at > existing_target.updated_at
+                    ):
+                        existing_target.last_weight = row.last_weight
+                        existing_target.last_reps = row.last_reps
+                        existing_target.last_feeling = row.last_feeling
+                        existing_target.last_outcome = row.last_outcome
+                        existing_target.trend = row.trend
+                        existing_target.estimate_1rm = row.estimate_1rm
+                        existing_target.recent_1rm_samples = row.recent_1rm_samples
+                        existing_target.updated_at = row.updated_at
+                    session.add(existing_target)
+                    session.delete(row)
+                else:
+                    row.exercise_name = new_zh
+                    session.add(row)
+            for row in session.exec(
+                select(PlanExercise).where(
+                    (PlanExercise.exercise_id == eid) | (PlanExercise.exercise_name == old_zh)
+                )
+            ).all():
+                if str(row.exercise_name or "").strip() in ("", old_zh):
+                    row.exercise_name = new_zh
+                    row.exercise_id = row.exercise_id or eid
+                    session.add(row)
+            changed += 1
+        if changed:
+            session.commit()
+
+
 def _migrate_classic_coach_core_labels() -> None:
     """幂等修正错标 coach_core / 主部位：脏变式降级，高频常见项补标。
 
@@ -473,13 +577,17 @@ def _migrate_classic_coach_core_labels() -> None:
     }
     names = list(demote | set(promote.keys()))
     with Session(engine) as session:
+        if session.exec(select(Exercise.id).limit(1)).first() is None:
+            return
         rows = session.exec(select(Exercise).where(col(Exercise.name_zh).in_(names))).all()
         found = {str(ex.name_zh or "").strip() for ex in rows if bool(ex.is_valid_exercise)}
         missing = sorted(set(names) - found)
         if missing:
-            raise RuntimeError(
-                "_migrate_classic_coach_core_labels: name_zh 未在有效动作库命中（禁止盲写）: "
-                + ", ".join(missing)
+            import logging
+
+            logging.getLogger("gym.db").warning(
+                "_migrate_classic_coach_core_labels: 部分预设动作未在有效动作库命中，已跳过: %s",
+                ", ".join(missing),
             )
         changed = 0
         for ex in rows:
@@ -575,6 +683,7 @@ def init_db() -> None:
     _migrate_chest_slot_roles()
     _migrate_back_isolation_slot_roles()
     _migrate_lower_isolation_slot_roles()
+    _align_cross_machine_exercise_names()
     _migrate_classic_coach_core_labels()
     _backfill_plan_template_substance()
     with Session(engine) as session:

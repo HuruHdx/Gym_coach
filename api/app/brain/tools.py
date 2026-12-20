@@ -174,9 +174,14 @@ def tool_catalog_search_exercises(ctx: ToolContext, args: dict[str, Any]) -> dic
     limit = max(4, min(limit, 40))
 
     from app.brain.replay_fixture import note_exercise_stats_row
+    from app.tenancy import current_user_id
 
     boost = []
-    for s in ctx.session.exec(select(ExerciseStats).limit(60)).all():
+    uid = current_user_id()
+    stats_stmt = select(ExerciseStats)
+    if uid is not None:
+        stats_stmt = stats_stmt.where(ExerciseStats.user_id == uid)
+    for s in ctx.session.exec(stats_stmt.limit(60)).all():
         if muscles and not _stats_match_muscles(s.exercise_name, muscles):
             continue
         if not _stats_match_modalities(s.exercise_name, modalities):
@@ -249,6 +254,7 @@ def tool_history_get_exercise_stats(ctx: ToolContext, args: dict[str, Any]) -> d
         modalities = _default_modalities(ctx, args)
     limit = max(1, min(int(args.get("limit") or 6), 12))
     from app.brain.replay_fixture import note_exercise_stats_row
+    from app.tenancy import current_user_id
 
     lines: list[str] = []
     hits: list[dict[str, Any]] = []
@@ -1172,7 +1178,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="draft_patch",
         domain="draft",
         risk="draft",
-        scenes=frozenset({"plan_revise"}),
+        scenes=frozenset({"plan_revise", "multi"}),
         handler=tool_draft_patch,
         schema={
             "type": "function",

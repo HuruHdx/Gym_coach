@@ -1210,6 +1210,12 @@ def reject_candidate(session: Session, candidate_id: int) -> dict[str, Any]:
     return candidate_out(row, session)
 
 
+def delete_badcase_suite_case(file_name: str) -> dict[str, Any]:
+    target = _locked_replace(file_name)
+    target.unlink()
+    return {"ok": True, "deleted": target.name}
+
+
 _CASE_CODE_RE = re.compile(r"\b([A-Z]{1,3}-\d{1,3}|[CR]L?\d{2,3})\b")
 _TITLE_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]\s*)?(?:[A-Z]{1,3}-\d{1,3}\s*|[CR]L?\d{2,3}\s*)?")
 

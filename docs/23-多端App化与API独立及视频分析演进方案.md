@@ -1,8 +1,8 @@
 # 23 · 多端 App 化、API 独立部署与视频分析演进方案
 
-> 日期：2026-12-07
-> 状态：架构定调备忘（待当前 AI 评测闭环收口后启动）
-> 关联台账：[`项目地图.md`](./项目地图.md) · [`19-二期路线与功能优先级-建议工单.md`](./19-二期路线与功能优先级-建议工单.md)
+> 日期：2026-12-07（2026-12-20 补齐施工细则与云端双端打包方案）
+> 状态：架构定调备忘（一阶段 H5 功能收口完成；清完 `docs/29` P0/P1 BUG 后即刻启动 Step 2）
+> 关联台账：[`项目地图.md`](./项目地图.md) · [`29-一阶段收口BUG修复与下周App化施工清单.md`](./29-一阶段收口BUG修复与下周App化施工清单.md)
 
 ---
 
@@ -29,12 +29,13 @@
 
 > 原则：**部署彻底分离，代码仓保持 Monorepo**（`api/` 与 `web/` 留在同一仓内便于联调、同步地图与 AI 协作，但运行时与发布产物完全独立）。
 
-现有前端已是纯 React SPA + `Authorization: Bearer <jwt>`（见 `web/src/lib/api.ts`），改造成本极低，开工时按以下 4 项收口：
+现有前端已是纯 React SPA + `Authorization: Bearer <jwt>`（见 `web/src/lib/api.ts`），改造成本极低，开工时按以下 5 项收口：
 
-- [ ] **接口地址配置化**：`web/src/lib/api.ts` 引入 `VITE_API_BASE`（Web 开发可留空走代理；App 打包注入独立公网 HTTPS API 域名），排查页面中零散绕过 `api()` 的裸 `fetch('/api/...')` 并统一收口。
-- [ ] **媒体 URL 绝对化（防 App 404）**：App 内运行在 `capacitor://localhost`，后端若返相对路径 `/static/...` 会 404。前端封装 `resolveMediaUrl(url)` 兜底补全域名，并优先切换至已预留的 `STORAGE_BACKEND=s3`（R2 / OSS）直接输出完整 CDN 链接（也为后续 1 分钟视频上传铺路）。
-- [ ] **后端 CORS 与独立部署**：FastAPI 独立域名部署（不托管前端静态页），CORS 白名单放行 `capacitor://localhost`（iOS）、`https://localhost`（Android）、H5 域名与 Admin 域名。
-- [ ] **版本检查接口**：新增极简 `GET /api/app/version`，便于后续发新 APK/IPA 时客户端提示更新。
+- [ ] **接口地址配置化**：`web/src/lib/api.ts` 引入 `VITE_API_BASE`（Web 开发可留空走代理；App 打包注入独立公网 HTTPS API 域名），清理已盘点出的两处裸 `fetch`（`web/src/App.tsx:66` 登出、`web/src/pages/LoginPage.tsx:31` 登录/注册）并排除 `FormData` 的 `application/json` 强设（为后续视频上传铺路）。
+- [ ] **媒体 URL 绝对化（防 App 404）**：App 内运行在 `capacitor://localhost` / `https://localhost`，后端若返相对路径 `/static/...` 会 404。前端封装 `resolveMediaUrl(url)` 统一覆盖所有 `<img>`/`<video>`/`LoopClip`/背景图（补齐 `PlansPage`/`PlanDetailPage` CSS `url("...")` 引号），并优先切换至已预留的 `STORAGE_BACKEND=s3`（R2 / OSS）直接输出完整 CDN 链接（也为后续 1 分钟视频上传铺路）。
+- [ ] **后端 CORS、安全与数据库连接加固**：FastAPI 独立域名部署（不托管前端静态页），CORS 白名单放行 `capacitor://localhost`（iOS）、`https://localhost`（Android）、H5 域名与 Admin 域名（禁止 `*` 配 `allow_credentials=True`）；上线前必配强随机 `JWT_SECRET` / `APP_TOKEN` / `ADMIN_PASSWORD`；`db.py` 补 SQLite `busy_timeout` 与 PG `pool_pre_ping=True`；`llm.py` 复用共享 `httpx.AsyncClient`。
+- [ ] **版本检查接口**：新增极简 `GET /api/app/version`（返回 `min_version`/`latest_version`/`release_notes`/`download_url`），便于后续发新 APK/IPA 时客户端提示更新。
+- [ ] **前端分包与兼容清理**：`App.tsx` 对重型二级页（训练看板/周期报告/动作走势/身体数据/海报等）改 `React.lazy` 懒加载，把当前 `1.25 MB` 单体主包拆瘦提升 WebView 冷启动速度；清理 `color-mix()` 保老旧 Android WebView 兼容。
 
 ---
 
@@ -49,19 +50,24 @@
 | **异地 iOS 内测 / 正式上线（后续可选）** | Apple 个人开发者账号（99 美元/年）+ **TestFlight** | 同一 Capacitor 工程零代码改动，切证书即可自动推 TestFlight（90 天有效、全权限解锁、无需正式上架） |
 | **纯血鸿蒙（HarmonyOS NEXT 5.0+）& 轻量尝鲜** | 保留原 **Web H5（PWA）** 链接 | 纯血鸿蒙 5.0+ 不再支持直接装 `.apk`，H5 作为兜底入口无缝可用 |
 
-### 3.2 日常开发与真机调试
+### 3.2 日常开发、云端打包与真机调试（无需装模拟器）
 
-- **95% 日常开发**：照常在电脑浏览器跑 `cd web && npm run dev`，热更新调试 UI 与接口，无需反复打包。
-- **5% 真机/原生联调**：Android 支持 Capacitor Live Reload（手机连同局域网指向 `http://<PC_IP>:5173` 秒级热刷）；iOS 日常样式可先用 Safari 访问局域网预览，阶段验收时触发 GitHub Actions 打 `.ipa` 安装。
-- **构建模式分流**：`vite.config.ts` 区分 `web`（启用 `VitePWA`）与 `app`（关闭 `VitePWA` 防止 WebView 缓存冲突，注入 `VITE_API_BASE`）。
-- **平台适配层**：新增薄封装 `web/src/lib/native.ts`（震动、本地通知、视频压缩等），App 内走 Capacitor 插件，Web 端自动静默降级。
+- **无需安装 Android / iOS 模拟器**：日常 90% 开发在电脑浏览器开 Chrome F12 手机模拟（`390×844`）+ `cd web && npm run dev` 热更新完成；公司机无需安装 Android Studio / SDK。
+- **双端云端自动出包（`.github/workflows/build-mobile.yml`）**：
+  - `ubuntu-latest`（Java 17 + Gradle）自动构建 Android `.apk` Artifact；
+  - `macos-latest` 自动构建未签名 iOS `.ipa` Artifact；
+  - 支持 `workflow_dispatch` 手动传入 `VITE_API_BASE` 触发，公司机只推代码，回家或手机直接下载安装。
+- **家里局域网真机秒刷**：后端 `--host 0.0.0.0` + 前端 `npx vite --host`，手机连同 Wi-Fi 打开 `http://<PC_IP>:5173`（或 Capacitor Live Reload 指向该地址）秒级热刷；仅深调安卓原生插件日志时才插 USB 用 `chrome://inspect`。
+- **构建模式分流**：`vite.config.ts` 区分 `web`（启用 `VitePWA` 且配置 `workbox.navigateFallbackDenylist: [/^\/api/, /^\/static/]`）与 `app`（`--mode app` 关闭 `VitePWA` 防止 WebView 缓存冲突，注入 `VITE_API_BASE`）。
+- **平台适配层**：新增薄封装 `web/src/lib/native.ts`（震动、本地通知、状态栏、返回键、原生分享/存相册替代 `<a download>`、视频压缩等），App 内走 Capacitor 插件，Web 端自动静默降级。
 
-### 3.3 壳子上线前 4 项基础兼容清单
+### 3.3 壳子上线前 5 项基础兼容清单
 
-- [ ] **安全区与状态栏**：`env(safe-area-inset-top/bottom)` + `@capacitor/status-bar` 适配沉浸式顶栏/刘海屏与底部黑条（配合全站 UI 改版一次到位）。
+- [ ] **安全区与状态栏**：`AppShell.tsx` 补齐 `pt-[env(safe-area-inset-top)]`（底部已配 `safe-area-inset-bottom`）+ `@capacitor/status-bar` 适配沉浸式顶栏/刘海屏与底部黑条。
 - [ ] **iOS 键盘弹起**：接 `@capacitor/keyboard` 处理聊天页底部输入框错位。
 - [ ] **Android 物理返回键**：监听 `@capacitor/app` `backButton` 接管路由回退，首页再提示「再按一次退出」。
-- [ ] **老旧安卓 WebView 兼容**：Vite `build.target` 保持稳妥降级，避免激进 CSS 新特性导致白屏或错位。
+- [ ] **海报/长图保存原生化**：`RecapPage` 与 `TrainingReportPage` 的 `<a download>` 在 iOS WKWebView 无效，App 端通过 `@capacitor/filesystem` + `@capacitor/share` 呼起系统保存相册/分享面板。
+- [ ] **老旧安卓 WebView 兼容**：Vite `build.target` 保持稳妥降级，全站避免 `color-mix()` 等易在旧内核整条失效的 CSS 新特性。
 
 ### 3.4 已知能力边界（客观预期）
 
@@ -92,8 +98,8 @@
 
 ## 5. Step 2 开工前置确认项
 
-准备启动 Step 2 前，先确认以下 3 项环境条件：
+准备启动 Step 2（周三晚家里机部署阶段）前，确认以下 3 项环境条件；周一、周二的纯代码解耦与 Capacitor/CI 搭建**不受这 3 项阻塞**：
 
 1. **公网 HTTPS API 域名**：iOS App（ATS 策略）强制要求正式请求走 HTTPS。
 2. **对象存储（R2 / OSS）**：配置 `STORAGE_BACKEND=s3` 与对应 Bucket/CDN 域名，统一承接动作示范图、视频与后续 FormCheck 素材。
-3. **打包环境**：本机安装 Android Studio / Android SDK（用于本地打 `.apk`）；GitHub 仓库启用 Actions（用于 `macos-latest` 自动构建未签名 `.ipa`）。
+3. **打包环境（零本机重型依赖）**：启用 GitHub Actions（`ubuntu-latest` 自动出 Android `.apk`、`macos-latest` 自动出未签名 iOS `.ipa`）；本机无需安装 Android Studio 或模拟器，iPhone 装包在 Windows 准备 SideStore 或 Sideloadly 即可。

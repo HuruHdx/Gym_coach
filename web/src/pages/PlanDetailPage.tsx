@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { DraftCard } from "../components/DraftCard";
+import { toast } from "../feedback";
 import { LoopClip } from "../components/LoopClip";
 import {
   api,
@@ -234,10 +235,15 @@ export function PlanDetailPage() {
               card={draft}
               onChange={setDraft}
               todayStatus={todayStatus}
-              onAdopted={() => {
+              onAdopted={(_sess, confirmedCard) => {
                 void qc.invalidateQueries({ queryKey: ["training-today"] });
+                void qc.invalidateQueries({ queryKey: ["training-tomorrow"] });
+                void qc.invalidateQueries({ queryKey: ["plans-following"] });
                 void qc.invalidateQueries({ queryKey: ["training-sessions"] });
                 void qc.invalidateQueries({ queryKey: ["training-dashboard"] });
+                if (confirmedCard?.meta?.adopted_for_tomorrow) {
+                  toast.ok("已设为明日待练");
+                }
                 setSheetOpen(false);
                 setDraft(null);
                 navigate("/");

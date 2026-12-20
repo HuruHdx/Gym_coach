@@ -160,10 +160,11 @@ def test_migrate_classic_coach_core_labels_hits_every_name_zh():
     """迁移名单必须 100% 命中本地有效 name_zh（禁止盲写）。"""
     from sqlmodel import col, select
 
-    from app.db import _migrate_classic_coach_core_labels, engine
+    from app.db import _align_cross_machine_exercise_names, _migrate_classic_coach_core_labels, engine
     from app.models import Exercise
 
     # 不应因缺名抛错；跑完再核对 promote/demote 目标态
+    _align_cross_machine_exercise_names()
     _migrate_classic_coach_core_labels()
 
     demote = {

@@ -16,6 +16,7 @@ from app.schemas import (
     AlternativesOut,
     CompleteRequest,
     ExerciseFeedbackRequest,
+    ExerciseHistoryOut,
     ExerciseOption,
     ExerciseStatOut,
     ReorderRequest,
@@ -28,7 +29,11 @@ from app.schemas import (
 )
 from app.services.public_catalog import thumbs_by_ids
 from app.services import session_service as svc
-from app.services.analytics_service import build_dashboard, recent_top_weights
+from app.services.analytics_service import (
+    build_dashboard,
+    exercise_overview_metrics,
+    get_exercise_history,
+)
 from app.services.insight_service import generate_session_insight, run_session_insight_background
 from app.services.report_service import get_or_build_period_report
 
@@ -238,13 +243,14 @@ async def resummarize(
     from app.services.insight_service import begin_insight_rewrite
 
     try:
+        svc.get_session_detail(session, session_id)
         begin_insight_rewrite(session, session_id)
         await generate_session_insight(
             session, session_id, uid=current_user_id(), rewrite=True
         )
+        return svc.get_session_detail(session, session_id)
     except KeyError:
         raise HTTPException(404, "session not found") from None
-    return svc.get_session_detail(session, session_id)
 
 
 @router.get("/dashboard", response_model=TrainingDashboardOut)
@@ -294,10 +300,11 @@ async def training_period_report(
 @router.get("/sessions", response_model=list[SessionOut])
 def list_sessions(
     limit: int = 20,
+    exclude_rest: bool = False,
     session: Session = Depends(get_session),
     _: AuthContext = Depends(bind_auth),
 ):
-    return svc.list_sessions(session, limit=min(limit, 50))
+    return svc.list_sessions(session, limit=max(1, min(limit, 200)), exclude_rest=exclude_rest)
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
@@ -344,6 +351,33 @@ def get_alternatives(
     )
 
 
+def _to_exercise_stat_out(
+    name: str,
+    s: ExerciseStats | None,
+    m: MyExercise | None,
+    ov: dict | None,
+) -> ExerciseStatOut:
+    ov = ov or {}
+    return ExerciseStatOut(
+        name=name,
+        muscle=(m.muscle if m and m.muscle else ov.get("muscle")),
+        last_weight=s.last_weight if s else None,
+        last_reps=s.last_reps if s else None,
+        last_feeling=s.last_feeling if s else None,
+        last_outcome=s.last_outcome if s else None,
+        best_weight=s.best_weight if s else None,
+        trend=s.trend if s else "→",
+        estimate_1rm=s.estimate_1rm if s else None,
+        best_estimate_1rm=s.best_estimate_1rm if s else None,
+        history=ov.get("history", []),
+        last_date=ov.get("last_date"),
+        session_count=int(ov.get("session_count") or 0),
+        delta_kg=ov.get("delta_kg"),
+        is_new_pr=bool(ov.get("is_new_pr")),
+        best_reps=ov.get("best_reps"),
+    )
+
+
 @router.get("/exercises", response_model=list[ExerciseStatOut])
 def list_exercises(
     session: Session = Depends(get_session),
@@ -358,26 +392,39 @@ def list_exercises(
     mine = {m.name: m for m in session.exec(select(MyExercise)).all()}
     stats_q = select(ExerciseStats).where(ExerciseStats.user_id == uid)
     stats = {s.exercise_name: s for s in session.exec(stats_q).all()}
-    histories = recent_top_weights(session)
-    # 只列当前用户有成绩的动作，避免旧全局 PR 串号
-    names = sorted(stats.keys())
-    out: list[ExerciseStatOut] = []
-    for name in names:
-        s = stats.get(name)
-        m = mine.get(name)
-        out.append(
-            ExerciseStatOut(
-                name=name,
-                muscle=m.muscle if m else None,
-                last_weight=s.last_weight if s else None,
-                last_reps=s.last_reps if s else None,
-                last_feeling=s.last_feeling if s else None,
-                last_outcome=s.last_outcome if s else None,
-                best_weight=s.best_weight if s else None,
-                trend=s.trend if s else "→",
-                estimate_1rm=s.estimate_1rm if s else None,
-                best_estimate_1rm=s.best_estimate_1rm if s else None,
-                history=histories.get(name, []),
-            )
-        )
+    overview = exercise_overview_metrics(session)
+    # 合并 stats 与已做过但无负重（未入 stats）的动作，按最近训练日期倒序
+    names = sorted(set(stats.keys()) | set(overview.keys()))
+    out = [
+        _to_exercise_stat_out(name, stats.get(name), mine.get(name), overview.get(name))
+        for name in names
+    ]
+    out.sort(key=lambda item: (item.last_date or "", item.session_count), reverse=True)
     return out
+
+
+@router.get("/exercise-history", response_model=ExerciseHistoryOut)
+def exercise_history_detail(
+    name: str,
+    session: Session = Depends(get_session),
+    _: AuthContext = Depends(bind_auth),
+):
+    uid = current_user_id()
+    if uid is None:
+        return ExerciseHistoryOut(name=name, muscle=None, stat=None, sessions=[])
+    payload = get_exercise_history(session, name)
+    stat_row = session.exec(
+        select(ExerciseStats)
+        .where(ExerciseStats.user_id == uid)
+        .where(ExerciseStats.exercise_name == name)
+    ).first()
+    mine_row = session.exec(select(MyExercise).where(MyExercise.name == name)).first()
+    overview = exercise_overview_metrics(session, exercise_name=name).get(name)
+    stat_out = _to_exercise_stat_out(name, stat_row, mine_row, overview) if (stat_row or overview) else None
+    muscle = (stat_out.muscle if stat_out and stat_out.muscle else payload.get("muscle"))
+    return ExerciseHistoryOut(
+        name=name,
+        muscle=muscle,
+        stat=stat_out,
+        sessions=payload.get("sessions", []),
+    )

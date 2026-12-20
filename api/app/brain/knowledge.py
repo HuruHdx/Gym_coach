@@ -942,15 +942,19 @@ def ground_question(question: str, history: list[Any] | None = None) -> Groundin
         name = names[0]
         if name in QA_CANONICAL:
             target = normalize_exercise_name(QA_CANONICAL[name])
-            return _kb(_by_norm[target], "canonical", spoken=name, preferred_norm=target)
-        docs = _by_norm[name]
-        if not looks_like_exercise_name(docs[0].name_zh):
+            docs = _by_norm.get(target) or []
+            if docs:
+                return _kb(docs, "canonical", spoken=name, preferred_norm=target)
+        docs = _by_norm.get(name) or []
+        if not docs or not looks_like_exercise_name(docs[0].name_zh):
             return _search("anatomy", question)
         return _kb(docs, "exact_name", preferred_norm=name)
 
     if core in QA_CANONICAL:
         target = normalize_exercise_name(QA_CANONICAL[core])
-        return _kb(_by_norm[target], "canonical", spoken=core, preferred_norm=target)
+        docs = _by_norm.get(target) or []
+        if docs:
+            return _kb(docs, "canonical", spoken=core, preferred_norm=target)
 
     folded = qnorm.replace("座", "坐")
     if folded != qnorm:

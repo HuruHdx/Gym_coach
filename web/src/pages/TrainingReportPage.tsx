@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react";
 import { toPng } from "html-to-image";
 import { BODY_MUSCLES, BodyAnatomySvg, type BodyFace, type BodyMuscle } from "../components/BodyAnatomySvg";
 import { api, fetchPeriodReport, resetCoachChat } from "../lib/api";
 import { feedbackError, toast } from "../feedback";
+import { usePreferencesStore, weightUnitLabel } from "../store/preferences";
 import type { TrainingSession } from "../types";
 
 export function TrainingReportPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const qc = useQueryClient();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
+  const weightFactor = weightUnit === "jin" ? 2 : 1;
   const initialPeriod = searchParams.get("period") === "month" ? "month" : "week";
   const [period, setPeriod] = useState<"week" | "month">(initialPeriod);
   const [offset, setOffset] = useState(0);
@@ -55,17 +59,17 @@ export function TrainingReportPage() {
 
   const { data: sessions = [] } = useQuery({
     queryKey: ["training-sessions", "records-150"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=150"),
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=150&exclude_rest=true"),
   });
 
   const periodVolumeKg = useMemo(() => {
     if (!report) return 0;
     let total = 0;
     for (const s of sessions) {
-      if (s.status !== "done" && s.status !== "active") continue;
+      if ((s.status !== "done" && s.status !== "active") || s.source === "rest") continue;
       if (s.session_date < report.start_date || s.session_date > report.end_date) continue;
       for (const set of s.sets) {
-        if (!set.completed) continue;
+        if (!set.completed || set.is_warmup) continue;
         const w = set.actual_weight ?? set.target_weight ?? 0;
         const r = set.actual_reps ?? 0;
         if (w > 0 && r > 0) total += w * r;
@@ -149,15 +153,19 @@ export function TrainingReportPage() {
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-          className="pressable -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
-          aria-label="返回"
-        >
-          <ArrowLeft size={18} strokeWidth={2.25} />
-          返回
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+            aria-label="返回"
+            className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <h1 className="font-display text-lg font-bold tracking-tight">
+            {period === "week" ? "教练周报" : "教练月报"}
+          </h1>
+        </div>
 
         <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
           {(["week", "month"] as const).map((p) => (
@@ -268,8 +276,12 @@ export function TrainingReportPage() {
                 <StatBox label="完成" value={String(report.stats.sessions)} unit="场" />
                 <StatBox
                   label="总容量"
-                  value={periodVolumeKg > 0 ? periodVolumeKg.toLocaleString("zh-CN") : "—"}
-                  unit={periodVolumeKg > 0 ? "kg" : ""}
+                  value={
+                    periodVolumeKg > 0
+                      ? Math.round(periodVolumeKg * weightFactor).toLocaleString("zh-CN")
+                      : "—"
+                  }
+                  unit={periodVolumeKg > 0 ? unitLabel : ""}
                 />
                 <StatBox label="组数" value={String(report.stats.total_sets)} unit="组" />
                 <StatBox label="PR" value={String(report.stats.pr_count)} unit="个" highlight />

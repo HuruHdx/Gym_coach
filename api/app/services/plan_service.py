@@ -27,6 +27,7 @@ from app.models import (
 from app.slot_roles import infer_slot_roles, is_core_movement, normalize_slot_roles
 from app.taxonomy import canonicalize_exercise
 from app.tenancy import current_user_id, get_current_profile
+from app.time_utils import CN_TZ, today_cn, utc_iso
 
 # 臂细分：优先信 sub_region 受控枚举（见 admin_editor._SUB_BY_MUSCLE「臂」）
 _PUSH_ARM_SUB = ("肱三头肌",)
@@ -386,7 +387,7 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
     字段名仍用 week / week_cycle_done（兼容前端），语义已是「当前轮」而非自然周。
     自然周统计仍在 dashboard，与跟练指针脱钩。
     """
-    day = day or date.today()
+    day = day or today_cn()
     profile = get_current_profile(session)
     active_id = getattr(profile, "active_plan_id", None) if profile else None
     started_at = getattr(profile, "active_plan_started_at", None) if profile else None
@@ -429,18 +430,19 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
     total = len(blocks)
     block_ids = {int(b.id) for b in blocks if b.id is not None}
 
-    # 自跟练开始起的场次（滚动一轮）；无 started_at 则用全部历史
+    # 自跟练开始起的场次（滚动一轮）；排除 rest 与未来预约场次
     q = (
         _sessions_for_user()
         .where(TrainingSession.plan_template_id == active_id)
+        .where(TrainingSession.source != "rest")
+        .where(TrainingSession.session_date <= day)
         .where(or_(TrainingSession.status == "active", TrainingSession.status == "done"))
         .order_by(col(TrainingSession.session_date), col(TrainingSession.id))
     )
     if started_at is not None:
-        # active_plan_started_at 以 naive UTC 存储，session_date 为本地自然日；转回本地日期避免跨零点前移一天
         if isinstance(started_at, datetime):
             aware = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=timezone.utc)
-            start_day = aware.astimezone().date()
+            start_day = aware.astimezone(CN_TZ).date()
         else:
             start_day = started_at
         q = q.where(TrainingSession.session_date >= start_day)
@@ -590,7 +592,7 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
 
     return {
         "active_plan_id": active_id,
-        "active_plan_started_at": started_at.isoformat() if started_at else None,
+        "active_plan_started_at": utc_iso(started_at),
         "plan": card,
         "week": {
             "completed_block_ids": completed_ids,

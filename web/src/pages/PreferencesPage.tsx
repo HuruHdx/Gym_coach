@@ -114,7 +114,7 @@ export function PreferencesPage({ onResetOnboarding }: Props) {
       {/* 默认组间休息时长 */}
       <section className="mt-3.5 rounded-xl border border-line bg-elevated p-3.5">
         <p className="text-[11px] font-bold text-muted">默认组间休息时长</p>
-        <p className="mt-1 text-[11px] text-muted">用于训练打卡组间倒计时默认读秒</p>
+        <p className="mt-1 text-[11px] text-muted">将在 App 版组间倒计时上线后自动生效</p>
         <div className="mt-2.5 grid grid-cols-4 gap-2">
           {REST_PRESETS.map((item) => {
             const active = defaultRestSec === item.value;

@@ -438,7 +438,7 @@ function PickerSheet({
   children: ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim sm:items-center sm:p-4">
       <button type="button" className="absolute inset-0 cursor-default" aria-label="关闭" onClick={onClose} />
       <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-line bg-bg px-5 pb-8 pt-5 sm:rounded-2xl">
         <div className="mb-4 flex items-center justify-between">

@@ -543,6 +543,37 @@ class ExerciseStatOut(BaseModel):
     estimate_1rm: Optional[float] = None  # 动态基准：最近5次反推平均
     best_estimate_1rm: Optional[float] = None  # 进步锚点：历史最高反推值
     history: list[float] = Field(default_factory=list)  # 最近几次最高组重量，旧→新
+    last_date: Optional[str] = None
+    session_count: int = 0
+    delta_kg: Optional[float] = None
+    is_new_pr: bool = False
+    best_reps: Optional[int] = None
+
+
+class ExerciseHistorySetOut(BaseModel):
+    set_index: int
+    weight: Optional[float] = None
+    reps: Optional[int] = None
+    feeling: Optional[str] = None
+    is_warmup: bool = False
+
+
+class ExerciseHistorySessionOut(BaseModel):
+    session_id: int
+    session_date: str
+    split_label: Optional[str] = None
+    sets_done: int = 0
+    weight: Optional[float] = None
+    reps: Optional[int] = None
+    volume: Optional[int] = None
+    sets: list[ExerciseHistorySetOut] = Field(default_factory=list)
+
+
+class ExerciseHistoryOut(BaseModel):
+    name: str
+    muscle: Optional[str] = None
+    stat: Optional[ExerciseStatOut] = None
+    sessions: list[ExerciseHistorySessionOut] = Field(default_factory=list)
 
 
 class ExerciseOption(BaseModel):

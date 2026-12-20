@@ -224,16 +224,24 @@ def _resolve_context(
     if body.trace_id is None and body.assistant_turn_id is None:
         raise HTTPException(status_code=400, detail="trace_id 或 assistant_turn_id 至少提供一个")
 
+    uid = current_user_id()
+
     trace: DebugTrace | None = None
     if body.trace_id is not None:
         trace = session.get(DebugTrace, body.trace_id)
         if trace is None:
             raise HTTPException(status_code=404, detail="trace not found")
+        if uid is not None:
+            trace_uid = (trace.payload or {}).get("user_id") if isinstance(trace.payload, dict) else None
+            if trace_uid != uid:
+                raise HTTPException(status_code=404, detail="trace not found")
 
     assistant_turn: ChatTurn | None = None
     if body.assistant_turn_id is not None:
         assistant_turn = session.get(ChatTurn, body.assistant_turn_id)
         if assistant_turn is None or assistant_turn.role != "assistant":
+            raise HTTPException(status_code=404, detail="assistant turn not found")
+        if uid is not None and assistant_turn.user_id != uid:
             raise HTTPException(status_code=404, detail="assistant turn not found")
 
     question = (trace.user_text if trace is not None else "") or ""

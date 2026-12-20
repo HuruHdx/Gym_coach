@@ -16,6 +16,7 @@ from app.brain.memory import format_profile_for_llm, parse_duration_minutes
 from app.exercise_mapping import INJURY_JOINT_KEYS
 from app.models import ActiveChat, ChatTurn, Profile, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id
+from app.time_utils import today_cn, utc_iso
 
 _PAST_CUES = (
     "昨天",
@@ -479,7 +480,7 @@ def get_or_create_active_conversation_id(session: Session) -> str:
     if active and active.conversation_id:
         return active.conversation_id
 
-    today = date.today()
+    today = today_cn()
     orphan_today = [
         row
         for row in load_turns(session)
@@ -616,7 +617,7 @@ def load_conversation_messages(
             mode = "coach"
             ctx_sid = None
 
-    today = date.today()
+    today = today_cn()
     rows = [
         row
         for row in load_turns(session)
@@ -626,7 +627,7 @@ def load_conversation_messages(
         rows = rows[-40:]
     messages: list[dict[str, Any]] = []
     for row in rows:
-        created = row.created_at.isoformat() if row.created_at else None
+        created = utc_iso(row.created_at)
         if row.role == "user":
             messages.append(
                 {
@@ -706,7 +707,7 @@ def split_turns(
     库里没有本段记录时，才回落请求带来的 history（评测用）。
     用户指向「昨天/刚才」时，再带更早会话。
     """
-    today = date.today()
+    today = today_cn()
     stored = load_turns(session)
     cid = _conversation_id_for_request(session)
     today_rows = [
@@ -785,7 +786,7 @@ def build_today_done_snapshot(session: Session) -> dict[str, Any]:
     if session is None or not hasattr(session, "exec"):
         return empty
     uid = current_user_id()
-    today = date.today()
+    today = today_cn()
     stmt = (
         select(TrainingSession)
         .where(TrainingSession.status == "done")
@@ -988,7 +989,7 @@ def save_exchange(
     trace_id: int | None = None,
 ) -> int | None:
     """一轮来回追加入当前 conversation，不覆盖旧记录。"""
-    today = date.today()
+    today = today_cn()
     cid = _conversation_id_for_request(session)
     uid = current_user_id()
     session.add(
@@ -1169,7 +1170,7 @@ def update_profile_confirm_status(
         rows = list(session.exec(stmt.order_by(ChatTurn.id.desc()).limit(30)).all())
 
     for turn in rows:
-        if uid is not None and turn.user_id is not None and turn.user_id != uid:
+        if uid is not None and turn.user_id != uid:
             continue
         parsed = _as_dict(turn.card)
         if not isinstance(parsed, dict):

@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import type { MusclePulse } from "../../types";
 import {
   BODY_MUSCLES,
@@ -12,6 +11,7 @@ type Props = {
   pulse: MusclePulse[] | undefined | null;
 };
 
+/** 瘦身版部位热力卡：正面/背面切在标题行，右侧直接看频次条 + 距上次天数 */
 export function MuscleHeatmapCard({ pulse }: Props) {
   const [face, setFace] = useState<BodyFace>("front");
   const [active, setActive] = useState<string | null>(null);
@@ -38,111 +38,116 @@ export function MuscleHeatmapCard({ pulse }: Props) {
     return out;
   }, [byMuscle, maxCount]);
 
-  const hasHistory = BODY_MUSCLES.some((m) => (byMuscle.get(m)?.count_30d ?? 0) > 0);
-  const selected = active ? byMuscle.get(active) : null;
+  const rows = useMemo(() => {
+    return BODY_MUSCLES.map((m) => {
+      const r = byMuscle.get(m);
+      const count = r?.count_30d ?? 0;
+      return {
+        muscle: m,
+        count,
+        daysSince: r?.days_since ?? null,
+        pct: maxCount > 0 && count > 0 ? Math.max(10, Math.round((count / maxCount) * 100)) : 0,
+      };
+    }).sort((a, b) => b.count - a.count);
+  }, [byMuscle, maxCount]);
 
-  if (!hasHistory) {
-    return (
-      <div className="border-t border-line py-3">
-        <p className="text-[13px] text-muted">
-          还没有部位记录。去今日页练几场后，这里会显示近期分布。
-        </p>
-        <Link to="/" className="mt-2 inline-block text-[12px] font-bold text-accent-text">
-          去今日 ›
-        </Link>
-      </div>
-    );
-  }
+  const hasHistory = maxCount > 0;
 
   return (
-    <div className="border-t border-line py-3">
+    <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex rounded-full border border-line bg-elevated p-0.5">
-          {(
-            [
-              ["front", "正面"],
-              ["back", "背面"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setFace(id)}
-              className={`pressable rounded-full px-3 py-1 text-[11px] font-bold ${
-                face === id ? "bg-accent text-accent-ink" : "text-muted"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex items-baseline gap-1.5">
+          <p className="text-[11px] font-bold text-muted">近期部位分布</p>
+          <span className="text-[10px] text-muted/75">近 30 天</span>
         </div>
-        <p className="text-[10.5px] text-muted">近 30 天 · 点部位看明细</p>
+        {hasHistory && (
+          <div className="flex rounded-lg bg-bg p-0.5">
+            {(
+              [
+                ["front", "正面"],
+                ["back", "背面"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setFace(id)}
+                className={`pressable rounded-md px-2.5 py-0.5 text-[10.5px] font-bold ${
+                  face === id ? "bg-elevated text-ink shadow-sm" : "text-muted"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="mt-3 flex items-start gap-3">
-        <BodyAnatomySvg
-          mode="heatmap"
-          face={face}
-          levels={levels}
-          active={active}
-          onSelect={(m) => setActive(m)}
-        />
+      {!hasHistory ? (
+        <p className="mt-2.5 text-[12.5px] text-muted">
+          练过几场后，这里会显示各部位的频次与休息天数。
+        </p>
+      ) : (
+        <div className="mt-3 flex items-center gap-3.5">
+          <div className="shrink-0">
+            <BodyAnatomySvg
+              mode="heatmap"
+              face={face}
+              levels={levels}
+              active={active}
+              onSelect={(m) => setActive((prev) => (prev === m ? null : m))}
+            />
+          </div>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap gap-1.5">
-            {BODY_MUSCLES.map((m) => {
-              const row = byMuscle.get(m);
-              const count = row?.count_30d ?? 0;
-              const on = active === m;
+          <div className="min-w-0 flex-1 space-y-1.5">
+            {rows.map((r) => {
+              const on = active === r.muscle;
+              const restText =
+                r.daysSince == null
+                  ? "未练"
+                  : r.daysSince === 0
+                    ? "今天"
+                    : `${r.daysSince}天前`;
               return (
                 <button
-                  key={m}
+                  key={r.muscle}
                   type="button"
-                  onClick={() => setActive(m)}
-                  className={`pressable rounded-full border px-2.5 py-1 text-[11px] font-bold ${
-                    on
-                      ? "border-accent bg-tint text-accent-text"
-                      : "border-line bg-elevated text-muted"
+                  onClick={() => setActive((prev) => (prev === r.muscle ? null : r.muscle))}
+                  className={`pressable flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors ${
+                    on ? "bg-tint" : ""
                   }`}
                 >
-                  {m}
-                  <span className="num ml-1 opacity-80">{count}</span>
+                  <span
+                    className={`w-6 shrink-0 text-[11.5px] font-bold ${
+                      on ? "text-accent-text" : "text-ink"
+                    }`}
+                  >
+                    {r.muscle}
+                  </span>
+                  <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-bg">
+                    {r.count > 0 && (
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-text)] transition-all"
+                        style={{ width: `${r.pct}%` }}
+                      />
+                    )}
+                  </div>
+                  <span
+                    className={`num w-7 shrink-0 text-right text-[11px] font-bold ${
+                      r.count > 0 ? "text-ink" : "text-muted/50"
+                    }`}
+                  >
+                    {r.count}次
+                  </span>
+                  <span className="num w-10 shrink-0 text-right text-[10px] text-muted">
+                    {restText}
+                  </span>
                 </button>
               );
             })}
           </div>
-
-          {selected && active ? (
-            <div className="mt-3 rounded-xl border border-line bg-elevated px-3 py-2.5">
-              <p className="text-[13px] font-extrabold text-ink">{active}</p>
-              <p className="mt-1 text-[12px] text-muted">
-                近 30 天练了 <span className="num font-bold text-ink">{selected.count_30d}</span> 次
-                {selected.days_since != null ? (
-                  <>
-                    {" · "}距上次 <span className="num font-bold text-ink">{selected.days_since}</span>{" "}
-                    天
-                  </>
-                ) : null}
-                {selected.trend ? ` · 趋势 ${selected.trend}` : ""}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-bold">
-                <Link to={`/exercises?muscle=${encodeURIComponent(active)}`} className="text-accent-text">
-                  去动作库看动作 ›
-                </Link>
-                <Link
-                  to="/coach"
-                  state={{ preset: `今天练${active}` }}
-                  className="text-accent-text"
-                >
-                  让教练排一场 ›
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-3 text-[12px] text-muted">点人体或胶囊查看该部位明细。</p>
-          )}
         </div>
-      </div>
-    </div>
+      )}
+    </section>
   );
 }

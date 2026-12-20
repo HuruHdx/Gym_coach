@@ -104,8 +104,8 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       return;
     }
     const kg = weightUnit === "jin" ? Math.round((num / 2) * 10) / 10 : Math.round(num * 10) / 10;
-    if (kg < 25 || kg > 250) {
-      toast.err("体重范围需在 25～250 kg 之间");
+    if (kg <= 30 || kg >= 300) {
+      toast.err(weightUnit === "jin" ? "体重范围需在 61～599 斤之间" : "体重范围需在 30.1～299.9 kg 之间");
       return;
     }
     setSavingWeight(true);
@@ -132,6 +132,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
   }
 
   function saveTarget() {
+    if (!me?.id) {
+      toast.info("用户信息加载中，请稍候再试");
+      return;
+    }
     if (!targetInput.trim()) {
       setMetrics(updateTargetWeight(me?.id, null));
       setTargetModalOpen(false);
@@ -155,6 +159,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
   }
 
   function saveFat() {
+    if (!me?.id) {
+      toast.info("用户信息加载中，请稍候再试");
+      return;
+    }
     if (!fatInput.trim()) {
       setMetrics(updateBodyFat(me?.id, null, false));
       setFatModalOpen(false);
@@ -599,7 +607,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
               className="pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-bg py-2.5 text-[12.5px] font-bold text-accent-text"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              按围度估算体脂（需身高 + 脖围 + 腰围）
+              按围度估算体脂（需身高 + 脖围 + 腰围{profile.gender === "女" || profile.gender === "female" ? " + 臀围" : ""}）
             </button>
             <button
               type="button"

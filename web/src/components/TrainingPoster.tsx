@@ -56,12 +56,14 @@ type Effort = { weight: number; reps: number; score: number };
 function bestEffort(sets: SetLog[], name: string): Effort | null {
   let best: Effort | null = null;
   for (const set of sets) {
-    if (!set.completed || set.exercise_name !== name) continue;
+    if (!set.completed || set.is_warmup || set.exercise_name !== name) continue;
     const reps = set.actual_reps ?? 0;
     const weight = set.actual_weight != null && set.actual_weight > 0 ? set.actual_weight : 0;
     const score = weight > 0 && reps > 0 ? weight * (1 + reps / 30) : reps;
     if (score <= 0) continue;
-    if (!best || score > best.score) best = { weight, reps, score };
+    if (!best || ((weight > 0) === (best.weight > 0) ? score > best.score : weight > 0)) {
+      best = { weight, reps, score };
+    }
   }
   return best;
 }
@@ -91,7 +93,9 @@ function breakthroughs(current: TrainingSession, history: TrainingSession[] | un
     let prev: Effort | null = null;
     for (const item of older) {
       const best = bestEffort(item.sets, name);
-      if (best && (!prev || best.score > prev.score)) prev = best;
+      if (best && (best.weight > 0) === (now.weight > 0) && (!prev || best.score > prev.score)) {
+        prev = best;
+      }
     }
     if (!prev || now.score <= prev.score) continue;
     found.push({ name, detail: effortDetail(prev, now) });

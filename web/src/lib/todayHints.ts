@@ -1,4 +1,5 @@
 import type { MusclePulse, TrainingSession } from "../types";
+import { toDateKey } from "./trainingAnalytics";
 
 const BIG = new Set(["胸", "背", "臀", "腿"]);
 const SMALL = new Set(["肩", "臂"]);
@@ -112,7 +113,8 @@ export function buildRestHints(
     const a = byDate.get(dates[0])!;
     const b = byDate.get(dates[1])!;
     const dayGap = daysBetween(dates[1], dates[0]);
-    if (dayGap === 1) {
+    const recency = daysBetween(dates[0], toDateKey(new Date()));
+    if (dayGap === 1 && recency <= 2) {
       for (const m of a) {
         if (b.has(m) && BIG.has(m)) {
           hints.push({ text: `${m}连着练了 2 天，明天换个部位或休息` });

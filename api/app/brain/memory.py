@@ -1152,9 +1152,16 @@ def assemble_memory(
     candidates_block = ""
 
     if prefetch:
+        from app.models import TrainingSession
+        from app.tenancy import current_user_id
+
+        uid = current_user_id()
         muscle_filter = [m for m in (intent.muscles or []) if m != "全身"]
         if strength:
-            stats = session.exec(select(ExerciseStats).limit(60)).all()
+            stats_stmt = select(ExerciseStats)
+            if uid is not None:
+                stats_stmt = stats_stmt.where(ExerciseStats.user_id == uid)
+            stats = session.exec(stats_stmt.limit(60)).all()
             for s in stats:
                 if not _stats_match_modalities(s.exercise_name, ["抗阻"]):
                     continue
@@ -1166,10 +1173,12 @@ def assemble_memory(
             if muscle_filter:
                 q = (
                     select(TrainingSetLog)
+                    .join(TrainingSession, TrainingSetLog.session_id == TrainingSession.id)
                     .where(TrainingSetLog.muscle.in_(muscle_filter))  # type: ignore[attr-defined]
-                    .order_by(TrainingSetLog.id.desc())
-                    .limit(top_n)
                 )
+                if uid is not None:
+                    q = q.where(TrainingSession.user_id == uid)
+                q = q.order_by(TrainingSetLog.id.desc()).limit(top_n)
                 for r in session.exec(q).all():
                     feel = f" feel={r.feeling}" if r.feeling else ""
                     logs.append(
@@ -1180,13 +1189,21 @@ def assemble_memory(
                     )
         else:
             want = mods or ["有氧"]
-            for s in session.exec(select(ExerciseStats).limit(40)).all():
+            stats_stmt = select(ExerciseStats)
+            if uid is not None:
+                stats_stmt = stats_stmt.where(ExerciseStats.user_id == uid)
+            for s in session.exec(stats_stmt.limit(40)).all():
                 if not _stats_match_modalities(s.exercise_name, want):
                     continue
                 derived.append(_format_stat_line(s))
                 if len(derived) >= 4:
                     break
-            for r in session.exec(select(TrainingSetLog).order_by(TrainingSetLog.id.desc()).limit(30)).all():
+            log_stmt = select(TrainingSetLog).join(
+                TrainingSession, TrainingSetLog.session_id == TrainingSession.id
+            )
+            if uid is not None:
+                log_stmt = log_stmt.where(TrainingSession.user_id == uid)
+            for r in session.exec(log_stmt.order_by(TrainingSetLog.id.desc()).limit(30)).all():
                 if not _stats_match_modalities(r.exercise_name, want):
                     continue
                 feel = f" feel={r.feeling}" if r.feeling else ""
@@ -1204,9 +1221,12 @@ def assemble_memory(
         exclude = list(intent.params.get("exclude_exercises") or []) + avoid
         focus = list(intent.params.get("focus_exercises") or [])
         equipment = list(intent.params.get("equipment") or []) or None
+        boost_stmt = select(ExerciseStats)
+        if uid is not None:
+            boost_stmt = boost_stmt.where(ExerciseStats.user_id == uid)
         boost = [
             s.exercise_name
-            for s in session.exec(select(ExerciseStats).limit(60)).all()
+            for s in session.exec(boost_stmt.limit(60)).all()
             if (not muscle_filter or _stats_match_muscles(s.exercise_name, muscle_filter))
         ][:20]
         candidates = retrieve_candidates(

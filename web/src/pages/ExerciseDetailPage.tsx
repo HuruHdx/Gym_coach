@@ -18,9 +18,13 @@ import {
   buildAdvice,
   buildVerdict,
   exerciseHistory,
-  fmtWeight,
   type HistPoint,
 } from "../components/training/exerciseHistory";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
 import { api } from "../lib/api";
 import type { ExerciseStat, TrainingSession } from "../types";
 
@@ -88,14 +92,25 @@ function normSentence(text: string): string {
   return text.replace(/[\s，。、；：！？,.;:!?·\-—()（）]/g, "").toLowerCase();
 }
 
+function safeDecodeParam(raw: string): string {
+  if (!raw) return "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function ExerciseDetailPage() {
   const { id: rawId = "", rowId: rawRowId = "" } = useParams();
-  const catalogId = rawId ? decodeURIComponent(rawId) : "";
-  const rowId = rawRowId ? decodeURIComponent(rawRowId) : "";
+  const catalogId = safeDecodeParam(rawId);
+  const rowId = safeDecodeParam(rawRowId);
   const planOnly = Boolean(rowId);
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
 
   const [frame, setFrame] = useState<"start" | "end">("start");
   const [autoFlip, setAutoFlip] = useState(true);
@@ -141,8 +156,8 @@ export function ExerciseDetailPage() {
   const exerciseName = data?.name_zh || planExercise?.exercise_name || "";
   const needStats = Boolean(exerciseName) && tab !== "guide";
   const { data: sessions = [], isLoading: histLoading } = useQuery({
-    queryKey: ["training-sessions"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=50"),
+    queryKey: ["training-sessions", "detail-50"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=50&exclude_rest=true"),
     enabled: needStats,
   });
   const { data: exerciseStats = [] } = useQuery({
@@ -659,13 +674,17 @@ export function ExerciseDetailPage() {
                   <div className="rounded-2xl border border-line bg-elevated px-3 py-3">
                     <p className="text-[11px] font-bold text-muted">历史最佳</p>
                     <p className="num mt-0.5 text-[16px] font-extrabold text-ink">
-                      {stat?.best_weight != null ? `${stat.best_weight} kg` : "—"}
+                      {stat?.best_weight != null
+                        ? `${formatDisplayWeight(stat.best_weight, weightUnit)} ${unitLabel}`
+                        : "—"}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-line bg-elevated px-3 py-3">
                     <p className="text-[11px] font-bold text-muted">估算 1RM</p>
                     <p className="num mt-0.5 text-[16px] font-extrabold text-accent-text">
-                      {stat?.estimate_1rm != null ? `${stat.estimate_1rm} kg` : "—"}
+                      {stat?.estimate_1rm != null
+                        ? `${formatDisplayWeight(stat.estimate_1rm, weightUnit)} ${unitLabel}`
+                        : "—"}
                     </p>
                   </div>
                 </div>
@@ -692,7 +711,9 @@ export function ExerciseDetailPage() {
                           </span>
                         </div>
                         <span className="num text-[13px] font-extrabold text-accent-text">
-                          {fmtWeight(p.weight)}
+                          {p.weight != null
+                            ? `${formatDisplayWeight(p.weight, weightUnit)} ${unitLabel}`
+                            : "自重"}
                           {p.reps != null ? ` × ${p.reps}` : ""}
                         </span>
                       </div>
@@ -702,7 +723,9 @@ export function ExerciseDetailPage() {
                             key={idx}
                             className="num rounded-md border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold text-ink"
                           >
-                            {fmtWeight(s.weight)}
+                            {s.weight != null
+                              ? `${formatDisplayWeight(s.weight, weightUnit)} ${unitLabel}`
+                              : "自重"}
                             {s.reps != null ? ` × ${s.reps}` : ""}
                             {s.feeling ? ` · ${s.feeling}` : ""}
                           </span>
@@ -731,7 +754,7 @@ export function ExerciseDetailPage() {
                 {histLoading ? (
                   <p className="px-2 py-8 text-center text-sm text-muted">加载中…</p>
                 ) : chartPoints.length > 0 ? (
-                  <WeightTrendChart points={chartPoints} />
+                  <WeightTrendChart points={chartPoints} unit={weightUnit} />
                 ) : (
                   <p className="px-2 py-8 text-center text-[12.5px] text-muted">
                     暂无有效重量记录，完成带重量的打卡后即可生成曲线。

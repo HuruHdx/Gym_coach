@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { formatDisplayWeight, usePreferencesStore, weightUnitLabel } from "../../store/preferences";
 import type { KeyLift, Profile, WeekDayCell } from "../../types";
 
 type Props = {
@@ -29,6 +30,8 @@ export function TodayBentoGrid({
   sessionKcalMax,
 }: Props) {
   const [kcalSheetOpen, setKcalSheetOpen] = useState(false);
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
   const nutrition = profile?.nutrition ?? null;
   const hasSessionKcal =
     sessionKcalMin != null && sessionKcalMax != null && sessionKcalMin > 0;
@@ -45,7 +48,7 @@ export function TodayBentoGrid({
       <div className="mt-2.5 grid grid-cols-2 gap-2.5">
         {/* 1. 今日体重 + 面积趋势线 */}
         <Link
-          to="/me/settings"
+          to="/me/body"
           className="pressable flex min-h-[138px] flex-col justify-between rounded-[20px] border border-line bg-elevated p-3.5"
         >
           <div className="flex items-center justify-between gap-1">
@@ -59,7 +62,7 @@ export function TodayBentoGrid({
                 }`}
               >
                 {weightDelta > 0 ? "↑" : "↓"}
-                {Math.abs(weightDelta)}
+                {formatDisplayWeight(Math.abs(weightDelta), weightUnit)}
               </span>
             ) : (
               <span className="text-[10px] font-semibold text-soft">
@@ -70,8 +73,8 @@ export function TodayBentoGrid({
 
           <div className="mt-1">
             <p className="num text-[24px] font-extrabold leading-none tracking-tight text-ink">
-              {latestWeight != null ? latestWeight.toFixed(1) : "—"}
-              <small className="ml-1 text-[11px] font-semibold text-muted">kg</small>
+              {latestWeight != null ? formatDisplayWeight(latestWeight, weightUnit) : "—"}
+              <small className="ml-1 text-[11px] font-semibold text-muted">{unitLabel}</small>
             </p>
           </div>
 
@@ -130,7 +133,7 @@ export function TodayBentoGrid({
           </button>
         ) : (
           <Link
-            to="/me/edit"
+            to="/me/settings"
             className="pressable flex min-h-[138px] flex-col justify-between rounded-[20px] border border-dashed border-line-strong bg-elevated/70 p-3.5"
           >
             <span className="text-[11px] font-semibold text-muted">每日热量参考</span>

@@ -44,8 +44,8 @@ export function MePage({ profile, onLogout }: Props) {
   const letter = name.slice(0, 1);
 
   const { data: sessions = [] } = useQuery({
-    queryKey: ["training-sessions", me?.id],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=60"),
+    queryKey: ["training-sessions", me?.id, "me-200"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=200&exclude_rest=true"),
     enabled: Boolean(me?.id),
   });
   const { data: following } = useQuery({
@@ -55,7 +55,7 @@ export function MePage({ profile, onLogout }: Props) {
 
   const monthsTraining = useMemo(() => monthsSinceFirst(sessions), [sessions]);
   const doneCount = useMemo(
-    () => sessions.filter((s) => s.status === "done").length,
+    () => sessions.filter((s) => s.status === "done" && s.source !== "rest").length,
     [sessions],
   );
 
@@ -210,7 +210,7 @@ function MenuRow({
 
 function monthsSinceFirst(sessions: TrainingSession[]): number | null {
   const dates = sessions
-    .filter((s) => s.status === "done" || s.status === "active")
+    .filter((s) => (s.status === "done" || s.status === "active") && s.source !== "rest")
     .map((s) => s.session_date)
     .filter(Boolean)
     .sort();

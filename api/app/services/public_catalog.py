@@ -35,14 +35,8 @@ def cover_image_for_exercise(ex: Exercise, media_map: dict[str, ExerciseMedia]) 
 
 
 def thumb_for_exercise(ex: Exercise, media_map: dict[str, ExerciseMedia]) -> str | None:
-    cover = cover_image_for_exercise(ex, media_map)
-    if cover:
-        return cover
-    for role in ("demo", "highlight_video"):
-        row = media_map.get(role)
-        if row and row.url:
-            return media_url(row.url)
-    return None
+    """列表缩略图只返图片槽，避免把 .mp4 塞进 <img> 造成裂图；视频请走 demo_url/highlight_url。"""
+    return cover_image_for_exercise(ex, media_map)
 
 
 def media_pack_by_ids(session: Session, exercise_ids: list[str]) -> dict[str, dict[str, Any]]:

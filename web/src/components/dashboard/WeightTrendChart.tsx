@@ -19,14 +19,14 @@ function cssVar(name: string, fallback: string) {
   return v || fallback;
 }
 
-/** 重量、估算 1RM 或单场容量走势。 */
+/** 重量、估算 1RM、单场容量或次数走势。 */
 export function WeightTrendChart({
   points,
   metric = "weight",
   unit = "kg",
 }: {
   points: TrendPoint[];
-  metric?: "weight" | "1rm" | "volume";
+  metric?: "weight" | "1rm" | "volume" | "reps";
   unit?: "kg" | "jin";
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -59,8 +59,9 @@ export function WeightTrendChart({
 
     const mul = unit === "jin" ? 2 : 1;
     const unitLabel = unit === "jin" ? "斤" : "kg";
-    const labels = points.map((p) => p.date.slice(5));
+    const labels = points.map((p) => (p.date.length > 5 ? p.date.slice(5) : p.date));
     const values = points.map((p) => {
+      if (metric === "reps") return p.reps ?? 0;
       const raw =
         metric === "volume"
           ? p.volume ?? 0
@@ -69,6 +70,27 @@ export function WeightTrendChart({
             : p.weight;
       return Math.round(raw * mul * 10) / 10;
     });
+
+    const maxVal = values.length >= 2 ? Math.max(...values) : null;
+    const minVal = values.length >= 2 ? Math.min(...values) : null;
+    const peakIdx =
+      maxVal != null && minVal != null && maxVal > minVal
+        ? values.lastIndexOf(maxVal)
+        : -1;
+
+    const seriesPoints = values.map((val, idx) =>
+      idx === peakIdx
+        ? {
+            value: val,
+            symbolSize: 10,
+            itemStyle: {
+              color: accentText,
+              borderColor: bg,
+              borderWidth: 2,
+            },
+          }
+        : val,
+    );
 
     inst.setOption({
       animationDuration: 420,
@@ -85,14 +107,18 @@ export function WeightTrendChart({
           const p = points[idx];
           const val = values[idx];
           if (!p) return "";
+          const peakTag = idx === peakIdx ? " · 峰值" : "";
+          if (metric === "reps") {
+            return `${p.date}${peakTag}<br/><b>最多 ${val} 次</b>`;
+          }
           if (metric === "volume") {
-            return `${p.date}<br/><b>容量 ${val.toLocaleString("zh-CN")} ${unitLabel}</b>`;
+            return `${p.date}${peakTag}<br/><b>容量 ${val.toLocaleString("zh-CN")} ${unitLabel}</b>`;
           }
           if (metric === "1rm") {
-            return `${p.date}<br/><b>估算 1RM ${val} ${unitLabel}</b>`;
+            return `${p.date}${peakTag}<br/><b>估算 1RM ${val} ${unitLabel}</b>`;
           }
           const reps = p.reps != null ? ` × ${p.reps}` : "";
-          return `${p.date}<br/><b>${val} ${unitLabel}${reps}</b>`;
+          return `${p.date}${peakTag}<br/><b>${val} ${unitLabel}${reps}</b>`;
         },
       },
       xAxis: {
@@ -117,10 +143,10 @@ export function WeightTrendChart({
       series: [
         {
           type: "line",
-          data: values,
+          data: seriesPoints,
           smooth: 0.25,
           symbol: "circle",
-          symbolSize: 8,
+          symbolSize: 7,
           showSymbol: true,
           lineStyle: { width: 2.5, color: accentText },
           itemStyle: {
@@ -147,16 +173,15 @@ export function WeightTrendChart({
     });
   }, [points, metric, unit]);
 
-  if (points.length === 0) return null;
-  return <div ref={host} className="h-[220px] w-full" />;
+  return <div ref={host} className={points.length === 0 ? "hidden" : "h-[220px] w-full"} />;
 }
 
 function hexAlpha(color: string, alpha: number) {
   const hex = color.replace("#", "").trim();
-  if (hex.length !== 6) return "var(--accent-soft)";
+  if (hex.length !== 6) return `rgba(124,92,246,${alpha})`;
   const r = parseInt(hex.slice(0, 2), 16);
   const g = parseInt(hex.slice(2, 4), 16);
   const b = parseInt(hex.slice(4, 6), 16);
-  if ([r, g, b].some((n) => Number.isNaN(n))) return "var(--accent-soft)";
+  if ([r, g, b].some((n) => Number.isNaN(n))) return `rgba(124,92,246,${alpha})`;
   return `rgba(${r},${g},${b},${alpha})`;
 }

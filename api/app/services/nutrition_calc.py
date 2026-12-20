@@ -6,6 +6,8 @@ import re
 from datetime import date
 from typing import Any, Iterable, Optional
 
+from app.time_utils import today_cn
+
 ACTIVITY_LEVELS: dict[str, tuple[float, str]] = {
     "sedentary": (1.2, "久坐为主"),
     "light": (1.375, "轻度活动"),
@@ -36,7 +38,7 @@ def normalize_birth_date(raw: str | None) -> str | None:
         dt = date(y, mo, d)
     except ValueError as exc:
         raise ValueError("无效的出生日期") from exc
-    if dt > date.today() or y < 1920:
+    if dt > today_cn() or y < 1920:
         raise ValueError("出生日期超出合理范围")
     return dt.isoformat()
 
@@ -52,7 +54,7 @@ def calc_age(birth_date: str | None, today: date | None = None) -> int | None:
         born = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError:
         return None
-    ref = today or date.today()
+    ref = today or today_cn()
     age = ref.year - born.year - ((ref.month, ref.day) < (born.month, born.day))
     if age < 10 or age > 100:
         return None

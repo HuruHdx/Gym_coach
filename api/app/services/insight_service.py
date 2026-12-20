@@ -147,10 +147,10 @@ def _dominant_muscle(sess: TrainingSession, sets: list[TrainingSetLog]) -> Optio
 
 
 def _owner_uid(sess: TrainingSession, uid: int | None) -> int | None:
-    if uid is not None:
-        return uid
     if sess.user_id is not None:
         return sess.user_id
+    if uid is not None:
+        return uid
     return current_user_id()
 
 
@@ -329,7 +329,12 @@ def build_session_insight_facts(
         if is_first_ex:
             first_exercise_names.append(name)
 
-    profile = get_current_profile(session)
+    if owner_uid is not None:
+        from app.models import Profile
+
+        profile = session.exec(select(Profile).where(Profile.user_id == owner_uid)).first()
+    else:
+        profile = get_current_profile(session)
     p_bits: list[str] = []
     if profile:
         goal_val = profile.goal.value if hasattr(profile.goal, "value") else str(profile.goal)

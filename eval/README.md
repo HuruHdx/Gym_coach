@@ -103,8 +103,8 @@ node scripts/summarize-eval.mjs out/badcase.json --repeat 2   # 连续 2 次全�
 6. **空断言等于没写**：`config` 里除了 `turn` 什么都不给，或者传 `exercises_has: []`，
    都是「恒过」。写完先跑自测，确认它在坏输入下会红。
 
-改断言前后跑自测：`node eval/assertions/selftest.js`（46/46）、
-`node eval/assertions/selftest-topic.js`（12/12）、`node eval/assertions/selftest-long.js`（48/48）。
+改断言前后跑自测：`node eval/assertions/selftest.js`（80/80）、
+`node eval/assertions/selftest-topic.js`（12/12）、`node eval/assertions/selftest-long.js`（62/62）。
 
 ---
 
@@ -127,4 +127,4 @@ node scripts/summarize-eval.mjs out/badcase.json --repeat 2   # 连续 2 次全�
 - **硬断言只锁结构与底线**（路由、出不出卡、伤病禁排、改稿不误伤、禁编重量/禁泄密），不死卡表达措辞与固定字数。
 - **裁判对齐（Judge Alignment）**：新写或大改 Rubric 后，抽 10～20 条真实回答人眼盲标一遍，与裁判一致率 ≥ 85%～90% 方可锁定；抓出“假绿”（如文字墙过关、吞后半问）立刻在 Rubric 里补一票否决项。
 - **对比期间锁死裁判**：`v1.0 → v1.1` 对比必须保持裁判模型与 Rubric 不变；大版本验收或跨模型横评（如 `deepseek-v4-flash` vs 豆包模型）建议换异构强模型当裁判避免同源偏爱。
-- **多模型切换**：后端走标准 OpenAI 兼容协议，改 `api/.env` 的 `LLM_BASE_URL / LLM_API_KEY / LLM_MODEL` 即可 2 分钟跑通 25 题核心集出横评表。
+- **多模型切换**：后端走标准 OpenAI 兼容协议，改 `api/.env` 的 `LLM_BASE_URL / LLM_API_KEY / LLM_MODEL` 即可 2 分钟跑通 16 题核心集出横评表。

@@ -23,7 +23,7 @@ function streakDays(sessions: TrainingSession[] | undefined): number {
   const doneDays = [
     ...new Set(
       sessions
-        .filter((s) => s.status === "done")
+        .filter((s) => s.status === "done" && s.source !== "rest")
         .map((s) => s.session_date)
         .filter(Boolean),
     ),
@@ -33,7 +33,7 @@ function streakDays(sessions: TrainingSession[] | undefined): number {
   for (let i = 1; i < doneDays.length; i += 1) {
     const newer = new Date(`${doneDays[i - 1]}T00:00:00`);
     const older = new Date(`${doneDays[i]}T00:00:00`);
-    const gap = (newer.getTime() - older.getTime()) / 86400000;
+    const gap = Math.round((newer.getTime() - older.getTime()) / 86400000);
     if (gap === 1) streak += 1;
     else break;
   }
@@ -56,8 +56,8 @@ export function RecapPage() {
     navigate("/");
   }
   const { data: history } = useQuery({
-    queryKey: ["training-sessions"],
-    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=30"),
+    queryKey: ["training-sessions", "recap-30"],
+    queryFn: () => api<TrainingSession[]>("/api/training/sessions?limit=30&exclude_rest=true"),
   });
   const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<TrainingSession | null>(null);

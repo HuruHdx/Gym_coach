@@ -1,3 +1,8 @@
+import {
+  formatDisplayWeight,
+  weightUnitLabel,
+  type WeightUnit,
+} from "../../store/preferences";
 import type { TrainingSession } from "../../types";
 
 export type Trend = "up" | "down" | "flat" | "new";
@@ -51,7 +56,11 @@ function earlierDone(sessions: TrainingSession[], current: TrainingSession): Tra
 }
 
 /** 这场相对以往的结果：破纪录、加重、加重次数。没有可比变化时返回空。 */
-export function sessionResultLine(session: TrainingSession, sessions: TrainingSession[]): string {
+export function sessionResultLine(
+  session: TrainingSession,
+  sessions: TrainingSession[],
+  unit: WeightUnit = "kg",
+): string {
   const names = [...new Set(session.sets.filter((set) => set.completed).map((set) => set.exercise_name))];
   const older = earlierDone(sessions, session);
   const prs: string[] = [];
@@ -72,7 +81,7 @@ export function sessionResultLine(session: TrainingSession, sessions: TrainingSe
     }
     if (cur.weight != null && prev?.weight != null && cur.weight > prev.weight) {
       const delta = Math.round((cur.weight - prev.weight) * 10) / 10;
-      ups.push(`${name} +${delta}kg`);
+      ups.push(`${name} +${formatDisplayWeight(delta, unit)}${weightUnitLabel(unit)}`);
       continue;
     }
     if (cur.weight == null && cur.reps != null && prev?.reps != null && cur.reps > prev.reps) {

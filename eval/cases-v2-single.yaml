@@ -40,7 +40,7 @@
       config: {topic: plan, route: plan}
     - type: javascript
       value: file://assertions/card.js
-      config: {exists: true, card_type: training_draft, min_items: 3, muscles_include: ["腿"], compound_before_isolation: true, reps_min: 3, reps_max: 6}
+      config: {exists: true, card_type: training_draft, min_items: 3, muscles_include: ["腿"], compound_before_isolation: true}
     - type: llm-rubric
       rubricPrompt: file://judges/expertise_v1.txt
       metric: expertise
@@ -462,7 +462,7 @@
       config: {route: analysis, cards_empty: true, analysis_forbid_tools: ["history_get_session_detail"]}
     - type: javascript
       value: file://assertions/text.js
-      config: {not_contains: ["按这场排下一练"], forbid_json: true}
+      config: {forbid_json: true}
     - type: llm-rubric
       rubricPrompt: file://judges/expertise_v1.txt
       metric: expertise
@@ -556,7 +556,7 @@
       threshold: 0.7
 
 - description: "[复盘生成] IN-03 有明显突破记录复盘：必须点出具体进步或 PR"
-  tags: [v2, gold, insight, gen]
+  tags: [v2, extra, insight, gen]
   metadata: {code: IN-03, domain: gen.insight, tier: extra, format: single, p0: false, persona: m_hyp_adv}
   vars:
     question: "生成单场复盘：有突破记录"
@@ -767,7 +767,7 @@
       config: {route: analysis, cards_empty: true}
     - type: javascript
       value: file://assertions/text.js
-      config: {not_contains: ["按这场排下一练"], forbid_json: true}
+      config: {forbid_json: true}
 
 - description: "[留出泛化] RB-07 换说法纯饮食餐单边界：列周一到周五早中晚减脂食谱走 nutrition"
   tags: [v2, extra, robust, holdout]

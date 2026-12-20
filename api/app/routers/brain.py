@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
-from app.auth import AuthContext, bind_auth
+from app.auth import AuthContext, bind_auth, require_admin
 from app.brain.memory_context import (
     get_or_create_active_conversation_id,
     get_or_create_review_conversation,
@@ -121,7 +121,7 @@ def new_conversation(
         if ctx_sid is None:
             raise HTTPException(status_code=400, detail="review_session 模式必须提供 session_id")
         sess = session.get(TrainingSession, ctx_sid)
-        if not sess or (sess.user_id is not None and sess.user_id != uid):
+        if not sess or sess.user_id != uid:
             raise HTTPException(status_code=404, detail="训练场次不存在")
         cid = get_or_create_review_conversation(session, ctx_sid)
         return load_conversation_messages(session, conversation_id=cid)
@@ -247,14 +247,14 @@ def _merge_eval_payload(body: Any, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/eval/qa")
-async def eval_qa(body: EvalQaRequest, raw_request: Request, _: AuthContext = Depends(bind_auth)):
+async def eval_qa(body: EvalQaRequest, raw_request: Request, _: AuthContext = Depends(require_admin)):
     """评测专用。不写对话、不改记忆、不写 DebugTrace。"""
     raw = await _read_raw_json(raw_request)
     return await run_eval_qa_inprocess(_merge_eval_payload(body, raw))
 
 
 @router.post("/eval/thread", response_model=EvalThreadOut)
-async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthContext = Depends(bind_auth)):
+async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthContext = Depends(require_admin)):
     """长对话评测：整条对话在同一台内存库里顺序跑。"""
     raw = await _read_raw_json(raw_request)
     return await run_eval_thread_inprocess(_merge_eval_payload(body, raw))
@@ -289,7 +289,7 @@ def get_feedback(
     status: str | None = None,
     limit: int = 50,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    _: AuthContext = Depends(require_admin),
 ):
     rows = list_feedback(session, status=status, limit=limit)
     return [
@@ -314,7 +314,7 @@ def get_feedback(
 def list_traces(
     limit: int = 20,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    _: AuthContext = Depends(require_admin),
 ):
     rows = session.exec(select(DebugTrace).order_by(DebugTrace.id.desc()).limit(limit)).all()
     return [
@@ -327,7 +327,7 @@ def list_traces(
 def get_trace(
     trace_id: int,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    _: AuthContext = Depends(require_admin),
 ):
     row = session.get(DebugTrace, trace_id)
     if not row:

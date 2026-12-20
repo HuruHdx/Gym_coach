@@ -17,6 +17,12 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    import logging
+
+    if settings.app_token == "dev-token" or not (settings.jwt_secret or "").strip():
+        logging.getLogger("gym.security").warning(
+            "安全提醒：当前仍使用默认 app_token 或未配置 jwt_secret，生产/独立部署前请务必在 .env 中设置强随机密钥！"
+        )
     init_db()
     ensure_loaded()
     try:
@@ -39,10 +45,11 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+has_wildcard = not origins or "*" in origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins or ["*"],
-    allow_credentials=True,
+    allow_credentials=not has_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )

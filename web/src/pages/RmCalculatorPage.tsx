@@ -29,7 +29,12 @@ export function RmCalculatorPage() {
   const unitLabel = weightUnitLabel(weightUnit);
 
   const [weightStr, setWeightStr] = useState(weightUnit === "jin" ? "120" : "60");
-  const [reps, setReps] = useState(8);
+  const [repsStr, setRepsStr] = useState("8");
+  const reps = useMemo(() => {
+    const n = Number(repsStr);
+    if (!Number.isFinite(n) || n < 1) return 1;
+    return Math.min(30, Math.round(n));
+  }, [repsStr]);
 
   const oneRm = useMemo(() => {
     const w = Number(weightStr);
@@ -74,10 +79,12 @@ export function RmCalculatorPage() {
               inputMode="numeric"
               min={1}
               max={30}
-              value={reps}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n)) setReps(Math.max(1, Math.min(30, Math.round(n))));
+              value={repsStr}
+              onChange={(e) => setRepsStr(e.target.value)}
+              onBlur={() => {
+                const n = Number(repsStr);
+                const clamped = Number.isFinite(n) && n >= 1 ? Math.min(30, Math.round(n)) : 1;
+                setRepsStr(String(clamped));
               }}
               className="num mt-1.5 w-full rounded-lg border border-line bg-bg px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
             />
@@ -89,7 +96,7 @@ export function RmCalculatorPage() {
             <button
               key={r}
               type="button"
-              onClick={() => setReps(r)}
+              onClick={() => setRepsStr(String(r))}
               className={`pressable num rounded-md px-2.5 py-1 text-[11.5px] font-bold ${
                 reps === r ? "bg-tint text-accent-text" : "border border-line bg-bg text-muted"
               }`}

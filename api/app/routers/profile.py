@@ -17,6 +17,7 @@ from app.services.nutrition_calc import (
     sync_profile_nutrition_targets,
 )
 from app.tenancy import current_user_id
+from app.time_utils import utc_iso
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
@@ -292,12 +293,12 @@ def weight_history(
             w = float(r.new_value)
         except (TypeError, ValueError):
             continue
-        points.append(WeightPoint(weight_kg=w, recorded_at=r.created_at))
+        points.append(WeightPoint(weight_kg=w, recorded_at=utc_iso(r.created_at) or r.created_at))
     # 无历史时仅在已填体重时垫一点，避免空图；未填不伪造
     if not points:
         p = _get_profile(session, auth)
         if p and p.weight_kg is not None:
-            points.append(WeightPoint(weight_kg=p.weight_kg, recorded_at=p.updated_at))
+            points.append(WeightPoint(weight_kg=p.weight_kg, recorded_at=utc_iso(p.updated_at) or p.updated_at))
     return points
 
 

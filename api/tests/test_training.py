@@ -270,3 +270,92 @@ def test_validate_drops_banned_items():
     titles = [i.title for i in card.items]
     assert "硬拉" not in titles and "杠铃硬拉" not in titles
     assert "滑车45度腿举" in titles
+
+
+def test_exercise_overview_metrics_and_history():
+    from datetime import date
+    from sqlmodel import SQLModel, Session, create_engine
+    from app.models import TrainingSession, TrainingSetLog
+    from app.services.analytics_service import exercise_overview_metrics, get_exercise_history
+    from app.tenancy import set_current_user_id
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        token_uid = set_current_user_id(42)
+        try:
+            s1 = TrainingSession(
+                user_id=42,
+                session_date=date(2026, 12, 1),
+                split_label="胸",
+                status="done",
+            )
+            s2 = TrainingSession(
+                user_id=42,
+                session_date=date(2026, 12, 8),
+                split_label="胸",
+                status="done",
+            )
+            session.add(s1)
+            session.add(s2)
+            session.commit()
+            session.refresh(s1)
+            session.refresh(s2)
+
+            session.add_all(
+                [
+                    TrainingSetLog(
+                        session_id=s1.id,
+                        exercise_name="杠铃卧推",
+                        muscle="胸",
+                        set_index=1,
+                        actual_weight=60,
+                        actual_reps=8,
+                        completed=True,
+                        is_warmup=False,
+                    ),
+                    TrainingSetLog(
+                        session_id=s2.id,
+                        exercise_name="杠铃卧推",
+                        muscle="胸",
+                        set_index=1,
+                        actual_weight=40,
+                        actual_reps=10,
+                        completed=True,
+                        is_warmup=True,
+                    ),
+                    TrainingSetLog(
+                        session_id=s2.id,
+                        exercise_name="杠铃卧推",
+                        muscle="胸",
+                        set_index=2,
+                        actual_weight=65,
+                        actual_reps=8,
+                        completed=True,
+                        is_warmup=False,
+                    ),
+                ]
+            )
+            session.commit()
+
+            ov = exercise_overview_metrics(session)
+            assert "杠铃卧推" in ov
+            m = ov["杠铃卧推"]
+            assert m["session_count"] == 2
+            assert m["last_date"] == "2026-12-08"
+            assert m["delta_kg"] == 5.0
+            assert m["is_new_pr"] is True
+            assert m["history"] == [60.0, 65.0]
+            assert m["muscle"] == "胸"
+
+            hist = get_exercise_history(session, "杠铃卧推")
+            assert len(hist["sessions"]) == 2
+            latest = hist["sessions"][0]
+            assert latest["session_date"] == "2026-12-08"
+            assert latest["weight"] == 65.0
+            assert latest["sets_done"] == 1
+            assert latest["volume"] == 520
+            assert [s["is_warmup"] for s in latest["sets"]] == [True, False]
+        finally:
+            set_current_user_id(token_uid)

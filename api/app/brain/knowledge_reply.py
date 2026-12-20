@@ -242,6 +242,7 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
     from app.brain.tools import build_tool_context, execute_tool
     from app.models import ExerciseStats, Profile
     from app.taxonomy import canonicalize_exercise, normalize_exercise_name
+    from app.tenancy import current_user_id
 
     # 评测假数据优先：直接构造 hits，跳过数据库查询
     if stats_fixture:
@@ -286,10 +287,12 @@ def collect_training_stats(session: Any, intent: Any, question: str, stats_fixtu
     picked = names[:2]
     rows: list[Any] = []
     seen: set[str] = set()
+    uid = current_user_id()
     for name in picked:
-        row = session.exec(
-            select(ExerciseStats).where(ExerciseStats.exercise_name == canonicalize_exercise(name))
-        ).first()
+        stmt = select(ExerciseStats).where(ExerciseStats.exercise_name == canonicalize_exercise(name))
+        if uid is not None:
+            stmt = stmt.where(ExerciseStats.user_id == uid)
+        row = session.exec(stmt).first()
         if row is not None and row.exercise_name not in seen:
             rows.append(row)
             seen.add(row.exercise_name)

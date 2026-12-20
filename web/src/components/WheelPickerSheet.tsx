@@ -159,6 +159,7 @@ export function DateWheelPickerSheet({
   const mRef = useRef<HTMLDivElement>(null);
   const dRef = useRef<HTMLDivElement>(null);
   const settle = useRef<number | null>(null);
+  const initializing = useRef(false);
 
   useEffect(() => {
     if (!open) {
@@ -172,16 +173,23 @@ export function DateWheelPickerSheet({
     setEmpty(value == null);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    initializing.current = true;
     const showId = window.requestAnimationFrame(() => setShown(true));
+    let initTimer: number | null = null;
     const scrollId = window.requestAnimationFrame(() => {
       scrollToValue(yRef.current, years, next.y);
       scrollToValue(mRef.current, months, next.m);
       scrollToValue(dRef.current, numberRange(1, daysInMonth(next.y, next.m), 1), next.d);
+      initTimer = window.setTimeout(() => {
+        initializing.current = false;
+      }, 120);
     });
     return () => {
+      initializing.current = false;
       document.body.style.overflow = prev;
       window.cancelAnimationFrame(showId);
       window.cancelAnimationFrame(scrollId);
+      if (initTimer !== null) window.clearTimeout(initTimer);
       if (settle.current !== null) window.clearTimeout(settle.current);
     };
   }, [open, value, years, months]);
@@ -199,6 +207,7 @@ export function DateWheelPickerSheet({
     set: (n: number) => void,
   ) {
     return () => {
+      if (initializing.current) return;
       const el = ref.current;
       if (!el) return;
       const idx = Math.min(values.length - 1, Math.max(0, Math.round(el.scrollTop / ITEM_H)));
