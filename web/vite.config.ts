@@ -16,8 +16,8 @@ export default defineConfig(({ mode }) => {
               manifest: {
                 name: "Gym Coach",
                 short_name: "GymCoach",
-                theme_color: "#f5f4fa",
-                background_color: "#f5f4fa",
+                theme_color: "#09090B",
+                background_color: "#09090B",
                 display: "standalone",
                 start_url: "/",
               },

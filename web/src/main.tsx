@@ -10,13 +10,14 @@ import "../../gym-ui/base.css";
 import "../../gym-ui/components.css";
 import "./index.css";
 import { syncNativeStatusBar } from "./lib/native";
-import { useSkinStore } from "./store/skin";
+import { preloadSkinImages, useSkinStore } from "./store/skin";
 
 function Root() {
   const skin = useSkinStore((s) => s.skin);
   React.useEffect(() => {
     document.documentElement.setAttribute("data-theme", skin);
     document.documentElement.setAttribute("data-skin", skin);
+    preloadSkinImages(skin);
     void syncNativeStatusBar(skin);
   }, [skin]);
   return (

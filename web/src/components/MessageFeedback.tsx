@@ -89,7 +89,7 @@ export function MessageFeedback({ traceId, turnId }: Props) {
           onClick={onUp}
           className={`pressable inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
             rating === "up"
-              ? "border-ink bg-ink text-[color:var(--accent-ink,#fff)]"
+              ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
               : "border-line bg-elevated text-ink"
           }`}
         >
@@ -103,7 +103,7 @@ export function MessageFeedback({ traceId, turnId }: Props) {
           onClick={onDownClick}
           className={`pressable inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
             rating === "down"
-              ? "border-ink bg-ink text-[color:var(--accent-ink,#fff)]"
+              ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
               : "border-line bg-elevated text-ink"
           }`}
         >

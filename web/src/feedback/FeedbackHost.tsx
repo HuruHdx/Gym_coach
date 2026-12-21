@@ -8,7 +8,7 @@ export function FeedbackHost() {
   return (
     <>
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-[calc(88px+env(safe-area-inset-bottom))] z-[70] flex flex-col items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(96px+env(safe-area-inset-bottom))] z-[70] flex flex-col items-center gap-2 px-4"
         aria-live="polite"
         aria-relevant="additions"
       >
@@ -21,7 +21,7 @@ export function FeedbackHost() {
                 ? "bg-danger text-bg"
                 : t.kind === "ok"
                   ? "bg-done text-accent-ink"
-                  : "bg-ink text-accent-ink",
+                  : "bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]",
             ].join(" ")}
             role={t.kind === "err" ? "alert" : "status"}
           >

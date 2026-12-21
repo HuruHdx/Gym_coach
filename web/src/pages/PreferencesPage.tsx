@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { api } from "../lib/api";
-import { useSkinStore, type Skin } from "../store/skin";
+import { SKIN_META, useSkinStore, type Skin } from "../store/skin";
 import {
   REST_PRESETS,
   usePreferencesStore,
@@ -11,9 +11,9 @@ import {
 import { feedbackError, toast } from "../feedback";
 
 const THEMES: { id: Skin; label: string; sub: string }[] = [
-  { id: "lavender", label: "淡紫", sub: "柔和浅色" },
-  { id: "mint", label: "薄荷", sub: "清爽浅色" },
-  { id: "dark", label: "深色", sub: "暗夜护眼" },
+  { id: "shadow", label: SKIN_META.shadow.label, sub: SKIN_META.shadow.subtitle },
+  { id: "emerald", label: SKIN_META.emerald.label, sub: SKIN_META.emerald.subtitle },
+  { id: "crimson", label: SKIN_META.crimson.label, sub: SKIN_META.crimson.subtitle },
 ];
 
 type Props = {

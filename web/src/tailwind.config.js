@@ -25,6 +25,12 @@ export default {
         ok: "rgb(var(--done-text-rgb) / <alpha-value>)",
         done: "rgb(var(--done-rgb) / <alpha-value>)",
         "done-bg": "rgb(var(--done-bg-rgb) / <alpha-value>)",
+        canvas: "var(--bg-canvas)",
+        card: "var(--bg-card)",
+        "surface-elevated": "var(--bg-elevated)",
+        subtle: "var(--border-subtle)",
+        "accent-soft": "var(--accent-soft)",
+        "accent-neutral": "var(--accent-neutral)",
       },
       borderRadius: {
         sm: "var(--r-sm)",

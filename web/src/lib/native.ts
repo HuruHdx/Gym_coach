@@ -39,9 +39,12 @@ export async function hapticSuccess(): Promise<void> {
 }
 
 const THEME_COLORS: Record<string, string> = {
-  lavender: "#f5f4fa",
-  mint: "#f2f8f6",
-  dark: "#17161f",
+  shadow: "#09090B",
+  emerald: "#09090B",
+  crimson: "#09090B",
+  lavender: "#09090B",
+  mint: "#09090B",
+  dark: "#09090B",
 };
 
 function setMetaThemeColor(hex: string): void {
@@ -56,18 +59,20 @@ function setMetaThemeColor(hex: string): void {
 }
 
 export async function syncNativeStatusBar(skin: string): Promise<void> {
-  const hex = THEME_COLORS[skin] ?? THEME_COLORS.lavender;
+  const hex = THEME_COLORS[skin] ?? "#09090B";
   setMetaThemeColor(hex);
   if (!isNative()) return;
   try {
     const { StatusBar, Style } = await import("@capacitor/status-bar");
-    // dark 主题用浅色字；亮色主题用深色字
+    // 三套新主题均为暗黑基底，状态栏文字保持浅色
     await StatusBar.setStyle({
-      style: skin === "dark" ? Style.Dark : Style.Light,
+      style: Style.Dark,
     });
     if (getPlatform() === "android") {
       await StatusBar.setBackgroundColor({ color: hex });
-      await StatusBar.setOverlaysWebView({ overlay: false });
+      // 沉浸式 overlay；若低版本 WebView 未返回 safe-area-inset-top，
+      // AppShell 在 Android 原生下用 max(24px, env(safe-area-inset-top)) 保底。
+      await StatusBar.setOverlaysWebView({ overlay: true });
     }
   } catch {
     /* 静默降级 */

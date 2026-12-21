@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
+import { Drawer } from "vaul";
+import { motion } from "framer-motion";
 import { api, expandPlan, fetchFollowing, fetchPlanDetail, resolveMediaUrl, unfollowPlan } from "../lib/api";
 import { toast } from "../feedback";
 import { getExerciseWeightMode } from "../lib/exerciseWeightRule";
+import { hapticLight, hapticSuccess } from "../lib/native";
+import { elapsedSeconds, formatClock, useSessionNow } from "../lib/todayClock";
 import { toDateKey } from "../lib/trainingAnalytics";
 import type {
   CardBlock,
@@ -17,6 +21,12 @@ import type {
 import { ReorderItem, ReorderList } from "../components/ReorderList";
 import { DraftCard } from "../components/DraftCard";
 import { TodayBentoGrid } from "../components/today/TodayBentoGrid";
+import { TodayHeroCard, TodayThemeButton } from "../components/today/TodayHeroCard";
+import {
+  HeaderSessionTimer,
+  LiveClockLabel,
+  LiveElapsedMinutes,
+} from "../components/today/TodayLiveClock";
 import { ExerciseCheckCard, parseDefaultReps } from "../components/today/ExerciseCheckCard";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import {
@@ -27,14 +37,6 @@ import {
   lastCompletedReps,
 } from "../lib/todayHints";
 
-const THUMB_TONES = [
-  "from-[#cdbcf7] to-[#a98fe9]",
-  "from-[#c9dcf8] to-[#96bdf1]",
-  "from-[#c3ecd7] to-[#8fd6b4]",
-  "from-[#f9d9c9] to-[#f0ad8d]",
-  "from-[#f6c9e0] to-[#e793bd]",
-];
-
 export function TodayPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -44,7 +46,6 @@ export function TodayPage() {
   });
 
   const [local, setLocal] = useState<TrainingSession | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [timerBusy, setTimerBusy] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [needMinutes, setNeedMinutes] = useState(false);
@@ -67,11 +68,6 @@ export function TodayPage() {
   const sessionAllSetsDone =
     (local?.progress.total ?? 0) > 0 &&
     (local?.progress.done ?? 0) >= (local?.progress.total ?? 0);
-  useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [running]);
   // 进行中且未全打完：顶部「本场用时」滚出视野后显示左下角圆形小表盘
   useEffect(() => {
     const track = running && local?.status === "active" && !sessionAllSetsDone;
@@ -386,7 +382,6 @@ export function TodayPage() {
       });
       setLocal(next);
       qc.setQueryData(["training-today"], next);
-      setNow(Date.now());
     } catch (e) {
       alert(String(e));
     } finally {
@@ -433,6 +428,7 @@ export function TodayPage() {
       void qc.invalidateQueries({ queryKey: ["plans-following"] });
       void qc.invalidateQueries({ queryKey: ["training-report"] });
       void qc.invalidateQueries({ queryKey: ["exercise-history"] });
+      void hapticSuccess();
       navigate("/recap");
     } catch (e) {
       alert(String(e));
@@ -481,7 +477,6 @@ export function TodayPage() {
   const isDone = local.status === "done";
   const started = running || local.progress.done > 0 || (local.duration_seconds ?? 0) > 0;
   const locked = isDone || !started;
-  const seconds = elapsedSeconds(local, now);
   const exerciseCount = groups.length;
   const isCoachPlan = local.plan_type === "custom" || (!local.plan_template_id && local.plan_type !== "framework" && local.plan_type !== "fixed");
   const sourceLine = buildSourceLine(local, following ?? null);
@@ -512,6 +507,7 @@ export function TodayPage() {
     }
     try {
       await patchSet(currentSet.id, patch);
+      void hapticLight();
     } catch (e) {
       alert(String(e));
     }
@@ -535,40 +531,31 @@ export function TodayPage() {
           ? "pb-[calc(108px+env(safe-area-inset-bottom))]"
           : showFloatTimer
             ? "pb-[calc(88px+env(safe-area-inset-bottom))]"
-            : "pb-6",
+            : "pb-2",
       ].join(" ")}
     >
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        {running && !isDone ? (
-          <div ref={timerAnchorRef} className="text-right">
-            <p className="text-[10px] font-bold tracking-wide text-muted">本场用时</p>
-            <p className="font-num mt-0.5 text-[26px] font-extrabold leading-none tracking-tight">
-              {formatClock(seconds)}
-            </p>
-            {/* 组次未打完时结束放次级；打完后主 CTA 在底部收尾条 */}
-            {!allSetsDone ? (
-              <button
-                type="button"
-                onClick={() => void completeSession()}
-                className="pressable mt-1.5 rounded-lg border border-line bg-elevated/80 px-2.5 py-1 text-[11px] font-bold text-accent-text"
-              >
-                结束这场
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <p className="pt-2 text-[12px] font-semibold text-muted">{dateLabel}</p>
-        )}
+        <div className="flex items-start gap-2">
+          {running && !isDone ? (
+            <HeaderSessionTimer
+              session={local}
+              timerAnchorRef={timerAnchorRef}
+              allSetsDone={allSetsDone}
+              onFinish={() => void completeSession()}
+            />
+          ) : (
+            <p className="pt-2 text-[12px] font-semibold text-muted">{dateLabel}</p>
+          )}
+          <TodayThemeButton />
+        </div>
       </div>
 
       {/* Hero：D 已完成 / C 训练中 / C′ 组次打完待收尾 / B 有计划未开练 */}
-      <div className="mt-3 overflow-hidden rounded-[24px] border border-line bg-gradient-to-br from-[var(--tint)] via-elevated to-elevated p-4">
-        <TodaySeg />
-
+      <TodayHeroCard showPortrait={!(running && currentGroup && currentSet)}>
         {isDone ? (
-          <>
+          <div className="max-w-[58%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">
               {sourceLine}
               {todayDoneCount > 1
@@ -652,7 +639,7 @@ export function TodayPage() {
                 </Link>
               )}
             </div>
-          </>
+          </div>
         ) : running && currentGroup && currentSet ? (
           <>
             <div className="mt-3.5 flex gap-3.5">
@@ -721,16 +708,17 @@ export function TodayPage() {
               </span>
               <span>还剩 {remainMoves} 个动作</span>
             </div>
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={() => void completeCurrentSet()}
-              className="pressable mt-3.5 flex w-full items-center justify-center rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink"
+              className="pressable mt-3.5 flex w-full items-center justify-center rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
             >
               完成这组
-            </button>
+            </motion.button>
           </>
         ) : allSetsDone || running ? (
-          <>
+          <div className="max-w-[58%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">
               {sourceLine} · {allSetsDone ? "组次已打完" : "今日进行中"}
             </p>
@@ -759,16 +747,17 @@ export function TodayPage() {
                 ? "本场组次都勾完了，点结束生成总结"
                 : `还剩 ${remainMoves} 个动作 · 可在下方清单继续勾组`}
             </div>
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={() => void completeSession()}
-              className="pressable mt-3.5 w-full rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink"
+              className="pressable mt-3.5 w-full rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
             >
               结束这场
-            </button>
-          </>
+            </motion.button>
+          </div>
         ) : (
-          <>
+          <div className="max-w-[58%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">{sourceLine}</p>
             <div className="mt-1.5 flex items-start justify-between gap-2">
               <h2 className="font-display text-[26px] font-extrabold tracking-tight">
@@ -787,14 +776,15 @@ export function TodayPage() {
                 「{local.note.length > 72 ? `${local.note.slice(0, 72)}…` : local.note}」
               </p>
             ) : null}
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               disabled={timerBusy}
               onClick={() => void startTimer()}
-              className="pressable mt-4 w-full rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink disabled:opacity-50"
+              className="pressable mt-4 w-full rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
             >
               开始这场
-            </button>
+            </motion.button>
             {following?.active_plan_id ? (
               <button
                 type="button"
@@ -811,9 +801,9 @@ export function TodayPage() {
                 重新排 ›
               </Link>
             ) : null}
-          </>
+          </div>
         )}
-      </div>
+      </TodayHeroCard>
 
       {blockPickerOpen && following?.active_plan_id && (
         <BlockPickerSheet
@@ -832,7 +822,6 @@ export function TodayPage() {
             setBlockPickerOpen(false);
             setLocal(started);
             qc.setQueryData(["training-today"], started);
-            setNow(Date.now());
             void qc.invalidateQueries({ queryKey: ["plans-following"] });
             void refetch();
           }}
@@ -904,7 +893,7 @@ export function TodayPage() {
                 <ExerciseCheckCard
                   group={g}
                   active={!isDone && currentGroup?.name === g.name}
-                  tone={idx % THUMB_TONES.length}
+                  tone={idx}
                   thumb={thumbByName.get(g.name)?.thumb}
                   exerciseId={thumbByName.get(g.name)?.id}
                   gear={thumbByName.get(g.name)?.gear}
@@ -929,7 +918,7 @@ export function TodayPage() {
                 key={g.name}
                 group={g}
                 active={!isDone && currentGroup?.name === g.name}
-                tone={idx % THUMB_TONES.length}
+                tone={idx}
                 thumb={thumbByName.get(g.name)?.thumb}
                 exerciseId={thumbByName.get(g.name)?.id}
                 gear={thumbByName.get(g.name)?.gear}
@@ -948,74 +937,55 @@ export function TodayPage() {
           </div>
         ))}
 
-      {!isDone &&
-        needMinutes &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 px-5"
-            onClick={() => setNeedMinutes(false)}
-          >
-            <div
-              className="w-full max-w-sm rounded-2xl border border-line bg-elevated p-5 shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-[15px] font-extrabold text-ink">
-                  {Math.floor(elapsedSeconds(local, Date.now()) / 60) < 1
-                    ? "补充本场实际训练时长"
-                    : `本次计时仅 ${Math.floor(elapsedSeconds(local, Date.now()) / 60)} 分钟，要补充吗？`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setNeedMinutes(false)}
-                  className="rounded-md px-1.5 py-0.5 text-sm font-bold text-muted hover:text-ink"
-                  aria-label="关闭"
-                >
-                  ✕
-                </button>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                方便准确估算本场消耗热量与历史训练时长。
-              </p>
-              <div className="mt-3.5 flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={300}
-                  inputMode="numeric"
-                  value={minuteDraft}
-                  onChange={(e) => setMinuteDraft(e.target.value)}
-                  className="w-24 rounded-lg border border-line bg-bg px-3 py-2 font-display text-lg font-bold text-ink"
-                />
-                <span className="text-sm font-semibold text-muted">分钟</span>
-              </div>
-              <div className="mt-4 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const n = Number(minuteDraft);
-                    if (!Number.isFinite(n) || n < 1 || n > 300) {
-                      alert("时长填 1 到 300 分钟");
-                      return;
-                    }
-                    void completeSession(Math.round(n));
-                  }}
-                  className="pressable w-full rounded-xl bg-accent py-3 font-display text-sm font-extrabold text-accent-ink"
-                >
-                  补充时长并完成
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void completeSession(undefined, true)}
-                  className="pressable w-full rounded-xl border border-line bg-bg py-2.5 text-xs font-bold text-muted hover:text-ink"
-                >
-                  先不补，直接完成
-                </button>
-              </div>
+      <Drawer.Root open={!isDone && needMinutes} onOpenChange={setNeedMinutes} shouldScaleBackground>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[24px] border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+            <Drawer.Handle className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#3F3F46]" />
+            <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
+              <NeedMinutesTitle session={local} />
+            </Drawer.Title>
+            <Drawer.Description className="mt-1.5 text-xs leading-relaxed text-muted">
+              方便准确估算本场消耗热量与历史训练时长。
+            </Drawer.Description>
+            <div className="mt-3.5 flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={300}
+                inputMode="numeric"
+                value={minuteDraft}
+                onChange={(e) => setMinuteDraft(e.target.value)}
+                className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-display text-[16px] font-bold text-ink"
+              />
+              <span className="text-sm font-semibold text-muted">分钟</span>
             </div>
-          </div>,
-          document.body,
-        )}
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const n = Number(minuteDraft);
+                  if (!Number.isFinite(n) || n < 1 || n > 300) {
+                    alert("时长填 1 到 300 分钟");
+                    return;
+                  }
+                  void completeSession(Math.round(n));
+                }}
+                className="pressable w-full rounded-xl bg-[var(--accent-primary)] py-3 font-display text-sm font-extrabold text-[var(--accent-ink)]"
+              >
+                补充时长并完成
+              </button>
+              <button
+                type="button"
+                onClick={() => void completeSession(undefined, true)}
+                className="pressable w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-2.5 text-xs font-bold text-muted"
+              >
+                先不补，直接完成
+              </button>
+            </div>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
 
       {isDone ? (
         <div className="mt-5">
@@ -1026,9 +996,9 @@ export function TodayPage() {
       {/* 打卡中途：顶部计时滚出后显示左下角圆形小表盘（全打完时由收尾条接管） */}
       {showFloatTimer
         ? createPortal(
-            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
+            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(86px+env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
               <div className="pointer-events-none relative w-full max-w-md">
-                <SessionTimerDial seconds={seconds} progressPct={pct} />
+                <LiveSessionTimerDial session={local} progressPct={pct} />
               </div>
             </div>,
             document.body,
@@ -1038,11 +1008,11 @@ export function TodayPage() {
       {/* 全组打完：吸底收尾条，免滑回顶部点结束 */}
       {showFinishBar
         ? createPortal(
-            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 flex justify-center px-3">
-              <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-line bg-elevated/95 px-3 py-2.5 shadow-float backdrop-blur-sm">
+            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(86px+env(safe-area-inset-bottom))] z-30 flex justify-center px-3">
+              <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 shadow-float">
                 <p className="min-w-0 flex-1 text-[12px] font-semibold leading-snug text-ink">
                   全部组次已完成 · 本场用时{" "}
-                  <span className="num font-extrabold">{formatClock(seconds)}</span>
+                  <LiveClockLabel session={local} />
                 </p>
                 <button
                   type="button"
@@ -1196,18 +1166,19 @@ function TodayIdleWorkbench() {
   }
 
   return (
-    <div className="flex min-h-full flex-col px-5 pb-6 pt-4 rise-in">
+    <div className="flex min-h-full flex-col px-5 pb-2 pt-4 rise-in">
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+        <div className="flex items-start gap-2">
+          <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+          <TodayThemeButton />
+        </div>
       </div>
 
-      <div className="mt-3 overflow-hidden rounded-[24px] border border-line bg-gradient-to-br from-[var(--tint)] via-elevated to-elevated p-4">
-        <TodaySeg />
-
+      <TodayHeroCard showPortrait>
         {hasFollowReady && nextBlock ? (
-          <>
+          <div className="max-w-[58%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">
               {following?.plan?.title || "跟练计划"}
               {following?.week.progress_label ? ` · ${following.week.progress_label}` : ""}
@@ -1252,7 +1223,7 @@ function TodayIdleWorkbench() {
                 type="button"
                 disabled={starting}
                 onClick={() => void startNextBlock()}
-                className="pressable flex w-full items-center justify-center gap-2 rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink disabled:opacity-50"
+                className="pressable flex w-full items-center justify-center gap-2 rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
               >
                 {starting ? "展开中…" : cycleDone ? "再练一场" : "开始这场"}
               </button>
@@ -1288,14 +1259,13 @@ function TodayIdleWorkbench() {
                 </button>
               </div>
             </div>
-          </>
+          </div>
         ) : suggestRestDay ? (
-          <>
-            <IdleArt />
-            <h2 className="text-center font-display text-[23px] font-extrabold tracking-tight">
+          <div className="max-w-[58%]">
+            <h2 className="mt-3 font-display text-[23px] font-extrabold tracking-tight">
               休息 · 建议
             </h2>
-            <p className="mt-2 px-2.5 text-center text-[12.5px] leading-relaxed text-muted">
+            <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
               这周够了，歇一天也行
               <br />
               本周 {trained} / {target} 练已达标
@@ -1305,7 +1275,7 @@ function TodayIdleWorkbench() {
                 type="button"
                 disabled={restBusy}
                 onClick={() => void markRest()}
-                className="pressable flex w-full items-center justify-center rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink disabled:opacity-50"
+                className="pressable flex w-full items-center justify-center rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
               >
                 {restBusy ? "记录中…" : "记今天休息"}
               </button>
@@ -1316,22 +1286,21 @@ function TodayIdleWorkbench() {
                 还是想练 ›
               </Link>
             </div>
-          </>
+          </div>
         ) : (
           <>
-            <IdleArt />
-            <h2 className="text-center font-display text-[23px] font-extrabold tracking-tight">
-              今天还没有安排训练
+            <h2 className="mt-3 max-w-[54%] whitespace-nowrap font-display text-[23px] font-extrabold tracking-tight">
+              今日暂无训练
             </h2>
-            <p className="mt-2 px-2.5 text-center text-[12.5px] leading-relaxed text-muted">
-              根据你的目标、伤痛和店里器械，
+            <p className="mt-2 max-w-[54%] text-[12.5px] leading-relaxed text-muted">
+              按目标、伤痛与器械，
               <br />
-              让 AI 排一场今天就能练的课
+              AI 排一场今天就能练的课
             </p>
-            <div className="mt-4 flex flex-col gap-2.5">
+            <div className="mt-4 flex max-w-[58%] flex-col gap-2.5">
               <Link
                 to="/coach"
-                className="pressable flex w-full items-center justify-center gap-2 rounded-[14px] bg-accent py-3.5 text-[15px] font-extrabold text-accent-ink"
+                className="pressable flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
               >
                 AI 生成今日计划
                 <span className="grid h-[22px] w-[22px] place-items-center rounded-full bg-white/20">
@@ -1349,25 +1318,34 @@ function TodayIdleWorkbench() {
             </div>
           </>
         )}
-      </div>
+      </TodayHeroCard>
 
       {muscleGap && (
         <div className="mt-4 rounded-2xl border border-line bg-elevated px-3.5 py-3">
           <p className="text-[12.5px] font-extrabold text-ink">{muscleGap.headline}</p>
           <p className="mt-1 text-[11px] text-muted">{muscleGap.detail}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {muscleGap.rows.slice(0, 6).map((row) => (
-              <span
-                key={row.muscle}
-                className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10.5px] font-bold text-muted"
-              >
+            {muscleGap.rows.slice(0, 6).map((row, idx) => {
+              const priority = idx < 2;
+              return (
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${row.ready ? "bg-ok" : "bg-line"}`}
-                  aria-hidden
-                />
-                {row.muscle} {row.days}d
-              </span>
-            ))}
+                  key={row.muscle}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
+                    priority
+                      ? "border-[var(--accent-primary)]/30 bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-muted"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      priority ? "bg-[var(--accent-primary)]" : "bg-[#52525B]"
+                    }`}
+                    aria-hidden
+                  />
+                  {row.muscle} {row.days}d
+                </span>
+              );
+            })}
           </div>
           {restHints.length > 0 && (
             <div className="mt-2 space-y-1">
@@ -1435,28 +1413,32 @@ function TodayRestDone({
   summary?: string | null;
 }) {
   return (
-    <div className="flex min-h-full flex-col px-5 pb-6 pt-4 rise-in">
+    <div className="flex min-h-full flex-col px-5 pb-2 pt-4 rise-in">
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+        <div className="flex items-start gap-2">
+          <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+          <TodayThemeButton />
+        </div>
       </div>
-      <div className="mt-3 overflow-hidden rounded-[24px] border border-line bg-gradient-to-br from-[var(--tint)] via-elevated to-elevated p-4">
-        <TodaySeg />
-        <p className="mt-3 text-[12px] font-semibold text-muted">休息日</p>
-        <h2 className="mt-1.5 font-display text-[26px] font-extrabold tracking-tight">
-          {split || "休息"}
-        </h2>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
-          {summary || "今天记为休息日，不算进本周训练次数。"}
-        </p>
-        <Link
-          to="/coach"
-          className="pressable mt-4 inline-flex w-full items-center justify-center rounded-[14px] border border-line bg-elevated/80 py-3 text-[13px] font-bold text-ink"
-        >
-          还是想练 ›
-        </Link>
-      </div>
+      <TodayHeroCard showPortrait>
+        <div className="max-w-[58%]">
+          <p className="mt-3 text-[12px] font-semibold text-muted">休息日</p>
+          <h2 className="mt-1.5 font-display text-[26px] font-extrabold tracking-tight">
+            {split || "休息"}
+          </h2>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
+            {summary || "今天记为休息日，不算进本周训练次数。"}
+          </p>
+          <Link
+            to="/coach"
+            className="pressable mt-4 inline-flex w-full items-center justify-center rounded-[14px] border border-line bg-elevated/80 py-3 text-[13px] font-bold text-ink"
+          >
+            还是想练 ›
+          </Link>
+        </div>
+      </TodayHeroCard>
       <TomorrowPreviewCard todayStatus="done" />
     </div>
   );
@@ -1819,77 +1801,75 @@ function BlockPickerSheet({
     }
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-[80] flex flex-col justify-end">
-      <button
-        type="button"
-        aria-label="关闭"
-        className="absolute inset-0 bg-scrim"
-        onClick={onClose}
-      />
-      <div className="relative z-[1] max-h-[80dvh] overflow-y-auto rounded-t-2xl border border-line bg-bg px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <p className="text-xs font-bold text-muted">今天想练别的？切本计划板块或另外安排</p>
-          <button type="button" className="text-xs font-bold text-accent-text" onClick={onClose}>
-            关闭
-          </button>
-        </div>
-        {isLoading && <p className="py-6 text-center text-sm text-muted">加载板块…</p>}
-        <ul className="divide-y divide-line border-t border-line">
-          {blocks.map((block) => {
-            const active = block.id === currentBlockId;
-            return (
-              <li key={block.id}>
-                <button
-                  type="button"
-                  disabled={busyId != null}
-                  onClick={() => void pick(block.id)}
-                  className="pressable flex w-full items-start gap-3 py-3 text-left disabled:opacity-50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className={`text-[14px] font-bold ${active ? "text-accent-text" : "text-ink"}`}>
-                      {block.title}
-                      {active ? " · 当前" : ""}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {(block.muscles || []).join(" · ") || "—"}
-                      {block.minutes_label ? ` · ${block.minutes_label}` : ""}
-                      {block.exercises?.length ? ` · ${block.exercises.length} 动作` : ""}
-                    </p>
-                  </div>
-                  <span className="shrink-0 pt-0.5 text-[12px] font-bold text-accent-text">
-                    {busyId === block.id ? "开启中…" : "练这个"}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {!isLoading && blocks.length === 0 && (
-          <p className="py-6 text-center text-sm text-muted">这个计划还没有板块</p>
-        )}
-        <div className="mt-3 space-y-2 border-t border-line pt-3">
-          <Link
-            to="/coach"
-            onClick={onClose}
-            className="pressable flex items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-[13px] font-bold text-ink"
-          >
-            <span>让 AI 教练单排一节今天的课</span>
-            <span className="text-xs text-accent-text">去教练 ›</span>
-          </Link>
-          <Link
-            to="/plans"
-            onClick={onClose}
-            className="pressable flex items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-[13px] font-bold text-ink"
-          >
-            <span>去计划库换套计划</span>
-            <span className="text-xs text-muted">逛计划 ›</span>
-          </Link>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <Drawer.Root open onOpenChange={(next) => { if (!next) onClose(); }} shouldScaleBackground>
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[80dvh] max-w-md flex-col overflow-y-auto rounded-t-[24px] border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+          <Drawer.Handle className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#3F3F46]" />
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <Drawer.Title className="text-xs font-bold text-muted">
+              今天想练别的？切本计划板块或另外安排
+            </Drawer.Title>
+            <button type="button" className="text-xs font-bold text-accent-text" onClick={onClose}>
+              关闭
+            </button>
+          </div>
+          {isLoading && <p className="py-6 text-center text-sm text-muted">加载板块…</p>}
+          <ul className="divide-y divide-line border-t border-line">
+            {blocks.map((block) => {
+              const active = block.id === currentBlockId;
+              return (
+                <li key={block.id}>
+                  <button
+                    type="button"
+                    disabled={busyId != null}
+                    onClick={() => void pick(block.id)}
+                    className="pressable flex w-full items-start gap-3 py-3 text-left disabled:opacity-50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-[14px] font-bold ${active ? "text-accent-text" : "text-ink"}`}>
+                        {block.title}
+                        {active ? " · 当前" : ""}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        {(block.muscles || []).join(" · ") || "—"}
+                        {block.minutes_label ? ` · ${block.minutes_label}` : ""}
+                        {block.exercises?.length ? ` · ${block.exercises.length} 动作` : ""}
+                      </p>
+                    </div>
+                    <span className="shrink-0 pt-0.5 text-[12px] font-bold text-accent-text">
+                      {busyId === block.id ? "开启中…" : "练这个"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!isLoading && blocks.length === 0 && (
+            <p className="py-6 text-center text-sm text-muted">这个计划还没有板块</p>
+          )}
+          <div className="mt-3 space-y-2 border-t border-line pt-3">
+            <Link
+              to="/coach"
+              onClick={onClose}
+              className="pressable flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[13px] font-bold text-ink"
+            >
+              <span>让 AI 教练单排一节今天的课</span>
+              <span className="text-xs text-accent-text">去教练 ›</span>
+            </Link>
+            <Link
+              to="/plans"
+              onClick={onClose}
+              className="pressable flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[13px] font-bold text-ink"
+            >
+              <span>去计划库换套计划</span>
+              <span className="text-xs text-muted">逛计划 ›</span>
+            </Link>
+          </div>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
   );
 }
 
@@ -1959,7 +1939,7 @@ function TodayDraftSheet({
         onClick={onClose}
       />
       <div
-        className={`relative z-[1] max-h-[88dvh] overflow-y-auto rounded-t-2xl border border-line bg-bg px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 transition-transform duration-200 ${
+        className={`relative z-[1] max-h-[88dvh] overflow-y-auto rounded-t-[24px] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 transition-transform duration-200 ${
           shown ? "translate-y-0" : "translate-y-full"
         }`}
       >
@@ -1977,22 +1957,30 @@ function TodayDraftSheet({
   );
 }
 
-function TodaySeg() {
+function NeedMinutesTitle({ session }: { session: TrainingSession }) {
+  const minutes = Math.floor(elapsedSeconds(session, Date.now()) / 60);
+  if (minutes < 1) return <>补充本场实际训练时长</>;
   return (
-    <div className="flex rounded-xl border border-line bg-bg/70 p-1">
-      <span className="flex-1 rounded-[9px] bg-elevated py-2 text-center text-[13px] font-bold text-ink shadow-sm">
-        训练
-      </span>
-      <span className="flex-1 rounded-[9px] py-2 text-center text-[13px] font-bold text-muted">
-        饮食
-      </span>
-    </div>
+    <>
+      本次计时仅 <LiveElapsedMinutes session={session} /> 分钟，要补充吗？
+    </>
   );
+}
+
+function LiveSessionTimerDial({
+  session,
+  progressPct,
+}: {
+  session: TrainingSession;
+  progressPct: number;
+}) {
+  const now = useSessionNow(true);
+  return <SessionTimerDial seconds={elapsedSeconds(session, now)} progressPct={progressPct} />;
 }
 
 function ThumbTile({
   src,
-  tone,
+  tone: _tone,
   size = "sm",
   onClick,
 }: {
@@ -2002,11 +1990,12 @@ function ThumbTile({
   onClick?: () => void;
 }) {
   const dim = size === "lg" ? "h-14 w-14 rounded-2xl" : "h-9 w-9 rounded-[11px]";
-  const grad = THUMB_TONES[tone % THUMB_TONES.length];
   const inner = src ? (
     <img src={resolveMediaUrl(src)} alt="" className={`object-cover ${dim}`} />
   ) : (
-    <div className={`grid place-items-center bg-gradient-to-br ${grad} ${dim}`}>
+    <div
+      className={`grid place-items-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] ${dim}`}
+    >
       <DumbbellIcon size={size === "lg" ? 28 : 18} />
     </div>
   );
@@ -2027,7 +2016,8 @@ function DumbbellIcon({ size }: { size: number }) {
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      stroke="white"
+      stroke="currentColor"
+      className="text-[var(--text-secondary)]"
       strokeWidth="2"
       strokeLinecap="round"
       aria-hidden
@@ -2049,53 +2039,10 @@ function MiniStat({ label, value, unit }: { label: string; value: string; unit?:
   );
 }
 
-function IdleArt() {
-  return (
-    <svg className="mx-auto mb-3.5 mt-1.5 h-[108px] w-[132px]" viewBox="0 0 132 108" fill="none" aria-hidden>
-      <ellipse cx="66" cy="90" rx="40" ry="8" fill="var(--accent)" opacity=".08" />
-      <circle cx="66" cy="46" r="34" fill="var(--accent)" opacity=".10" />
-      <circle cx="66" cy="46" r="22" fill="var(--accent)" opacity=".10" />
-      <path
-        d="M46 46h40M53 38v16M46 41v10M79 41v10"
-        stroke="var(--accent)"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        opacity=".4"
-      />
-      <path
-        d="M92 20l4-4M36 20l-4-4"
-        stroke="var(--accent)"
-        strokeWidth="2"
-        strokeLinecap="round"
-        opacity=".25"
-      />
-    </svg>
-  );
-}
-
 function formatTodayLabel(): string {
   const d = new Date();
   const week = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
   return `${d.getMonth() + 1}月${d.getDate()}日 周${week}`;
-}
-
-function elapsedSeconds(session: TrainingSession, now: number): number {
-  let total = session.duration_seconds ?? 0;
-  if (session.timer_started_at && session.status === "active") {
-    const start = Date.parse(session.timer_started_at);
-    if (!Number.isNaN(start)) total += Math.max(0, Math.floor((now - start) / 1000));
-  }
-  return total;
-}
-
-function formatClock(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  const mm = String(m).padStart(2, "0");
-  const ss = String(s).padStart(2, "0");
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 /** 左下角圆形小表盘：组进度环 + 等宽用时（可复用于未来组间倒计时） */
@@ -2117,7 +2064,7 @@ function SessionTimerDial({
 
   return (
     <div
-      className="relative grid h-[54px] w-[54px] place-items-center rounded-full bg-ink text-bg shadow-float"
+      className="relative grid h-[54px] w-[54px] place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-float"
       aria-label={`本场用时 ${label}`}
     >
       <svg
@@ -2156,7 +2103,7 @@ function SessionTimerDial({
       />
       <span
         className={[
-          "num relative z-[1] font-extrabold leading-none tracking-tight text-bg",
+          "num relative z-[1] font-extrabold leading-none tracking-tight text-[var(--text-primary)]",
           long ? "text-[9px]" : "text-[12px]",
         ].join(" ")}
       >

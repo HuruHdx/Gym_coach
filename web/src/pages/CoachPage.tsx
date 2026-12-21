@@ -847,7 +847,7 @@ export function CoachPage({ profile }: Props) {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end rise-in">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-tr-sm bg-ink px-4 py-2.5 text-meta font-medium text-accent-ink shadow-card">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-tr-sm bg-[var(--bg-elevated)] px-4 py-2.5 text-meta font-medium text-[var(--text-primary)] shadow-card">
                     {m.text}
                   </div>
                 </div>
@@ -1035,8 +1035,13 @@ export function CoachPage({ profile }: Props) {
           <div ref={scrollRef} />
         </div>
 
-        <div className="shrink-0 border-t border-line bg-bg pt-2">
-          <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto py-0.5">
+        <div
+          className={[
+            "shrink-0 border-t border-line bg-bg pt-2",
+            !reviewSessionId ? "pb-[calc(76px+env(safe-area-inset-bottom))]" : "",
+          ].join(" ")}
+        >
+          <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto py-0.5 [&::-webkit-scrollbar]:hidden">
             {isReviewMode && reviewSession ? (
               <>
                 {reviewPrompts.map((p) => (

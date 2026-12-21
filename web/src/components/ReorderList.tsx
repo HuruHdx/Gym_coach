@@ -58,7 +58,7 @@ export function ReorderList({ ids, labelOf, onReorder, className, children }: Li
       </SortableContext>
       <DragOverlay>
         {activeId ? (
-          <div className="flex items-center gap-2 rounded-xl border border-ink bg-elevated px-3 py-2.5 shadow-[0_16px_40px_rgba(18,20,15,0.18)]">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 shadow-float">
             <GripIcon />
             <span className="font-display text-sm font-bold">{labelOf(activeId)}</span>
           </div>

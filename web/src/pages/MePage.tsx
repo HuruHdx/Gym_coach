@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import { api, fetchFollowing } from "../lib/api";
 import { displayNameOf, type AuthUser } from "../lib/profileView";
-import { useSkinStore, type Skin } from "../store/skin";
+import { hapticLight } from "../lib/native";
+import { SKIN_META, useSkinStore, type Skin } from "../store/skin";
+import { useThemeDrawerStore } from "../store/themeDrawer";
 import {
   formatDisplayWeight,
   usePreferencesStore,
@@ -20,9 +22,9 @@ import {
 import type { Profile, TrainingSession } from "../types";
 
 const SKIN_LABEL: Record<Skin, string> = {
-  lavender: "淡紫",
-  mint: "薄荷",
-  dark: "深色",
+  shadow: SKIN_META.shadow.label,
+  emerald: SKIN_META.emerald.label,
+  crimson: SKIN_META.crimson.label,
 };
 
 type Props = {
@@ -33,6 +35,7 @@ type Props = {
 
 export function MePage({ profile, onLogout }: Props) {
   const { skin } = useSkinStore();
+  const openThemeDrawer = useThemeDrawerStore((s) => s.openDrawer);
   const { weightUnit } = usePreferencesStore();
   const [logoutAsk, setLogoutAsk] = useState(false);
 
@@ -142,6 +145,21 @@ export function MePage({ profile, onLogout }: Props) {
 
       {/* 第 3 组：偏好与账号 */}
       <section className="mt-3.5 divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated">
+        <button
+          type="button"
+          onClick={() => {
+            void hapticLight();
+            openThemeDrawer();
+          }}
+          className="pressable flex w-full items-center gap-3 px-3.5 py-3.5 text-left"
+        >
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-tint">
+            <SlidersHorizontal className="h-4 w-4 text-accent-text" />
+          </span>
+          <span className="min-w-0 flex-1 text-[14px] font-semibold text-ink">外观主题</span>
+          <span className="max-w-[48%] truncate text-[12px] text-muted">{SKIN_LABEL[skin]}</span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+        </button>
         <MenuRow
           to="/me/preferences"
           icon={<SlidersHorizontal className="h-4 w-4 text-accent-text" />}

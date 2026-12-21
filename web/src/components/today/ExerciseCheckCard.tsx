@@ -3,15 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { feedbackError, toast } from "../../feedback";
 import { resolveMediaUrl } from "../../lib/api";
 import { getExerciseWeightMode, isTimedTarget } from "../../lib/exerciseWeightRule";
+import { hapticLight } from "../../lib/native";
 import type { SetLog, TrainingSession } from "../../types";
-
-const THUMB_TONES = [
-  "from-[#cdbcf7] to-[#a98fe9]",
-  "from-[#c9dcf8] to-[#96bdf1]",
-  "from-[#c3ecd7] to-[#8fd6b4]",
-  "from-[#f9d9c9] to-[#f0ad8d]",
-  "from-[#f6c9e0] to-[#e793bd]",
-];
 
 export function parseDefaultReps(targetReps?: string | null): number {
   if (!targetReps) return 10;
@@ -170,7 +163,7 @@ export function ExerciseCheckCard({
       </div>
 
       {open && (
-        <div className="mb-2.5 rounded-2xl border border-line bg-elevated p-2.5">
+        <div className="mb-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5">
           {/* 表头 */}
           <div className={`grid ${gridColsCls} items-center gap-1.5 px-1 pb-1.5 text-[10.5px] font-semibold text-soft`}>
             <span>组</span>
@@ -432,7 +425,12 @@ function FlatSetRow({
         body.actual_weight = weightVal;
       }
     }
-    await safePatch(set.id, body, shouldPropagate ? { propagateWeight: true } : undefined);
+    try {
+      await onPatch(set.id, body, shouldPropagate ? { propagateWeight: true } : undefined);
+      if (nextCompleted) void hapticLight();
+    } catch (e) {
+      toast.err(feedbackError(e));
+    }
   }
 
   return (
@@ -516,20 +514,20 @@ function FlatSetRow({
   );
 }
 
-function ThumbTile({ src, tone }: { src?: string | null; tone: number }) {
-  const grad = THUMB_TONES[tone % THUMB_TONES.length];
+function ThumbTile({ src }: { src?: string | null; tone?: number }) {
   return (
     <div className="shrink-0 overflow-hidden">
       {src ? (
         <img src={resolveMediaUrl(src)} alt="" className="h-9 w-9 rounded-[11px] object-cover" />
       ) : (
-        <div className={`grid h-9 w-9 place-items-center rounded-[11px] bg-gradient-to-br ${grad}`}>
+        <div className="grid h-9 w-9 place-items-center rounded-[11px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <svg
             width="18"
             height="18"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="white"
+            stroke="currentColor"
+            className="text-[var(--text-secondary)]"
             strokeWidth="2"
             strokeLinecap="round"
             aria-hidden

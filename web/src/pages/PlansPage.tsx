@@ -108,7 +108,7 @@ export function PlansPage() {
                 onClick={() => setScene(item)}
                 className={`shrink-0 rounded-lg px-3 py-1.5 text-[11.5px] font-bold ${
                   scene === item
-                    ? "bg-ink text-[color:var(--accent-ink,#fff)]"
+                    ? "bg-[var(--accent-primary)] text-[var(--accent-ink)]"
                     : "border border-line bg-elevated text-muted"
                 }`}
               >
