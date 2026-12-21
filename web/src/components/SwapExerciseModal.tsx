@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, resolveMediaUrl } from "../lib/api";
 import type { AlternativesResponse } from "../types";
 
 type Props = {
@@ -170,7 +170,7 @@ export function SwapExerciseModal({
               >
                 <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bg">
                   {item.thumb_url ? (
-                    <img src={item.thumb_url} alt="" className="h-full w-full object-contain" />
+                    <img src={resolveMediaUrl(item.thumb_url)} alt="" className="h-full w-full object-contain" />
                   ) : (
                     <div className="grid h-full place-items-center text-[9px] font-bold text-muted">
                       无图

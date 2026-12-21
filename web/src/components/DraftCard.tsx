@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { api, resolveMediaUrl } from "../lib/api";
 import { estimateDraftSummary } from "../lib/draftDuration";
 import type { AgentReply, CardBlock, CardItem, TrainingSession } from "../types";
 import { MUSCLE_OPTIONS, rebuildSubtitle } from "../types";
@@ -372,10 +372,10 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
                       {(typeof it.meta?.thumb_url === "string" && it.meta.thumb_url) ||
                       thumbs[it.title]?.thumb_url ? (
                         <img
-                          src={
+                          src={resolveMediaUrl(
                             (typeof it.meta?.thumb_url === "string" && it.meta.thumb_url) ||
-                            thumbs[it.title]!.thumb_url!
-                          }
+                              thumbs[it.title]!.thumb_url!,
+                          )}
                           alt=""
                           className="h-full w-full object-cover"
                         />

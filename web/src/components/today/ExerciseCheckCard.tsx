@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { feedbackError, toast } from "../../feedback";
+import { resolveMediaUrl } from "../../lib/api";
 import { getExerciseWeightMode, isTimedTarget } from "../../lib/exerciseWeightRule";
 import type { SetLog, TrainingSession } from "../../types";
 
@@ -520,7 +521,7 @@ function ThumbTile({ src, tone }: { src?: string | null; tone: number }) {
   return (
     <div className="shrink-0 overflow-hidden">
       {src ? (
-        <img src={src} alt="" className="h-9 w-9 rounded-[11px] object-cover" />
+        <img src={resolveMediaUrl(src)} alt="" className="h-9 w-9 rounded-[11px] object-cover" />
       ) : (
         <div className={`grid h-9 w-9 place-items-center rounded-[11px] bg-gradient-to-br ${grad}`}>
           <svg

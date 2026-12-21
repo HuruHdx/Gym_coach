@@ -91,7 +91,7 @@ export function TrainingLiftsPage() {
         </div>
 
         {/* 2 档极简排序：常用 / 最近 */}
-        <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
           {(
             [
               ["frequent", "常用"],

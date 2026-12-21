@@ -28,8 +28,14 @@ class Settings(BaseSettings):
     memory_token_budget: int = 1800
     cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
-        "http://localhost:5174,http://127.0.0.1:5174"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "capacitor://localhost,https://localhost"
     )
+    # App 版本检查（GET /api/app/version；免鉴权，供原生壳强制更新）
+    app_min_version: str = "0.1.0"
+    app_latest_version: str = "0.1.0"
+    app_release_notes: str = ""
+    app_download_url: str = ""
     # 后台 gym-admin 登录口令；空则回落到 app_token
     admin_password: str = ""
     # 可选 Redis（家里 Docker 跑实战演练；未配置或断连时自动优雅降级，不阻塞公司机开发）

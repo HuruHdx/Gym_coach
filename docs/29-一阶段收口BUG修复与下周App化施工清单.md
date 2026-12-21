@@ -1,7 +1,7 @@
 # 29 · 一阶段收口 BUG 修复与下周 App 化施工清单（跨机交接工单）
 
-> 日期：2026-12-20  
-> 状态：**Day 0（Batch 1 + Batch 2 BUG 收口）已完成并验收通过；待提交同步后，公司机直接按 §2 周一任务开工**  
+> 日期：2026-12-20（2026-12-21 周二收口）  
+> 状态：**Day 0 / 周一 / 周二均已完成**（Capacitor v6 原生空壳 + `native.ts` 薄适配层 + GitHub Actions 双端云端出包）；下一步按 §2 周三（公网 HTTPS API + 真机首装）推进  
 > 关联文档：[`项目地图.md`](./项目地图.md)（唯一现状台账） · [`23-多端App化与API独立及视频分析演进方案.md`](./23-多端App化与API独立及视频分析演进方案.md)（App 化与独立部署详细方案）
 
 ---
@@ -148,32 +148,32 @@
 > 详细技术规格见 [`docs/23-多端App化与API独立及视频分析演进方案.md`](./23-多端App化与API独立及视频分析演进方案.md) §2–§5。
 
 ### 周一（公司机 · 前后端完全解耦，纯代码 0 外部依赖）
-- [ ] **前端 API & 媒体绝对化**：
+- [x] **前端 API & 媒体绝对化**：
   - `web/src/lib/api.ts` 引入 `const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "")`，新增 `apiUrl(path)` 与 `resolveMediaUrl(url)`；`api()` 排除 `FormData` 避免破坏上传 boundary。
   - 清理 `web/src/App.tsx:66`（`/api/auth/logout`）与 `web/src/pages/LoginPage.tsx:31`（`/api/auth/login` & `/register`）两处裸 `fetch`。
   - 全站 `<img>` / `<video>` / `LoopClip` / `backgroundImage: url("...")` 统一走 `resolveMediaUrl()`（同时补齐 `PlansPage`/`PlanDetailPage` CSS `url(...)` 引号）。
-- [ ] **Vite 双模式构建 + 主包瘦身**：
-  - `web/vite.config.ts` 按 `--mode app` 关闭 `VitePWA`（防 WebView 缓存锁死），Web 模式补 `workbox.navigateFallbackDenylist: [/^\/api/, /^\/static/]`；按需设 `build.target` 兼顾老旧 Android WebView。
-  - `web/src/App.tsx` 给重型二级页（`TrainingPage`/`TrainingReportPage`/`ExerciseTrendPage`/`BodyDataPage`/`RecapPage`/`DebugPage` 等）改 `React.lazy` + `Suspense`，把 ECharts / `html-to-image` 拆出首屏主包。
-  - 替换 `TrainingPage`/`TrainingReportPage`/`TrainingLiftsPage` 中的 `color-mix()`，回归 `tokens.css` 变量。
-- [ ] **后端独立部署收口**：
+- [x] **Vite 双模式构建 + 主包瘦身**：
+  - `web/vite.config.ts` 按 `--mode app` 关闭 `VitePWA`（防 WebView 缓存锁死），Web 模式补 `workbox.navigateFallbackDenylist: [/^\/api/, /^\/static/]`，配 `build.target: ["es2020", "chrome87", "safari14"]` 兼顾老旧 Android WebView；`web/package.json` 新增 `build:app` 脚本。
+  - `web/src/App.tsx` 给 16 个重型/二级页（`TrainingPage`/`TrainingReportPage`/`ExerciseTrendPage`/`BodyDataPage`/`RecapPage`/`DebugPage` 等）改 `React.lazy` + `Suspense`，把 ECharts / `html-to-image` 拆出首屏主包。
+  - 彻底清除全站 8 个文件 12 处 `color-mix()`（`MuscleFocusDiagram`/`BodyDataPage`/`ExerciseDetailPage`/`ExerciseTrendPage`/`PlansPage`/`TrainingLiftsPage`/`TrainingPage`/`TrainingReportPage`），并在 `gym-ui/tokens.css` 三主题与 `web/src/tailwind.config.js` 补齐 `--warn-rgb` / `--macro-carbs-rgb`。
+- [x] **后端独立部署收口**：
   - 新增 `GET /api/app/version`（返回 `min_version` / `latest_version` / `release_notes` / `download_url`）。
   - `api/app/config.py` / `main.py` 默认 CORS 放行 `capacitor://localhost`（iOS）和 `https://localhost`（Android）。
-  - `api/app/db.py` 补 SQLite `timeout=15` + `PRAGMA busy_timeout=15000` 和 Postgres `pool_pre_ping=True`；`api/app/brain/llm.py` 复用共享 `httpx.AsyncClient`；删除残留目录 `web/web/`。
+  - `api/app/db.py` 补 SQLite `timeout=15` + `PRAGMA busy_timeout=15000` 和 Postgres `pool_pre_ping=True`；`api/app/brain/llm.py` 复用共享 `httpx.AsyncClient`；删除残留目录 `web/web/`（已确认不存在）。
   - 编写极简 `api/Dockerfile` 与 `.env.production.example`（列出必改安全变量）。
 - **当日验收**：`cd web && npm run build` 与 `npm run build -- --mode app` 双通过、主 JS chunk 明显下降、`cd api && pytest` 全绿。
 
 ### 周二（公司机 · Capacitor 原生空壳 + GitHub Actions 双端云端打包）
-- [ ] **接入 Capacitor 壳与薄原生适配层**：
-  - 在 `web/` 安装 `@capacitor/core`、`@capacitor/cli`、`@capacitor/android`、`@capacitor/ios` 及插件 `@capacitor/status-bar`、`@capacitor/keyboard`、`@capacitor/app`、`@capacitor/haptics`、`@capacitor/local-notifications`、`@capacitor/share`、`@capacitor/filesystem`。
-  - 新增 `web/capacitor.config.ts`（`appId`、`appName: "GymCoach"`、`webDir: "dist"`，Android `androidScheme: "https"`）。
-  - 新增 `web/src/lib/native.ts`：统一封装 `isNative()`、`hapticLight()`、`initNativeShell()`（沉浸式状态栏 + Android 物理返回键接管 + 键盘适配）、`saveOrShareDataUrl()`（App 内写入缓存并用原生分享面板存相册，Web 端保留 `<a download>`）。
-  - `AppShell.tsx` 补齐顶部安全区 `pt-[env(safe-area-inset-top)]`；`index.html` 核对 `viewport-fit=cover`。
-- [ ] **配置云端双端自动出包（公司机零装 Android Studio）**：
-  - 新增 `.github/workflows/build-mobile.yml`（支持 `workflow_dispatch` 手动触发 + 传 `api_base`）：
-    - `android` job（`ubuntu-latest` + Java 17 + Gradle）：`npm ci` → `npm run build -- --mode app` → `npx cap sync android` → `./gradlew assembleDebug`（或带签名 `assembleRelease`）→ 上传 `.apk` Artifact。
-    - `ios` job（`macos-latest`）：`npm ci` → `npm run build -- --mode app` → `npx cap sync ios` → `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO` 打包未签名 `.ipa` → 上传 `.ipa` Artifact。
-- **当日验收**：Push 触发 GitHub Actions，Android `.apk` 与 iOS `.ipa` 两个 Artifact 全部绿灯产出。
+- [x] **接入 Capacitor 壳与薄原生适配层**：
+  - 在 `web/` 用 pnpm 安装 `@capacitor/core@^6`、`@capacitor/cli@^6`、`@capacitor/android@^6`、`@capacitor/ios@^6` 及插件 `@capacitor/status-bar` / `keyboard` / `app` / `haptics` / `local-notifications` / `share` / `filesystem`（维护 `pnpm-lock.yaml`，`android/`/`ios/` 入 `.gitignore`）。
+  - 新增 `web/capacitor.config.ts`（`appId: com.gymcoach.app`、`appName: GymCoach`、`webDir: dist`、`server.androidScheme: https`、`ios.contentInset: never`、Keyboard `resize: body`）。
+  - 新增 `web/src/lib/native.ts`：`isNative` / `getPlatform` / `hapticLight` / `hapticSuccess` / `syncNativeStatusBar` / `initNativeShell`（Android 返回键：二级页后退、一级 Tab 双击退出）/ `saveOrShareDataUrl`（Web `<a download>`，App Filesystem+Share）；浏览器零报错静默降级。
+  - 接入点：`main.tsx` 同步状态栏；`AppShell`/`LoginPage`/`Onboarding` 顶部 `safe-area-inset-top`；`RecapPage`/`TrainingReportPage` 海报改 `saveOrShareDataUrl`；`index.html` 保持 `viewport-fit=cover`。
+- [x] **配置云端双端自动出包（公司机零装 Android Studio）**：
+  - 新增 `.github/workflows/build-mobile.yml`（`workflow_dispatch` + 可选 `api_base`，默认读 `vars.VITE_API_BASE`）：
+    - `android`（`ubuntu-latest` + Java 17）：`pnpm install --frozen-lockfile` → `pnpm run build:app` → `cap add/sync android` → `gradlew assembleDebug` → Artifact `GymCoach-android-debug`。
+    - `ios`（`macos-latest`）：同上构建 → `cap add/sync ios` → `xcodebuild` 未签名 → 打 `GymCoach-ios-unsigned.ipa` Artifact。
+- **当日验收**：本地 `pnpm run build` / `build:app` 双通过；推仓后手动 Run `build-mobile` 产出双端 Artifact（真机装包见周三）。
 
 ### 周三晚（家里机 · 公网基础设施上线 + 真机首装闭环）
 - [ ] **公网 HTTPS API 上线**：用云主机/容器跑起 `api/` + 正式 HTTPS 域名，配置强随机 `JWT_SECRET`、`APP_TOKEN`、`ADMIN_PASSWORD`、`CORS_ORIGINS`（含 `capacitor://localhost`、`https://localhost` 与 H5/Admin 域名）。

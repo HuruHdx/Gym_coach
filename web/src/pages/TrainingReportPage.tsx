@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react
 import { toPng } from "html-to-image";
 import { BODY_MUSCLES, BodyAnatomySvg, type BodyFace, type BodyMuscle } from "../components/BodyAnatomySvg";
 import { api, fetchPeriodReport, resetCoachChat } from "../lib/api";
+import { saveOrShareDataUrl } from "../lib/native";
 import { feedbackError, toast } from "../feedback";
 import { usePreferencesStore, weightUnitLabel } from "../store/preferences";
 import type { TrainingSession } from "../types";
@@ -119,11 +120,8 @@ export function TrainingReportPage() {
     setSaving(true);
     try {
       const dataUrl = await toPng(node, { pixelRatio: 2, cacheBust: true });
-      const link = document.createElement("a");
-      link.download = `训练报告-${report.period_key}.png`;
-      link.href = dataUrl;
-      link.click();
-      toast.ok("已保存训练报告长图");
+      const mode = await saveOrShareDataUrl(dataUrl, `训练报告-${report.period_key}.png`);
+      toast.ok(mode === "shared" ? "已调起系统分享" : "已保存训练报告长图");
     } catch (e) {
       toast.err(feedbackError(e));
     } finally {
@@ -167,7 +165,7 @@ export function TrainingReportPage() {
           </h1>
         </div>
 
-        <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
           {(["week", "month"] as const).map((p) => (
             <button
               key={p}

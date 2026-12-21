@@ -10,7 +10,7 @@ import {
   SearchX,
   X,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, resolveMediaUrl } from "../lib/api";
 import { MUSCLE_OPTIONS } from "../types";
 
 type CatalogItem = {
@@ -128,7 +128,7 @@ function ExerciseCard({ item }: { item: CatalogItem }) {
       <div className="relative aspect-[4/3] bg-bg">
         {showImg ? (
           <img
-            src={item.thumb_url!}
+            src={resolveMediaUrl(item.thumb_url!)}
             alt=""
             className="h-full w-full object-cover"
             loading="lazy"

@@ -8,6 +8,37 @@ import type {
 const TOKEN_KEY = "gym-app-token";
 const AUTH_FLAG = "gym-authed";
 
+/** App/独立部署时由 Vite 注入；H5 同源代理时为空字符串 */
+const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
+
+/** 把相对 API 路径拼成可请求的绝对地址；已是绝对/内联协议则原样返回 */
+export function apiUrl(path: string): string {
+  if (
+    path.startsWith("http://") ||
+    path.startsWith("https://") ||
+    path.startsWith("data:") ||
+    path.startsWith("blob:")
+  ) {
+    return path;
+  }
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** 媒体地址绝对化：空 → ""；已绝对/协议相对/内联 → 原样；否则走 apiUrl */
+export function resolveMediaUrl(url: string | null | undefined): string {
+  if (!url) return "";
+  if (
+    url.startsWith("http://") ||
+    url.startsWith("https://") ||
+    url.startsWith("data:") ||
+    url.startsWith("blob:") ||
+    url.startsWith("//")
+  ) {
+    return url;
+  }
+  return apiUrl(url);
+}
+
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || "";
 }
@@ -68,7 +99,8 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (rest.body && !headers.has("Content-Type")) {
+  // FormData 必须由浏览器自带 multipart boundary，禁止手写 Content-Type
+  if (rest.body && !(rest.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -98,7 +130,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   }
 
   try {
-    const res = await fetch(path, { ...rest, headers, signal });
+    const res = await fetch(apiUrl(path), { ...rest, headers, signal });
     if (res.status === 401) {
       clearAuth();
       notifyAuthInvalidated();

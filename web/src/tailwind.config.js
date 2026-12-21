@@ -20,6 +20,8 @@ export default {
         "accent-ink": "rgb(var(--accent-ink-rgb) / <alpha-value>)",
         "accent-text": "rgb(var(--accent-text-rgb) / <alpha-value>)",
         danger: "rgb(var(--danger-rgb) / <alpha-value>)",
+        warn: "rgb(var(--warn-rgb) / <alpha-value>)",
+        "macro-carbs": "rgb(var(--macro-carbs-rgb) / <alpha-value>)",
         ok: "rgb(var(--done-text-rgb) / <alpha-value>)",
         done: "rgb(var(--done-rgb) / <alpha-value>)",
         "done-bg": "rgb(var(--done-bg-rgb) / <alpha-value>)",

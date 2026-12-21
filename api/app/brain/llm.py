@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -14,6 +15,34 @@ from app.config import settings
 
 _USAGE_STACK: ContextVar[tuple[dict[str, int], ...]] = ContextVar("llm_usage_stack", default=())
 _MODEL_ROWS: ContextVar[tuple[list[dict[str, Any]], ...]] = ContextVar("llm_model_rows", default=())
+
+# 按事件循环隔离共享 AsyncClient：pytest 会反复创建/销毁 loop，跨 loop 复用会
+# 触发 RuntimeError: Event loop is closed。
+_SHARED_ASYNC_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
+_SHARED_CLIENT_TIMEOUT = httpx.Timeout(90.0)
+_SHARED_CLIENT_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+
+
+def _get_shared_async_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _SHARED_ASYNC_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=_SHARED_CLIENT_TIMEOUT, limits=_SHARED_CLIENT_LIMITS)
+        _SHARED_ASYNC_CLIENTS[loop] = client
+    return client
+
+
+async def close_shared_async_client() -> None:
+    """关闭当前事件循环绑定的共享客户端（lifespan shutdown 调用）。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = _SHARED_ASYNC_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 @contextmanager
@@ -590,6 +619,9 @@ class OpenAICompatibleLLM(LLMClient):
             return {"enable_thinking": False}
         return {"thinking": {"type": "disabled"}}
 
+    def _completions_url(self) -> str:
+        return f"{(self._base_url or '').rstrip('/')}/chat/completions"
+
     async def _post_with_retry(
         self,
         body: dict[str, Any],
@@ -598,35 +630,36 @@ class OpenAICompatibleLLM(LLMClient):
     ) -> dict[str, Any]:
         """POST /chat/completions with bounded backoff on transient errors."""
         last_exc: Exception | None = None
-        async with httpx.AsyncClient(base_url=self._base_url, timeout=90) as client:
-            for attempt in range(max_retries + 1):
-                payload = dict(body)
-                try:
-                    resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
-                    if resp.status_code == 400 and (
-                        "thinking" in payload or "enable_thinking" in payload or "response_format" in payload
-                    ):
-                        payload.pop("thinking", None)
-                        payload.pop("enable_thinking", None)
-                        payload.pop("response_format", None)
-                        resp = await client.post("/chat/completions", headers=self._headers(), json=payload)
-                    if resp.status_code in self._RETRYABLE_STATUS and attempt < max_retries:
-                        await asyncio.sleep(0.6 * (2**attempt))
-                        continue
-                    resp.raise_for_status()
-                    data = resp.json()
-                    _record_usage(
-                        data,
-                        model=self._model or "",
-                        role=getattr(self, "_obs_role", "default"),
-                    )
-                    return data
-                except (httpx.TimeoutException, httpx.TransportError) as exc:
-                    last_exc = exc
-                    if attempt < max_retries:
-                        await asyncio.sleep(0.6 * (2**attempt))
-                        continue
-                    raise
+        client = _get_shared_async_client()
+        url = self._completions_url()
+        for attempt in range(max_retries + 1):
+            payload = dict(body)
+            try:
+                resp = await client.post(url, headers=self._headers(), json=payload)
+                if resp.status_code == 400 and (
+                    "thinking" in payload or "enable_thinking" in payload or "response_format" in payload
+                ):
+                    payload.pop("thinking", None)
+                    payload.pop("enable_thinking", None)
+                    payload.pop("response_format", None)
+                    resp = await client.post(url, headers=self._headers(), json=payload)
+                if resp.status_code in self._RETRYABLE_STATUS and attempt < max_retries:
+                    await asyncio.sleep(0.6 * (2**attempt))
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                _record_usage(
+                    data,
+                    model=self._model or "",
+                    role=getattr(self, "_obs_role", "default"),
+                )
+                return data
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    await asyncio.sleep(0.6 * (2**attempt))
+                    continue
+                raise
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("LLM request failed unexpectedly")

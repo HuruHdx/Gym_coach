@@ -25,7 +25,7 @@ import {
   usePreferencesStore,
   weightUnitLabel,
 } from "../store/preferences";
-import { api } from "../lib/api";
+import { api, resolveMediaUrl } from "../lib/api";
 import type { ExerciseStat, TrainingSession } from "../types";
 
 type Slot = { role: string; url: string | null };
@@ -368,7 +368,7 @@ export function ExerciseDetailPage() {
               {risks.map((r) => (
                 <span
                   key={r}
-                  className="rounded-md border border-[color-mix(in_srgb,var(--warn,#b45309)_30%,transparent)] bg-[color-mix(in_srgb,var(--warn,#b45309)_10%,transparent)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn,#b45309)]"
+                  className="rounded-md border border-warn/30 bg-warn/10 px-2 py-0.5 text-[11px] font-bold text-warn"
                 >
                   {r}
                 </span>
@@ -428,7 +428,7 @@ export function ExerciseDetailPage() {
                       >
                         {highlightCover ? (
                           <img
-                            src={highlightCover}
+                            src={resolveMediaUrl(highlightCover)}
                             alt=""
                             className="h-full w-full object-cover"
                           />
@@ -457,8 +457,8 @@ export function ExerciseDetailPage() {
                         }
                       >
                         <video
-                          src={highlightUrl!}
-                          poster={highlightCover || undefined}
+                          src={resolveMediaUrl(highlightUrl!)}
+                          poster={resolveMediaUrl(highlightCover) || undefined}
                           className="h-full w-full object-contain"
                           controls
                           autoPlay
@@ -516,8 +516,8 @@ export function ExerciseDetailPage() {
                           />
                         ) : isVideo(demoMediaUrl) ? (
                           <video
-                            src={demoMediaUrl}
-                            poster={startUrl || endUrl || undefined}
+                            src={resolveMediaUrl(demoMediaUrl)}
+                            poster={resolveMediaUrl(startUrl || endUrl) || undefined}
                             className="h-full w-full object-contain"
                             controls
                             playsInline
@@ -532,7 +532,7 @@ export function ExerciseDetailPage() {
                         ) : (
                           <img
                             key={demoMediaUrl}
-                            src={demoMediaUrl}
+                            src={resolveMediaUrl(demoMediaUrl)}
                             alt={pageTitle}
                             className="h-full w-full object-contain"
                           />
@@ -627,7 +627,7 @@ export function ExerciseDetailPage() {
                 <section className="rounded-2xl border border-line bg-elevated p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="grid h-6 w-6 place-items-center rounded-md bg-[color-mix(in_srgb,var(--warn,#b45309)_14%,transparent)] text-[var(--warn,#b45309)]">
+                      <span className="grid h-6 w-6 place-items-center rounded-md bg-warn/15 text-warn">
                         <AlertTriangle size={14} strokeWidth={2.2} />
                       </span>
                       <h2 className="text-[14px] font-extrabold text-ink">常见避坑</h2>

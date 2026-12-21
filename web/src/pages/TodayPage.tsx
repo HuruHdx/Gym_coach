@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
-import { api, expandPlan, fetchFollowing, fetchPlanDetail, unfollowPlan } from "../lib/api";
+import { api, expandPlan, fetchFollowing, fetchPlanDetail, resolveMediaUrl, unfollowPlan } from "../lib/api";
 import { toast } from "../feedback";
 import { getExerciseWeightMode } from "../lib/exerciseWeightRule";
 import { toDateKey } from "../lib/trainingAnalytics";
@@ -2004,7 +2004,7 @@ function ThumbTile({
   const dim = size === "lg" ? "h-14 w-14 rounded-2xl" : "h-9 w-9 rounded-[11px]";
   const grad = THUMB_TONES[tone % THUMB_TONES.length];
   const inner = src ? (
-    <img src={src} alt="" className={`object-cover ${dim}`} />
+    <img src={resolveMediaUrl(src)} alt="" className={`object-cover ${dim}`} />
   ) : (
     <div className={`grid place-items-center bg-gradient-to-br ${grad} ${dim}`}>
       <DumbbellIcon size={size === "lg" ? 28 : 18} />

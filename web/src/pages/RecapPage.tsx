@@ -6,6 +6,7 @@ import { toPng } from "html-to-image";
 import { TrainingPoster, buildPosterModel } from "../components/TrainingPoster";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import { api } from "../lib/api";
+import { saveOrShareDataUrl } from "../lib/native";
 import { feedbackError, toast } from "../feedback";
 import type { TrainingSession } from "../types";
 
@@ -81,10 +82,7 @@ export function RecapPage() {
     setSaving(true);
     try {
       const dataUrl = await toPng(node, { pixelRatio: 2, cacheBust: true });
-      const link = document.createElement("a");
-      link.download = `打卡海报-${current.session_date}.png`;
-      link.href = dataUrl;
-      link.click();
+      await saveOrShareDataUrl(dataUrl, `打卡海报-${current.session_date}.png`);
     } catch (error) {
       toast.err(feedbackError(error));
     } finally {

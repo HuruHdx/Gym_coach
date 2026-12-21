@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { resolveMediaUrl } from "../lib/api";
 
 type Props = {
   src: string;
@@ -19,11 +20,14 @@ function isLoopVideo(url: string) {
  * 动作示范：静音循环小 MP4；存量 jpg/png/gif/webp 自动回退 img。
  */
 export function LoopClip({ src, poster, alt = "", className = "", lazy = false, onAspectRatio }: Props) {
+  const mediaSrc = resolveMediaUrl(src);
+  const mediaPoster = resolveMediaUrl(poster);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [inView, setInView] = useState(!lazy);
+  const asVideo = isLoopVideo(src) || isLoopVideo(mediaSrc);
 
   useEffect(() => {
-    if (!lazy || !isLoopVideo(src)) return;
+    if (!lazy || !asVideo) return;
     const el = videoRef.current;
     if (!el) return;
     const io = new IntersectionObserver(
@@ -35,11 +39,11 @@ export function LoopClip({ src, poster, alt = "", className = "", lazy = false, 
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [lazy, src]);
+  }, [lazy, asVideo, mediaSrc]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || !isLoopVideo(src)) return;
+    if (!el || !asVideo) return;
     if (inView) {
       void el.play().catch(() => {
         /* 自动播放被拒时静默，用户点开详情仍可看 */
@@ -47,17 +51,17 @@ export function LoopClip({ src, poster, alt = "", className = "", lazy = false, 
     } else {
       el.pause();
     }
-  }, [inView, src]);
+  }, [inView, asVideo, mediaSrc]);
 
-  if (!isLoopVideo(src)) {
-    return <img src={src} alt={alt} className={className} loading="lazy" />;
+  if (!asVideo) {
+    return <img src={mediaSrc} alt={alt} className={className} loading="lazy" />;
   }
 
   return (
     <video
       ref={videoRef}
-      src={src}
-      poster={poster || undefined}
+      src={mediaSrc}
+      poster={mediaPoster || undefined}
       className={className}
       muted
       loop

@@ -254,7 +254,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
         </div>
 
         {/* 公斤 / 斤 切换 */}
-        <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
           {(["kg", "jin"] as const).map((u) => (
             <button
               key={u}
@@ -271,7 +271,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       </div>
 
       {/* 三段 Tab */}
-      <div className="mt-3.5 grid grid-cols-3 rounded-[12px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+      <div className="mt-3.5 grid grid-cols-3 rounded-[12px] bg-line/80 p-[3px]">
         {(
           [
             { id: "data", label: "数据" },

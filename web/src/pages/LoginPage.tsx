@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { markAuthed, setToken } from "../lib/api";
+import { apiUrl, markAuthed, setToken } from "../lib/api";
 import { MOTTO } from "../lib/brand";
 
 type Props = { onDone: () => void };
@@ -28,7 +28,7 @@ export function LoginPage({ onDone }: Props) {
   }, [err]);
 
   async function postAuth(path: "/api/auth/login" | "/api/auth/register") {
-    const res = await fetch(path, {
+    const res = await fetch(apiUrl(path), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone: phone.trim(), password: pass }),
@@ -99,7 +99,7 @@ export function LoginPage({ onDone }: Props) {
   }
 
   return (
-    <div className="login-brand mx-auto flex h-dvh max-w-md flex-col">
+    <div className="login-brand mx-auto flex h-dvh max-w-md flex-col pt-[env(safe-area-inset-top)]">
       <div className="lb-sky" aria-hidden />
       <div className="lb-plate" aria-hidden />
 

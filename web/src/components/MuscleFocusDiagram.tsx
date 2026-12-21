@@ -75,7 +75,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
           <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-xl bg-bg px-3 py-3">
             <div
               className={`flex flex-col items-center rounded-lg py-1 ${
-                !preferBack ? "ring-1 ring-[color-mix(in_srgb,var(--accent)_28%,transparent)] bg-elevated/55" : ""
+                !preferBack ? "ring-1 ring-accent/30 bg-elevated/55" : ""
               }`}
             >
               <BodyAnatomySvg
@@ -89,7 +89,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
             </div>
             <div
               className={`flex flex-col items-center rounded-lg py-1 ${
-                preferBack ? "ring-1 ring-[color-mix(in_srgb,var(--accent)_28%,transparent)] bg-elevated/55" : ""
+                preferBack ? "ring-1 ring-accent/30 bg-elevated/55" : ""
               }`}
             >
               <BodyAnatomySvg
@@ -112,7 +112,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
             {extrasRaw.slice(0, 5).map((m) => (
               <span
                 key={m}
-                className="rounded-md border border-[color-mix(in_srgb,var(--macro-carbs,#d97e14)_35%,transparent)] bg-[color-mix(in_srgb,var(--macro-carbs,#d97e14)_10%,transparent)] px-2 py-1 text-[11px] font-bold text-[var(--macro-carbs,#d97e14)]"
+                className="rounded-md border border-macro-carbs/35 bg-macro-carbs/10 px-2 py-1 text-[11px] font-bold text-macro-carbs"
               >
                 协同 · {m}
               </span>

@@ -1,0 +1,129 @@
+name: Build Mobile
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base:
+        description: "公网 HTTPS API 域名，如 https://api.example.com；留空则读取仓库 Variables.VITE_API_BASE"
+        required: false
+        type: string
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || '' }}
+
+      - name: Build web (app mode)
+        run: pnpm run build:app
+        env:
+          VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || '' }}
+
+      - name: Add Android platform if missing
+        run: |
+          if [ ! -d android ]; then pnpm exec cap add android; fi
+
+      - name: Sync Capacitor Android
+        run: pnpm exec cap sync android
+
+      - name: Assemble debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GymCoach-android-debug
+          path: web/android/app/build/outputs/apk/debug/app-debug.apk
+
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || '' }}
+
+      - name: Build web (app mode)
+        run: pnpm run build:app
+        env:
+          VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || '' }}
+
+      - name: Add iOS platform if missing
+        env:
+          LANG: en_US.UTF-8
+        run: |
+          if [ ! -d ios ]; then pnpm exec cap add ios; fi
+
+      - name: Sync Capacitor iOS
+        env:
+          LANG: en_US.UTF-8
+        run: pnpm exec cap sync ios
+
+      - name: Build unsigned IPA
+        env:
+          LANG: en_US.UTF-8
+        run: |
+          cd ios/App
+          if [ -d App.xcworkspace ]; then
+            XCODE_ARGS=(-workspace App.xcworkspace)
+          else
+            XCODE_ARGS=(-project App.xcodeproj)
+          fi
+          xcodebuild "${XCODE_ARGS[@]}" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          rm -rf Payload GymCoach-ios-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/App.app
+          zip -r GymCoach-ios-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GymCoach-ios-unsigned
+          path: web/ios/App/GymCoach-ios-unsigned.ipa

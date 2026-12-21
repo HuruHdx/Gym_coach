@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { resolveMediaUrl } from "../lib/api";
 import { LoopClip } from "./LoopClip";
 import type { CardBlock } from "../types";
 
@@ -39,8 +40,8 @@ function RefCardItem({
   if (videoUrl) {
     const mediaNode = preferHighlight ? (
       <video
-        src={videoUrl}
-        poster={staticThumb || undefined}
+        src={resolveMediaUrl(videoUrl)}
+        poster={resolveMediaUrl(staticThumb) || undefined}
         className="relative z-10 h-full w-full object-contain"
         controls
         playsInline
@@ -64,7 +65,7 @@ function RefCardItem({
 
     const blurBackdrop = staticThumb ? (
       <img
-        src={staticThumb}
+        src={resolveMediaUrl(staticThumb)}
         alt=""
         aria-hidden
         className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-xl"
@@ -156,7 +157,7 @@ function RefCardItem({
     >
       <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bg">
         {staticThumb ? (
-          <img src={staticThumb} alt="" className="h-full w-full object-contain" />
+          <img src={resolveMediaUrl(staticThumb)} alt="" className="h-full w-full object-contain" />
         ) : (
           <div className="grid h-full place-items-center text-[10px] font-bold text-muted">
             无图

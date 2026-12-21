@@ -3,3 +3,6 @@ dist/
 dev-dist/
 .DS_Store
 *.local
+# 原生工程由 GitHub Actions / 本地调试按需 `npx cap add` 生成，不入主仓
+android/
+ios/

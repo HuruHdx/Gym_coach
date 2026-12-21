@@ -173,7 +173,7 @@ export function Onboarding({ onDone }: Props) {
   const anim = dir === "next" ? "ob-next" : "ob-prev";
 
   return (
-    <div className="noise mx-auto flex h-dvh max-w-md flex-col bg-bg">
+    <div className="noise mx-auto flex h-dvh max-w-md flex-col bg-bg pt-[env(safe-area-inset-top)]">
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         {/* ---- 顶部：进度 + 跳过 ---- */}
         <header className="shrink-0 px-page pt-5">

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Search } from "lucide-react";
-import { fetchPlans } from "../lib/api";
+import { fetchPlans, resolveMediaUrl } from "../lib/api";
 import { planCadenceLabel, planCornerBadge, planMuscleLine } from "../lib/planCardMeta";
 import type { PlanTemplateCard } from "../types";
 
@@ -72,7 +72,7 @@ export function PlansPage() {
         />
       </label>
 
-      <div className="mt-3 flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+      <div className="mt-3 flex rounded-[10px] bg-line/80 p-[3px]">
         <button
           type="button"
           onClick={() => setTab("train")}
@@ -157,7 +157,7 @@ function PlanCard({ plan }: { plan: PlanTemplateCard }) {
       style={
         plan.cover_url
           ? {
-              backgroundImage: `linear-gradient(165deg, rgba(23,22,28,.22) 0%, rgba(23,22,28,.88) 72%), url(${plan.cover_url})`,
+              backgroundImage: `linear-gradient(165deg, rgba(23,22,28,.22) 0%, rgba(23,22,28,.88) 72%), url("${resolveMediaUrl(plan.cover_url)}")`,
               backgroundSize: "cover",
               backgroundPosition: "center",
             }

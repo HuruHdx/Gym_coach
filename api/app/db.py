@@ -14,17 +14,32 @@ if settings.database_url.startswith("sqlite:///./"):
     db_path = settings.database_url.replace("sqlite:///./", "")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(settings.database_url, connect_args=connect_args)
+_is_sqlite = settings.database_url.startswith("sqlite")
+connect_args = (
+    {"check_same_thread": False, "timeout": 15} if _is_sqlite else {}
+)
+_engine_kwargs: dict = {"connect_args": connect_args}
+if not _is_sqlite:
+    # Postgres 等：断连后自动探测，避免池里拿到死连接
+    _engine_kwargs["pool_pre_ping"] = True
+engine = create_engine(settings.database_url, **_engine_kwargs)
+
+
+def apply_sqlite_pragmas(dbapi_connection) -> None:  # type: ignore[no-untyped-def]
+    """SQLite 连接加固：WAL / FK / busy_timeout（单测可直接调用）。"""
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA busy_timeout=15000")
+    cursor.close()
 
 
 @event.listens_for(engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record) -> None:  # type: ignore[no-untyped-def]
-    if settings.database_url.startswith("sqlite"):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+    # 以连接方言为准，避免误在 PG 连接上跑 PRAGMA；也方便单测挂载同函数
+    dialect_name = getattr(getattr(connection_record, "dialect", None), "name", None)
+    if dialect_name == "sqlite" or (_is_sqlite and dialect_name is None):
+        apply_sqlite_pragmas(dbapi_connection)
 
 
 # 后补 JSON 列若仍是 TEXT：空值按数组 / 对象 / NULL 升级。已是 jsonb（或 json）则跳过。

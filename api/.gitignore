@@ -4,5 +4,6 @@ __pycache__/
 data/
 .env
 .pytest_cache/
+pytest-of-*/
 .mypy_cache/
 .ruff_cache/

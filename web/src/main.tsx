@@ -9,6 +9,7 @@ import "../../gym-ui/tokens.css";
 import "../../gym-ui/base.css";
 import "../../gym-ui/components.css";
 import "./index.css";
+import { syncNativeStatusBar } from "./lib/native";
 import { useSkinStore } from "./store/skin";
 
 function Root() {
@@ -16,6 +17,7 @@ function Root() {
   React.useEffect(() => {
     document.documentElement.setAttribute("data-theme", skin);
     document.documentElement.setAttribute("data-skin", skin);
+    void syncNativeStatusBar(skin);
   }, [skin]);
   return (
     <>

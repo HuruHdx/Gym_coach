@@ -1,4 +1,7 @@
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { toast } from "../feedback";
+import { initNativeShell } from "../lib/native";
 
 const tabs = [
   { to: "/", label: "今日", end: true },
@@ -7,8 +10,12 @@ const tabs = [
   { to: "/me", label: "我的", end: false },
 ];
 
+/** 一级主 Tab：物理返回走双击退出，其余二级页 navigate(-1) */
+const PRIMARY_TABS = new Set(["/", "/coach", "/training", "/me"]);
+
 export function AppShell() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const onCoach = pathname.startsWith("/coach");
   const onExercisesList = pathname === "/exercises";
   const onRecap = pathname.startsWith("/recap");
@@ -17,8 +24,19 @@ export function AppShell() {
   const onExercise =
     pathname.startsWith("/training/exercise") || pathname.startsWith("/exercises/");
 
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  useEffect(() => {
+    return initNativeShell({
+      canGoBack: () => !PRIMARY_TABS.has(pathnameRef.current),
+      goBack: () => navigate(-1),
+      onExitHint: () => toast.info("再按一次退出"),
+    });
+  }, [navigate]);
+
   return (
-    <div className="noise mx-auto flex h-dvh max-w-md flex-col bg-bg">
+    <div className="noise mx-auto flex h-dvh max-w-md flex-col bg-bg pt-[env(safe-area-inset-top)]">
       <main
         className={[
           "relative z-10 min-h-0 flex-1 overscroll-contain",

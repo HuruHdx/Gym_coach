@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { followPlan, fetchFollowing } from "../lib/api";
+import { followPlan, fetchFollowing, resolveMediaUrl } from "../lib/api";
 import { toast } from "../feedback";
 import type { CardBlock, FollowingProgress } from "../types";
 
@@ -116,7 +116,7 @@ export function PlanRecommendCard({ card }: Props) {
               <div className="flex gap-3 p-2.5">
                 <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br from-[var(--hero-a)] to-elevated">
                   {cover ? (
-                    <img src={cover} alt="" className="h-full w-full object-cover" />
+                    <img src={resolveMediaUrl(cover)} alt="" className="h-full w-full object-cover" />
                   ) : null}
                 </div>
                 <div className="min-w-0 flex-1">

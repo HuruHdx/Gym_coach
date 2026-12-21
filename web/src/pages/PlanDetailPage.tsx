@@ -12,6 +12,7 @@ import {
   fetchFollowing,
   fetchPlanDetail,
   followPlan,
+  resolveMediaUrl,
   unfollowPlan,
 } from "../lib/api";
 import type {
@@ -273,7 +274,7 @@ export function PlanDetailPage() {
           style={
             plan.cover_url
               ? {
-                  backgroundImage: `linear-gradient(165deg, rgba(23,22,28,.18) 0%, rgba(23,22,28,.92) 78%), url(${plan.cover_url})`,
+                  backgroundImage: `linear-gradient(165deg, rgba(23,22,28,.18) 0%, rgba(23,22,28,.92) 78%), url("${resolveMediaUrl(plan.cover_url)}")`,
                   backgroundSize: "cover",
                   backgroundPosition: "center",
                 }

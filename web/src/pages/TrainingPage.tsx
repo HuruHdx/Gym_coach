@@ -150,7 +150,7 @@ export function TrainingPage() {
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-[26px] font-extrabold tracking-tight">训练</h1>
-        <div className="flex rounded-[10px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
           {(["week", "month"] as const).map((item) => (
             <button
               key={item}

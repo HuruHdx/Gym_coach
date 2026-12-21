@@ -251,7 +251,7 @@ export function ExerciseTrendPage() {
       </div>
 
       {/* 方案 A：顶部 2 格轻 Tab（数据趋势 | 历史记录） */}
-      <div className="mt-3.5 flex rounded-[12px] bg-[color-mix(in_srgb,var(--line)_80%,transparent)] p-[3px]">
+      <div className="mt-3.5 flex rounded-[12px] bg-line/80 p-[3px]">
         <button
           type="button"
           onClick={() => setActiveTab("trend")}

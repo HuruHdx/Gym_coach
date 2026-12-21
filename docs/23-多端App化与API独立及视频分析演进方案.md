@@ -1,7 +1,7 @@
 # 23 · 多端 App 化、API 独立部署与视频分析演进方案
 
-> 日期：2026-12-07（2026-12-20 补齐施工细则与云端双端打包方案）
-> 状态：架构定调备忘（一阶段 H5 功能收口完成；清完 `docs/29` P0/P1 BUG 后即刻启动 Step 2）
+> 日期：2026-12-07（2026-12-21 周一+周二代码收口）
+> 状态：Step 2 代码侧全部完成（§2 解耦 + §3 Capacitor v6 壳与 GHA 双端出包已就绪；下一步周三公网 HTTPS API + S3 对象存储部署与真机首装）
 > 关联台账：[`项目地图.md`](./项目地图.md) · [`29-一阶段收口BUG修复与下周App化施工清单.md`](./29-一阶段收口BUG修复与下周App化施工清单.md)
 
 ---
@@ -31,11 +31,11 @@
 
 现有前端已是纯 React SPA + `Authorization: Bearer <jwt>`（见 `web/src/lib/api.ts`），改造成本极低，开工时按以下 5 项收口：
 
-- [ ] **接口地址配置化**：`web/src/lib/api.ts` 引入 `VITE_API_BASE`（Web 开发可留空走代理；App 打包注入独立公网 HTTPS API 域名），清理已盘点出的两处裸 `fetch`（`web/src/App.tsx:66` 登出、`web/src/pages/LoginPage.tsx:31` 登录/注册）并排除 `FormData` 的 `application/json` 强设（为后续视频上传铺路）。
-- [ ] **媒体 URL 绝对化（防 App 404）**：App 内运行在 `capacitor://localhost` / `https://localhost`，后端若返相对路径 `/static/...` 会 404。前端封装 `resolveMediaUrl(url)` 统一覆盖所有 `<img>`/`<video>`/`LoopClip`/背景图（补齐 `PlansPage`/`PlanDetailPage` CSS `url("...")` 引号），并优先切换至已预留的 `STORAGE_BACKEND=s3`（R2 / OSS）直接输出完整 CDN 链接（也为后续 1 分钟视频上传铺路）。
-- [ ] **后端 CORS、安全与数据库连接加固**：FastAPI 独立域名部署（不托管前端静态页），CORS 白名单放行 `capacitor://localhost`（iOS）、`https://localhost`（Android）、H5 域名与 Admin 域名（禁止 `*` 配 `allow_credentials=True`）；上线前必配强随机 `JWT_SECRET` / `APP_TOKEN` / `ADMIN_PASSWORD`；`db.py` 补 SQLite `busy_timeout` 与 PG `pool_pre_ping=True`；`llm.py` 复用共享 `httpx.AsyncClient`。
-- [ ] **版本检查接口**：新增极简 `GET /api/app/version`（返回 `min_version`/`latest_version`/`release_notes`/`download_url`），便于后续发新 APK/IPA 时客户端提示更新。
-- [ ] **前端分包与兼容清理**：`App.tsx` 对重型二级页（训练看板/周期报告/动作走势/身体数据/海报等）改 `React.lazy` 懒加载，把当前 `1.25 MB` 单体主包拆瘦提升 WebView 冷启动速度；清理 `color-mix()` 保老旧 Android WebView 兼容。
+- [x] **接口地址配置化**：`web/src/lib/api.ts` 引入 `VITE_API_BASE`（Web 开发可留空走代理；App 打包注入独立公网 HTTPS API 域名），清理两处裸 `fetch`（`web/src/App.tsx` 登出、`web/src/pages/LoginPage.tsx` 登录/注册）并排除 `FormData` 的 `application/json` 强设（为后续视频上传铺路）。
+- [x] **媒体 URL 绝对化（代码侧已完成；S3 切通待周三部署）**：前端封装 `resolveMediaUrl(url)` 统一覆盖全站 `<img>`/`<video>`/`LoopClip`/背景图（补齐 `PlansPage`/`PlanDetailPage` CSS `url("...")` 引号）；周三公网部署时再切通 `STORAGE_BACKEND=s3`（R2 / OSS）输出 CDN 绝对链接。
+- [x] **后端 CORS、安全与数据库连接加固**：默认 CORS 白名单放行 `capacitor://localhost`（iOS）、`https://localhost`（Android）及本地开发源（禁止 `*` 配 `allow_credentials=True`）；`db.py` 补 SQLite `timeout=15` + `busy_timeout=15000` 与 PG `pool_pre_ping=True`；`llm.py` 按事件循环复用共享 `httpx.AsyncClient`；已备 `api/Dockerfile` 与 `.env.production.example`（上线前必配强随机 `JWT_SECRET` / `APP_TOKEN` / `ADMIN_PASSWORD`）。
+- [x] **版本检查接口**：已新增免鉴权 `GET /api/app/version`（返回 `min_version`/`latest_version`/`release_notes`/`download_url`，读 `Settings.app_*`），供原生壳提示或强制更新。
+- [x] **前端分包与兼容清理**：`App.tsx` 对 16 个重型/二级页改 `React.lazy` + `Suspense` 拆瘦首屏主包；已清零全站 8 个文件 12 处 `color-mix()`，回归 `tokens.css` 三元组变量。
 
 ---
 
@@ -63,11 +63,11 @@
 
 ### 3.3 壳子上线前 5 项基础兼容清单
 
-- [ ] **安全区与状态栏**：`AppShell.tsx` 补齐 `pt-[env(safe-area-inset-top)]`（底部已配 `safe-area-inset-bottom`）+ `@capacitor/status-bar` 适配沉浸式顶栏/刘海屏与底部黑条。
-- [ ] **iOS 键盘弹起**：接 `@capacitor/keyboard` 处理聊天页底部输入框错位。
-- [ ] **Android 物理返回键**：监听 `@capacitor/app` `backButton` 接管路由回退，首页再提示「再按一次退出」。
-- [ ] **海报/长图保存原生化**：`RecapPage` 与 `TrainingReportPage` 的 `<a download>` 在 iOS WKWebView 无效，App 端通过 `@capacitor/filesystem` + `@capacitor/share` 呼起系统保存相册/分享面板。
-- [ ] **老旧安卓 WebView 兼容**：Vite `build.target` 保持稳妥降级，全站避免 `color-mix()` 等易在旧内核整条失效的 CSS 新特性。
+- [x] **安全区与状态栏**：`AppShell.tsx`、`LoginPage.tsx`、`Onboarding.tsx` 已补齐 `pt-[env(safe-area-inset-top)]`（底部已配 `safe-area-inset-bottom`）+ `capacitor.config.ts` 设 `ios.contentInset: "never"` + `native.ts` `syncNativeStatusBar()` 跟随主题联动 `@capacitor/status-bar` 与 `<meta name="theme-color">`。
+- [x] **iOS 键盘弹起**：已接入 `@capacitor/keyboard` 并在 `capacitor.config.ts` 配置 `KeyboardResize.Body` + `resizeOnFullScreen: true`（聊天页实机微调留待真机验收）。
+- [x] **Android 物理返回键**：`native.ts` `initNativeShell()` 已监听 `@capacitor/app` `backButton`，`AppShell` 一级主 Tab 双击提示「再按一次退出」、二级页 `navigate(-1)`。
+- [x] **海报/长图保存原生化**：`RecapPage` 与 `TrainingReportPage` 已统一改走 `saveOrShareDataUrl()`，App 端通过 `@capacitor/filesystem` 写 Cache + `@capacitor/share` 呼起系统保存/分享，Web 端保留 `<a download>`。
+- [x] **老旧安卓 WebView 兼容**：`vite.config.ts` 已设 `build.target: ["es2020", "chrome87", "safari14"]`，全站 8 文件 12 处 `color-mix()` 已清零。
 
 ### 3.4 已知能力边界（客观预期）
 

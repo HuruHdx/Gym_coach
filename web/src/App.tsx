@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, clearAuth, getToken, isAuthed, subscribeAuthInvalidated } from "./lib/api";
+import { api, apiUrl, clearAuth, getToken, isAuthed, subscribeAuthInvalidated } from "./lib/api";
 import { useChatPendingStore } from "./store/chatPending";
 import type { Profile } from "./types";
 import { AppShell } from "./components/AppShell";
@@ -9,25 +9,70 @@ import { LoginPage } from "./pages/LoginPage";
 import { Onboarding } from "./pages/Onboarding";
 import { TodayPage } from "./pages/TodayPage";
 import { CoachPage } from "./pages/CoachPage";
-import { TrainingPage } from "./pages/TrainingPage";
-import { TrainingRecordsPage } from "./pages/TrainingRecordsPage";
-import { TrainingReportPage } from "./pages/TrainingReportPage";
-import { TrainingLiftsPage } from "./pages/TrainingLiftsPage";
-import { ExerciseTrendPage } from "./pages/ExerciseTrendPage";
 import { ExercisesPage, clearExercisesSavedState } from "./pages/ExercisesPage";
-import { ExerciseDetailPage } from "./pages/ExerciseDetailPage";
-import { PlansPage } from "./pages/PlansPage";
-import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { MePage } from "./pages/MePage";
-import { BodyDataPage } from "./pages/BodyDataPage";
-import { RmCalculatorPage } from "./pages/RmCalculatorPage";
-import { PreferencesPage } from "./pages/PreferencesPage";
-import { ProfileEditPage } from "./pages/ProfileEditPage";
-import { ProfileSettingsPage } from "./pages/ProfileSettingsPage";
-import { FormCheckPage } from "./pages/FormCheckPage";
-import { RecapPage } from "./pages/RecapPage";
-import { DebugPage } from "./pages/DebugPage";
 import { PageState } from "./feedback";
+
+const TrainingPage = lazy(() =>
+  import("./pages/TrainingPage").then((m) => ({ default: m.TrainingPage })),
+);
+const TrainingReportPage = lazy(() =>
+  import("./pages/TrainingReportPage").then((m) => ({ default: m.TrainingReportPage })),
+);
+const TrainingRecordsPage = lazy(() =>
+  import("./pages/TrainingRecordsPage").then((m) => ({ default: m.TrainingRecordsPage })),
+);
+const TrainingLiftsPage = lazy(() =>
+  import("./pages/TrainingLiftsPage").then((m) => ({ default: m.TrainingLiftsPage })),
+);
+const ExerciseTrendPage = lazy(() =>
+  import("./pages/ExerciseTrendPage").then((m) => ({ default: m.ExerciseTrendPage })),
+);
+const ExerciseDetailPage = lazy(() =>
+  import("./pages/ExerciseDetailPage").then((m) => ({ default: m.ExerciseDetailPage })),
+);
+const PlansPage = lazy(() =>
+  import("./pages/PlansPage").then((m) => ({ default: m.PlansPage })),
+);
+const PlanDetailPage = lazy(() =>
+  import("./pages/PlanDetailPage").then((m) => ({ default: m.PlanDetailPage })),
+);
+const BodyDataPage = lazy(() =>
+  import("./pages/BodyDataPage").then((m) => ({ default: m.BodyDataPage })),
+);
+const RmCalculatorPage = lazy(() =>
+  import("./pages/RmCalculatorPage").then((m) => ({ default: m.RmCalculatorPage })),
+);
+const PreferencesPage = lazy(() =>
+  import("./pages/PreferencesPage").then((m) => ({ default: m.PreferencesPage })),
+);
+const ProfileEditPage = lazy(() =>
+  import("./pages/ProfileEditPage").then((m) => ({ default: m.ProfileEditPage })),
+);
+const ProfileSettingsPage = lazy(() =>
+  import("./pages/ProfileSettingsPage").then((m) => ({ default: m.ProfileSettingsPage })),
+);
+const FormCheckPage = lazy(() =>
+  import("./pages/FormCheckPage").then((m) => ({ default: m.FormCheckPage })),
+);
+const RecapPage = lazy(() =>
+  import("./pages/RecapPage").then((m) => ({ default: m.RecapPage })),
+);
+const DebugPage = lazy(() =>
+  import("./pages/DebugPage").then((m) => ({ default: m.DebugPage })),
+);
+
+function LazyFallback() {
+  return (
+    <div className="noise flex h-dvh items-center justify-center bg-bg">
+      <PageState kind="loading" title="加载中…" />
+    </div>
+  );
+}
+
+function LazyRoute({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<LazyFallback />}>{children}</Suspense>;
+}
 
 export default function App() {
   const qc = useQueryClient();
@@ -65,7 +110,8 @@ export default function App() {
   function leaveAuthed() {
     const token = getToken();
     if (token) {
-      void fetch("/api/auth/logout", {
+      // fire-and-forget：不走 api()，避免 401 触发死循环
+      void fetch(apiUrl("/api/auth/logout"), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -130,18 +176,95 @@ export default function App() {
         <Route path="/" element={<TodayPage />} />
         <Route path="/coach" element={<CoachPage profile={data} />} />
         <Route path="/coach/review/:sessionId" element={<CoachPage profile={data} />} />
-        <Route path="/training" element={<TrainingPage />} />
-        <Route path="/training/report" element={<TrainingReportPage />} />
-        <Route path="/training/records" element={<TrainingRecordsPage />} />
-        <Route path="/training/lifts" element={<TrainingLiftsPage />} />
-        <Route path="/training/form-check" element={<FormCheckPage />} />
-        <Route path="/training/exercise/:name" element={<ExerciseTrendPage />} />
+        <Route
+          path="/training"
+          element={
+            <LazyRoute>
+              <TrainingPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/report"
+          element={
+            <LazyRoute>
+              <TrainingReportPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/records"
+          element={
+            <LazyRoute>
+              <TrainingRecordsPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/lifts"
+          element={
+            <LazyRoute>
+              <TrainingLiftsPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/form-check"
+          element={
+            <LazyRoute>
+              <FormCheckPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/exercise/:name"
+          element={
+            <LazyRoute>
+              <ExerciseTrendPage />
+            </LazyRoute>
+          }
+        />
         <Route path="/exercises" element={<ExercisesPage />} />
-        <Route path="/exercises/plan-row/:rowId" element={<ExerciseDetailPage />} />
-        <Route path="/exercises/:id" element={<ExerciseDetailPage />} />
-        <Route path="/plans" element={<PlansPage />} />
-        <Route path="/plans/:id" element={<PlanDetailPage />} />
-        <Route path="/recap" element={<RecapPage />} />
+        <Route
+          path="/exercises/plan-row/:rowId"
+          element={
+            <LazyRoute>
+              <ExerciseDetailPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/exercises/:id"
+          element={
+            <LazyRoute>
+              <ExerciseDetailPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/plans"
+          element={
+            <LazyRoute>
+              <PlansPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/plans/:id"
+          element={
+            <LazyRoute>
+              <PlanDetailPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/recap"
+          element={
+            <LazyRoute>
+              <RecapPage />
+            </LazyRoute>
+          }
+        />
         <Route
           path="/me"
           element={
@@ -150,28 +273,56 @@ export default function App() {
         />
         <Route
           path="/me/body"
-          element={<BodyDataPage profile={data} onUpdated={() => refetch()} />}
+          element={
+            <LazyRoute>
+              <BodyDataPage profile={data} onUpdated={() => refetch()} />
+            </LazyRoute>
+          }
         />
-        <Route path="/me/rm-calc" element={<RmCalculatorPage />} />
+        <Route
+          path="/me/rm-calc"
+          element={
+            <LazyRoute>
+              <RmCalculatorPage />
+            </LazyRoute>
+          }
+        />
         <Route
           path="/me/preferences"
-          element={<PreferencesPage onResetOnboarding={() => refetch()} />}
+          element={
+            <LazyRoute>
+              <PreferencesPage onResetOnboarding={() => refetch()} />
+            </LazyRoute>
+          }
         />
         <Route
           path="/me/edit"
-          element={<ProfileEditPage profile={data} onUpdated={() => refetch()} />}
+          element={
+            <LazyRoute>
+              <ProfileEditPage profile={data} onUpdated={() => refetch()} />
+            </LazyRoute>
+          }
         />
         <Route
           path="/me/settings"
           element={
-            <ProfileSettingsPage
-              profile={data}
-              onUpdated={() => refetch()}
-              onResetOnboarding={() => refetch()}
-            />
+            <LazyRoute>
+              <ProfileSettingsPage
+                profile={data}
+                onUpdated={() => refetch()}
+                onResetOnboarding={() => refetch()}
+              />
+            </LazyRoute>
           }
         />
-        <Route path="/debug" element={<DebugPage />} />
+        <Route
+          path="/debug"
+          element={
+            <LazyRoute>
+              <DebugPage />
+            </LazyRoute>
+          }
+        />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
