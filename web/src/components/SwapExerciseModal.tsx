@@ -72,13 +72,12 @@ export function SwapExerciseModal({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      shouldScaleBackground
       repositionInputs={false}
     >
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-[190] bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-[190] bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-[200] mx-auto flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-[28px] pb-[max(16px,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
 
           <div className="flex shrink-0 items-center justify-between px-5">
             <div>
@@ -91,7 +90,7 @@ export function SwapExerciseModal({
               type="button"
               onClick={onClose}
               aria-label="关闭"
-              className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[var(--text-secondary)]"
+              className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] text-[var(--text-secondary)]"
             >
               <X size={16} strokeWidth={1.75} />
             </button>

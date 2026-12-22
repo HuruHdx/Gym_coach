@@ -151,7 +151,6 @@ export function DraftTuneDrawer({
       onOpenChange={(open) => {
         if (!open) finish();
       }}
-      shouldScaleBackground
       repositionInputs={false}
     >
       <Drawer.Portal>
@@ -363,7 +362,7 @@ export function DraftTuneDrawer({
           <button
             type="button"
             onClick={finish}
-            className="pressable mt-4 w-full rounded-full bg-[var(--accent-primary)] py-3.5 text-[15px] font-bold text-[var(--accent-ink)]"
+            className="cta-primary pressable mt-4 w-full rounded-full py-3.5 text-[15px] font-bold"
           >
             完成
           </button>

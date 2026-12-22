@@ -42,12 +42,11 @@ export function SessionDetailSheet({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      shouldScaleBackground
     >
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] outline-none">
-          <Drawer.Handle className="mx-auto mb-2 mt-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-2 mt-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
           <div className="shrink-0 border-b border-[var(--border-subtle)] px-5 pb-3 pt-1">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -61,7 +60,7 @@ export function SessionDetailSheet({
               </div>
               <button
                 type="button"
-                className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[var(--text-secondary)]"
+                className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] text-[var(--text-secondary)]"
                 aria-label="关闭"
                 onClick={onClose}
               >

@@ -17,6 +17,7 @@ function Root() {
   React.useEffect(() => {
     document.documentElement.setAttribute("data-theme", skin);
     document.documentElement.setAttribute("data-skin", skin);
+    document.body.style.background = "";
     preloadSkinImages(skin);
     void syncNativeStatusBar(skin);
   }, [skin]);

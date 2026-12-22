@@ -5,45 +5,47 @@
 
 ---
 
-## 1. 视觉总则与材质体系（Smoked Glass）
+## 1. 视觉总则与材质体系（Liquid / Smoked Glass · 3 暗 1 浅）
 
-- **色彩占比（85% 冷中性黑灰白 + 15% 主题色）**：所有暗黑主题共用冷中性纯黑画布 `#09090B`，禁止整张卡片涂高饱和色，禁止暖褐底或暖金色装饰。
+- **色彩占比（85% 冷中性基底 + 15% 主题色）**：3 套暗黑主题共用冷中性纯黑画布 `#09090B`，第 4 套浅色主题「冰曜紫（`light-violet`）」采用微冷珍珠灰白 `#F2F3F9`；全站禁止整张卡片涂高饱和色，禁止暖褐底或暖金色装饰。
 - **分区克制**：
-  - **氛围区（允许破框与局部背光）**：仅限「今日」页非训练态顶部 Hero 破框卡、`/recap` 战绩海报（`TrainingPoster`）。
-  - **干活区（极简高对比）**：训练中打卡表、身体数据 Bento、AI 教练对话、计划/动作列表，一律去花哨光晕与背景图，靠熏黑玻璃边缘高光与 `tabular-nums`（`.num`）建立信息层次。
-- **熏黑玻璃材质（严格对照 `web/src/index.css`）**：
-  - **画布顶边漫射光（`.canvas-ambient-top`）**：挂载于 `AppShell` 根节点，画布顶部铺一层极克制主题色径向漫射光（`radial-gradient(ellipse 85% 36% at 50% 0%, var(--canvas-top-glow), transparent 70%)`）。
-  - **常规数据卡片（`.smoked-glass`）**：斜向微透渐变底 + `1px` 微描边 + 顶部 `1px` 极细白光折射倒角（`inset 0 1px 0 rgba(255, 255, 255, 0.15)`）；虚线卡片叠 `.smoked-glass-dashed`。
-  - **悬浮与抽屉层（`.smoked-glass-float`）**：半透明深炭底 `rgba(17, 17, 20, 0.84)` + 斜向微透渐变 + 顶部 `1px` 高光倒角 + 柔和投影 + `backdrop-filter: blur(12px)`。
+  - **氛围区（允许破框与局部背光）**：仅限「今日」页非训练态顶部 Hero 破框卡、`/recap` 战绩海报（`TrainingPoster`）与登录页（`LoginPage`，纯黑静音循环呼吸视频 `web/public/login/warrior-bg.mp4` + 衬线文案从左向右羽化渐显 + 熏黑玻璃表单轻缓上浮）。
+  - **干活区（极简高对比）**：训练中打卡表、身体数据 Bento、AI 教练对话、计划/动作列表，一律去花哨光晕与背景图，靠液态玻璃边缘高光与 `tabular-nums`（`.num`）建立信息层次。
+- **统一四主题液态玻璃材质（严格对照 `web/src/index.css`）**：
+  - **画布双点极光底光（`.canvas-ambient-top`）**：挂载于 `AppShell` 根节点，用纯 CSS 双层 `radial-gradient` 营造右上角主色极光 + 左下角极淡辅光（暗黑 6%～15%，浅色 10%～16%），让上层半透明玻璃卡自然透出柔和渐变。
+  - **常规数据卡片（`.smoked-glass`，无 `backdrop-filter`）**：由 `--glass-bg` / `--glass-border` / `--glass-shadow` 语义变量驱动——暗黑主题为「左上略亮、右下略沉」斜向半透明暗渐变 + `inset 0 1px 0 rgba(255,255,255,0.14)` 镜面顶高光；`light-violet` 为清透斜向白玻璃渐变（`rgba(255,255,255,0.82) → rgba(246,245,255,0.64)`）+ `rgba(17,16,32,0.06)` 细描边 + 顶部纯白高光边与轻柔弥散阴影；虚线卡片叠 `.smoked-glass-dashed`。
+  - **悬浮与抽屉层（`.smoked-glass-float`，唯一允许真模糊）**：由 `--glass-float-*` 驱动 + `backdrop-filter: blur(12px)`；浅色主题采用 `rgba(255,255,255,0.76)` 清透白玻璃 + `rgba(255,255,255,0.90)` 亮边。
+  - **核心 CTA 按钮（`.cta-primary`）**：同色系细腻渐变（`--cta-bg`）+ 顶部内高光 + 柔和主题色投影（`--cta-shadow`）。
   - **性能红线（安卓 WebView）**：真 `backdrop-blur-md` / `backdrop-filter: blur(...)` **仅允许用于悬浮底栏胶囊、Vaul 抽屉本体及抽屉遮罩（`Drawer.Overlay`）**；普通数据卡片、列表项、页面吸顶条禁止滥用 `backdrop-blur`。
 
 ---
 
-## 2. CSS 变量、3 套暗黑主题与浅色主题预留红线
+## 2. CSS 变量、4 套液态玻璃主题（3 暗 + 1 浅）
 
 ### 2.1 主题变量对照（`web/src/index.css` + `web/src/store/skin.ts`）
 
-| 变量 / 工具类 | `shadow`（孤行暗影 · 默认） | `emerald`（极道重铁 · 武藏） | `crimson`（狂战余烬） | 用途 |
-|---|---|---|---|---|
-| `--bg-canvas` / `--bg-rgb` | `#09090B` / `9 9 11` | 同左 | 同左 | 全局冷中性黑画布 |
-| `--bg-card` / `--surface-rgb` | `#131316` / `19 19 22` | 同左 | 同左 | 纯色卡片基底（**保持纯色，不可改写为 `linear-gradient`**） |
-| `--bg-elevated` / `--elevated-rgb` | `#1A1A1F` / `26 26 31` | 同左 | 同左 | 二级胶囊、次级底槽、浮层底 |
-| `--border-subtle` | `rgba(255, 255, 255, 0.08)` | 同左 | 同左 | 卡片与组件 `1px` 微描边 |
-| `--line` / `--line-rgb` | `#222227` / `34 34 39` | 同左 | 同左 | Tailwind `border-line` 桥接（**严禁把 `--line-rgb` 设为 `255 255 255`**） |
-| `--text-primary` / `--text-secondary` | `#F4F4F5` / `#8E8E98` | 同左 | 同左 | 主文案 / 次级文案（三级辅助 `--text-3: #71717A`） |
-| `--accent-neutral` | `#D4D4D8` | 同左 | 同左 | `PR` / `估算` 等冷静辅助徽章 |
-| `--accent-primary` / `--accent-rgb` | `#38BDF8` / `56 189 248` | `#10B981` / `16 185 129` | `#DC2626` / `220 38 38` | 主 CTA、激活导航、蛋白弧、主曲线、勾选完成态 |
-| `--accent-ink` | `#09090B` | `#09090B` | `#FAFAFA` | 压在 `--accent-primary` 填充上的文字色 |
-| `--accent-soft` / `--accent-glow` | `rgba(56,189,248,0.14 / 0.24)` | `rgba(16,185,129,0.14 / 0.24)` | `rgba(220,38,38,0.14 / 0.24)` | 选中胶囊微底 / Hero 右侧背光 |
-| `--canvas-top-glow` | `rgba(56, 189, 248, 0.12)` | `rgba(16, 185, 129, 0.12)` | `rgba(220, 38, 38, 0.14)` | 画布顶部漫射光（传统逗号 `rgba`） |
+| 变量 / 工具类 | `shadow`（孤行暗影 · 默认） | `emerald`（极道重铁 · 武藏） | `crimson`（狂战余烬） | `light-violet`（冰曜紫 · 浅色） | 用途 |
+|---|---|---|---|---|---|
+| `--bg-canvas` / `--bg-rgb` | `#09090B` / `9 9 11` | 同左 | 同左 | `#F2F3F9` / `242 243 249` | 全局画布底色 |
+| `--bg-card` / `--surface-rgb` | `#131316` / `19 19 22` | 同左 | 同左 | `#FFFFFF` / `255 255 255` | 纯色卡片基底（**保持纯色**） |
+| `--bg-elevated` / `--elevated-rgb` | `#1A1A1F` / `26 26 31` | 同左 | 同左 | `#ECEEF7` / `236 238 247` | 二级胶囊、次级底槽、浮层底 |
+| `--border-subtle` | `rgba(255,255,255,0.08)` | 同左 | 同左 | `rgba(17,16,32,0.06)` | 卡片与组件 `1px` 微描边 |
+| `--line` / `--line-rgb` | `#222227` / `34 34 39` | 同左 | 同左 | `#E2E4F0` / `226 228 240` | Tailwind `border-line` 桥接 |
+| `--text-primary` / `--text-secondary` | `#F4F4F5` / `#8E8E98` | 同左 | 同左 | `#11101C` / `#5E6075` | 主文案 / 次级文案（弱提示 `--text-3`: 暗 `#71717A` / 浅 `#8E90A6`） |
+| `--accent-neutral` | `#D4D4D8` | 同左 | 同左 | `#4B4D63` | `PR` / `估算` 等冷静辅助徽章 |
+| `--accent-primary` / `--accent-rgb` | `#38BDF8` / `56 189 248` | `#10B981` / `16 185 129` | `#DC2626` / `220 38 38` | `#5B3DF5` / `91 61 245` | 主 CTA、激活导航、蛋白弧、主曲线、勾选完成态 |
+| `--accent-ink` | `#09090B` | `#09090B` | `#FAFAFA` | `#FFFFFF` | 压在 `--accent-primary` 填充上的文字色 |
+| `--canvas-top-glow`（右上主光） | `rgba(56,189,248,0.14)` | `rgba(16,185,129,0.14)` | `rgba(220,38,38,0.15)` | `rgba(108,77,246,0.16)` | 画布右上角极光主光 |
+| `--canvas-bottom-glow`（左下辅光） | `rgba(67,56,202,0.09)` | `rgba(14,116,144,0.09)` | `rgba(109,24,52,0.09)` | `rgba(56,189,248,0.10)` | 画布左下角极淡冷调辅光 |
+| `--cta-bg` | `#56CCF9 → #2AA8E8` | `#22C78F → #0CA674` | `#E63939 → #C41E22` | `#6D4AFF → #4F35E8` | `.cta-primary` 135° 同色系微渐变 |
+| 立绘素材（`web/public/skins/`） | `shadow-blue.webp` | `emerald-musashi.webp` | `crimson-a.webp` | `light-violet.webp` | `TodayHeroCard` 透明底破框立绘 |
 
 > 完整 Tailwind 颜色别名见 `web/src/tailwind.config.js`。**严禁使用 `color-mix()`**（旧 Android WebView 失效）；Tailwind 带透明度写法（如 `bg-bg/95`）必须走 `--*-rgb` 语义别名，**禁止**对 `var(--bg-canvas)` 这类十六进制变量写 `/92` 透明度后缀（Tailwind v3 会静默丢弃整条类）。
 
-### 2.2 变量红线（为后续「纯白极简浅色主题」留口子）
+### 2.2 变量红线（浅/深双态通用兼容）
 
-- **组件内禁止硬编码颜色与固定透明度**：禁止在新/改组件里写死 `bg-[#131316]`、`bg-[#09090B]`、`text-white`、`border-white/10`、`bg-white/5`、`bg-ink`（`bg-ink` + `text-accent-ink` 在暗黑 `crimson` 主题会直接白底白字不可读）。
-- **统一走语义 CSS 变量**：背景走 `--bg-canvas` / `--bg-card` / `--bg-elevated` / `.smoked-glass`；文字走 `--text-primary` / `--text-secondary` / `--accent-primary` / `--accent-ink`；描边走 `--border-subtle` / `--line`。
-- **后续接入浅色主题时**：只需在 `[data-theme="light"]` 下覆写语义变量，并将 `.smoked-glass` / `.smoked-glass-float` 的渐变与顶边高光改由 CSS 变量驱动，即可平滑支持纯白极简风。
+- **组件内禁止硬编码暗/亮裸色**：禁止在新/改组件里写死 `bg-[#131316]`、`bg-[#09090B]`、`text-white`、`border-white/10`、`bg-white/5`、`bg-black/65`、`bg-ink`（`bg-ink` + `text-accent-ink` 在暗黑 `crimson` 主题会直接白底白字不可读）。
+- **统一走语义 CSS 变量**：背景走 `--bg-canvas` / `--bg-card` / `--bg-elevated` / `.smoked-glass` / `--surface-subtle` / `--surface-control`；文字走 `--text-primary` / `--text-secondary` / `--accent-primary` / `--accent-ink`；描边走 `--border-subtle` / `--line`；抽屉遮罩/抓手走 `--mask` / `--handle-bg`；Hero 左侧与底部渐隐遮罩走 `--hero-mask` / `--hero-bottom-fade`；原生状态栏由 `syncNativeStatusBar` 自动区分 `Style.Light`（`light-violet`）与 `Style.Dark`（三套暗黑）。
 
 ### 2.3 移动端工程底线（与 `.cursor/rules/gym-ui.mdc` 同源）
 
@@ -118,7 +120,7 @@
 以下为当前 `web/src/` 中尚未完全对齐 v2.0 规范的模块，后续按页面迭代逐步收口：
 
 - [ ] **训练看板与图表（`TrainingPage` / `PeriodBarChart` / `BodyAnatomySvg`）**：`PeriodBarChart.tsx` 接入 `useSkinStore` 解决换肤不重绘、将 ECharts `tooltip` 改为暗黑浮层；`BodyAnatomySvg.tsx:135` 协同肌群脱离 `--macro-carbs` 暖橙改冷中性钢灰；`TrainingPage.tsx` 卡片与 `PR` 徽章切 `.smoked-glass` 与 `--accent-neutral`。
-- [ ] **战绩海报重塑（`RecapPage.tsx` & `TrainingPoster.tsx`）**：移除两处硬编码 `data-theme="dark"` 与旧版 `--warn` 色位，按熏黑玻璃 v2.0 海报规范联动 3 套主题（导出兼容 `html-to-image`，不依赖 `backdrop-filter`）。
+- [x] **战绩海报重塑（`RecapPage.tsx` & `TrainingPoster.tsx`）**：移除两处硬编码 `data-theme="dark"` 与旧版 `--warn` 色位，`RecapPage` 外壳跟随当前主题；海报本体采用固定招牌「奥赛聚光灯胜利战报」样式（底图 `web/public/poster/olympia-victory.jpg` + 左侧巨型标题/斜红突破印章 + 底部微网格熏黑玻璃 3 格数据卡/微金教练总结框/跨边连胜胶囊），全程不依赖 `backdrop-filter`，导出 100% 兼容 `html-to-image`。
 - [ ] **我的页精修（`MePage.tsx`）**：个人名片卡去除旧 `--hero-a` 渐变，分组卡片统一 `.smoked-glass`。
 - [ ] **二级页遗留收口**：
   - 修复 2 处 `bg-ink text-accent-ink` 暗黑对比度问题（`ExercisesPage.tsx:144` 主力角标、`ProfileEditPage.tsx:143` 头像方框）；

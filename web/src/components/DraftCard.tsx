@@ -535,7 +535,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
               type="button"
               disabled={busy || card.items.length === 0}
               onClick={() => void adopt({ targetDateOffset: 1 })}
-              className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+              className="cta-primary pressable w-full rounded-full py-3.5 font-display text-sm font-extrabold disabled:opacity-50"
             >
               {busy ? "正在保存明日待练…" : editingTomorrow ? "保存明日待练修改" : "设为明日待练"}
             </button>
@@ -563,7 +563,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
                   type="button"
                   disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ targetDateOffset: 1 })}
-                  className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+                  className="cta-primary pressable w-full rounded-full py-3.5 font-display text-sm font-extrabold disabled:opacity-50"
                 >
                   {busy ? "处理中…" : "设为明日待练"}
                 </button>
@@ -582,7 +582,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
                   type="button"
                   disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ appendToday: true })}
-                  className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+                  className="cta-primary pressable w-full rounded-full py-3.5 font-display text-sm font-extrabold disabled:opacity-50"
                 >
                   {busy ? "处理中…" : "作为今日第 2 练开练"}
                 </button>
@@ -602,7 +602,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
             type="button"
             disabled={busy || card.items.length === 0}
             onClick={() => void adopt()}
-            className="pressable mt-4 w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+            className="cta-primary pressable mt-4 w-full rounded-full py-3.5 font-display text-sm font-extrabold disabled:opacity-50"
           >
             {busy
               ? "正在采纳生成今日日程…"

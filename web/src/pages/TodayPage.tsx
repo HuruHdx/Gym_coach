@@ -499,7 +499,7 @@ export function TodayPage() {
                         <span
                           key={g.name}
                           className={`h-1.5 w-1.5 rounded-full ${
-                            done ? "bg-[var(--accent-primary)]" : "bg-[#27272A]"
+                            done ? "bg-[var(--accent-primary)]" : "bg-[var(--dot-idle)]"
                           }`}
                         />
                       );
@@ -638,7 +638,7 @@ export function TodayPage() {
               whileTap={{ scale: 0.97 }}
               disabled={timerBusy}
               onClick={() => void startTimer()}
-              className="pressable mt-4 w-full rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+              className="cta-primary pressable mt-4 w-full rounded-[14px] py-3.5 text-[15px] font-extrabold disabled:opacity-50"
             >
               开始这场
             </motion.button>
@@ -818,11 +818,11 @@ export function TodayPage() {
         </button>
       ) : null}
 
-      <Drawer.Root open={workoutLive && timerMenuOpen} onOpenChange={setTimerMenuOpen} shouldScaleBackground>
+      <Drawer.Root open={workoutLive && timerMenuOpen} onOpenChange={setTimerMenuOpen}>
         <Drawer.Portal>
-          <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
           <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[28px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
             <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
               本场训练
             </Drawer.Title>
@@ -836,7 +836,7 @@ export function TodayPage() {
                   setTimerMenuOpen(false);
                   void completeSession();
                 }}
-                className="pressable w-full rounded-xl bg-[var(--accent-primary)] py-3 font-display text-sm font-extrabold text-[var(--accent-ink)]"
+                className="cta-primary pressable w-full rounded-xl py-3 font-display text-sm font-extrabold"
               >
                 结束本场训练
               </button>
@@ -852,11 +852,11 @@ export function TodayPage() {
         </Drawer.Portal>
       </Drawer.Root>
 
-      <Drawer.Root open={!isDone && needMinutes} onOpenChange={setNeedMinutes} shouldScaleBackground>
+      <Drawer.Root open={!isDone && needMinutes} onOpenChange={setNeedMinutes}>
         <Drawer.Portal>
-          <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
           <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[28px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
             <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
               <NeedMinutesTitle session={local} />
             </Drawer.Title>
@@ -886,7 +886,7 @@ export function TodayPage() {
                   }
                   void completeSession(Math.round(n));
                 }}
-                className="pressable w-full rounded-xl bg-[var(--accent-primary)] py-3 font-display text-sm font-extrabold text-[var(--accent-ink)]"
+                className="cta-primary pressable w-full rounded-xl py-3 font-display text-sm font-extrabold"
               >
                 补充时长并完成
               </button>
@@ -1127,7 +1127,7 @@ function TodayIdleWorkbench() {
                 type="button"
                 disabled={starting}
                 onClick={() => void startNextBlock()}
-                className="pressable flex w-full items-center justify-center gap-2 rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+                className="cta-primary pressable flex w-full items-center justify-center gap-2 rounded-[14px] py-3.5 text-[15px] font-extrabold disabled:opacity-50"
               >
                 {starting ? "展开中…" : cycleDone ? "再练一场" : "开始这场"}
               </button>
@@ -1179,7 +1179,7 @@ function TodayIdleWorkbench() {
                 type="button"
                 disabled={restBusy}
                 onClick={() => void markRest()}
-                className="pressable flex w-full items-center justify-center rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
+                className="cta-primary pressable flex w-full items-center justify-center rounded-[14px] py-3.5 text-[15px] font-extrabold disabled:opacity-50"
               >
                 {restBusy ? "记录中…" : "记今天休息"}
               </button>
@@ -1204,7 +1204,7 @@ function TodayIdleWorkbench() {
             <div className="mt-4 flex max-w-[58%] flex-col gap-2.5">
               <Link
                 to="/coach"
-                className="pressable flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
+                className="cta-primary pressable flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[14px] py-3.5 text-[15px] font-extrabold"
               >
                 AI 生成今日计划
                 <span className="grid h-[22px] w-[22px] place-items-center rounded-full bg-white/20">
@@ -1242,7 +1242,7 @@ function TodayIdleWorkbench() {
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      priority ? "bg-[var(--accent-primary)]" : "bg-[#52525B]"
+                      priority ? "bg-[var(--accent-primary)]" : "bg-[var(--dot-idle)]"
                     }`}
                     aria-hidden
                   />
@@ -1703,11 +1703,11 @@ function BlockPickerSheet({
   }
 
   return (
-    <Drawer.Root open onOpenChange={(next) => { if (!next) onClose(); }} shouldScaleBackground>
+    <Drawer.Root open onOpenChange={(next) => { if (!next) onClose(); }}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[80dvh] max-w-md flex-col overflow-y-auto rounded-t-[28px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
           <div className="mb-3 flex items-center justify-between gap-2">
             <Drawer.Title className="text-xs font-bold text-muted">
               今天想练别的？切本计划板块或另外安排
@@ -1844,7 +1844,7 @@ function TodayDraftSheet({
           shown ? "translate-y-0" : "translate-y-full"
         }`}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-xs font-bold text-muted">今日草稿 · 可微调后采纳</p>
           <button type="button" className="text-xs font-bold text-accent-text" onClick={onClose}>

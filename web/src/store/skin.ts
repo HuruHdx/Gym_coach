@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-/** 对齐 DESIGN_SYSTEM.md 的 data-theme */
-export type Skin = "shadow" | "emerald" | "crimson";
+/** 对齐 DESIGN_SYSTEM.md 的 data-theme（3 暗 + 1 浅） */
+export type Skin = "shadow" | "emerald" | "crimson" | "light-violet";
 
 export type SkinMeta = {
   id: Skin;
@@ -11,17 +11,18 @@ export type SkinMeta = {
   accentHex: string;
   accentInk: string;
   imageSrc: string;
-  /** Phase 3 破框立绘尺寸/偏移；武藏 1:1，其余 3:4，本轮仅预留 */
+  /** 破框立绘尺寸/偏移；武藏 1:1，其余 3:4 */
   heroImgClass?: string;
+  isLight?: boolean;
 };
 
-export const SKIN_LIST: Skin[] = ["shadow", "emerald", "crimson"];
+export const SKIN_LIST: Skin[] = ["shadow", "emerald", "crimson", "light-violet"];
 
 export const SKIN_META: Record<Skin, SkinMeta> = {
   shadow: {
     id: "shadow",
     label: "孤行暗影",
-    subtitle: "冰川蓝",
+    subtitle: "暗黑 · 冰川蓝",
     accentHex: "#38BDF8",
     accentInk: "#09090B",
     imageSrc: "/skins/shadow-blue.webp",
@@ -30,7 +31,7 @@ export const SKIN_META: Record<Skin, SkinMeta> = {
   emerald: {
     id: "emerald",
     label: "极道重铁",
-    subtitle: "翡翠绿 · 武藏",
+    subtitle: "暗黑 · 翡翠绿",
     accentHex: "#10B981",
     accentInk: "#09090B",
     imageSrc: "/skins/emerald-musashi.webp",
@@ -39,16 +40,27 @@ export const SKIN_META: Record<Skin, SkinMeta> = {
   crimson: {
     id: "crimson",
     label: "狂战余烬",
-    subtitle: "冷冽赤红",
+    subtitle: "暗黑 · 冷冽赤红",
     accentHex: "#DC2626",
     accentInk: "#FAFAFA",
     imageSrc: "/skins/crimson-a.webp",
     heroImgClass: "h-[110%] right-[-14px]",
   },
+  "light-violet": {
+    id: "light-violet",
+    label: "冰曜紫",
+    subtitle: "浅色 · 皇家电紫",
+    accentHex: "#5B3DF5",
+    accentInk: "#FFFFFF",
+    imageSrc: "/skins/light-violet.webp",
+    heroImgClass: "h-[112%] right-[-16px]",
+    isLight: true,
+  },
 };
 
 const LEGACY: Record<string, Skin> = {
-  lavender: "shadow",
+  lavender: "light-violet",
+  light: "light-violet",
   mint: "emerald",
   dark: "shadow",
   court: "shadow",
@@ -62,7 +74,9 @@ type SkinState = {
 };
 
 function normalize(raw: unknown): Skin {
-  if (raw === "shadow" || raw === "emerald" || raw === "crimson") return raw;
+  if (raw === "shadow" || raw === "emerald" || raw === "crimson" || raw === "light-violet") {
+    return raw;
+  }
   if (typeof raw === "string" && raw in LEGACY) return LEGACY[raw];
   return "shadow";
 }

@@ -62,8 +62,16 @@ export const TodayHeroCard = memo(function TodayHeroCard({ showPortrait, childre
         <div
           className="pointer-events-none absolute inset-0 z-[15] overflow-hidden rounded-[24px]"
           style={{
-            background:
-              "linear-gradient(90deg, #111114 0%, #111114 46%, rgba(17,17,20,0.78) 62%, transparent 78%)",
+            background: "var(--hero-mask)",
+          }}
+        />
+      ) : null}
+
+      {showPortrait ? (
+        <div
+          className="pointer-events-none absolute inset-0 z-[16] overflow-hidden rounded-[24px]"
+          style={{
+            background: "var(--hero-bottom-fade)",
           }}
         />
       ) : null}
@@ -95,7 +103,7 @@ function TodaySeg() {
           void hapticLight();
           openNutrition();
         }}
-        className="relative rounded-full px-3 py-1.5 text-[12px] font-bold text-[#71717A]"
+        className="relative rounded-full px-3 py-1.5 text-[12px] font-bold text-[var(--text-secondary)]"
       >
         饮食
       </button>

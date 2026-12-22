@@ -42,7 +42,8 @@ const THEME_COLORS: Record<string, string> = {
   shadow: "#09090B",
   emerald: "#09090B",
   crimson: "#09090B",
-  lavender: "#09090B",
+  "light-violet": "#F2F3F9",
+  lavender: "#F2F3F9",
   mint: "#09090B",
   dark: "#09090B",
 };
@@ -60,13 +61,14 @@ function setMetaThemeColor(hex: string): void {
 
 export async function syncNativeStatusBar(skin: string): Promise<void> {
   const hex = THEME_COLORS[skin] ?? "#09090B";
+  const isLight = skin === "light-violet" || skin === "lavender";
   setMetaThemeColor(hex);
   if (!isNative()) return;
   try {
     const { StatusBar, Style } = await import("@capacitor/status-bar");
-    // 三套新主题均为暗黑基底，状态栏文字保持浅色
+    // 暗黑主题用浅色状态栏字（Style.Dark），浅色主题用深色字（Style.Light）
     await StatusBar.setStyle({
-      style: Style.Dark,
+      style: isLight ? Style.Light : Style.Dark,
     });
     if (getPlatform() === "android") {
       await StatusBar.setBackgroundColor({ color: hex });

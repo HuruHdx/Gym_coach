@@ -210,7 +210,7 @@ export function ExerciseCheckCard({
               return (
                 <span
                   key={set.id}
-                  className="num inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-white/[0.03] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]"
+                  className="num inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]"
                 >
                   {formatRecapSet(set, {
                     isBodyweight,
@@ -869,7 +869,7 @@ function FlatSetRow({
             className={`grid h-7 w-7 place-items-center rounded-full ${
               set.completed
                 ? set.is_warmup
-                  ? "bg-[#71717A] text-[#09090B]"
+                  ? "bg-[var(--text-3)] text-[var(--accent-ink)]"
                   : "bg-[var(--accent-primary)] text-[var(--accent-ink)]"
                 : "border-[1.5px] border-[#3F3F46] bg-transparent"
             }`}

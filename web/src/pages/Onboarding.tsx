@@ -314,7 +314,7 @@ export function Onboarding({ onDone }: Props) {
               <div className="mt-3 flex items-start gap-2 rounded-sm bg-done-bg px-3 py-2.5">
                 <AlertCircle size={13} className="mt-0.5 shrink-0 text-ok" />
                 <p className="text-[11px] font-medium leading-relaxed text-ok">
-                  命中部位的动作会直接不给你，只在卡上写原因，不会偷偷换成别的。
+                  排课时会自动避开相关高负荷动作，并优先安排低关节压力替代方案。
                 </p>
               </div>
             </Question>

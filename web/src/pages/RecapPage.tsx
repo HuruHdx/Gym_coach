@@ -7,8 +7,9 @@ import { TrainingPoster, buildPosterModel } from "../components/TrainingPoster";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import { api } from "../lib/api";
 import { saveOrShareDataUrl } from "../lib/native";
+import { estimateSessionKcal } from "../lib/todayHints";
 import { feedbackError, toast } from "../feedback";
-import type { TrainingSession } from "../types";
+import type { Profile, TrainingSession } from "../types";
 
 function coachText(summary?: string | null): string {
   if (!summary) return "";
@@ -48,6 +49,10 @@ export function RecapPage() {
     queryKey: ["training-today"],
     queryFn: () => api<TrainingSession | null>("/api/training/today"),
   });
+  const { data: profile } = useQuery({
+    queryKey: ["profile"],
+    queryFn: () => api<Profile>("/api/profile"),
+  });
 
   function goBack() {
     if (typeof window !== "undefined" && window.history.length > 1) {
@@ -70,9 +75,10 @@ export function RecapPage() {
   const line = coachText(current?.summary);
   const streak = streakDays(history);
   const streakShown = Math.max(streak, current?.status === "done" ? 1 : 0);
+  const fallbackKcal = estimateSessionKcal(profile?.weight_kg, current?.duration_minutes);
   const poster = useMemo(
-    () => (current ? buildPosterModel(current, history, streakShown, line) : null),
-    [current, history, streakShown, line],
+    () => (current ? buildPosterModel(current, history, streakShown, line, fallbackKcal) : null),
+    [current, history, streakShown, line, fallbackKcal],
   );
   const minutes = current?.duration_minutes;
 
@@ -114,7 +120,7 @@ export function RecapPage() {
   }
 
   return (
-    <div data-theme="dark" className="recap-poster relative flex min-h-full flex-col px-5 pb-8 pt-4 text-ink">
+    <div className="recap-poster relative flex min-h-full flex-col px-5 pb-[max(32px,env(safe-area-inset-bottom))] pt-4 text-ink">
       <button
         type="button"
         onClick={goBack}
@@ -132,7 +138,7 @@ export function RecapPage() {
       )}
 
       {current && poster && (
-        <div className="mt-4 flex flex-1 flex-col">
+        <div className="mt-3 flex flex-1 flex-col">
           <TrainingPoster ref={posterRef} model={poster} />
 
           {!editingTime ? (
@@ -142,12 +148,12 @@ export function RecapPage() {
                 setMinuteDraft(minutes != null ? String(minutes) : "");
                 setEditingTime(true);
               }}
-              className="mt-3 w-full text-center text-xs font-semibold text-accent-text"
+              className="mt-3.5 w-full text-center text-xs font-semibold text-accent-text"
             >
               {minutes != null && minutes >= 1 ? "改训练时长" : "记下训练时长"}
             </button>
           ) : (
-            <div className="mt-3 flex items-center justify-center gap-2">
+            <div className="mt-3.5 flex items-center justify-center gap-2">
               <input
                 type="number"
                 min={1}
@@ -184,19 +190,18 @@ export function RecapPage() {
               type="button"
               disabled={saving}
               onClick={() => void savePoster()}
-              className="pressable flex-1 rounded-full bg-accent py-3.5 font-display text-sm font-semibold text-accent-ink shadow-card disabled:opacity-50"
+              className="cta-primary pressable flex-1 rounded-full py-3.5 font-display text-sm font-semibold disabled:opacity-50"
             >
               {saving ? "生成中…" : "保存打卡海报"}
             </button>
             <button
               type="button"
               onClick={goBack}
-              className="pressable shrink-0 rounded-full border border-line px-5 py-3.5 text-xs font-semibold text-ink"
+              className="smoked-glass pressable shrink-0 rounded-full px-5 py-3.5 text-xs font-semibold text-ink"
             >
               回到今日
             </button>
           </div>
-
         </div>
       )}
     </div>

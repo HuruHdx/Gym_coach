@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { api } from "../lib/api";
-import { SKIN_META, useSkinStore, type Skin } from "../store/skin";
+import { SKIN_LIST, SKIN_META, useSkinStore, type Skin } from "../store/skin";
 import {
   REST_PRESETS,
   usePreferencesStore,
@@ -10,11 +10,11 @@ import {
 } from "../store/preferences";
 import { feedbackError, toast } from "../feedback";
 
-const THEMES: { id: Skin; label: string; sub: string }[] = [
-  { id: "shadow", label: SKIN_META.shadow.label, sub: SKIN_META.shadow.subtitle },
-  { id: "emerald", label: SKIN_META.emerald.label, sub: SKIN_META.emerald.subtitle },
-  { id: "crimson", label: SKIN_META.crimson.label, sub: SKIN_META.crimson.subtitle },
-];
+const THEMES: { id: Skin; label: string; sub: string }[] = SKIN_LIST.map((id) => ({
+  id,
+  label: SKIN_META[id].label,
+  sub: SKIN_META[id].subtitle,
+}));
 
 type Props = {
   onResetOnboarding: () => void;
@@ -55,7 +55,7 @@ export function PreferencesPage({ onResetOnboarding }: Props) {
       {/* 外观主题 */}
       <section className="mt-4 rounded-xl border border-line bg-elevated p-3.5">
         <p className="text-[11px] font-bold text-muted">外观主题</p>
-        <div className="mt-2.5 grid grid-cols-3 gap-2">
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
           {THEMES.map((item) => {
             const active = skin === item.id;
             return (

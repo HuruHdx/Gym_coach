@@ -25,6 +25,7 @@ const SKIN_LABEL: Record<Skin, string> = {
   shadow: SKIN_META.shadow.label,
   emerald: SKIN_META.emerald.label,
   crimson: SKIN_META.crimson.label,
+  "light-violet": SKIN_META["light-violet"].label,
 };
 
 type Props = {

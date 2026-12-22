@@ -5,8 +5,8 @@ import { formatDisplayWeight, usePreferencesStore, weightUnitLabel } from "../..
 import { useNutritionSheetStore } from "../../store/nutritionSheet";
 import type { KeyLift, Profile, WeekDayCell } from "../../types";
 
-const MACRO_CARBS = "#F4F4F5";
-const MACRO_FAT = "#71717A";
+const MACRO_CARBS = "var(--macro-carbs-ring)";
+const MACRO_FAT = "var(--text-3)";
 const BADGE =
   "rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--accent-neutral)]";
 const CARD =

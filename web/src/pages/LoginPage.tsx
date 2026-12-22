@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { apiUrl, markAuthed, setToken } from "../lib/api";
-import { MOTTO } from "../lib/brand";
 
 type Props = { onDone: () => void };
 type Mode = "login" | "register";
 
+type RevealStyle = CSSProperties & {
+  "--lb-delay"?: string;
+  "--lb-dur"?: string;
+};
+
 /**
- * 登录页（品牌页）。
+ * 登录页（暗黑电影风视频页）。
  *
- * 深色 + 荧光黄绿只在 .login-brand 作用域内。
+ * 静音循环视频（人物深呼吸蓄力）+ 古典铭刻衬线文案从左向右羽化渐显 + 极简单层熏黑表单轻缓上浮。
  * 认证：手机号 + 密码；POST /api/auth/login 或 /register。
  */
 export function LoginPage({ onDone }: Props) {
@@ -22,10 +26,20 @@ export function LoginPage({ onDone }: Props) {
   /** 每次失败递增，用来重放抖动动画。 */
   const [attempt, setAttempt] = useState(0);
   const phoneRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (err) phoneRef.current?.focus();
   }, [err]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = true;
+    void el.play().catch(() => {
+      /* 省电模式等拦截自动播放时静默停在首帧 poster */
+    });
+  }, []);
 
   async function postAuth(path: "/api/auth/login" | "/api/auth/register") {
     const res = await fetch(apiUrl(path), {
@@ -100,188 +114,196 @@ export function LoginPage({ onDone }: Props) {
 
   return (
     <div className="login-brand mx-auto flex h-dvh max-w-md flex-col pt-[env(safe-area-inset-top)]">
-      <div className="lb-sky" aria-hidden />
-      <div className="lb-plate" aria-hidden />
+      {/* 全屏静音循环呼吸人物背景视频（带首帧 poster 秒开兜底） */}
+      <div className="lb-video-layer" aria-hidden>
+        <div className="lb-video-frame">
+          <video
+            ref={videoRef}
+            className="lb-video"
+            src="/login/warrior-bg.mp4"
+            poster="/login/warrior-poster.jpg"
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="auto"
+          />
+          <div className={`lb-scrim ${err ? "is-error" : ""}`} />
+        </div>
+      </div>
 
       <div className="lb-wrap flex-1">
-        <header className="flex shrink-0 items-center justify-between pt-9">
-          <span className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[var(--lb-ink-2)]">
+        {/* 顶栏极简标识（不遮挡人物头肩） */}
+        <header className="flex shrink-0 items-center justify-between pt-6">
+          <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-[var(--lb-ink-2)]">
             <i
               className={`h-[5px] w-[5px] rounded-full ${
                 err ? "bg-[var(--lb-danger)]" : "bg-[var(--lb-accent)]"
               }`}
               style={{
                 boxShadow: err
-                  ? "0 0 9px rgba(255,107,107,.9)"
-                  : "0 0 9px rgba(212,255,63,.9)",
+                  ? "0 0 9px rgba(248,113,113,.9)"
+                  : "0 0 9px rgba(244,244,245,.85)",
               }}
               aria-hidden
             />
             Gym Coach
           </span>
-          <span className="text-[9.5px] tracking-[0.14em] text-[var(--lb-ink-3)]">中文</span>
+          <span className="text-[9.5px] uppercase tracking-[0.16em] text-[var(--lb-ink-3)]">
+            {err ? "Access Denied" : "Train · Log"}
+          </span>
         </header>
 
-        <div className="mt-11">
-          <p
-            className={`text-[9.5px] font-semibold uppercase tracking-[0.26em] ${
-              err ? "text-[var(--lb-danger)]" : "text-[var(--lb-accent)]"
-            }`}
-          >
-            {err ? "Access Denied" : "Personal Training Log"}
-          </p>
-          <h1 className="mt-3 font-display text-[46px] font-bold italic leading-[0.96] tracking-[-0.045em]">
-            {mode === "login" ? (
-              <>
-                先登录
-                <br />
-                再开练
-                <span className="not-italic">.</span>
-              </>
-            ) : (
-              <>
-                注册账号
-                <br />
-                开练
-                <span className="not-italic">.</span>
-              </>
-            )}
-          </h1>
-          <p className="mt-4 font-display text-[17px] font-medium tracking-[-0.01em] text-[var(--lb-ink-2)]">
-            赶紧训练吧彦祖
-          </p>
-
-          <div className="mt-5 flex items-stretch border-y border-[var(--lb-line)]">
-            {[
-              { cn: "训练", en: "TRAIN" },
-              { cn: "记录", en: "LOG" },
-              { cn: "渐进", en: "PROGRESS" },
-            ].map((item, i) => (
-              <div
-                key={item.en}
-                className={`flex-1 py-2.5 text-center ${
-                  i < 2 ? "border-r border-[rgba(255,255,255,0.07)]" : ""
-                }`}
+        {/* 古典铭刻衬线台词（从左向右逐行羽化渐显）+ 底部极简登录表单 */}
+        <div className="mt-auto pb-[max(34px,env(safe-area-inset-bottom))] pt-56">
+          <div className="mb-7">
+            <h1 className="lb-serif-en text-[23px] leading-[1.28] tracking-[0.09em] text-[#FAFAFA] drop-shadow-[0_4px_18px_rgba(0,0,0,0.92)]">
+              <span
+                className="lb-reveal"
+                style={{ "--lb-delay": "140ms", "--lb-dur": "860ms" } as RevealStyle}
               >
-                <b className="block text-[15px] font-semibold leading-tight">{item.cn}</b>
-                <span className="mt-0.5 block text-[8px] font-semibold uppercase tracking-[0.14em] text-[var(--lb-ink-3)]">
-                  {item.en}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <form onSubmit={submit} className="mt-auto pb-7 pt-8">
-          <div className="mb-3 flex gap-4 text-[9px] font-semibold uppercase tracking-[0.2em]">
-            <button
-              type="button"
-              onClick={() => switchMode("login")}
-              className={
-                mode === "login" ? "text-[var(--lb-accent)]" : "text-[var(--lb-ink-3)]"
-              }
+                IF YOU WANT IT,
+              </span>
+              <span
+                className="lb-reveal mt-0.5"
+                style={{ "--lb-delay": "420ms", "--lb-dur": "920ms" } as RevealStyle}
+              >
+                YOU GOTTA GET IT.
+              </span>
+            </h1>
+            <p
+              className="lb-serif-zh lb-reveal mt-3 text-[13.5px] tracking-[0.26em] text-[rgba(244,244,245,0.82)] drop-shadow-[0_2px_12px_rgba(0,0,0,0.92)]"
+              style={{ "--lb-delay": "760ms", "--lb-dur": "880ms" } as RevealStyle}
             >
-              登录
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode("register")}
-              className={
-                mode === "register" ? "text-[var(--lb-accent)]" : "text-[var(--lb-ink-3)]"
-              }
-            >
-              注册
-            </button>
+              渴望，那就全力以赴
+            </p>
           </div>
 
-          <div
-            key={attempt}
-            className={`mt-2 rounded-[11px] border p-3 ${
-              attempt > 0 && err ? "lb-shake" : ""
-            }`}
-            style={{
-              borderColor: err ? "rgba(255,107,107,.42)" : "rgba(255,255,255,.14)",
-              background: err ? "rgba(255,80,80,.07)" : "rgba(255,255,255,.055)",
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,.12)",
-            }}
-          >
-            <div className={`lb-field ${err ? "is-error" : ""}`}>
-              <input
-                ref={phoneRef}
-                type="tel"
-                inputMode="numeric"
-                autoComplete="tel"
-                placeholder="手机号"
-                value={phone}
-                maxLength={11}
-                onChange={(event) => {
-                  setPhone(event.target.value.replace(/\D/g, "").slice(0, 11));
-                  if (err) setErr("");
-                }}
-                aria-label="手机号"
-              />
-            </div>
-
-            <div className={`lb-field mt-2 ${err ? "is-error" : ""}`}>
-              <input
-                type={visible ? "text" : "password"}
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder={mode === "register" ? "密码（至少 6 位）" : "密码"}
-                value={pass}
-                onChange={(event) => {
-                  setPass(event.target.value);
-                  if (err) setErr("");
-                }}
-                aria-label="密码"
-              />
+          <form onSubmit={submit} className="lb-form-in">
+            <div className="mb-3.5 flex items-center gap-6 text-[12px] tracking-[0.16em]">
               <button
                 type="button"
-                aria-label={visible ? "隐藏密码" : "显示密码"}
-                onClick={() => setVisible((v) => !v)}
-                className="grid shrink-0 place-items-center p-0.5 text-[var(--lb-ink-3)]"
+                onClick={() => switchMode("login")}
+                className={
+                  mode === "login"
+                    ? "border-b border-[#FAFAFA] pb-1.5 font-semibold text-[#FAFAFA]"
+                    : "pb-1.5 text-[var(--lb-ink-3)]"
+                }
               >
-                {visible ? <EyeOff /> : <Eye />}
+                登录
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode("register")}
+                className={
+                  mode === "register"
+                    ? "border-b border-[#FAFAFA] pb-1.5 font-semibold text-[#FAFAFA]"
+                    : "pb-1.5 text-[var(--lb-ink-3)]"
+                }
+              >
+                注册
               </button>
             </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-[7px] py-3 text-[14px] font-bold transition-opacity duration-state disabled:opacity-60"
-              style={{
-                background: err ? "var(--lb-danger)" : "var(--lb-accent)",
-                color: err ? "#1a0d0d" : "#0f0d16",
-              }}
-            >
-              {busy
-                ? "请稍候…"
-                : err
-                  ? "重试"
-                  : mode === "login"
-                    ? "进入训练场"
-                    : "注册"}
-              {busy ? <Spinner /> : <Arrow />}
-            </button>
-          </div>
+            <div key={attempt} className={attempt > 0 && err ? "lb-shake" : ""}>
+              <div className={`lb-field ${err ? "is-error" : ""}`}>
+                <PhoneIcon />
+                <input
+                  ref={phoneRef}
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel"
+                  placeholder="手机号"
+                  value={phone}
+                  maxLength={11}
+                  onChange={(event) => {
+                    setPhone(event.target.value.replace(/\D/g, "").slice(0, 11));
+                    if (err) setErr("");
+                  }}
+                  aria-label="手机号"
+                />
+              </div>
 
-          {err && (
-            <p className="mt-2 text-[10px] leading-relaxed text-[rgba(255,160,160,.75)]">{err}</p>
-          )}
-          {!err && hint && (
-            <p className="mt-2 text-center text-[10px] leading-relaxed text-[var(--lb-accent)]">
-              {hint}
-            </p>
-          )}
+              <div className={`lb-field mt-2.5 ${err ? "is-error" : ""}`}>
+                <LockIcon />
+                <input
+                  type={visible ? "text" : "password"}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  placeholder={mode === "register" ? "设置密码（至少 6 位）" : "密码"}
+                  value={pass}
+                  onChange={(event) => {
+                    setPass(event.target.value);
+                    if (err) setErr("");
+                  }}
+                  aria-label="密码"
+                />
+                <button
+                  type="button"
+                  aria-label={visible ? "隐藏密码" : "显示密码"}
+                  onClick={() => setVisible((v) => !v)}
+                  className="grid shrink-0 place-items-center p-1 text-[var(--lb-ink-3)]"
+                >
+                  {visible ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
 
-          <p className="mt-3.5 text-center text-[10.5px] font-medium text-[var(--lb-ink-2)]">
-            {MOTTO}
-          </p>
-          <p className="mt-1 text-center text-[9.5px] leading-relaxed text-[var(--lb-ink-3)]">
-            训练记录、体重、伤痛只存这台服务器，不经过任何第三方
-          </p>
-        </form>
+              <button
+                type="submit"
+                disabled={busy}
+                className="pressable mt-3.5 flex h-[48px] w-full items-center justify-center gap-2 rounded-[12px] text-[14.5px] font-semibold tracking-[0.06em] transition-opacity duration-state disabled:opacity-60"
+                style={{
+                  background: err
+                    ? "var(--lb-danger)"
+                    : "linear-gradient(180deg, #FFFFFF 0%, #E4E4E7 100%)",
+                  color: err ? "#1a0d0d" : "#09090B",
+                  boxShadow: err
+                    ? "0 8px 22px rgba(248,113,113,0.22)"
+                    : "inset 0 1px 0 rgba(255,255,255,0.9), 0 10px 26px rgba(0,0,0,0.55)",
+                }}
+              >
+                {busy
+                  ? "请稍候…"
+                  : err
+                    ? "重试"
+                    : mode === "login"
+                      ? "进入训练场"
+                      : "注册账号"}
+                {busy ? <Spinner /> : <Arrow />}
+              </button>
+            </div>
+
+            {err && (
+              <p className="mt-3 text-[11px] leading-relaxed text-[rgba(252,165,165,.92)]">
+                {err}
+              </p>
+            )}
+            {!err && hint && (
+              <p className="mt-3 text-center text-[11px] leading-relaxed text-[#FAFAFA]">
+                {hint}
+              </p>
+            )}
+          </form>
+        </div>
       </div>
     </div>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden>
+      <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+      <path d="M10.5 18h3" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden>
+      <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+    </svg>
   );
 }
 

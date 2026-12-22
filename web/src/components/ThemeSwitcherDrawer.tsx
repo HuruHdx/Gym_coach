@@ -15,16 +15,16 @@ export function ThemeSwitcherDrawer() {
   }
 
   return (
-    <Drawer.Root open={open} onOpenChange={setOpen} shouldScaleBackground>
+    <Drawer.Root open={open} onOpenChange={setOpen}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-md flex-col rounded-t-[28px] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
           <Drawer.Title className="text-[17px] font-semibold text-[var(--text-primary)]">
             外观主题
           </Drawer.Title>
           <Drawer.Description className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            三套暗黑运动皮肤，切换后立即生效。
+            四套液态玻璃主题（3 暗 1 浅），切换后立即生效。
           </Drawer.Description>
           <div className="mt-4 grid gap-2.5">
             {SKIN_LIST.map((id) => {

@@ -75,13 +75,12 @@ export function RepsPickerDrawer({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      shouldScaleBackground
       repositionInputs={false}
     >
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-[190] bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-[190] bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-[200] mx-auto flex max-w-md flex-col rounded-t-[28px] px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
 
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -97,18 +96,18 @@ export function RepsPickerDrawer({
               type="button"
               onClick={onClose}
               aria-label="关闭"
-              className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[var(--text-secondary)]"
+              className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] text-[var(--text-secondary)]"
             >
               <X size={16} strokeWidth={1.75} />
             </button>
           </div>
 
-          <div className="mt-4 flex items-center justify-between rounded-[20px] border border-[var(--border-subtle)] bg-white/[0.03] px-4 py-5">
+          <div className="mt-4 flex items-center justify-between rounded-[20px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-5">
             <button
               type="button"
               onClick={() => adjust(-meta.step)}
               aria-label={`减少 ${meta.step} ${meta.unit}`}
-              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[22px] font-semibold text-[var(--text-primary)]"
+              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] text-[22px] font-semibold text-[var(--text-primary)]"
             >
               −
             </button>
@@ -146,7 +145,7 @@ export function RepsPickerDrawer({
               type="button"
               onClick={() => adjust(meta.step)}
               aria-label={`增加 ${meta.step} ${meta.unit}`}
-              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[22px] font-semibold text-[var(--text-primary)]"
+              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] text-[22px] font-semibold text-[var(--text-primary)]"
             >
               +
             </button>
@@ -166,7 +165,7 @@ export function RepsPickerDrawer({
                   className={`pressable rounded-full border px-2 py-2 text-[13px] font-semibold ${
                     active
                       ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                      : "border-[var(--border-subtle)] bg-white/[0.03] text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
                   }`}
                 >
                   {preset}
@@ -183,7 +182,7 @@ export function RepsPickerDrawer({
               onConfirm(finalVal);
               onClose();
             }}
-            className="pressable mt-4 w-full rounded-full bg-[var(--accent-primary)] py-3.5 text-[15px] font-bold text-[var(--accent-ink)]"
+            className="cta-primary pressable mt-4 w-full rounded-full py-3.5 text-[15px] font-bold"
           >
             确认 {confirmValue} {meta.unit}
           </button>

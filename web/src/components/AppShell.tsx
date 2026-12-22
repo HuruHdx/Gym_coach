@@ -44,7 +44,6 @@ export function AppShell() {
 
   return (
     <div
-      vaul-drawer-wrapper=""
       className={[
         "noise canvas-ambient-top mx-auto flex h-dvh max-w-md flex-col bg-[var(--bg-canvas)]",
         androidTopFallback
@@ -87,13 +86,13 @@ export function AppShell() {
                         "relative flex h-full flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[10.5px]",
                         isActive
                           ? "font-semibold text-[var(--accent-primary)]"
-                          : "font-medium text-[#71717A]",
+                          : "font-medium text-[var(--text-secondary)]",
                       ].join(" ")}
                     >
                       {isActive ? (
                         <motion.span
                           layoutId="nav-active-pill"
-                          className="absolute inset-0 rounded-full bg-white/[0.06]"
+                          className="absolute inset-0 rounded-full bg-[var(--nav-pill-bg)]"
                           transition={{ type: "spring", stiffness: 380, damping: 30 }}
                         />
                       ) : null}
@@ -131,7 +130,7 @@ export function AppShell() {
                   "smoked-glass-float pointer-events-auto relative flex h-[54px] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full px-4 text-[13px] font-semibold",
                   isActive
                     ? "coach-tab-active text-[var(--accent-primary)]"
-                    : "text-[#71717A]",
+                    : "text-[var(--text-secondary)]",
                 ].join(" ")}
               >
                 {isActive ? (

@@ -5,8 +5,8 @@ import { api } from "../../lib/api";
 import { useNutritionSheetStore } from "../../store/nutritionSheet";
 import type { NutritionTargets, Profile } from "../../types";
 
-const MACRO_CARBS = "#F4F4F5";
-const MACRO_FAT = "#71717A";
+const MACRO_CARBS = "var(--macro-carbs-ring)";
+const MACRO_FAT = "var(--text-3)";
 
 export function NutritionSheetHost() {
   const open = useNutritionSheetStore((s) => s.open);
@@ -19,11 +19,11 @@ export function NutritionSheetHost() {
   const nutrition = profile?.nutrition ?? null;
 
   return (
-    <Drawer.Root open={open} onOpenChange={setOpen} shouldScaleBackground>
+    <Drawer.Root open={open} onOpenChange={setOpen}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
         <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86dvh] max-w-md flex-col overflow-y-auto rounded-t-[28px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
           {nutrition ? (
             <NutritionDetailBody nutrition={nutrition} onClose={() => setOpen(false)} />
           ) : (
