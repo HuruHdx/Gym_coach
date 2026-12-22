@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { CalendarCheck, Dumbbell, MessageSquare, User } from "lucide-react";
+import { CalendarCheck, Dumbbell, Sparkles, User } from "lucide-react";
 import { toast } from "../feedback";
 import { getPlatform, hapticLight, initNativeShell, isNative } from "../lib/native";
 import { ThemeSwitcherDrawer } from "./ThemeSwitcherDrawer";
@@ -9,7 +9,6 @@ import { NutritionSheetHost } from "./today/NutritionDetailSheet";
 
 const tabs = [
   { to: "/", label: "今日", end: true, icon: CalendarCheck },
-  { to: "/coach", label: "教练", end: false, icon: MessageSquare },
   { to: "/training", label: "训练", end: false, icon: Dumbbell },
   { to: "/me", label: "我的", end: false, icon: User },
 ] as const;
@@ -47,7 +46,7 @@ export function AppShell() {
     <div
       vaul-drawer-wrapper=""
       className={[
-        "noise mx-auto flex h-dvh max-w-md flex-col bg-[var(--bg-canvas)]",
+        "noise canvas-ambient-top mx-auto flex h-dvh max-w-md flex-col bg-[var(--bg-canvas)]",
         androidTopFallback
           ? "pt-[max(24px,env(safe-area-inset-top))]"
           : "pt-[env(safe-area-inset-top)]",
@@ -59,7 +58,7 @@ export function AppShell() {
           // 教练页和动作库列表页自己管内部滚动，避免套两层滚动条
           innerScroll ? "overflow-hidden" : "overflow-y-auto",
           showTabBar && !innerScroll
-            ? "pb-[calc(88px+env(safe-area-inset-bottom))]"
+            ? "pb-[calc(92px+env(safe-area-inset-bottom))]"
             : "",
         ].join(" ")}
       >
@@ -67,8 +66,8 @@ export function AppShell() {
       </main>
 
       {showTabBar && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 mx-auto max-w-md px-4">
-          <nav className="pointer-events-auto grid grid-cols-4 rounded-full border border-[var(--border-subtle)] bg-[#131316]/85 p-1.5 shadow-float backdrop-blur-md">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center gap-2.5 px-4">
+          <nav className="smoked-glass-float pointer-events-auto grid h-[54px] flex-1 grid-cols-3 rounded-full p-1">
             {tabs.map((t) => {
               const Icon = t.icon;
               return (
@@ -85,7 +84,7 @@ export function AppShell() {
                     <motion.span
                       whileTap={{ scale: 0.97 }}
                       className={[
-                        "relative flex flex-col items-center justify-center gap-0.5 rounded-full px-1 py-2 text-[11px]",
+                        "relative flex h-full flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[10.5px]",
                         isActive
                           ? "font-semibold text-[var(--accent-primary)]"
                           : "font-medium text-[#71717A]",
@@ -94,23 +93,63 @@ export function AppShell() {
                       {isActive ? (
                         <motion.span
                           layoutId="nav-active-pill"
-                          className="absolute inset-0 rounded-full bg-[var(--accent-soft)]"
+                          className="absolute inset-0 rounded-full bg-white/[0.06]"
                           transition={{ type: "spring", stiffness: 380, damping: 30 }}
                         />
                       ) : null}
                       <Icon
-                        size={20}
+                        size={19}
                         strokeWidth={1.75}
                         className="relative z-10"
                         aria-hidden
                       />
                       <span className="relative z-10">{t.label}</span>
+                      {isActive ? (
+                        <span
+                          className="absolute bottom-[3px] left-1/2 z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[var(--accent-primary)]"
+                          aria-hidden
+                        />
+                      ) : null}
                     </motion.span>
                   )}
                 </NavLink>
               );
             })}
           </nav>
+
+          <NavLink
+            to="/coach"
+            onClick={() => {
+              void hapticLight();
+            }}
+            className="pointer-events-auto shrink-0"
+          >
+            {({ isActive }) => (
+              <motion.span
+                whileTap={{ scale: 0.97 }}
+                className={[
+                  "smoked-glass-float pointer-events-auto relative flex h-[54px] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full px-4 text-[13px] font-semibold",
+                  isActive
+                    ? "coach-tab-active text-[var(--accent-primary)]"
+                    : "text-[#71717A]",
+                ].join(" ")}
+              >
+                {isActive ? (
+                  <span
+                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--accent-soft)]"
+                    aria-hidden
+                  />
+                ) : null}
+                <Sparkles
+                  size={18}
+                  strokeWidth={1.75}
+                  className="relative z-10"
+                  aria-hidden
+                />
+                <span className="relative z-10">教练</span>
+              </motion.span>
+            )}
+          </NavLink>
         </div>
       )}
 

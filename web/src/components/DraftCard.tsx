@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { RotateCw, X } from "lucide-react";
 import { api, resolveMediaUrl } from "../lib/api";
 import { estimateDraftSummary } from "../lib/draftDuration";
 import type { AgentReply, CardBlock, CardItem, TrainingSession } from "../types";
 import { MUSCLE_OPTIONS, rebuildSubtitle } from "../types";
 import { ReorderItem, ReorderList } from "./ReorderList";
-import { WeightStepper } from "./WeightStepper";
+import { DraftTuneDrawer, type DraftTuneValue } from "./DraftTuneDrawer";
 import { SwapExerciseModal } from "./SwapExerciseModal";
 
 type ResolvedThumb = { id: string; name_zh: string; thumb_url: string | null };
@@ -25,6 +26,68 @@ function isLocked(status: string | undefined) {
   return status === "confirmed" || status === "expired";
 }
 
+function formatSetsLabel(meta: Record<string, unknown>): string {
+  const sets = meta.sets;
+  const reps = String(meta.reps || "-");
+  const weight = meta.weight;
+  const timed = /分钟|秒/.test(reps) || meta.no_load === true;
+  if (timed) return reps;
+  const base = sets != null ? `${sets}×${reps}` : reps;
+  if (weight != null && weight !== "") return `${base} · ${weight}kg`;
+  return base;
+}
+
+function DraftThumb({
+  src,
+  onClick,
+  disabled,
+  title,
+}: {
+  src?: string | null;
+  onClick: () => void;
+  disabled: boolean;
+  title: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+  const showImg = Boolean(src) && !imgError;
+  return (
+    <button
+      type="button"
+      className="pressable mt-0.5 h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+      onClick={onClick}
+      title={title}
+      disabled={disabled}
+    >
+      {showImg ? (
+        <img
+          src={resolveMediaUrl(src)}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        <span className="grid h-full place-items-center text-[var(--text-secondary)]">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden
+          >
+            <path d="M6.5 6.5v11M17.5 6.5v11M4 9.5v5M20 9.5v5M6.5 12h11" />
+          </svg>
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function DraftCard({ card, onChange, onAdopted, todayStatus = null, todayDoneCount = 0 }: Props) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -32,7 +95,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [newMuscle, setNewMuscle] = useState<string>("胸");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [tuneId, setTuneId] = useState<string | null>(null);
   const [lockedExpanded, setLockedExpanded] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, ResolvedThumb>>({});
   const locked = isLocked(card.status);
@@ -91,7 +154,21 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
   }
 
   function removeItem(id: string) {
+    if (tuneId === id) setTuneId(null);
     onChange({ ...card, items: card.items.filter((it) => it.id !== id) });
+  }
+
+  function applyTune(id: string, next: DraftTuneValue) {
+    onChange({
+      ...card,
+      items: card.items.map((it) => {
+        if (it.id !== id) return it;
+        const meta = { ...it.meta, sets: next.sets, reps: next.reps } as Record<string, unknown>;
+        if (next.weight == null) delete meta.weight;
+        else meta.weight = next.weight;
+        return { ...it, meta, subtitle: rebuildSubtitle(meta) };
+      }),
+    });
   }
 
   function reorderItems(ids: string[]) {
@@ -106,6 +183,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
   }
 
   function handleSwap(item: CardItem) {
+    setTuneId(null);
     setSwapTarget(item);
   }
 
@@ -145,9 +223,9 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
     const forceReplaceDone = Boolean(opts?.forceReplaceDone);
     const appendToday = Boolean(opts?.appendToday);
     const targetDateOffset = opts?.targetDateOffset ?? 0;
-    const selected = card.items.filter((i) => i.selected);
+    const selected = card.items.map((item) => ({ ...item, selected: true }));
     if (!selected.length) {
-      alert("至少勾选一个动作再采纳");
+      alert("至少保留一个动作再采纳");
       return;
     }
     if (targetDateOffset === 1 && !editingTomorrow) {
@@ -239,8 +317,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
   }
 
   if (locked) {
-    const selected = card.items.filter((i) => i.selected);
-    const displayItems = selected.length ? selected : card.items;
+    const displayItems = card.items;
     const isExpired = card.status === "expired";
     const expiredReason = String(card.meta?.expired_reason || "");
     const label = isExpired
@@ -253,10 +330,8 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
     const summaryText = draftSummary?.label || `${displayItems.length} 个动作`;
     return (
       <div
-        className={`rounded-xl border transition-opacity ${
-          isExpired
-            ? "border-line/70 bg-bg/60 opacity-70"
-            : "border-line bg-elevated/85 opacity-95"
+        className={`smoked-glass rounded-xl transition-opacity ${
+          isExpired ? "opacity-70" : "opacity-95"
         }`}
       >
         <button
@@ -267,30 +342,30 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
           <div className="min-w-0 flex-1">
             <h2
               className={`truncate font-display text-sm font-bold ${
-                isExpired ? "text-muted line-through decoration-line" : "text-ink"
+                isExpired ? "text-[var(--text-secondary)] line-through decoration-[var(--border-subtle)]" : "text-[var(--text-primary)]"
               }`}
             >
               {card.title}
             </h2>
-            <p className="num mt-0.5 truncate text-[11px] font-medium text-muted">{summaryText}</p>
+            <p className="num mt-0.5 truncate text-[11px] font-medium text-[var(--text-secondary)]">{summaryText}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span
               className={`rounded px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                isExpired ? "bg-line/80 text-muted" : "bg-tint text-accent-text"
+                isExpired ? "bg-[var(--bg-elevated)] text-[var(--text-secondary)]" : "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
               }`}
             >
               {label}
             </span>
-            <span className="text-[11px] font-semibold text-muted">
+            <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
               {lockedExpanded ? "收起" : "明细"}
             </span>
           </div>
         </button>
 
         {lockedExpanded && (
-          <div className="border-t border-line/60 px-4 pb-3.5 pt-2.5">
-            <ul className="space-y-1 text-xs text-muted">
+          <div className="border-t border-[var(--border-subtle)] px-4 pb-3.5 pt-2.5">
+            <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
               {displayItems.slice(0, 12).map((it) => (
                 <li key={it.id}>
                   · {it.title}
@@ -298,7 +373,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-[11px] text-muted">
+            <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
               {isExpired
                 ? expiredReason === "superseded"
                   ? "已有新版或已采纳其他方案，本草稿不再作为当前训练计划。"
@@ -315,227 +390,93 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
 
   return (
     <>
-      <div className="rounded-xl border border-line bg-elevated p-4 shadow-[0_12px_40px_rgba(18,20,15,0.08)] pop-in">
+      <div className="smoked-glass rounded-xl p-4 pb-5 pop-in">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
-          <h2 className="font-display text-lg font-bold">{card.title}</h2>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)] animate-pulse" />
+          <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">{card.title}</h2>
         </div>
         {draftSummary && (
-          <p className="num mt-1.5 inline-flex items-center rounded-md bg-tint px-2 py-0.5 text-[11px] font-bold text-accent-text">
+          <p className="num mt-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
             {draftSummary.label}
           </p>
         )}
-        <p className="mt-1 text-xs text-muted">拖动排序 · 点组次调重量/组数 · 点 ⟳ 换动作</p>
 
         <ReorderList
           ids={card.items.map((it) => it.id)}
           labelOf={(id) => card.items.find((it) => it.id === id)?.title ?? ""}
           onReorder={reorderItems}
-          className="mt-3 divide-y divide-line"
+          className="mt-3 divide-y divide-[var(--border-subtle)]"
         >
           {card.items.map((it) => {
-            const sets = Number(it.meta.sets ?? 3);
-            const reps = String(it.meta.reps ?? "10");
-            const weight = it.meta.weight != null ? Number(it.meta.weight) : null;
-            const modality = String(it.meta.modality || "");
-            const noLoad =
-              Boolean(it.meta.no_load) ||
-              modality === "有氧" ||
-              modality === "HIIT" ||
-              modality === "灵活性" ||
-              /分钟|RPE|rpe|秒/.test(reps);
-            const minuteMatch = reps.match(/(\d+)\s*分钟/);
-            const minutes = minuteMatch ? Number(minuteMatch[1]) : null;
-            const open = editingId === it.id;
+            const thumbSrc =
+              (typeof it.meta?.thumb_url === "string" && it.meta.thumb_url) ||
+              thumbs[it.title]?.thumb_url ||
+              null;
             return (
-              <ReorderItem key={it.id} id={it.id} className="py-3">
+              <ReorderItem
+                key={it.id}
+                id={it.id}
+                className="py-3"
+                handleClassName="mt-1 text-[var(--text-secondary)]"
+              >
                 <div className="min-w-0">
-                  <div className="flex items-start gap-2.5">
-                    <button
-                      type="button"
-                      aria-label="选入计划"
-                      className={`mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border-[1.5px] transition-colors ${
-                        it.selected ? "border-accent-ink bg-accent text-accent-ink font-bold text-xs" : "border-line bg-bg"
-                      }`}
-                      onClick={() => updateItem(it.id, { selected: !it.selected })}
-                    >
-                      {it.selected ? "✓" : ""}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="pressable mt-0.5 h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
+                  <div className="flex items-start gap-2">
+                    <DraftThumb
+                      src={thumbSrc}
                       onClick={() => openDetail(it.title)}
-                      title={thumbs[it.title]?.id ? "查看动作详情" : "暂无动作库匹配"}
                       disabled={!thumbs[it.title]?.id}
-                    >
-                      {(typeof it.meta?.thumb_url === "string" && it.meta.thumb_url) ||
-                      thumbs[it.title]?.thumb_url ? (
-                        <img
-                          src={resolveMediaUrl(
-                            (typeof it.meta?.thumb_url === "string" && it.meta.thumb_url) ||
-                              thumbs[it.title]!.thumb_url!,
-                          )}
-                          alt=""
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span className="grid h-full place-items-center text-[9px] font-bold text-muted">
-                          无图
-                        </span>
-                      )}
-                    </button>
+                      title={thumbs[it.title]?.id ? "查看动作详情" : "暂无动作库匹配"}
+                    />
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-start gap-1.5">
                         {thumbs[it.title]?.id ? (
                           <button
                             type="button"
-                            className="pressable truncate text-left font-display text-sm font-bold text-ink underline-offset-2 hover:underline"
+                            className="pressable min-w-0 text-left font-display text-sm font-bold leading-snug text-[var(--text-primary)]"
                             onClick={() => openDetail(it.title)}
                           >
                             {it.title}
                           </button>
                         ) : (
-                          <span className="truncate font-display text-sm font-bold text-ink">{it.title}</span>
+                          <span className="min-w-0 font-display text-sm font-bold leading-snug text-[var(--text-primary)]">{it.title}</span>
                         )}
-                        <span className="shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">
+                        <span className="mt-0.5 shrink-0 rounded-full bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
                           {String(it.meta.muscle || "常用")}
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-left"
+                        onClick={() => setTuneId(it.id)}
+                      >
+                        <span className="num truncate text-[11px] font-medium text-[var(--text-secondary)]">
+                          {formatSetsLabel(it.meta)}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1 pt-0.5">
                       <button
                         type="button"
                         title="在动作库中挑选替换"
-                        className="pressable flex items-center gap-0.5 rounded-md border border-line bg-bg px-2 py-1 text-xs font-bold text-ink hover:bg-elevated"
+                        aria-label="换动作"
+                        className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
                         onClick={() => handleSwap(it)}
                       >
-                        <span>⟳</span>
-                        <span className="text-[10px]">换</span>
+                        <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
                       </button>
                       <button
                         type="button"
                         title="移除此动作"
-                        className="pressable rounded-md border border-line bg-bg px-2 py-1 text-xs font-bold text-muted hover:text-danger"
+                        aria-label="删除动作"
+                        className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
                         onClick={() => removeItem(it.id)}
                       >
-                        ✕
+                        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    className="mt-1 flex w-full min-w-0 items-start gap-1 pl-[30px] text-left text-xs font-semibold text-muted hover:text-ink"
-                    onClick={() => setEditingId(open ? null : it.id)}
-                  >
-                    <span className="num min-w-0 flex-1 leading-relaxed">
-                      {rebuildSubtitle(it.meta)}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-accent-text">
-                      {open ? "▲ 收起" : minutes != null ? "▼ 调时长" : noLoad ? "▼ 调轮数" : "▼ 调重量/组数"}
-                    </span>
-                  </button>
-
-                  {open && (
-                    <div className="mt-2.5 space-y-3 rounded-xl border border-line bg-bg p-3">
-                      {!noLoad && (
-                        <div>
-                          <div className="mb-1.5 text-[11px] font-bold text-muted">目标重量</div>
-                          <WeightStepper
-                            wide
-                            value={weight}
-                            step={2.5}
-                            emptyLabel={it.meta.bodyweight ? "自重" : "未设"}
-                            label={`${it.title} 目标重量`}
-                            onChange={(val) => {
-                              const meta = { ...it.meta } as Record<string, unknown>;
-                              if (val == null) delete meta.weight;
-                              else meta.weight = val;
-                              updateItem(it.id, { meta });
-                            }}
-                          />
-                        </div>
-                      )}
-
-                      <div>
-                        <div className="mb-1.5 text-[11px] font-bold text-muted">
-                          {minutes != null ? "时长" : noLoad ? "轮数" : "计划组数"}
-                        </div>
-                        <div className="flex items-center rounded-lg border border-line bg-elevated p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (minutes != null) {
-                                const next = Math.max(5, minutes - 5);
-                                updateItem(it.id, {
-                                  meta: { ...it.meta, reps: reps.replace(/(\d+)(\s*分钟)/, `${next}$2`) },
-                                });
-                                return;
-                              }
-                              updateItem(it.id, {
-                                meta: { ...it.meta, sets: Math.max(1, sets - 1) },
-                              });
-                            }}
-                            className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md text-base font-black text-ink"
-                            aria-label="减少"
-                          >
-                            −
-                          </button>
-                          <span className="min-w-0 flex-1 text-center font-display text-sm font-bold">
-                            {minutes != null ? `${minutes} 分钟` : noLoad ? `${sets} 轮` : `${sets} 组`}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (minutes != null) {
-                                const next = Math.min(90, minutes + 5);
-                                updateItem(it.id, {
-                                  meta: { ...it.meta, reps: reps.replace(/(\d+)(\s*分钟)/, `${next}$2`) },
-                                });
-                                return;
-                              }
-                              updateItem(it.id, {
-                                meta: { ...it.meta, sets: Math.min(10, sets + 1) },
-                              });
-                            }}
-                            className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md text-base font-black text-ink"
-                            aria-label="增加"
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-
-                      {!noLoad && (
-                        <div>
-                          <div className="mb-1.5 text-[11px] font-bold text-muted">每组次数</div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {["6-8", "8-10", "10-12", "12-15", "力竭"].map((r) => (
-                              <button
-                                key={r}
-                                type="button"
-                                className={`pressable min-h-9 min-w-[30%] flex-1 rounded-lg px-2 py-2 text-center text-xs font-bold ${
-                                  reps === r
-                                    ? "bg-accent font-extrabold text-accent-ink"
-                                    : "border border-line bg-elevated text-ink"
-                                }`}
-                                onClick={() =>
-                                  updateItem(it.id, {
-                                    meta: { ...it.meta, reps: r },
-                                  })
-                                }
-                              >
-                                {r}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               </ReorderItem>
             );
@@ -545,21 +486,23 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
         {adding ? (
           <div className="mt-3 space-y-2">
             <input
-              className="w-full rounded-md border border-line bg-bg px-3 py-2 text-xs outline-none"
+              className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-[16px] text-[var(--text-primary)] outline-none"
               placeholder="输入自定义动作名..."
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addCustom()}
               autoFocus
             />
-            <p className="text-[11px] font-bold text-muted">部位</p>
+            <p className="text-[11px] font-bold text-[var(--text-secondary)]">部位</p>
             <div className="flex flex-wrap gap-1.5">
               {MUSCLE_OPTIONS.map((m) => (
                 <button
                   key={m}
                   type="button"
                   className={`rounded-md border px-2 py-1 text-[11px] font-bold ${
-                    newMuscle === m ? "border-ink bg-ink text-bg" : "border-line bg-bg text-ink"
+                    newMuscle === m
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                   }`}
                   onClick={() => setNewMuscle(m)}
                 >
@@ -569,7 +512,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
             </div>
             <button
               type="button"
-              className="rounded-md bg-accent px-3 py-2 font-display text-xs font-bold text-accent-ink"
+              className="rounded-md bg-[var(--accent-primary)] px-3 py-2 font-display text-xs font-bold text-[var(--accent-ink)]"
               onClick={addCustom}
             >
               添加
@@ -578,7 +521,7 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
         ) : (
           <button
             type="button"
-            className="mt-3 flex items-center gap-1 text-xs font-bold text-muted hover:text-ink"
+            className="mt-3 flex items-center gap-1 text-xs font-bold text-[var(--text-secondary)]"
             onClick={() => setAdding(true)}
           >
             <span>＋</span>
@@ -587,48 +530,48 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
         )}
 
         {isTomorrow ? (
-          <div className="mt-4 space-y-2">
+          <div className="mt-4 space-y-2 pb-1">
             <button
               type="button"
-              disabled={busy || !card.items.some((i) => i.selected)}
+              disabled={busy || card.items.length === 0}
               onClick={() => void adopt({ targetDateOffset: 1 })}
-              className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+              className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
             >
               {busy ? "正在保存明日待练…" : editingTomorrow ? "保存明日待练修改" : "设为明日待练"}
             </button>
             {!editingTomorrow && (
               <button
                 type="button"
-                disabled={busy || !card.items.some((i) => i.selected)}
+                disabled={busy || card.items.length === 0}
                 onClick={() =>
                   void adopt(todayDone ? { appendToday: true, targetDateOffset: 0 } : { targetDateOffset: 0 })
                 }
-                className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+                className="w-full py-1 text-center text-[11.5px] font-semibold text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
               >
                 {todayDone ? "今天有空？作为今日第 2 练开练" : "今天有空？直接采纳到今日开练"}
               </button>
             )}
           </div>
         ) : todayDone ? (
-          <div className="mt-4 space-y-2">
-            <p className="text-center text-[11px] text-muted">
+          <div className="mt-4 space-y-2 pb-1">
+            <p className="text-center text-[11px] text-[var(--text-secondary)]">
               今日已完成 <span className="num">{Math.max(todayDoneCount, 1)}</span> 练 · 开启后将保留已有记录
             </p>
             {todayDoneCount >= 2 ? (
               <>
                 <button
                   type="button"
-                  disabled={busy || !card.items.some((i) => i.selected)}
+                  disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ targetDateOffset: 1 })}
-                  className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+                  className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
                 >
                   {busy ? "处理中…" : "设为明日待练"}
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !card.items.some((i) => i.selected)}
+                  disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ appendToday: true })}
-                  className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+                  className="w-full py-1 text-center text-[11.5px] font-semibold text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
                 >
                   仍要作为今日第 {Math.max(todayDoneCount, 1) + 1} 练开练
                 </button>
@@ -637,17 +580,17 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
               <>
                 <button
                   type="button"
-                  disabled={busy || !card.items.some((i) => i.selected)}
+                  disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ appendToday: true })}
-                  className="pressable w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+                  className="pressable w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
                 >
                   {busy ? "处理中…" : "作为今日第 2 练开练"}
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !card.items.some((i) => i.selected)}
+                  disabled={busy || card.items.length === 0}
                   onClick={() => void adopt({ targetDateOffset: 1 })}
-                  className="w-full py-1 text-center text-[11.5px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+                  className="w-full py-1 text-center text-[11.5px] font-semibold text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
                 >
                   改为明日待练
                 </button>
@@ -657,9 +600,9 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
         ) : (
           <button
             type="button"
-            disabled={busy || !card.items.some((i) => i.selected)}
+            disabled={busy || card.items.length === 0}
             onClick={() => void adopt()}
-            className="pressable mt-4 w-full rounded-lg bg-accent py-3.5 font-display text-sm font-extrabold text-accent-ink shadow-md disabled:opacity-50"
+            className="pressable mt-4 w-full rounded-full bg-[var(--accent-primary)] py-3.5 font-display text-sm font-extrabold text-[var(--accent-ink)] disabled:opacity-50"
           >
             {busy
               ? "正在采纳生成今日日程…"
@@ -669,6 +612,34 @@ export function DraftCard({ card, onChange, onAdopted, todayStatus = null, today
           </button>
         )}
       </div>
+
+      {(() => {
+        const tuneItem = card.items.find((it) => it.id === tuneId) ?? null;
+        if (!tuneItem) return null;
+        const reps = String(tuneItem.meta.reps ?? "10");
+        const modality = String(tuneItem.meta.modality || "");
+        const noLoad =
+          Boolean(tuneItem.meta.no_load) ||
+          modality === "有氧" ||
+          modality === "HIIT" ||
+          modality === "灵活性" ||
+          /分钟|RPE|rpe|秒/.test(reps);
+        return (
+          <DraftTuneDrawer
+            isOpen
+            title={tuneItem.title}
+            muscle={String(tuneItem.meta.muscle || "常用")}
+            value={{
+              sets: Number(tuneItem.meta.sets ?? 3),
+              reps,
+              weight: tuneItem.meta.weight != null ? Number(tuneItem.meta.weight) : null,
+            }}
+            showWeight={!noLoad}
+            onClose={() => setTuneId(null)}
+            onCommit={(next) => applyTune(tuneItem.id, next)}
+          />
+        );
+      })()}
 
       {/* 换动作抽屉弹窗 */}
       {swapTarget && (

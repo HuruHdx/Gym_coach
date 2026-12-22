@@ -374,7 +374,7 @@ export function ExercisesPage() {
           onScroll={(e) => {
             savedState.asideScrollTop = e.currentTarget.scrollTop;
           }}
-          className="no-scrollbar w-[86px] shrink-0 overflow-y-auto border-r border-line bg-bg py-1.5"
+          className="no-scrollbar w-[86px] shrink-0 overflow-y-auto border-r border-line bg-bg pt-1.5 pb-[calc(92px+env(safe-area-inset-bottom))]"
         >
           {treeMuscles.map((item) => {
             const active = !modality && muscle === item;
@@ -485,7 +485,7 @@ export function ExercisesPage() {
           onScroll={(e) => {
             savedState.mainScrollTop = e.currentTarget.scrollTop;
           }}
-          className="min-w-0 flex-1 overflow-y-auto px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+          className="min-w-0 flex-1 overflow-y-auto px-3 pb-[calc(92px+env(safe-area-inset-bottom))]"
         >
           {/* 吸顶器械快速筛选 */}
           <div className="sticky top-0 z-10 -mx-3 mb-2.5 border-b border-line/60 bg-bg/95 px-3 py-2 backdrop-blur-sm">

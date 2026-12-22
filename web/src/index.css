@@ -22,6 +22,7 @@
   --accent-primary: #38BDF8;
   --accent-soft: rgba(56, 189, 248, 0.14);
   --accent-glow: rgba(56, 189, 248, 0.24);
+  --canvas-top-glow: rgba(56, 189, 248, 0.12);
 
   --bg: var(--bg-canvas);
   --surface: var(--bg-card);
@@ -83,6 +84,7 @@
   --accent-primary: #10B981;
   --accent-soft: rgba(16, 185, 129, 0.14);
   --accent-glow: rgba(16, 185, 129, 0.24);
+  --canvas-top-glow: rgba(16, 185, 129, 0.12);
   --tint: #132A25;
   --accent: var(--accent-primary);
   --accent-text: var(--accent-primary);
@@ -98,6 +100,7 @@
   --accent-primary: #DC2626;
   --accent-soft: rgba(220, 38, 38, 0.14);
   --accent-glow: rgba(220, 38, 38, 0.24);
+  --canvas-top-glow: rgba(220, 38, 38, 0.14);
   --tint: #2F1618;
   --accent: var(--accent-primary);
   --accent-text: var(--accent-primary);
@@ -199,6 +202,37 @@ body {
 
 .noise::before {
   content: none;
+}
+
+/* 熏黑玻璃：卡片/面板走无 blur 的 smoked-glass，保障安卓 WebView 帧率。
+   不放进 @layer，避免尚未引用的 .smoked-glass 被 Tailwind 清掉。 */
+.smoked-glass {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(19, 19, 22, 0.92) 48%, rgba(12, 12, 15, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+.smoked-glass.smoked-glass-dashed {
+  border-style: dashed;
+}
+
+/* 仅悬浮底栏胶囊与 Vaul 抽屉本体 */
+.smoked-glass-float {
+  background-color: rgba(17, 17, 20, 0.84);
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(19, 19, 22, 0.92) 48%, rgba(12, 12, 15, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.smoked-glass-float.coach-tab-active {
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+
+.canvas-ambient-top {
+  background-image: radial-gradient(ellipse 85% 36% at 50% 0%, var(--canvas-top-glow), transparent 70%);
+  background-repeat: no-repeat;
 }
 
 /* 横向场景标签条：隐藏滚动条，保留惯性滑动 */

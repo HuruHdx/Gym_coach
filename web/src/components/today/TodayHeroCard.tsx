@@ -15,7 +15,7 @@ export const TodayHeroCard = memo(function TodayHeroCard({ showPortrait, childre
   const meta = SKIN_META[skin];
 
   return (
-    <div className="relative mt-6 overflow-visible rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4">
+    <div className="smoked-glass relative mt-6 overflow-visible rounded-[24px] p-4">
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px]">
         <motion.div
           key={`glow-${skin}`}
@@ -63,7 +63,7 @@ export const TodayHeroCard = memo(function TodayHeroCard({ showPortrait, childre
           className="pointer-events-none absolute inset-0 z-[15] overflow-hidden rounded-[24px]"
           style={{
             background:
-              "linear-gradient(90deg, #131316 0%, #131316 40%, rgba(19,19,22,0.72) 56%, transparent 74%)",
+              "linear-gradient(90deg, #111114 0%, #111114 46%, rgba(17,17,20,0.78) 62%, transparent 78%)",
           }}
         />
       ) : null}
@@ -114,7 +114,7 @@ export function TodayThemeButton() {
         void hapticLight();
         openDrawer();
       }}
-      className="pressable grid h-9 w-9 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+      className="smoked-glass pressable grid h-9 w-9 place-items-center rounded-full"
     >
       <span
         className="h-3 w-3 rounded-full border border-[var(--border-subtle)]"

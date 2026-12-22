@@ -138,7 +138,7 @@ export function SessionInsightCard({
   return (
     <section
       aria-label="教练复盘"
-      className="rounded-[20px] border border-line bg-elevated p-4 rise-in"
+      className="smoked-glass rounded-[20px] p-4 rise-in"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">

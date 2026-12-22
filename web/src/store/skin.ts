@@ -34,7 +34,7 @@ export const SKIN_META: Record<Skin, SkinMeta> = {
     accentHex: "#10B981",
     accentInk: "#09090B",
     imageSrc: "/skins/emerald-musashi.webp",
-    heroImgClass: "h-[112%] right-[-48px]",
+    heroImgClass: "h-[112%] right-[-54px]",
   },
   crimson: {
     id: "crimson",

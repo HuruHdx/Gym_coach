@@ -18,8 +18,8 @@ export function ThemeSwitcherDrawer() {
     <Drawer.Root open={open} onOpenChange={setOpen} shouldScaleBackground>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-md flex-col rounded-t-[24px] border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#3F3F46]" />
+        <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-md flex-col rounded-t-[28px] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
           <Drawer.Title className="text-[17px] font-semibold text-[var(--text-primary)]">
             外观主题
           </Drawer.Title>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import { Drawer } from "vaul";
+import { X } from "lucide-react";
 import { api, resolveMediaUrl } from "../lib/api";
 import type { AlternativesResponse } from "../types";
 
@@ -43,8 +44,6 @@ export function SwapExerciseModal({
     setLoading(true);
     setQuery("");
     setActiveCategory("全部");
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
 
     api<AlternativesResponse>(
       `/api/training/alternatives?muscle=${encodeURIComponent(muscle)}&exclude=${encodeURIComponent(currentTitle)}`,
@@ -52,10 +51,6 @@ export function SwapExerciseModal({
       .then((res) => setData(res))
       .catch((err) => console.error("fetch alternatives err", err))
       .finally(() => setLoading(false));
-
-    return () => {
-      document.body.style.overflow = prev;
-    };
   }, [isOpen, muscle, currentTitle]);
 
   const filteredItems = useMemo(() => {
@@ -71,154 +66,148 @@ export function SwapExerciseModal({
     });
   }, [data, activeCategory, query]);
 
-  if (!isOpen) return null;
+  return (
+    <Drawer.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      shouldScaleBackground
+      repositionInputs={false}
+    >
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-[190] bg-black/65 backdrop-blur-md" />
+        <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-[200] mx-auto flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-[28px] pb-[max(16px,env(safe-area-inset-bottom))] pt-3 outline-none">
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
 
-  const modal = (
-    <div className="fixed inset-0 z-[200] flex items-end justify-center">
-      <button
-        type="button"
-        className="absolute inset-0 bg-scrim"
-        aria-label="关闭"
-        onClick={onClose}
-      />
-
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="relative z-10 flex max-h-[85vh] w-full max-w-md flex-col rounded-t-2xl border-t border-line bg-elevated pb-[max(16px,env(safe-area-inset-bottom))] pt-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-line" />
-
-        <div className="flex shrink-0 items-center justify-between px-5">
-          <div>
-            <h3 className="text-lg font-semibold">替换动作</h3>
-            <p className="mt-0.5 text-xs text-muted">
-              当前：<span className="font-medium text-ink line-through">{currentTitle}</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="pressable rounded-md px-2 py-1 text-sm font-semibold text-muted"
-          >
-            ✕
-          </button>
-        </div>
-
-        {data?.banned_injuries && data.banned_injuries.length > 0 && (
-          <div className="mx-5 mt-3 shrink-0 rounded-lg bg-tint px-3 py-1.5 text-[11px] font-medium text-accent-text">
-            伤痛防护：已按「{data.banned_injuries.join("、")}」剔除高风险动作
-          </div>
-        )}
-
-        <div className="shrink-0 px-5 pt-3">
-          <input
-            type="text"
-            className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-[16px] outline-none placeholder:text-muted focus:border-ink"
-            placeholder={`搜索${muscle}部替代动作，或输入新动作名…`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-
-        {/* shrink-0：弹层 flex 列里否则会被列表挤扁成一条线 */}
-        <div className="chipbar shrink-0 py-2.5">
-          {CATEGORIES.map((cat) => (
+          <div className="flex shrink-0 items-center justify-between px-5">
+            <div>
+              <Drawer.Title className="text-lg font-semibold text-[var(--text-primary)]">替换动作</Drawer.Title>
+              <Drawer.Description className="mt-0.5 text-xs text-muted">
+                当前：<span className="font-medium text-ink line-through">{currentTitle}</span>
+              </Drawer.Description>
+            </div>
             <button
-              key={cat}
               type="button"
-              className="chip"
-              aria-pressed={activeCategory === cat}
-              onClick={() => setActiveCategory(cat)}
+              onClick={onClose}
+              aria-label="关闭"
+              className="pressable grid h-8 w-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[var(--text-secondary)]"
             >
-              {cat}
+              <X size={16} strokeWidth={1.75} />
             </button>
-          ))}
-        </div>
+          </div>
 
-        <div className="min-h-[220px] flex-1 divide-y divide-line overflow-y-auto overscroll-contain px-5">
-          {loading && (
-            <div className="flex h-36 items-center justify-center text-xs text-muted">
-              加载动作库中…
+          {data?.banned_injuries && data.banned_injuries.length > 0 && (
+            <div className="mx-5 mt-3 shrink-0 rounded-lg bg-tint px-3 py-1.5 text-[11px] font-medium text-accent-text">
+              伤痛防护：已按「{data.banned_injuries.join("、")}」剔除高风险动作
             </div>
           )}
 
-          {!loading && filteredItems.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-8 text-center">
-              <p className="text-sm font-semibold text-muted">未找到匹配动作</p>
-              {query.trim() && (
-                <button
-                  type="button"
-                  className="pressable mt-3 rounded-md bg-accent px-4 py-2 text-xs font-bold text-accent-ink"
-                  onClick={() => {
-                    onSelect(query.trim());
-                    onClose();
-                  }}
-                >
-                  直接使用「{query.trim()}」
-                </button>
-              )}
-            </div>
-          )}
+          <div className="shrink-0 px-5 pt-3">
+            <input
+              type="text"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-[16px] outline-none placeholder:text-muted focus:border-ink"
+              placeholder={`搜索${muscle}部替代动作，或输入新动作名…`}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
 
-          {!loading &&
-            filteredItems.map((item) => (
-              <div
-                key={item.name}
-                className="flex w-full items-center gap-3 py-3"
+          <div className="chipbar shrink-0 py-2.5" data-vaul-no-drag>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className="chip"
+                aria-pressed={activeCategory === cat}
+                onClick={() => setActiveCategory(cat)}
               >
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bg">
-                  {item.thumb_url ? (
-                    <img src={resolveMediaUrl(item.thumb_url)} alt="" className="h-full w-full object-contain" />
-                  ) : (
-                    <div className="grid h-full place-items-center text-[9px] font-bold text-muted">
-                      无图
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-ink">{item.name}</span>
-                    <span className="rounded bg-line/60 px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                      {item.category}
-                    </span>
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="min-h-[220px] flex-1 divide-y divide-line overflow-y-auto overscroll-contain px-5"
+            data-vaul-no-drag
+          >
+            {loading && (
+              <div className="flex h-36 items-center justify-center text-xs text-muted">
+                加载动作库中…
+              </div>
+            )}
+
+            {!loading && filteredItems.length === 0 && (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <p className="text-sm font-semibold text-muted">未找到匹配动作</p>
+                {query.trim() && (
+                  <button
+                    type="button"
+                    className="pressable mt-3 rounded-md bg-accent px-4 py-2 text-xs font-bold text-accent-ink"
+                    onClick={() => {
+                      onSelect(query.trim());
+                      onClose();
+                    }}
+                  >
+                    直接使用「{query.trim()}」
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!loading &&
+              filteredItems.map((item) => (
+                <div key={item.name} className="flex w-full items-center gap-3 py-3">
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bg">
+                    {item.thumb_url ? (
+                      <img src={resolveMediaUrl(item.thumb_url)} alt="" className="h-full w-full object-contain" />
+                    ) : (
+                      <div className="grid h-full place-items-center text-[9px] font-bold text-muted">
+                        无图
+                      </div>
+                    )}
                   </div>
-                  {item.tips && (
-                    <p className="mt-0.5 line-clamp-1 text-xs text-muted">{item.tips}</p>
-                  )}
-                  <div className="mt-2 flex gap-2">
-                    {item.id ? (
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-ink">{item.name}</span>
+                      <span className="rounded bg-line/60 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                        {item.category}
+                      </span>
+                    </div>
+                    {item.tips && (
+                      <p className="mt-0.5 line-clamp-1 text-xs text-muted">{item.tips}</p>
+                    )}
+                    <div className="mt-2 flex gap-2">
+                      {item.id ? (
+                        <button
+                          type="button"
+                          className="pressable rounded-md border border-line bg-bg px-2.5 py-1 text-xs font-bold text-muted"
+                          onClick={() => {
+                            navigate(`/exercises/${encodeURIComponent(item.id!)}`, {
+                              state: { from: "coach" },
+                            });
+                          }}
+                        >
+                          详情
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        className="pressable rounded-md border border-line bg-bg px-2.5 py-1 text-xs font-bold text-muted"
+                        className="pressable rounded-md bg-tint px-2.5 py-1 text-xs font-bold text-accent-text"
                         onClick={() => {
-                          navigate(`/exercises/${encodeURIComponent(item.id!)}`, {
-                            state: { from: "coach" },
-                          });
+                          onSelect(item.name, item.category);
+                          onClose();
                         }}
                       >
-                        详情
+                        替换
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="pressable rounded-md bg-tint px-2.5 py-1 text-xs font-bold text-accent-text"
-                      onClick={() => {
-                        onSelect(item.name, item.category);
-                        onClose();
-                      }}
-                    >
-                      替换
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-        </div>
-      </div>
-    </div>
+              ))}
+          </div>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
   );
-
-  return createPortal(modal, document.body);
 }

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Apple,
+  ArrowUp,
   BarChart3,
   ClipboardList,
   Dumbbell,
@@ -83,7 +84,7 @@ const iconCls = "h-4 w-4";
 
 function cardMatchesToday(card: CardBlock, session: TrainingSession | null | undefined) {
   if (!session || (session.status !== "active" && session.status !== "done")) return false;
-  const onCard = [...new Set(card.items.filter((item) => item.selected).map((item) => item.title.trim()))]
+  const onCard = [...new Set(card.items.map((item) => item.title.trim()))]
     .filter(Boolean)
     .sort();
   const adopted = [...new Set(session.sets.map((set) => set.exercise_name.trim()))].filter(Boolean).sort();
@@ -279,6 +280,7 @@ export function CoachPage({ profile }: Props) {
   const reviewSessionId = params.sessionId ? Number(params.sessionId) : undefined;
   const qc = useQueryClient();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const { data: todaySession } = useQuery({
     queryKey: ["training-today"],
     queryFn: () => api<TrainingSession | null>("/api/training/today"),
@@ -506,7 +508,7 @@ export function CoachPage({ profile }: Props) {
       items:
         latestDraft?.card?.items.map((it) => ({
           title: it.title,
-          selected: it.selected,
+          selected: true,
           meta: it.meta,
         })) ?? [],
     };
@@ -667,7 +669,16 @@ export function CoachPage({ profile }: Props) {
   const showWelcome =
     hydrated && displayMessages.length === 0 && !conversationLoading && !pending;
 
-  const bottomChips = showWelcome ? actions : promptChips;
+  const bottomChips = promptChips;
+  const showBottomChips = isReviewMode || !showWelcome;
+  const canSend = Boolean(inputVal.trim()) && !busy && pending?.status !== "error";
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+  }, [inputVal]);
 
   return (
     <div className="flex h-full min-h-0 flex-col px-page pb-2 pt-3">
@@ -676,7 +687,7 @@ export function CoachPage({ profile }: Props) {
           <button
             type="button"
             onClick={leaveReview}
-            className="pressable -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
+            className="pressable -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-[var(--text-primary)]"
           >
             ‹ 返回
           </button>
@@ -684,8 +695,8 @@ export function CoachPage({ profile }: Props) {
           <div className="flex min-w-0 items-center gap-2">
             <CoachMark />
             <div className="min-w-0">
-              <h1 className="font-display text-title font-semibold tracking-tight">{COACH_NAME}</h1>
-              <p className="mt-0.5 truncate text-micro text-muted">
+              <h1 className="font-display text-title font-semibold tracking-tight text-[var(--text-primary)]">{COACH_NAME}</h1>
+              <p className="mt-0.5 truncate text-micro text-[var(--text-secondary)]">
                 {profile.goal} · {profile.experience} · 每周 {profile.days_per_week} 练
               </p>
             </div>
@@ -698,7 +709,7 @@ export function CoachPage({ profile }: Props) {
             onClick={() => void startNewChat()}
             aria-label="新对话"
             title="新对话"
-            className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md border border-line bg-elevated text-ink disabled:opacity-40"
+            className="pressable smoked-glass grid h-9 w-9 shrink-0 place-items-center rounded-full text-[var(--text-primary)] disabled:opacity-40"
           >
             <RefreshCw className="h-4 w-4" strokeWidth={1.75} />
           </button>
@@ -706,21 +717,21 @@ export function CoachPage({ profile }: Props) {
       </header>
 
       {isReviewMode && reviewSession && (
-        <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-line bg-elevated px-3 py-2">
+        <div className="smoked-glass mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+              <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--accent-primary)]">
                 复盘深聊
               </span>
-              <span className="truncate text-[12px] font-bold text-ink">
+              <span className="truncate text-[12px] font-bold text-[var(--text-primary)]">
                 {reviewSession.session_date.slice(5)} · {reviewSession.split_label || "训练"}
               </span>
-              <span className="shrink-0 text-[11px] text-muted">
+              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
                 {reviewSession.done_sets}/{reviewSession.total_sets}组
               </span>
             </div>
             {reviewSession.headline ? (
-              <p className="mt-0.5 truncate text-[11px] text-muted">{reviewSession.headline}</p>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">{reviewSession.headline}</p>
             ) : null}
           </div>
           {!reviewSessionId && (
@@ -728,7 +739,7 @@ export function CoachPage({ profile }: Props) {
               type="button"
               disabled={busy}
               onClick={leaveReview}
-              className="pressable shrink-0 rounded-lg border border-line bg-bg px-2 py-1 text-[11px] font-bold text-muted disabled:opacity-50"
+              className="pressable shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-bold text-[var(--text-secondary)] disabled:opacity-50"
             >
               返回
             </button>
@@ -739,16 +750,16 @@ export function CoachPage({ profile }: Props) {
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain py-3">
           {conversationLoading && !hydrated && (
-            <p className="text-center text-meta text-muted">加载对话…</p>
+            <p className="text-center text-meta text-[var(--text-secondary)]">加载对话…</p>
           )}
 
           {showWelcome && isReviewMode && reviewSession && (
             <div className="rise-in space-y-3">
-              <div className="rounded-xl border border-line bg-elevated p-3.5 shadow-card">
-                <p className="text-[13px] font-bold text-ink">
+              <div className="smoked-glass rounded-xl p-3.5">
+                <p className="text-[13px] font-bold text-[var(--text-primary)]">
                   我已调出你 {reviewSession.session_date.slice(5)} 这场「{reviewSession.split_label || "训练"}」的逐组记录。
                 </p>
-                <p className="mt-1 text-[12px] text-muted">
+                <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
                   想聊哪组掉力、备注体感还是下次调整？点下面胶囊或直接打字问我。
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -758,7 +769,7 @@ export function CoachPage({ profile }: Props) {
                       type="button"
                       disabled={busy}
                       onClick={() => void handleSend(p.prompt)}
-                      className="pressable rounded-full border border-line bg-bg px-3 py-1.5 text-[12px] font-semibold text-ink"
+                      className="pressable rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-semibold text-[var(--text-primary)]"
                     >
                       {p.label}
                     </button>
@@ -771,7 +782,7 @@ export function CoachPage({ profile }: Props) {
                         `按这场「${reviewSession.split_label || "训练"}」的表现和问题，直接帮我排下一场训练`,
                       )
                     }
-                    className="pressable rounded-full bg-tint px-3 py-1.5 text-[12px] font-bold text-accent-text"
+                    className="pressable rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-[12px] font-bold text-[var(--accent-primary)]"
                   >
                     按这场排下一练 ›
                   </button>
@@ -783,11 +794,11 @@ export function CoachPage({ profile }: Props) {
           {showWelcome && !isReviewMode && (
             <div className="rise-in">
               <div className="px-3 py-2 text-center">
-                <p className="font-display text-title font-semibold leading-snug text-accent-text">
-                  我是{COACH_NAME}。今天练什么？
+                <p className="font-display text-title font-semibold leading-snug text-[var(--text-primary)]">
+                  我是{COACH_NAME}，今天练什么？
                 </p>
-                <p className="mt-2 text-micro leading-relaxed text-muted">
-                  点入口或直接说想练什么，会落成可改草稿。
+                <p className="mt-2 text-micro leading-relaxed text-[var(--text-secondary)]">
+                  点入口或直接说想练什么，会落成可改草稿
                 </p>
               </div>
 
@@ -798,32 +809,32 @@ export function CoachPage({ profile }: Props) {
                     type="button"
                     disabled={busy}
                     onClick={() => runAction(action)}
-                    className="pressable rounded-lg border border-line bg-elevated px-3 py-3 text-left shadow-card"
+                    className="pressable smoked-glass rounded-xl px-3 py-3 text-left"
                   >
-                    <span className="grid h-8 w-8 place-items-center rounded-md bg-tint text-accent-text">
+                    <span className="grid h-8 w-8 place-items-center text-[var(--accent-primary)]">
                       {action.icon}
                     </span>
-                    <span className="mt-2 block text-meta font-semibold text-ink">{action.title}</span>
-                    <span className="mt-0.5 block truncate text-micro text-muted">{action.sub}</span>
+                    <span className="mt-2 block text-meta font-semibold text-[var(--text-primary)]">{action.title}</span>
+                    <span className="mt-0.5 block truncate text-micro text-[var(--text-secondary)]">{action.sub}</span>
                   </button>
                 ))}
               </div>
 
-              <div className="mt-2 grid grid-cols-3 gap-1.5">
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
                 {secondaryActions.map((action) => (
                   <button
                     key={action.id}
                     type="button"
                     disabled={busy}
                     onClick={() => runAction(action)}
-                    className={`pressable rounded-md border border-line bg-elevated px-2 py-2 text-center ${
+                    className={`pressable smoked-glass rounded-xl px-1.5 py-2.5 text-center ${
                       action.kind === "soon" ? "opacity-50" : ""
                     }`}
                   >
-                    <span className="mx-auto grid h-7 w-7 place-items-center text-accent-text">
+                    <span className="mx-auto grid h-7 w-7 place-items-center text-[var(--accent-primary)]">
                       {action.icon}
                     </span>
-                    <span className="mt-1 block text-micro font-semibold text-ink">{action.title}</span>
+                    <span className="mt-1 block text-micro font-semibold text-[var(--text-primary)]">{action.title}</span>
                   </button>
                 ))}
               </div>
@@ -847,7 +858,7 @@ export function CoachPage({ profile }: Props) {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end rise-in">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-tr-sm bg-[var(--bg-elevated)] px-4 py-2.5 text-meta font-medium text-[var(--text-primary)] shadow-card">
+                  <div className="smoked-glass max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-tr-[6px] px-4 py-2.5 text-meta font-medium leading-relaxed text-[var(--text-primary)]">
                     {m.text}
                   </div>
                 </div>
@@ -858,13 +869,13 @@ export function CoachPage({ profile }: Props) {
               return (
                 <div key={m.id} className="flex gap-2.5 rise-in">
                   <CoachMark />
-                  <div className="min-w-0 flex-1 rounded-lg rounded-tl-sm border border-line bg-elevated p-3 shadow-card">
+                  <div className="min-w-0 flex-1 py-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="grid h-2 w-2 rounded-full bg-accent opacity-80" />
-                      <span className="text-meta font-semibold text-ink">{COACH_NAME}正在编排…</span>
-                      <span className="text-micro text-muted">({m.elapsedSec}s)</span>
+                      <span className="grid h-2 w-2 rounded-full bg-[var(--accent-primary)] opacity-80" />
+                      <span className="text-meta font-semibold text-[var(--text-primary)]">{COACH_NAME}正在编排…</span>
+                      <span className="text-micro text-[var(--text-secondary)]">({m.elapsedSec}s)</span>
                     </div>
-                    <p className="mt-1 text-meta text-muted">{m.step}</p>
+                    <p className="mt-1 text-meta leading-relaxed text-[var(--text-secondary)]">{m.step}</p>
                   </div>
                 </div>
               );
@@ -885,9 +896,9 @@ export function CoachPage({ profile }: Props) {
                   <div className="flex gap-2.5">
                     <CoachMark />
                     <div className="min-w-0 flex-1">
-                      <div className="rounded-lg rounded-tl-sm border border-line bg-elevated p-3.5 shadow-card">
+                      <div className="py-0.5">
                         {m.elapsedSec != null && (
-                          <div className="mb-1 text-micro font-medium text-muted">
+                          <div className="mb-1 text-micro font-medium text-[var(--text-secondary)]">
                             {m.card?.card_type === "training_draft"
                               ? `已按画像排好 · ${m.elapsedSec}s`
                               : m.card?.card_type === "plan_recommend"
@@ -903,14 +914,14 @@ export function CoachPage({ profile }: Props) {
                             <button
                               type="button"
                               onClick={handleRetry}
-                              className="pressable rounded-md bg-accent px-3 py-1.5 text-micro font-bold text-accent-ink"
+                              className="pressable rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-micro font-bold text-[var(--accent-ink)]"
                             >
                               重新发送
                             </button>
                             <button
                               type="button"
                               onClick={handleClearError}
-                              className="pressable rounded-md border border-line bg-bg px-3 py-1.5 text-micro font-semibold text-muted"
+                              className="pressable rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-micro font-semibold text-[var(--text-secondary)]"
                             >
                               清除
                             </button>
@@ -947,7 +958,7 @@ export function CoachPage({ profile }: Props) {
                                 key={s.prompt}
                                 type="button"
                                 disabled={busy || pending?.status === "error"}
-                                className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
+                                className="pressable rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-micro font-semibold text-[var(--text-primary)]"
                                 onClick={() => void handleSend(s.prompt)}
                               >
                                 {s.label}
@@ -987,7 +998,7 @@ export function CoachPage({ profile }: Props) {
                                     key={s.prompt}
                                     type="button"
                                     disabled={busy || pending?.status === "error"}
-                                    className="pressable rounded-full border border-line bg-bg px-2.5 py-1 text-micro font-semibold text-ink"
+                                    className="pressable rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-micro font-semibold text-[var(--text-primary)]"
                                     onClick={() => void handleSend(s.prompt)}
                                   >
                                     {s.label}
@@ -1037,58 +1048,64 @@ export function CoachPage({ profile }: Props) {
 
         <div
           className={[
-            "shrink-0 border-t border-line bg-bg pt-2",
-            !reviewSessionId ? "pb-[calc(76px+env(safe-area-inset-bottom))]" : "",
+            "relative shrink-0 bg-[var(--bg-canvas)] pt-3",
+            !reviewSessionId ? "pb-[calc(84px+env(safe-area-inset-bottom))]" : "",
           ].join(" ")}
         >
-          <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto py-0.5 [&::-webkit-scrollbar]:hidden">
-            {isReviewMode && reviewSession ? (
-              <>
-                {reviewPrompts.map((p) => (
+          <div
+            className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-[var(--bg-canvas)] to-transparent"
+            aria-hidden
+          />
+          {showBottomChips ? (
+            <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto py-0.5 [&::-webkit-scrollbar]:hidden">
+              {isReviewMode && reviewSession ? (
+                <>
+                  {reviewPrompts.map((p) => (
+                    <button
+                      key={`rev-${p.label}`}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSend(p.prompt)}
+                      className="pressable shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-micro font-semibold text-[var(--text-primary)]"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
                   <button
-                    key={`rev-${p.label}`}
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleSend(p.prompt)}
-                    className="pressable shrink-0 rounded-full border border-line bg-elevated px-2.5 py-1.5 text-micro font-semibold text-ink"
+                    onClick={() =>
+                      void handleSend(
+                        `按这场「${reviewSession.split_label || "训练"}」的表现和问题，直接帮我排下一场训练`,
+                      )
+                    }
+                    className="pressable shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-1.5 text-micro font-bold text-[var(--accent-primary)]"
                   >
-                    {p.label}
+                    按这场排下一练
                   </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void handleSend(
-                      `按这场「${reviewSession.split_label || "训练"}」的表现和问题，直接帮我排下一场训练`,
-                    )
-                  }
-                  className="pressable shrink-0 rounded-full bg-tint px-2.5 py-1.5 text-micro font-bold text-accent-text"
-                >
-                  按这场排下一练
-                </button>
-              </>
-            ) : (
-              bottomChips.map((item) => (
-                <button
-                  key={`chip-${item.id}`}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => runAction(item)}
-                  className={`pressable flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-1.5 text-micro font-semibold text-ink ${
-                    item.kind === "soon" ? "opacity-50" : ""
-                  }`}
-                >
-                  <span className="text-accent-text">{item.icon}</span>
-                  {item.title}
-                </button>
-              ))
-            )}
-          </div>
+                </>
+              ) : (
+                bottomChips.map((item) => (
+                  <button
+                    key={`chip-${item.id}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runAction(item)}
+                    className="pressable flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-micro font-semibold text-[var(--text-primary)]"
+                  >
+                    <span className="text-[var(--accent-primary)]">{item.icon}</span>
+                    {item.title}
+                  </button>
+                ))
+              )}
+            </div>
+          ) : null}
 
-          <div className="flex items-center gap-2 rounded-lg border border-line bg-elevated px-3 py-1.5 shadow-card">
-            <input
-              className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted"
+          <div className="smoked-glass flex items-end gap-2 rounded-full px-3 py-1.5">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              className="max-h-24 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
               placeholder={
                 busy
                   ? `${COACH_NAME}正在生成中…`
@@ -1099,18 +1116,28 @@ export function CoachPage({ profile }: Props) {
               value={inputVal}
               disabled={busy || pending?.status === "error"}
               onChange={(e) => setInputVal(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void handleSend()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
             />
             <button
               type="button"
-              disabled={busy || pending?.status === "error" || !inputVal.trim()}
+              disabled={!canSend}
               onClick={() => void handleSend()}
-              className="pressable rounded-md bg-accent px-3 py-2 font-display text-label font-semibold text-accent-ink disabled:opacity-40"
+              aria-label="发送"
+              className={`pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${
+                canSend
+                  ? "bg-[var(--accent-primary)] text-[var(--accent-ink)]"
+                  : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+              } disabled:opacity-70`}
             >
-              {busy ? "…" : "发送"}
+              <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
             </button>
           </div>
-          <p className="mt-1 text-center text-micro text-muted">内容由 AI 生成 · 采纳前可改草稿</p>
+          <p className="mt-1 text-center text-micro text-[var(--text-secondary)]">内容由 AI 生成 · 采纳前可改草稿</p>
         </div>
       </div>
 

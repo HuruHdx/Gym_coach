@@ -4,11 +4,10 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { Drawer } from "vaul";
 import { motion } from "framer-motion";
-import { api, expandPlan, fetchFollowing, fetchPlanDetail, resolveMediaUrl, unfollowPlan } from "../lib/api";
+import { api, expandPlan, fetchFollowing, fetchPlanDetail, unfollowPlan } from "../lib/api";
 import { toast } from "../feedback";
-import { getExerciseWeightMode } from "../lib/exerciseWeightRule";
-import { hapticLight, hapticSuccess } from "../lib/native";
-import { elapsedSeconds, formatClock, useSessionNow } from "../lib/todayClock";
+import { hapticSuccess } from "../lib/native";
+import { elapsedSeconds } from "../lib/todayClock";
 import { toDateKey } from "../lib/trainingAnalytics";
 import type {
   CardBlock,
@@ -21,20 +20,19 @@ import type {
 import { ReorderItem, ReorderList } from "../components/ReorderList";
 import { DraftCard } from "../components/DraftCard";
 import { TodayBentoGrid } from "../components/today/TodayBentoGrid";
-import { TodayHeroCard, TodayThemeButton } from "../components/today/TodayHeroCard";
+import { TodayHeroCard } from "../components/today/TodayHeroCard";
 import {
-  HeaderSessionTimer,
+  HeaderTimerPill,
   LiveClockLabel,
   LiveElapsedMinutes,
 } from "../components/today/TodayLiveClock";
-import { ExerciseCheckCard, parseDefaultReps } from "../components/today/ExerciseCheckCard";
+import { ExerciseCheckCard } from "../components/today/ExerciseCheckCard";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import {
   buildBlockRecoveryHint,
   buildMuscleGap,
   buildRestHints,
   estimateSessionKcal,
-  lastCompletedReps,
 } from "../lib/todayHints";
 
 export function TodayPage() {
@@ -52,11 +50,11 @@ export function TodayPage() {
   const [minuteDraft, setMinuteDraft] = useState("45");
   const [openName, setOpenName] = useState<string | null>(null);
   const [doneExercisesOpen, setDoneExercisesOpen] = useState(false);
+  const [timerMenuOpen, setTimerMenuOpen] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const orderRef = useRef<string[]>([]);
   orderRef.current = order;
-  const timerAnchorRef = useRef<HTMLDivElement>(null);
-  const [timerPinned, setTimerPinned] = useState(false);
+  const autoOpenedSessionRef = useRef<number | null>(null);
   const [blockPickerOpen, setBlockPickerOpen] = useState(false);
   useEffect(() => {
     setLocal(session ?? null);
@@ -68,26 +66,6 @@ export function TodayPage() {
   const sessionAllSetsDone =
     (local?.progress.total ?? 0) > 0 &&
     (local?.progress.done ?? 0) >= (local?.progress.total ?? 0);
-  // 进行中且未全打完：顶部「本场用时」滚出视野后显示左下角圆形小表盘
-  useEffect(() => {
-    const track = running && local?.status === "active" && !sessionAllSetsDone;
-    if (!track) {
-      setTimerPinned(false);
-      return;
-    }
-    const el = timerAnchorRef.current;
-    if (!el) return;
-    const root = el.closest("main");
-    const io = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) setTimerPinned(!entry.isIntersecting);
-      },
-      { root: root instanceof Element ? root : null, threshold: 0 },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [running, local?.status, local?.id, sessionAllSetsDone]);
 
   const baseGroups = useMemo(() => groupByExercise(local?.sets || []), [local]);
   const groups = useMemo(() => sortGroups(baseGroups, order), [baseGroups, order]);
@@ -206,52 +184,53 @@ export function TodayPage() {
 
   const currentGroup =
     groups.find((g) => g.sets.some((s) => !s.completed)) ?? groups[groups.length - 1] ?? null;
-  const currentSet = currentGroup?.sets.find((s) => !s.completed) ?? null;
-  const currentMeta = currentGroup ? thumbByName.get(currentGroup.name) : undefined;
-  const currentWeightMode = useMemo(
-    () =>
-      getExerciseWeightMode({
-        gear: currentMeta?.gear,
-        modality: currentMeta?.modality,
-        targetReps: currentSet?.target_reps,
-        isWarmup: currentSet?.is_warmup,
-      }),
-    [currentMeta?.gear, currentMeta?.modality, currentSet?.target_reps, currentSet?.is_warmup],
-  );
+  const workoutLive =
+    (running || sessionAllSetsDone || (local?.progress.done ?? 0) > 0) &&
+    local?.status !== "done";
+
+  useEffect(() => {
+    if (!local || !workoutLive || sessionAllSetsDone) return;
+    if (autoOpenedSessionRef.current === local.id) return;
+    if (openName == null && currentGroup) {
+      setOpenName(currentGroup.name);
+      autoOpenedSessionRef.current = local.id;
+    }
+  }, [local, workoutLive, sessionAllSetsDone, openName, currentGroup]);
+
+  useEffect(() => {
+    if (sessionAllSetsDone && local?.status !== "done") setOpenName(null);
+  }, [sessionAllSetsDone, local?.status]);
 
   const { data: planForCues } = useQuery({
     queryKey: ["plan-detail-cues", local?.plan_template_id],
     queryFn: () => fetchPlanDetail(local!.plan_template_id!),
     enabled: Boolean(local?.plan_template_id) && local?.status === "active",
   });
-  const planCue = useMemo(() => {
-    if (!currentGroup || !planForCues) return null;
-    const blocks = planForCues.blocks || [];
-    const block =
-      (local?.plan_block_id != null
-        ? blocks.find((b) => b.id === local.plan_block_id)
-        : null) ?? blocks[0];
-    const row = block?.exercises?.find(
-      (e) => (e.exercise_name || "").trim() === currentGroup.name.trim(),
-    );
-    const text = row?.cues_zh?.[0];
-    return typeof text === "string" && text.trim() ? text.trim() : null;
-  }, [currentGroup, planForCues, local?.plan_block_id]);
-
-  const { data: currentDetail } = useQuery({
-    queryKey: ["catalog-exercise-cue", currentMeta?.id],
+  const planCueByName = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!planForCues) return map;
+    for (const block of planForCues.blocks || []) {
+      for (const row of block.exercises || []) {
+        const name = (row.exercise_name || "").trim();
+        const text = row.cues_zh?.[0];
+        if (name && typeof text === "string" && text.trim() && !map.has(name)) {
+          map.set(name, text.trim());
+        }
+      }
+    }
+    return map;
+  }, [planForCues]);
+  const openMeta = openName ? thumbByName.get(openName) : undefined;
+  const openPlanCue = openName ? planCueByName.get(openName.trim()) ?? null : null;
+  const { data: openDetail } = useQuery({
+    queryKey: ["catalog-exercise-cue", openMeta?.id],
     queryFn: () =>
       api<{ cues_zh?: string[]; id: string }>(
-        `/api/exercises/${encodeURIComponent(currentMeta!.id!)}`,
+        `/api/exercises/${encodeURIComponent(openMeta!.id!)}`,
       ),
-    enabled: Boolean(currentMeta?.id) && local?.status === "active" && !planCue,
+    enabled: Boolean(openMeta?.id) && local?.status === "active" && !openPlanCue,
   });
-  const currentCue = planCue || currentDetail?.cues_zh?.[0] || null;
-
-  const prevReps = useMemo(() => {
-    if (!currentGroup) return null;
-    return lastCompletedReps(historySessions, currentGroup.name, local?.id);
-  }, [historySessions, currentGroup, local?.id]);
+  const openCue = openPlanCue || openDetail?.cues_zh?.[0] || null;
 
   const patchSet = useCallback(
     async (
@@ -312,7 +291,9 @@ export function TodayPage() {
           const groupDone =
             Boolean(name) && sets.filter((s) => s.exercise_name === name).every((s) => s.completed);
           if (groupDone && name) {
-            setOpenName(null);
+            const grouped = sortGroups(groupByExercise(sets), orderRef.current);
+            const next = grouped.find((g) => g.sets.some((s) => !s.completed));
+            setOpenName(next?.name ?? null);
           }
         }
         const nextLocal = { ...prev, sets, progress: { done, total: sets.length } };
@@ -470,13 +451,11 @@ export function TodayPage() {
     return <TodayRestDone split={local.split_label} summary={local.summary} />;
   }
 
-  const pct =
-    local.progress.total > 0
-      ? Math.round((local.progress.done / local.progress.total) * 100)
-      : 0;
   const isDone = local.status === "done";
   const started = running || local.progress.done > 0 || (local.duration_seconds ?? 0) > 0;
   const locked = isDone || !started;
+  const canReorder = !isDone && groups.length > 1;
+  const doneMoves = groups.filter((g) => g.sets.length > 0 && g.sets.every((s) => s.completed)).length;
   const exerciseCount = groups.length;
   const isCoachPlan = local.plan_type === "custom" || (!local.plan_template_id && local.plan_type !== "framework" && local.plan_type !== "fixed");
   const sourceLine = buildSourceLine(local, following ?? null);
@@ -486,34 +465,6 @@ export function TodayPage() {
     .slice(0, 4)
     .join(" · ");
 
-  async function completeCurrentSet() {
-    if (!currentSet || locked) return;
-    if (
-      currentWeightMode.weightRequired &&
-      (currentSet.actual_weight == null || currentSet.actual_weight <= 0) &&
-      (currentSet.target_weight == null || currentSet.target_weight <= 0)
-    ) {
-      if (currentGroup?.name) {
-        setOpenName(currentGroup.name);
-      }
-      toast.info(`请先在下方填写「${currentGroup?.name || "当前动作"}」重量再打卡`);
-      return;
-    }
-    const defaultReps = parseDefaultReps(currentSet.target_reps);
-    const patch: Record<string, unknown> = { completed: true };
-    if (currentSet.actual_reps == null) patch.actual_reps = defaultReps;
-    if (currentSet.actual_weight == null && currentSet.target_weight != null) {
-      patch.actual_weight = currentSet.target_weight;
-    }
-    try {
-      await patchSet(currentSet.id, patch);
-      void hapticLight();
-    } catch (e) {
-      alert(String(e));
-    }
-  }
-
-  const remainMoves = groups.filter((g) => g.sets.some((s) => !s.completed)).length;
   const allSetsDone = sessionAllSetsDone;
   const estimatedKcal = estimateSessionKcal(
     profile?.weight_kg,
@@ -521,41 +472,63 @@ export function TodayPage() {
   );
   const dateLabel = formatTodayLabel();
   const showFinishBar = !isDone && allSetsDone;
-  const showFloatTimer = running && !isDone && !allSetsDone && timerPinned;
 
   return (
     <div
       className={[
-        "flex min-h-full flex-col px-5 pt-4 rise-in",
+        "flex min-h-full flex-col px-5 pt-4",
         showFinishBar
           ? "pb-[calc(108px+env(safe-area-inset-bottom))]"
-          : showFloatTimer
-            ? "pb-[calc(88px+env(safe-area-inset-bottom))]"
-            : "pb-2",
+          : "pb-2",
       ].join(" ")}
     >
-      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
-      <div className="mt-1.5 flex items-start justify-between gap-3">
-        <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <div className="flex items-start gap-2">
-          {running && !isDone ? (
-            <HeaderSessionTimer
-              session={local}
-              timerAnchorRef={timerAnchorRef}
-              allSetsDone={allSetsDone}
-              onFinish={() => void completeSession()}
-            />
-          ) : (
-            <p className="pt-2 text-[12px] font-semibold text-muted">{dateLabel}</p>
-          )}
-          <TodayThemeButton />
+      {workoutLive ? (
+        <div className="sticky top-0 z-20 -mx-5 bg-bg/95 px-5 pb-3 pt-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="truncate text-[24px] font-extrabold tracking-tight text-[var(--text-primary)]">
+                今日 · {local.split_label || "训练"}
+              </h1>
+              <div className="mt-1 flex items-center gap-1.5 text-[12px] font-semibold text-muted">
+                <span>{formatTodayDateShort()}</span>
+                {groups.length <= 8 ? (
+                  <span className="flex items-center gap-1" aria-hidden>
+                    {groups.map((g) => {
+                      const done = g.sets.length > 0 && g.sets.every((s) => s.completed);
+                      return (
+                        <span
+                          key={g.name}
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            done ? "bg-[var(--accent-primary)]" : "bg-[#27272A]"
+                          }`}
+                        />
+                      );
+                    })}
+                  </span>
+                ) : null}
+                <span className="num">
+                  {doneMoves}/{groups.length}
+                </span>
+              </div>
+            </div>
+            <HeaderTimerPill session={local} onClick={() => setTimerMenuOpen(true)} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
+          <div className="mt-1.5 flex items-start justify-between gap-3">
+            <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
+            <p className="pt-2 text-[12px] font-semibold text-muted">{dateLabel}</p>
+          </div>
+        </>
+      )}
 
-      {/* Hero：D 已完成 / C 训练中 / C′ 组次打完待收尾 / B 有计划未开练 */}
-      <TodayHeroCard showPortrait={!(running && currentGroup && currentSet)}>
+      {/* Hero：D 已完成 / B 有计划未开练；训练中与待收尾不再渲染大 Hero */}
+      {workoutLive ? null : (
+      <TodayHeroCard showPortrait>
         {isDone ? (
-          <div className="max-w-[58%]">
+          <div className="max-w-[56%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">
               {sourceLine}
               {todayDoneCount > 1
@@ -640,124 +613,8 @@ export function TodayPage() {
               )}
             </div>
           </div>
-        ) : running && currentGroup && currentSet ? (
-          <>
-            <div className="mt-3.5 flex gap-3.5">
-              <ThumbTile
-                src={currentMeta?.thumb}
-                tone={0}
-                size="lg"
-                onClick={() =>
-                  currentMeta?.id &&
-                  navigate(`/exercises/${encodeURIComponent(currentMeta.id)}`)
-                }
-              />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[21px] font-extrabold tracking-tight">
-                  {currentGroup.name}
-                </p>
-                <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-                  第{" "}
-                  <b className="text-ink">
-                    {currentSet.set_index} / {currentGroup.sets.length}
-                  </b>{" "}
-                  组 · 计划{" "}
-                  <b className="text-ink">
-                    {currentSet.target_weight != null
-                      ? `${currentSet.target_weight} kg`
-                      : currentWeightMode.isBodyweight
-                        ? "自重"
-                        : "待填重量"}{" "}
-                    × {currentSet.target_reps || "—"}
-                  </b>
-                  {prevReps != null ? (
-                    <>
-                      <br />
-                      上次 {prevReps} 次
-                    </>
-                  ) : null}
-                </p>
-              </div>
-            </div>
-            {currentCue && (
-              <div className="mt-3 flex gap-2">
-                <span className="shrink-0 pt-0.5 text-[10px] font-extrabold tracking-wide text-accent-text">
-                  提示
-                </span>
-                <p className="text-[12px] leading-relaxed text-ink/90">{currentCue}</p>
-              </div>
-            )}
-            {currentMeta?.id && (
-              <button
-                type="button"
-                onClick={() => navigate(`/exercises/${encodeURIComponent(currentMeta.id!)}`)}
-                className="mt-1.5 text-[11px] font-bold text-accent-text"
-              >
-                完整要领 · 常见错误 ›
-              </button>
-            )}
-            <div className="mt-3.5 h-1 overflow-hidden rounded-full bg-line">
-              <div
-                className="h-full rounded-full bg-accent transition-all"
-                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-              />
-            </div>
-            <div className="mt-2 flex justify-between text-[11px] text-muted">
-              <span className="num">
-                {local.progress.done} / {local.progress.total} 组 · {pct}%
-              </span>
-              <span>还剩 {remainMoves} 个动作</span>
-            </div>
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              onClick={() => void completeCurrentSet()}
-              className="pressable mt-3.5 flex w-full items-center justify-center rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
-            >
-              完成这组
-            </motion.button>
-          </>
-        ) : allSetsDone || running ? (
-          <div className="max-w-[58%]">
-            <p className="mt-3 text-[12px] font-semibold text-muted">
-              {sourceLine} · {allSetsDone ? "组次已打完" : "今日进行中"}
-            </p>
-            <div className="mt-1.5 flex items-start justify-between gap-2">
-              <h2 className="font-display text-[26px] font-extrabold tracking-tight">
-                {local.split_label || "训练"}
-              </h2>
-              <span className="mt-2 shrink-0 rounded-md bg-ok/15 px-2 py-1 text-[10px] font-bold text-ok">
-                {allSetsDone ? "待收尾" : "进行中"}
-              </span>
-            </div>
-            <p className="mt-1.5 text-[12px] text-muted">
-              <span className="num">
-                {exerciseCount} 动作 · {local.progress.done} / {local.progress.total} 组
-              </span>
-              {muscleSummary ? ` · ${muscleSummary}` : ""}
-            </p>
-            <div className="mt-3.5 h-1 overflow-hidden rounded-full bg-line">
-              <div
-                className="h-full rounded-full bg-accent transition-all"
-                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-              />
-            </div>
-            <div className="mt-2 text-[11px] text-muted">
-              {allSetsDone
-                ? "本场组次都勾完了，点结束生成总结"
-                : `还剩 ${remainMoves} 个动作 · 可在下方清单继续勾组`}
-            </div>
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              onClick={() => void completeSession()}
-              className="pressable mt-3.5 w-full rounded-[14px] bg-[var(--accent-primary)] py-3.5 text-[15px] font-extrabold text-[var(--accent-ink)]"
-            >
-              结束这场
-            </motion.button>
-          </div>
         ) : (
-          <div className="max-w-[58%]">
+          <div className="max-w-[56%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">{sourceLine}</p>
             <div className="mt-1.5 flex items-start justify-between gap-2">
               <h2 className="font-display text-[26px] font-extrabold tracking-tight">
@@ -804,6 +661,7 @@ export function TodayPage() {
           </div>
         )}
       </TodayHeroCard>
+      )}
 
       {blockPickerOpen && following?.active_plan_id && (
         <BlockPickerSheet
@@ -854,25 +712,27 @@ export function TodayPage() {
       )}
 
       {!isDone ? (
-        <div className="mt-4 flex items-center justify-between">
+        <div className={`flex items-center justify-between ${workoutLive ? "mt-3" : "mt-4"}`}>
           <div className="flex items-center gap-2">
             <p className="text-[12.5px] font-extrabold text-[color:var(--text-2,#54506b)]">本场动作</p>
             {!started && (
               <span className="text-[11px] font-semibold text-muted">点击上方「开始这场」后开始打卡</span>
             )}
           </div>
-          {groups.length > 1 && !locked && (
-            <span className="text-[11.5px] font-semibold text-muted">长按拖动调序</span>
+          {canReorder && (
+            <span className="text-[11.5px] font-semibold text-muted">
+              {workoutLive ? "拖动左侧手柄调序" : "拖动右侧手柄调序"}
+            </span>
           )}
         </div>
       ) : (
         <button
           type="button"
           onClick={() => setDoneExercisesOpen((v) => !v)}
-          className="mt-4 flex w-full items-center justify-between rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-left"
+          className="smoked-glass mt-4 flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left"
         >
           <span className="text-[12.5px] font-bold text-ink">
-            本场动作明细（{exerciseCount} 动作 · {local.progress.total} 组）
+            本场动作明细 · {exerciseCount} 动作 {local.progress.total} 组
           </span>
           <span className="text-[11.5px] font-bold text-muted">
             {doneExercisesOpen ? "收起 ▴" : "查看 ▾"}
@@ -881,25 +741,33 @@ export function TodayPage() {
       )}
 
       {(!isDone || doneExercisesOpen) &&
-        (groups.length > 1 && !locked ? (
+        (canReorder ? (
           <ReorderList
             ids={groups.map((g) => g.name)}
             labelOf={(id) => id}
             onReorder={handleReorder}
-            className="divide-y divide-line border-t border-line"
+            className="mt-3 space-y-3"
           >
-            {groups.map((g, idx) => (
-              <ReorderItem key={g.name} id={g.name}>
+            {groups.map((g) => (
+              <ReorderItem
+                key={g.name}
+                id={g.name}
+                handleSide={workoutLive ? "left" : "right"}
+                handleClassName={workoutLive ? "mt-4" : "mt-0"}
+              >
                 <ExerciseCheckCard
                   group={g}
                   active={!isDone && currentGroup?.name === g.name}
-                  tone={idx}
                   thumb={thumbByName.get(g.name)?.thumb}
                   exerciseId={thumbByName.get(g.name)?.id}
                   gear={thumbByName.get(g.name)?.gear}
                   modality={thumbByName.get(g.name)?.modality}
                   open={openName === g.name}
                   locked={locked}
+                  workout={workoutLive}
+                  preview={!started && !isDone}
+                  recap={isDone}
+                  cue={openName === g.name ? openCue : null}
                   historySessions={historySessions}
                   excludeSessionId={local.id}
                   onToggle={() => {
@@ -912,19 +780,22 @@ export function TodayPage() {
             ))}
           </ReorderList>
         ) : (
-          <div className="divide-y divide-line border-t border-line">
-            {groups.map((g, idx) => (
+          <div className="mt-3 space-y-3">
+            {groups.map((g) => (
               <ExerciseCheckCard
                 key={g.name}
                 group={g}
                 active={!isDone && currentGroup?.name === g.name}
-                tone={idx}
                 thumb={thumbByName.get(g.name)?.thumb}
                 exerciseId={thumbByName.get(g.name)?.id}
                 gear={thumbByName.get(g.name)?.gear}
                 modality={thumbByName.get(g.name)?.modality}
-                open={openName === g.name}
+                open={isDone ? true : openName === g.name}
                 locked={locked}
+                workout={workoutLive}
+                preview={!started && !isDone}
+                recap={isDone}
+                cue={openName === g.name ? openCue : null}
                 historySessions={historySessions}
                 excludeSessionId={local.id}
                 onToggle={() => {
@@ -937,11 +808,55 @@ export function TodayPage() {
           </div>
         ))}
 
+      {workoutLive && !allSetsDone ? (
+        <button
+          type="button"
+          onClick={() => void completeSession()}
+          className="pressable mt-4 w-full py-2.5 text-center text-[12px] font-semibold text-muted"
+        >
+          提前结束本场
+        </button>
+      ) : null}
+
+      <Drawer.Root open={workoutLive && timerMenuOpen} onOpenChange={setTimerMenuOpen} shouldScaleBackground>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
+          <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[28px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+            <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
+              本场训练
+            </Drawer.Title>
+            <Drawer.Description className="mt-1.5 text-xs leading-relaxed text-muted">
+              当前已用时 <LiveClockLabel session={local} />
+            </Drawer.Description>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTimerMenuOpen(false);
+                  void completeSession();
+                }}
+                className="pressable w-full rounded-xl bg-[var(--accent-primary)] py-3 font-display text-sm font-extrabold text-[var(--accent-ink)]"
+              >
+                结束本场训练
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimerMenuOpen(false)}
+                className="pressable w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-2.5 text-xs font-bold text-muted"
+              >
+                继续训练
+              </button>
+            </div>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
       <Drawer.Root open={!isDone && needMinutes} onOpenChange={setNeedMinutes} shouldScaleBackground>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
-          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[24px] border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-            <Drawer.Handle className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#3F3F46]" />
+          <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto max-w-md rounded-t-[28px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
             <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
               <NeedMinutesTitle session={local} />
             </Drawer.Title>
@@ -993,23 +908,11 @@ export function TodayPage() {
         </div>
       ) : null}
 
-      {/* 打卡中途：顶部计时滚出后显示左下角圆形小表盘（全打完时由收尾条接管） */}
-      {showFloatTimer
-        ? createPortal(
-            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(86px+env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
-              <div className="pointer-events-none relative w-full max-w-md">
-                <LiveSessionTimerDial session={local} progressPct={pct} />
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
-
       {/* 全组打完：吸底收尾条，免滑回顶部点结束 */}
       {showFinishBar
         ? createPortal(
             <div className="pointer-events-none fixed inset-x-0 bottom-[calc(86px+env(safe-area-inset-bottom))] z-30 flex justify-center px-3">
-              <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 shadow-float">
+              <div className="smoked-glass-float pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl px-3 py-2.5">
                 <p className="min-w-0 flex-1 text-[12px] font-semibold leading-snug text-ink">
                   全部组次已完成 · 本场用时{" "}
                   <LiveClockLabel session={local} />
@@ -1017,7 +920,7 @@ export function TodayPage() {
                 <button
                   type="button"
                   onClick={() => void completeSession()}
-                  className="pressable shrink-0 rounded-xl bg-accent px-3 py-2.5 text-[13px] font-extrabold text-accent-ink"
+                  className="pressable shrink-0 rounded-xl bg-[var(--accent-primary)] px-3 py-2.5 text-[13px] font-extrabold text-[var(--accent-ink)]"
                 >
                   结束并生成复盘
                 </button>
@@ -1026,6 +929,10 @@ export function TodayPage() {
             document.body,
           )
         : null}
+
+      {/* 组间休息倒计时预留位：未来右下角 56×56px 纯圆 smoked-glass-float 球
+          + 细 SVG 进度环 + num 时间，定位 right-4 bottom-[calc(86px+env(safe-area-inset-bottom))]。
+          本轮不写倒计时状态、定时器或占位按钮。 */}
     </div>
   );
 }
@@ -1170,15 +1077,12 @@ function TodayIdleWorkbench() {
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <div className="flex items-start gap-2">
-          <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
-          <TodayThemeButton />
-        </div>
+        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
       </div>
 
       <TodayHeroCard showPortrait>
         {hasFollowReady && nextBlock ? (
-          <div className="max-w-[58%]">
+          <div className="max-w-[56%]">
             <p className="mt-3 text-[12px] font-semibold text-muted">
               {following?.plan?.title || "跟练计划"}
               {following?.week.progress_label ? ` · ${following.week.progress_label}` : ""}
@@ -1261,7 +1165,7 @@ function TodayIdleWorkbench() {
             </div>
           </div>
         ) : suggestRestDay ? (
-          <div className="max-w-[58%]">
+          <div className="max-w-[56%]">
             <h2 className="mt-3 font-display text-[23px] font-extrabold tracking-tight">
               休息 · 建议
             </h2>
@@ -1321,7 +1225,7 @@ function TodayIdleWorkbench() {
       </TodayHeroCard>
 
       {muscleGap && (
-        <div className="mt-4 rounded-2xl border border-line bg-elevated px-3.5 py-3">
+        <div className="smoked-glass mt-4 rounded-2xl px-3.5 py-3">
           <p className="text-[12.5px] font-extrabold text-ink">{muscleGap.headline}</p>
           <p className="mt-1 text-[11px] text-muted">{muscleGap.detail}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1359,7 +1263,7 @@ function TodayIdleWorkbench() {
         </div>
       )}
       {!muscleGap && restHints.length > 0 && (
-        <div className="mt-4 rounded-2xl border border-line bg-elevated px-3.5 py-3">
+        <div className="smoked-glass mt-4 rounded-2xl px-3.5 py-3">
           <p className="text-[11px] font-extrabold text-muted">恢复建议</p>
           <div className="mt-1 space-y-1">
             {restHints.map((h) => (
@@ -1417,13 +1321,10 @@ function TodayRestDone({
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <div className="flex items-start gap-2">
-          <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
-          <TodayThemeButton />
-        </div>
+        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
       </div>
       <TodayHeroCard showPortrait>
-        <div className="max-w-[58%]">
+        <div className="max-w-[56%]">
           <p className="mt-3 text-[12px] font-semibold text-muted">休息日</p>
           <h2 className="mt-1.5 font-display text-[26px] font-extrabold tracking-tight">
             {split || "休息"}
@@ -1631,7 +1532,7 @@ function TomorrowPreviewCard({ todayStatus }: { todayStatus: "none" | "active" |
 
   return (
     <>
-      <div className="mt-3.5 rounded-2xl border border-line bg-elevated px-3.5 py-3">
+      <div className="smoked-glass mt-3.5 rounded-2xl px-3.5 py-3">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -1805,8 +1706,8 @@ function BlockPickerSheet({
     <Drawer.Root open onOpenChange={(next) => { if (!next) onClose(); }} shouldScaleBackground>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-md" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[80dvh] max-w-md flex-col overflow-y-auto rounded-t-[24px] border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 outline-none">
-          <Drawer.Handle className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#3F3F46]" />
+        <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[80dvh] max-w-md flex-col overflow-y-auto rounded-t-[28px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
           <div className="mb-3 flex items-center justify-between gap-2">
             <Drawer.Title className="text-xs font-bold text-muted">
               今天想练别的？切本计划板块或另外安排
@@ -1939,11 +1840,11 @@ function TodayDraftSheet({
         onClick={onClose}
       />
       <div
-        className={`relative z-[1] max-h-[88dvh] overflow-y-auto rounded-t-[24px] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 transition-transform duration-200 ${
+        className={`smoked-glass-float relative z-[1] max-h-[88dvh] overflow-y-auto rounded-t-[28px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 transition-transform duration-200 ${
           shown ? "translate-y-0" : "translate-y-full"
         }`}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-xs font-bold text-muted">今日草稿 · 可微调后采纳</p>
           <button type="button" className="text-xs font-bold text-accent-text" onClick={onClose}>
@@ -1967,66 +1868,6 @@ function NeedMinutesTitle({ session }: { session: TrainingSession }) {
   );
 }
 
-function LiveSessionTimerDial({
-  session,
-  progressPct,
-}: {
-  session: TrainingSession;
-  progressPct: number;
-}) {
-  const now = useSessionNow(true);
-  return <SessionTimerDial seconds={elapsedSeconds(session, now)} progressPct={progressPct} />;
-}
-
-function ThumbTile({
-  src,
-  tone: _tone,
-  size = "sm",
-  onClick,
-}: {
-  src?: string | null;
-  tone: number;
-  size?: "sm" | "lg";
-  onClick?: () => void;
-}) {
-  const dim = size === "lg" ? "h-14 w-14 rounded-2xl" : "h-9 w-9 rounded-[11px]";
-  const inner = src ? (
-    <img src={resolveMediaUrl(src)} alt="" className={`object-cover ${dim}`} />
-  ) : (
-    <div
-      className={`grid place-items-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] ${dim}`}
-    >
-      <DumbbellIcon size={size === "lg" ? 28 : 18} />
-    </div>
-  );
-  if (onClick) {
-    return (
-      <button type="button" onClick={onClick} className="shrink-0 overflow-hidden">
-        {inner}
-      </button>
-    );
-  }
-  return <div className="shrink-0 overflow-hidden">{inner}</div>;
-}
-
-function DumbbellIcon({ size }: { size: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      className="text-[var(--text-secondary)]"
-      strokeWidth="2"
-      strokeLinecap="round"
-      aria-hidden
-    >
-      <path d="M6.5 6.5v11M17.5 6.5v11M4 9.5v5M20 9.5v5M6.5 12h11" />
-    </svg>
-  );
-}
-
 function MiniStat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
     <div className="flex-1 border-l border-line pl-3 first:border-l-0 first:pl-0">
@@ -2045,73 +1886,9 @@ function formatTodayLabel(): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 周${week}`;
 }
 
-/** 左下角圆形小表盘：组进度环 + 等宽用时（可复用于未来组间倒计时） */
-function SessionTimerDial({
-  seconds,
-  progressPct,
-}: {
-  seconds: number;
-  progressPct: number;
-}) {
-  const size = 54;
-  const stroke = 2.5;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const ratio = Math.min(100, Math.max(0, progressPct)) / 100;
-  const offset = c * (1 - ratio);
-  const label = formatClock(seconds);
-  const long = label.length >= 7; // 1:00:00+
-
-  return (
-    <div
-      className="relative grid h-[54px] w-[54px] place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-float"
-      aria-label={`本场用时 ${label}`}
-    >
-      <svg
-        className="pointer-events-none absolute inset-0 -rotate-90"
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        aria-hidden
-      >
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeOpacity={0.22}
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="var(--accent)"
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-          style={{ transition: "stroke-dashoffset 280ms ease-out" }}
-        />
-      </svg>
-      <span
-        className="absolute top-[9px] h-1.5 w-1.5 rounded-full bg-accent"
-        style={{ animation: "session-timer-breathe 2.4s ease-in-out infinite" }}
-        aria-hidden
-      />
-      <span
-        className={[
-          "num relative z-[1] font-extrabold leading-none tracking-tight text-[var(--text-primary)]",
-          long ? "text-[9px]" : "text-[12px]",
-        ].join(" ")}
-      >
-        {label}
-      </span>
-      <style>{`@keyframes session-timer-breathe{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}`}</style>
-    </div>
-  );
+function formatTodayDateShort(): string {
+  const d = new Date();
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 function sortGroups<T extends { name: string }>(groups: T[], order: string[]): T[] {

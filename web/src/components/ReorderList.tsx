@@ -18,6 +18,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { GripVertical } from "lucide-react";
 
 type ListProps = {
   ids: string[];
@@ -58,8 +59,8 @@ export function ReorderList({ ids, labelOf, onReorder, className, children }: Li
       </SortableContext>
       <DragOverlay>
         {activeId ? (
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 shadow-float">
-            <GripIcon />
+          <div className="smoked-glass-float flex items-center gap-2 rounded-xl px-3 py-2.5">
+            <GripVertical size={15} strokeWidth={1.75} className="text-[var(--text-secondary)]" aria-hidden />
             <span className="font-display text-sm font-bold">{labelOf(activeId)}</span>
           </div>
         ) : null}
@@ -71,11 +72,30 @@ export function ReorderList({ ids, labelOf, onReorder, className, children }: Li
 type ItemProps = {
   id: string;
   className?: string;
+  handleClassName?: string;
+  handleSide?: "left" | "right";
   children: ReactNode;
 };
 
-export function ReorderItem({ id, className, children }: ItemProps) {
+export function ReorderItem({
+  id,
+  className,
+  handleClassName,
+  handleSide = "left",
+  children,
+}: ItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const handle = (
+    <button
+      type="button"
+      aria-label="拖动调整顺序"
+      className={`${handleClassName ?? "mt-0.5"} grid h-8 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-[var(--text-secondary)] active:cursor-grabbing`}
+      {...attributes}
+      {...listeners}
+    >
+      <GripVertical size={15} strokeWidth={1.75} aria-hidden />
+    </button>
+  );
   return (
     <li
       ref={setNodeRef}
@@ -83,31 +103,13 @@ export function ReorderItem({ id, className, children }: ItemProps) {
         transform: CSS.Transform.toString(transform),
         transition,
       }}
-      className={`flex items-start gap-1.5 ${isDragging ? "relative z-10 opacity-35" : ""} ${className ?? ""}`}
+      className={`flex gap-1.5 ${handleSide === "right" ? "items-center" : "items-start"} ${
+        isDragging ? "relative z-10 opacity-35" : ""
+      } ${className ?? ""}`}
     >
-      <button
-        type="button"
-        aria-label="拖动调整顺序"
-        className="mt-0.5 grid h-8 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-muted active:cursor-grabbing"
-        {...attributes}
-        {...listeners}
-      >
-        <GripIcon />
-      </button>
+      {handleSide === "left" ? handle : null}
       <div className="min-w-0 flex-1">{children}</div>
+      {handleSide === "right" ? handle : null}
     </li>
-  );
-}
-
-function GripIcon() {
-  return (
-    <svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true" className="fill-current">
-      <circle cx="4" cy="3.5" r="1.25" />
-      <circle cx="10" cy="3.5" r="1.25" />
-      <circle cx="4" cy="9" r="1.25" />
-      <circle cx="10" cy="9" r="1.25" />
-      <circle cx="4" cy="14.5" r="1.25" />
-      <circle cx="10" cy="14.5" r="1.25" />
-    </svg>
   );
 }

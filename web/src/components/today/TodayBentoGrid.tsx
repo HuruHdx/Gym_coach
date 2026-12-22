@@ -10,7 +10,7 @@ const MACRO_FAT = "#71717A";
 const BADGE =
   "rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--accent-neutral)]";
 const CARD =
-  "pressable flex min-h-[138px] flex-col justify-between rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5";
+  "pressable smoked-glass flex min-h-[138px] flex-col justify-between rounded-[20px] p-3.5";
 
 type Props = {
   profile?: Profile | null;
@@ -125,7 +125,7 @@ export function TodayBentoGrid({
         ) : (
           <Link
             to="/me/settings"
-            className="pressable flex min-h-[138px] flex-col justify-between rounded-[20px] border border-dashed border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5"
+            className="pressable smoked-glass smoked-glass-dashed flex min-h-[138px] flex-col justify-between rounded-[20px] border-dashed p-3.5"
           >
             <span className="text-[11px] font-semibold text-muted">每日热量参考</span>
             <div>

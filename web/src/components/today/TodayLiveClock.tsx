@@ -1,36 +1,26 @@
-import type { RefObject } from "react";
 import type { TrainingSession } from "../../types";
 import { elapsedSeconds, formatClock, useSessionNow } from "../../lib/todayClock";
 
-export function HeaderSessionTimer({
+/** 训练中右上角正计时胶囊：独立跳动，避免整页每秒重渲染 */
+export function HeaderTimerPill({
   session,
-  timerAnchorRef,
-  allSetsDone,
-  onFinish,
+  onClick,
 }: {
   session: TrainingSession;
-  timerAnchorRef: RefObject<HTMLDivElement>;
-  allSetsDone: boolean;
-  onFinish: () => void;
+  onClick: () => void;
 }) {
   const now = useSessionNow(true);
   const seconds = elapsedSeconds(session, now);
   return (
-    <div ref={timerAnchorRef} className="text-right">
-      <p className="text-[10px] font-bold tracking-wide text-muted">本场用时</p>
-      <p className="font-num mt-0.5 text-[26px] font-extrabold leading-none tracking-tight">
-        {formatClock(seconds)}
-      </p>
-      {!allSetsDone ? (
-        <button
-          type="button"
-          onClick={onFinish}
-          className="pressable mt-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-primary)]"
-        >
-          结束这场
-        </button>
-      ) : null}
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`本场用时 ${formatClock(seconds)}，打开结束选项`}
+      className="smoked-glass pressable flex items-center gap-2 rounded-full px-3 py-1.5"
+    >
+      <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)]" aria-hidden />
+      <span className="num text-[14px] font-bold text-[var(--text-primary)]">{formatClock(seconds)}</span>
+    </button>
   );
 }
 

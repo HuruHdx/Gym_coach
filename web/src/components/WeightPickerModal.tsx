@@ -1,188 +1,262 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Drawer } from "vaul";
+import { X } from "lucide-react";
+import { hapticLight } from "../lib/native";
 
 type Props = {
   isOpen: boolean;
   value: number | null | undefined;
   title?: string;
+  subtitle?: string;
+  showPropagateToggle?: boolean;
+  defaultPropagate?: boolean;
+  allowBodyweight?: boolean;
+  step?: number;
   onClose: () => void;
-  onConfirm: (val: number | null) => void;
+  onConfirm: (val: number | null, options?: { propagateWeight?: boolean }) => void;
 };
 
-const COMMON_PRESETS = [
-  { label: "自重", value: null },
-  { label: "5", value: 5 },
-  { label: "10", value: 10 },
-  { label: "15", value: 15 },
-  { label: "20", value: 20 },
-  { label: "25", value: 25 },
-  { label: "30", value: 30 },
-  { label: "35", value: 35 },
-  { label: "40", value: 40 },
-  { label: "50", value: 50 },
-  { label: "60", value: 60 },
-  { label: "70", value: 70 },
-  { label: "80", value: 80 },
-  { label: "100", value: 100 },
-];
+const DEFAULT_PRESETS_BW: Array<number | null> = [null, 20, 30, 40, 50, 60, 80, 100];
+const DEFAULT_PRESETS_NO_BW: Array<number | null> = [20, 30, 40, 50, 60, 70, 80, 100];
+
+function round1(n: number) {
+  return Math.round(n * 10) / 10;
+}
+
+function clampWeight(n: number) {
+  return Math.max(0, Math.min(500, round1(n)));
+}
+
+function parseDraft(
+  raw: string,
+  current: number | null,
+  allowBodyweight: boolean,
+  step: number,
+): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return allowBodyweight ? null : current;
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0 || num > 500) {
+    return current;
+  }
+  const next = clampWeight(num);
+  return next === 0 ? (allowBodyweight ? null : step) : next;
+}
+
+export function buildWeightPresets(anchor: number | null, allowBodyweight: boolean): Array<number | null> {
+  const base = allowBodyweight ? DEFAULT_PRESETS_BW : DEFAULT_PRESETS_NO_BW;
+  if (anchor == null || anchor <= 0 || base.includes(anchor)) {
+    return base.slice(0, 8);
+  }
+  const around = [anchor - 30, anchor - 20, anchor - 10, anchor, anchor + 10, anchor + 20, anchor + 30]
+    .map(round1)
+    .filter((n) => n > 0);
+  const list: Array<number | null> = allowBodyweight ? [null, ...around] : around;
+  const uniq: Array<number | null> = [];
+  for (const item of list) {
+    if (!uniq.some((x) => x === item)) uniq.push(item);
+  }
+  return uniq.slice(0, 8);
+}
 
 export function WeightPickerModal({
   isOpen,
   value,
   title = "选择重量",
+  subtitle,
+  showPropagateToggle = false,
+  defaultPropagate = true,
+  allowBodyweight = true,
+  step = 2.5,
   onClose,
   onConfirm,
 }: Props) {
-  const [current, setCurrent] = useState<number | null>(value ?? 20);
+  const [current, setCurrent] = useState<number | null>(value ?? (allowBodyweight ? null : 20));
+  const [anchorValue, setAnchorValue] = useState<number | null>(value ?? (allowBodyweight ? null : 20));
+  const [propagate, setPropagate] = useState(defaultPropagate);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
 
   useEffect(() => {
-    if (isOpen) {
-      setCurrent(value == null || value === 0 ? null : Number(value));
-      const prev = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-      return () => {
-        document.body.style.overflow = prev;
-      };
-    }
-  }, [isOpen, value]);
+    if (!isOpen) return;
+    const next = value == null || value === 0 ? (allowBodyweight ? null : 20) : Number(value);
+    setCurrent(next);
+    setAnchorValue(next);
+    setPropagate(defaultPropagate);
+    setEditing(false);
+    setDraft(next == null ? "" : String(next));
+  }, [isOpen, value, allowBodyweight, defaultPropagate, step]);
 
-  if (!isOpen) return null;
+  const presets = useMemo(() => buildWeightPresets(anchorValue, allowBodyweight), [anchorValue, allowBodyweight]);
+  const confirmValue = editing ? parseDraft(draft, current, allowBodyweight, step) : current;
 
   function adjust(delta: number) {
+    setEditing(false);
     if (current === null) {
       if (delta < 0) return;
-      setCurrent(Math.max(2.5, delta));
+      setCurrent(Math.max(step, delta));
       return;
     }
-    const next = Math.max(0, Math.min(250, Math.round((current + delta) * 10) / 10));
-    setCurrent(next === 0 ? null : next);
+    const next = clampWeight(current + delta);
+    if (next === 0) {
+      setCurrent(allowBodyweight ? null : step);
+      return;
+    }
+    setCurrent(next);
   }
 
-  const modal = (
-    <div className="fixed inset-0 z-[200] flex items-end justify-center">
-      <button
-        type="button"
-        className="absolute inset-0 bg-scrim"
-        aria-label="关闭"
-        onClick={onClose}
-      />
+  function commitDraft() {
+    setCurrent(parseDraft(draft, current, allowBodyweight, step));
+    setEditing(false);
+  }
 
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="relative z-10 w-full max-w-md rounded-t-2xl border-t border-line bg-elevated px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
+  return (
+    <Drawer.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      shouldScaleBackground
+      repositionInputs={false}
+    >
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-[190] bg-black/65 backdrop-blur-md" />
+        <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-[200] mx-auto flex max-w-md flex-col rounded-t-[28px] px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
+          <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
 
-        <div className="flex items-start justify-between gap-3">
-          <h3 className="text-base font-semibold leading-snug text-ink">{title}</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="pressable shrink-0 rounded-md px-2 py-1 text-sm font-semibold text-muted hover:text-ink"
-          >
-            ✕
-          </button>
-        </div>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              {subtitle ? (
+                <p className="truncate text-[12px] text-[var(--text-secondary)]">{subtitle}</p>
+              ) : null}
+              <Drawer.Title className="text-[20px] font-extrabold tracking-tight text-[var(--text-primary)]">
+                {title}
+              </Drawer.Title>
+              <Drawer.Description className="sr-only">选择或输入本组重量</Drawer.Description>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭"
+              className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[var(--text-secondary)]"
+            >
+              <X size={16} strokeWidth={1.75} />
+            </button>
+          </div>
 
-        {/* 大号数字：用易读的等宽数字，不用展示字体 */}
-        <div className="my-5 flex items-baseline justify-center gap-1.5">
-          {current === null ? (
-            <span className="text-4xl font-semibold tracking-tight text-ink">自重</span>
-          ) : (
-            <>
-              <span className="font-num text-5xl font-semibold tracking-tight text-ink">
-                {current}
-              </span>
-              <span className="text-base font-medium text-muted">kg</span>
-            </>
-          )}
-        </div>
+          <div className="mt-4 flex items-center justify-between rounded-[20px] border border-[var(--border-subtle)] bg-white/[0.03] px-4 py-5">
+            <button
+              type="button"
+              onClick={() => adjust(-step)}
+              aria-label={`减少 ${step} kg`}
+              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[22px] font-semibold text-[var(--text-primary)]"
+            >
+              −
+            </button>
+            <div className="min-w-0 flex-1 px-2 text-center">
+              {editing ? (
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  autoFocus
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={commitDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  className="num mx-auto w-[120px] bg-transparent text-center text-[16px] font-bold text-[var(--text-primary)] outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(current == null ? "" : String(current));
+                    setEditing(true);
+                  }}
+                  className="w-full text-center"
+                >
+                  {current === null ? (
+                    <span className="text-[32px] font-bold text-[var(--text-primary)]">自重</span>
+                  ) : (
+                    <span className="inline-flex items-baseline gap-1">
+                      <span className="num text-[44px] font-bold leading-none text-[var(--text-primary)]">{current}</span>
+                      <span className="text-[14px] font-semibold text-[var(--text-secondary)]">kg</span>
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => adjust(step)}
+              aria-label={`增加 ${step} kg`}
+              className="pressable grid h-12 w-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-white/5 text-[22px] font-semibold text-[var(--text-primary)]"
+            >
+              +
+            </button>
+          </div>
 
-        <div className="mb-4">
-          <div className="text-[11px] font-semibold text-muted">常用预设</div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {COMMON_PRESETS.map((p) => {
-              const active = current === p.value;
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {presets.map((preset) => {
+              const active = current === preset;
               return (
                 <button
-                  key={p.label}
+                  key={preset == null ? "bw" : String(preset)}
                   type="button"
-                  className={`pressable min-w-[42px] rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                  onClick={() => {
+                    setEditing(false);
+                    setCurrent(preset);
+                  }}
+                  className={`pressable rounded-full border px-2 py-2 text-[13px] font-semibold ${
                     active
-                      ? "bg-accent text-accent-ink"
-                      : "border border-line bg-bg text-ink"
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                      : "border-[var(--border-subtle)] bg-white/[0.03] text-[var(--text-primary)]"
                   }`}
-                  onClick={() => setCurrent(p.value)}
                 >
-                  {p.label}
+                  {preset == null ? "自重" : preset}
                 </button>
               );
             })}
           </div>
-        </div>
 
-        <div className="my-4 rounded-xl border border-line bg-bg p-3">
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>滑动选择</span>
-            <span className="font-num font-semibold text-ink">
-              {current === null ? "自重" : `${current} kg`}
-            </span>
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="150"
-            step="2.5"
-            value={current === null ? 0 : current}
-            onChange={(e) => {
-              const val = Number(e.target.value);
-              setCurrent(val === 0 ? null : val);
+          {showPropagateToggle ? (
+            <div className="mt-4 flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-white/[0.03] px-3.5 py-3">
+              <span className="text-[13px] font-semibold text-[var(--text-primary)]">同步顺延至后续未完成组</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={propagate}
+                onClick={() => setPropagate((v) => !v)}
+                className={`relative h-7 w-12 rounded-full transition-colors ${
+                  propagate ? "bg-[var(--accent-primary)]" : "bg-[#3F3F46]"
+                }`}
+              >
+                <span
+                  className={`absolute left-0 top-0.5 h-6 w-6 rounded-full bg-white transition-transform ${
+                    propagate ? "translate-x-[22px]" : "translate-x-[2px]"
+                  }`}
+                />
+              </button>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => {
+              void hapticLight();
+              const finalVal = editing ? parseDraft(draft, current, allowBodyweight, step) : current;
+              onConfirm(finalVal, showPropagateToggle ? { propagateWeight: propagate } : undefined);
+              onClose();
             }}
-            className="mt-2 h-2.5 w-full cursor-pointer appearance-none rounded-lg bg-line accent-accent"
-          />
-          <div className="mt-1 flex justify-between text-[10px] font-medium text-muted">
-            <span>自重</span>
-            <span>25</span>
-            <span>50</span>
-            <span>75</span>
-            <span>100</span>
-            <span>150</span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-4 gap-2">
-          {[
-            { label: "−5", d: -5 },
-            { label: "−2.5", d: -2.5 },
-            { label: "+2.5", d: 2.5 },
-            { label: "+5", d: 5 },
-          ].map((b) => (
-            <button
-              key={b.label}
-              type="button"
-              className="pressable rounded-lg border border-line bg-bg py-2.5 text-sm font-semibold text-ink active:bg-line/40"
-              onClick={() => adjust(b.d)}
-            >
-              {b.label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            onConfirm(current);
-            onClose();
-          }}
-          className="pressable mt-4 w-full rounded-lg bg-accent py-3.5 text-base font-bold text-accent-ink"
-        >
-          确定选择（{current === null ? "自重" : `${current} kg`}）
-        </button>
-      </div>
-    </div>
+            className="pressable mt-4 w-full rounded-full bg-[var(--accent-primary)] py-3.5 text-[15px] font-bold text-[var(--accent-ink)]"
+          >
+            确认 {confirmValue === null ? "自重" : `${confirmValue} kg`}
+          </button>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
   );
-
-  return createPortal(modal, document.body);
 }
