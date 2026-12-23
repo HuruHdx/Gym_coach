@@ -15,6 +15,7 @@ from app.brain.harness import (
 )
 from app.brain.llm import TEMPERATURE_COPY, get_llm
 from app.brain.memory import COACH_CORE
+from app.brain.stream_events import emit_reset_text, emit_stage, stream_json_text
 from app.tenancy import get_current_profile
 
 KNOWLEDGE_SYSTEM = f"""【知识问答】
@@ -210,10 +211,14 @@ async def _complete_decision(
     text = ""
     user_prompt = prompt
     for attempt in range(2):
+        if attempt > 0:
+            emit_reset_text()
+            emit_stage("retry", "正在重新组织回复…")
         try:
-            raw = await llm.complete_json(
-                DECIDE_SYSTEM, user_prompt, temperature=TEMPERATURE_COPY
-            )
+            with stream_json_text(True):
+                raw = await llm.complete_json(
+                    DECIDE_SYSTEM, user_prompt, temperature=TEMPERATURE_COPY
+                )
             text = peel_stray_json_edges(str(raw.get("text") or "").strip())
             vague = text in ("都行", "看你自己", "都可以", "随便")
             if text and not vague and not is_corrupted_coach_reply(text):
@@ -796,14 +801,21 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
             state.get("intent", {}).get("formatted") or "",
         )
         raw_box: dict[str, Any] = {}
+        attempt_box = {"n": 0}
+        emit_stage("reply", "正在组织回复…")
 
         async def _llm_once() -> str:
-            got = await _chat_llm().complete_json(
-                sys_prompt,
-                prompt,
-                temperature=TEMPERATURE_COPY,
-                max_tokens=max_tok,
-            )
+            if attempt_box["n"] > 0:
+                emit_reset_text()
+                emit_stage("retry", "正在重新组织回复…")
+            attempt_box["n"] += 1
+            with stream_json_text(True):
+                got = await _chat_llm().complete_json(
+                    sys_prompt,
+                    prompt,
+                    temperature=TEMPERATURE_COPY,
+                    max_tokens=max_tok,
+                )
             raw_box["raw"] = got
             return str(got.get("text") or "").strip()
 
@@ -857,6 +869,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         risk_now = str(intent.params.get("safety_risk") or "none")
         parse_ok = True
         error = None
+        emit_stage("reply", "正在组织建议…")
         try:
             text, raw = await _complete_decision(
                 prompt,
@@ -939,11 +952,18 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     )
     risk_now = str(intent.params.get("safety_risk") or "none")
     raw_box: dict[str, Any] = {}
+    attempt_box = {"n": 0}
+    emit_stage("reply", "正在组织回复…")
 
     async def _knowledge_once() -> str:
-        got = await _chat_llm().complete_json(
-            KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY
-        )
+        if attempt_box["n"] > 0:
+            emit_reset_text()
+            emit_stage("retry", "正在重新组织回复…")
+        attempt_box["n"] += 1
+        with stream_json_text(True):
+            got = await _chat_llm().complete_json(
+                KNOWLEDGE_SYSTEM, prompt, temperature=TEMPERATURE_COPY
+            )
         raw_box["raw"] = got
         return str(got.get("text") or "").strip()
 

@@ -664,6 +664,106 @@ class OpenAICompatibleLLM(LLMClient):
             raise last_exc
         raise RuntimeError("LLM request failed unexpectedly")
 
+    async def _post_stream_collect(
+        self,
+        body: dict[str, Any],
+        *,
+        on_content_delta: Any | None = None,
+    ) -> dict[str, Any]:
+        """POST /chat/completions with stream=True; emits content deltas and returns aggregated choice + usage."""
+        client = _get_shared_async_client()
+        url = self._completions_url()
+        payload = {
+            **body,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+
+        async def _consume(req_payload: dict[str, Any]) -> tuple[int, dict[str, Any] | None]:
+            content_parts: list[str] = []
+            tool_calls_acc: dict[int, dict[str, Any]] = {}
+            usage: dict[str, Any] | None = None
+            resolved_model = str(self._model or "")
+            async with client.stream("POST", url, headers=self._headers(), json=req_payload) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()
+                    return resp.status_code, None
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk.get("model"), str) and chunk["model"]:
+                        resolved_model = chunk["model"]
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = chunk["usage"]
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and piece:
+                        content_parts.append(piece)
+                        if on_content_delta is not None:
+                            on_content_delta(piece)
+                    for tc in delta.get("tool_calls") or []:
+                        idx = int(tc.get("index") or 0)
+                        acc = tool_calls_acc.setdefault(
+                            idx,
+                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
+                        if tc.get("id"):
+                            acc["id"] = str(tc["id"])
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            acc["function"]["name"] += str(fn["name"])
+                        if fn.get("arguments"):
+                            acc["function"]["arguments"] += str(fn["arguments"])
+            ordered_tcs = [tool_calls_acc[k] for k in sorted(tool_calls_acc)]
+            agg: dict[str, Any] = {
+                "model": resolved_model,
+                "choices": [
+                    {
+                        "message": {
+                            "content": "".join(content_parts),
+                            "tool_calls": ordered_tcs,
+                        }
+                    }
+                ],
+            }
+            if usage is not None:
+                agg["usage"] = usage
+            return 200, agg
+
+        status, data = await _consume(payload)
+        if status == 400 and (
+            "stream_options" in payload
+            or "thinking" in payload
+            or "enable_thinking" in payload
+            or "response_format" in payload
+        ):
+            fallback_payload = dict(payload)
+            fallback_payload.pop("stream_options", None)
+            fallback_payload.pop("thinking", None)
+            fallback_payload.pop("enable_thinking", None)
+            fallback_payload.pop("response_format", None)
+            status, data = await _consume(fallback_payload)
+        if status != 200 or data is None:
+            # 流式网关不兼容时回退到非流式重试通道，保证请求不挂
+            return await self._post_with_retry(body)
+        _record_usage(
+            data,
+            model=self._model or "",
+            role=getattr(self, "_obs_role", "default"),
+        )
+        return data
+
     async def complete_json(
         self,
         system: str,
@@ -673,6 +773,12 @@ class OpenAICompatibleLLM(LLMClient):
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
         from app.brain.observability import observe_generation
+        from app.brain.stream_events import (
+            JsonStringFieldStreamer,
+            emit_delta,
+            emit_reset_text,
+            should_stream_json_text,
+        )
 
         body: dict[str, Any] = {
             "model": self._model,
@@ -686,18 +792,28 @@ class OpenAICompatibleLLM(LLMClient):
         }
         if max_tokens is not None and max_tokens > 0:
             body["max_tokens"] = int(max_tokens)
+        use_stream = should_stream_json_text()
         with observe_generation(
             name="llm.complete_json",
             model=self._model,
             input={"system": system[:2000], "user": user[:4000]},
             model_parameters={"temperature": temperature, "max_tokens": max_tokens},
         ) as gen:
-            data = await self._post_with_retry(body)
+            if use_stream:
+                streamer = JsonStringFieldStreamer("text")
+                data = await self._post_stream_collect(
+                    body,
+                    on_content_delta=lambda piece: emit_delta(streamer.feed(piece)),
+                )
+            else:
+                data = await self._post_with_retry(body)
             content = data["choices"][0]["message"]["content"] or ""
             usage = dict(data.get("usage") or {}) if isinstance(data.get("usage"), dict) else None
             try:
                 parsed = _extract_json(content)
             except (ValueError, json.JSONDecodeError):
+                if use_stream:
+                    emit_reset_text()
                 retry_body = {**body, "temperature": 0.0}
                 data = await self._post_with_retry(retry_body, max_retries=1)
                 content = data["choices"][0]["message"]["content"] or ""
@@ -724,6 +840,7 @@ class OpenAICompatibleLLM(LLMClient):
         temperature: float = TEMPERATURE_PLAN,
     ) -> dict[str, Any]:
         from app.brain.observability import observe_generation
+        from app.brain.stream_events import emit_delta, should_stream_chat_text
 
         body: dict[str, Any] = {
             "model": self._model,
@@ -739,13 +856,17 @@ class OpenAICompatibleLLM(LLMClient):
             for t in (tools or [])
             if isinstance(t, dict)
         ]
+        use_stream = should_stream_chat_text()
         with observe_generation(
             name="llm.chat_turn",
             model=self._model,
             input={"messages": messages[-8:], "tools": tool_names},
             model_parameters={"temperature": temperature},
         ) as gen:
-            data = await self._post_with_retry(body)
+            if use_stream:
+                data = await self._post_stream_collect(body, on_content_delta=emit_delta)
+            else:
+                data = await self._post_with_retry(body)
             msg = data["choices"][0]["message"] or {}
             content = msg.get("content") or ""
             tool_calls_out: list[dict[str, Any]] = []

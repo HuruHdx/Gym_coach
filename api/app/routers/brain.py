@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
 from app.auth import AuthContext, bind_auth, require_admin
+from app.brain.stream_events import StreamEmitter, format_sse, stream_scope
 from app.brain.memory_context import (
     get_or_create_active_conversation_id,
     get_or_create_review_conversation,
@@ -85,6 +89,64 @@ async def chat(
         draft_title=body.draft_title,
         history=body.history,
         conversation_id=cid,
+    )
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    body: ChatRequest,
+    session: Session = Depends(get_session),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """SSE 流式对话：实时推送 stage / delta / reset_text，终态以 done 下发完整 AgentReply。"""
+    uid = _bind_chat_user(auth)
+    get_or_create_active_conversation_id(session)
+    cid = (body.conversation_id or "").strip() or None
+    emitter = StreamEmitter()
+    log = logging.getLogger("gym.chat_stream")
+
+    async def _worker() -> None:
+        set_current_user_id(uid)
+        with stream_scope(emitter):
+            try:
+                reply = await run_chat_pipeline(
+                    session,
+                    body.text,
+                    draft_items=body.draft_items,
+                    draft_title=body.draft_title,
+                    history=body.history,
+                    conversation_id=cid,
+                )
+                emitter.put("done", reply.model_dump(mode="json"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("chat_stream pipeline error: %s", exc)
+                emitter.put("error", {"message": "教练暂时开小差了，请稍后重试"})
+            finally:
+                emitter.close()
+
+    async def _event_gen():
+        task = asyncio.create_task(_worker())
+        try:
+            async for item in emitter.iter_events():
+                yield format_sse(item["event"], item["data"])
+        finally:
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

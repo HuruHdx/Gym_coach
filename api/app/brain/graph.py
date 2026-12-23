@@ -34,6 +34,7 @@ from app.brain.intent_rewrite import (
 )
 from app.brain.knowledge_reply import knowledge_reply_node
 from app.brain.llm import get_llm
+from app.brain.stream_events import emit_stage
 from app.brain.memory import (
     Intent,
     apply_profile_defaults,
@@ -359,6 +360,7 @@ def _plan_safety_and_capacity_gate(
 
 async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     started = time.perf_counter()
+    emit_stage("intent", "正在理解你的需求…")
     profile = get_current_profile(_session())
     from app.brain.memory_context import (
         build_intent_context,
@@ -557,6 +559,17 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
             ):
                 route = "clarify"
                 intent.params["intensity_advice"] = intensity_advice(relevant)
+    _route_stage_labels = {
+        "plan": "正在读取画像与历史记录…",
+        "chat": "正在检索动作与训练数据…",
+        "recommend": "正在匹配训练计划…",
+        "analysis": "正在翻看你的训练记录…",
+        "nutrition": "正在核算饮食参考…",
+        "multi": "正在综合处理你的请求…",
+        "clarify": "正在确认细节…",
+    }
+    if route in _route_stage_labels:
+        emit_stage(f"route:{route}", _route_stage_labels[route])
     payload = {
         "expert": intent.expert,
         "muscles": list(intent.muscles),

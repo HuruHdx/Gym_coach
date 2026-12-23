@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api } from "../lib/api";
+import { api, apiUrl, clearAuth, getToken } from "../lib/api";
 import { queryClient } from "../lib/queryClient";
 import type { AgentReply } from "../types";
 
@@ -15,6 +15,10 @@ export type ChatPendingEntry = {
   startedAt: number;
   status: ChatPendingStatus;
   errorText?: string;
+  /** 后端 SSE 推送的实时阶段文案（如「正在检索动作库…」） */
+  streamStage?: string;
+  /** 后端 SSE 流式吐出的正文增量 */
+  streamText?: string;
   requestId: string;
   draft: ChatDraftSnapshot;
   conversationId?: string | null;
@@ -63,12 +67,42 @@ function newRequestId() {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
+async function postChatStream(
+  entry: ChatPendingEntry,
+  scopeKey: string,
+): Promise<AgentReply> {
+  const controller = new AbortController();
+  const timeoutMs = 60_000;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort("timeout");
+  }, timeoutMs);
+
+  const patchPending = (patch: Partial<Pick<ChatPendingEntry, "streamStage" | "streamText">>) => {
+    const cur = useChatPendingStore.getState().byScope[scopeKey];
+    if (!cur || cur.requestId !== entry.requestId || cur.status !== "pending") return;
+    useChatPendingStore.setState((s) => ({
+      byScope: {
+        ...s.byScope,
+        [scopeKey]: { ...cur, ...patch },
+      },
+    }));
+  };
+
   try {
-    const reply = await api<AgentReply>("/api/chat", {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    });
+    const token = getToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    const res = await fetch(apiUrl("/api/chat/stream"), {
       method: "POST",
-      timeoutMs: 60_000,
-      timeoutMessage: "教练响应超时，请检查网络后重试",
+      headers,
+      signal: controller.signal,
       body: JSON.stringify({
         text: entry.userText,
         draft_title: entry.draft.title,
@@ -76,6 +110,116 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
         conversation_id: entry.conversationId ?? undefined,
       }),
     });
+
+    if (res.status === 401) {
+      clearAuth();
+      throw new Error("401: 登录已过期，请重新登录");
+    }
+
+    const contentType = res.headers.get("content-type") || "";
+    if (res.status === 404 || res.status === 405 || !contentType.includes("text/event-stream") || !res.body) {
+      // 兼容未部署流式接口的旧后端：自动回退普通 POST /api/chat
+      return await api<AgentReply>("/api/chat", {
+        method: "POST",
+        timeoutMs: 60_000,
+        timeoutMessage: "教练响应超时，请检查网络后重试",
+        body: JSON.stringify({
+          text: entry.userText,
+          draft_title: entry.draft.title,
+          draft_items: entry.draft.items,
+          conversation_id: entry.conversationId ?? undefined,
+        }),
+      });
+    }
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`${res.status}: ${errText}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let accText = "";
+    let doneReply: AgentReply | null = null;
+    let streamError: string | null = null;
+
+    const handleBlock = (rawBlock: string) => {
+      const block = rawBlock.replace(/\r/g, "").trim();
+      if (!block) return;
+      let evName = "message";
+      const dataLines: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) {
+          evName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (!dataLines.length) return;
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (evName === "stage") {
+        const label = typeof data.label === "string" ? data.label.trim() : "";
+        if (label) patchPending({ streamStage: label });
+      } else if (evName === "delta") {
+        const piece = typeof data.text === "string" ? data.text : "";
+        if (piece) {
+          accText += piece;
+          patchPending({ streamText: accText });
+        }
+      } else if (evName === "reset_text") {
+        accText = "";
+        patchPending({ streamText: "" });
+      } else if (evName === "done") {
+        doneReply = data as unknown as AgentReply;
+      } else if (evName === "error") {
+        streamError =
+          typeof data.message === "string" && data.message.trim()
+            ? data.message.trim()
+            : "教练暂时开小差了，请稍后重试";
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIdx = buffer.indexOf("\n\n");
+      while (sepIdx >= 0) {
+        const block = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        handleBlock(block);
+        sepIdx = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim()) {
+      handleBlock(buffer);
+    }
+    if (streamError) {
+      throw new Error(streamError);
+    }
+    if (!doneReply) {
+      throw new Error("连接中断，未收到完整回复");
+    }
+    return doneReply;
+  } catch (e) {
+    if (timedOut) {
+      throw new Error("教练响应超时，请检查网络后重试");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
+  try {
+    const reply = await postChatStream(entry, scopeKey);
 
     const current = useChatPendingStore.getState().byScope[scopeKey];
     // 已被新请求或 clear/reset 顶替则不再改状态
@@ -152,6 +296,8 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
       ...prev,
       status: "pending",
       errorText: undefined,
+      streamStage: undefined,
+      streamText: undefined,
       startedAt: Date.now(),
       requestId: newRequestId(),
     };

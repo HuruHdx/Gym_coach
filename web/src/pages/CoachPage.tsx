@@ -51,6 +51,7 @@ type ChatMessage =
       role: "thinking";
       step: string;
       elapsedSec: number;
+      streamText?: string;
     }
   | {
       id: string;
@@ -417,6 +418,7 @@ export function CoachPage({ profile }: Props) {
       ? Math.max(0, Math.floor((Date.now() - pending.startedAt) / 1000))
       : 0;
   const thinkingStep =
+    pending?.streamStage ||
     THINKING_STEPS[Math.floor(thinkingElapsedSec / 1.2) % THINKING_STEPS.length];
   void thinkingTick; // 驱动重渲染
 
@@ -440,6 +442,7 @@ export function CoachPage({ profile }: Props) {
         role: "thinking",
         step: thinkingStep,
         elapsedSec: thinkingElapsedSec,
+        streamText: pending.streamText || undefined,
       });
     } else if (pending.status === "error") {
       overlay.push({
@@ -453,13 +456,14 @@ export function CoachPage({ profile }: Props) {
   })();
 
   const prevMsgCountRef = useRef(0);
+  const streamTextLen = pending?.status === "pending" ? (pending.streamText?.length ?? 0) : 0;
   useEffect(() => {
     const count = displayMessages.length;
-    if (count !== prevMsgCountRef.current || busy || pending?.status === "error") {
+    if (count !== prevMsgCountRef.current || busy || pending?.status === "error" || streamTextLen > 0) {
       prevMsgCountRef.current = count;
-      scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+      scrollRef.current?.scrollIntoView({ behavior: streamTextLen > 0 ? "auto" : "smooth" });
     }
-  }, [displayMessages.length, busy, pending?.status]);
+  }, [displayMessages.length, busy, pending?.status, streamTextLen]);
 
   // 今日页胶囊带话术进来：普通前缀自动发送；__INPUT__: 只填入输入框不自动发送
   useEffect(() => {
@@ -866,12 +870,26 @@ export function CoachPage({ profile }: Props) {
             }
 
             if (m.role === "thinking") {
+              if (m.streamText) {
+                return (
+                  <div key={m.id} className="flex gap-2.5 rise-in">
+                    <CoachMark />
+                    <div className="min-w-0 flex-1 py-0.5">
+                      <ChatRichText text={m.streamText} />
+                      <span
+                        className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-[2px] animate-pulse rounded-[1px] bg-[var(--accent-primary)] opacity-80"
+                        aria-hidden
+                      />
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div key={m.id} className="flex gap-2.5 rise-in">
                   <CoachMark />
                   <div className="min-w-0 flex-1 py-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="grid h-2 w-2 rounded-full bg-[var(--accent-primary)] opacity-80" />
+                      <span className="grid h-2 w-2 animate-pulse rounded-full bg-[var(--accent-primary)] opacity-80" />
                       <span className="text-meta font-semibold text-[var(--text-primary)]">{COACH_NAME}正在编排…</span>
                       <span className="text-micro text-[var(--text-secondary)]">({m.elapsedSec}s)</span>
                     </div>

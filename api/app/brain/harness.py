@@ -16,6 +16,11 @@ from sqlmodel import Session
 
 from app.brain.llm import LLMClient, _extract_json, track_llm_usage
 from app.brain.observability import observe_span
+from app.brain.stream_events import (
+    emit_reset_text,
+    emit_stage,
+    stream_chat_turn_text,
+)
 from app.brain.tools import (
     TOOL_REGISTRY,
     SceneName,
@@ -26,6 +31,18 @@ from app.brain.tools import (
 )
 
 log = logging.getLogger("gym.harness")
+
+_TOOL_STAGE_LABELS: dict[str, str] = {
+    "catalog_search_exercises": "正在检索动作库与避伤条件…",
+    "catalog_lookup_knowledge": "正在查阅动作要领…",
+    "plan_recommend_templates": "正在匹配训练计划…",
+    "nutrition_get_daily_targets": "正在核算热量与蛋白参考…",
+    "history_get_exercise_stats": "正在查看你的历史重量…",
+    "history_get_recent_sets": "正在查看最近做组记录…",
+    "history_get_session_detail": "正在调取历史场次明细…",
+    "draft_create": "正在生成训练草稿…",
+    "draft_patch": "正在微调训练草稿…",
+}
 
 VerifyFn = Callable[[dict[str, Any], ToolContext, str, dict[str, Any]], list[str]]
 TraceFn = Callable[[dict[str, Any]], None]
@@ -963,12 +980,14 @@ async def run_agent_harness(
 
             step_t0 = time.monotonic()
             prev_calls = usage_bucket["calls"]
+            can_stream_text = not cfg.finish_tools
             try:
-                turn = await llm.chat_turn(
-                    messages,
-                    tools=active_tools or None,
-                    temperature=cfg.temperature,
-                )
+                with stream_chat_turn_text(can_stream_text):
+                    turn = await llm.chat_turn(
+                        messages,
+                        tools=active_tools or None,
+                        temperature=cfg.temperature,
+                    )
             except Exception as exc:  # noqa: BLE001
                 result.stop_reason = "model_error"
                 result.error_kind = classify_llm_error(exc)
@@ -981,6 +1000,9 @@ async def run_agent_harness(
 
             tool_calls = list(turn.get("tool_calls") or [])
             content = str(turn.get("content") or "")
+            if can_stream_text and tool_calls and content:
+                # 极少数模型在发起工具调用前顺手吐了思考句，清空以免和最终回复拼在一起
+                emit_reset_text()
             step_record: dict[str, Any] = {
                 "step": step_idx + 1,
                 "ms": int((time.monotonic() - step_t0) * 1000),
@@ -999,6 +1021,8 @@ async def run_agent_harness(
                     )
                     if expr_hits and result.expression_repairs < cfg.max_expression_repairs:
                         result.expression_repairs += 1
+                        emit_reset_text()
+                        emit_stage("repair", "正在润色回复…")
                         step_record["repair"] = True
                         step_record["expression_hits"] = list(expr_hits)
                         result.steps.append(step_record)
@@ -1020,17 +1044,20 @@ async def run_agent_harness(
                     # 乱码/抽风：静默重试 1 次，仍异常则友好兜底（不泄漏异常）
                     if is_corrupted_coach_reply(final_text):
                         result.corrupted_retry = True
+                        emit_reset_text()
+                        emit_stage("retry", "正在重新组织回复…")
                         log.warning(
                             "harness plain-text corrupted reply: %r",
                             (final_text or "")[:96],
                         )
                         try:
                             prev_retry = usage_bucket["calls"]
-                            retry_turn = await llm.chat_turn(
-                                messages,
-                                tools=active_tools or None,
-                                temperature=cfg.temperature,
-                            )
+                            with stream_chat_turn_text(True):
+                                retry_turn = await llm.chat_turn(
+                                    messages,
+                                    tools=active_tools or None,
+                                    temperature=cfg.temperature,
+                                )
                             manual_tokens += _extract_manual_tokens(
                                 retry_turn, usage_bucket, prev_retry
                             )
@@ -1104,6 +1131,14 @@ async def run_agent_harness(
             useless_only = True
             should_break_loop = False
             step_record["degraded"] = 0
+
+            # 推送工具阶段提示（取本轮首个有效工具文案）
+            for tc in tool_calls:
+                t_name = str(tc.get("name") or "")
+                t_label = _TOOL_STAGE_LABELS.get(t_name)
+                if t_label:
+                    emit_stage(f"tool:{t_name}", t_label)
+                    break
 
             # 预分类：只读并行 / 草稿与写确认串行；鉴权与熔断在调度前完成
             prepared: list[dict[str, Any]] = []
@@ -1263,6 +1298,7 @@ async def run_agent_harness(
                                     )
                         elif repairs_used < cfg.max_repairs:
                             repairs_used += 1
+                            emit_stage("repair", "正在校验并微调方案…")
                             step_record["repair"] = True
                             step_record["violations"] = list(violations)
                             result.violations = violations
@@ -1304,6 +1340,7 @@ async def run_agent_harness(
 
             result.steps.append(step_record)
             if pending_text_pass and result.submission is not None:
+                emit_stage("reply", "正在整理回复…")
                 facts = draft_structure_facts(result.submission)
                 nudge = _POST_DRAFT_TEXT_NUDGE
                 if facts:
@@ -1312,11 +1349,12 @@ async def run_agent_harness(
                 text_t0 = time.monotonic()
                 prev_calls = usage_bucket["calls"]
                 try:
-                    text_turn = await llm.chat_turn(
-                        messages,
-                        tools=None,
-                        temperature=cfg.temperature,
-                    )
+                    with stream_chat_turn_text(True):
+                        text_turn = await llm.chat_turn(
+                            messages,
+                            tools=None,
+                            temperature=cfg.temperature,
+                        )
                     manual_tokens += _extract_manual_tokens(text_turn, usage_bucket, prev_calls)
                     merged = str(text_turn.get("content") or "").strip()
                     expr_hits = (
@@ -1330,6 +1368,8 @@ async def run_agent_harness(
                     if merged and (expr_hits or struct_hits) and result.expression_repairs < cfg.max_expression_repairs:
                         # 合并正文图文不一致：轻推一次自修
                         result.expression_repairs += 1
+                        emit_reset_text()
+                        emit_stage("repair", "正在核对图文一致性…")
                         fix_nudge = (
                             "上一稿图文不一致或含内部黑话，请只输出修正后的完整中文回复："
                             + "、".join(list(expr_hits) + list(struct_hits))
@@ -1341,11 +1381,12 @@ async def run_agent_harness(
                             messages.append({"role": "assistant", "content": merged})
                         _append_user_nudge(messages, fix_nudge)
                         retry_prev_calls = usage_bucket["calls"]
-                        retry_turn = await llm.chat_turn(
-                            messages,
-                            tools=None,
-                            temperature=cfg.temperature,
-                        )
+                        with stream_chat_turn_text(True):
+                            retry_turn = await llm.chat_turn(
+                                messages,
+                                tools=None,
+                                temperature=cfg.temperature,
+                            )
                         manual_tokens += _extract_manual_tokens(
                             retry_turn, usage_bucket, retry_prev_calls
                         )
