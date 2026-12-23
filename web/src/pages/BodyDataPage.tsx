@@ -2,7 +2,9 @@ import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Sparkles, Trash2 } from "lucide-react";
+import { motion } from "framer-motion";
+import { Sparkles, Trash2 } from "lucide-react";
+import { BackButton } from "../components/BackButton";
 import { api } from "../lib/api";
 import { BodySilhouette } from "../components/BodySilhouette";
 import {
@@ -29,6 +31,8 @@ import type { Profile } from "../types";
 
 type WeightPoint = { weight_kg: number; recorded_at: string };
 type BodyTab = "data" | "charts" | "records";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
 
 type Props = {
   profile: Profile;
@@ -243,53 +247,67 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Link
-            to="/me"
-            aria-label="返回"
-            className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Link>
+          <BackButton variant="glass" to="/me" />
           <h1 className="font-display text-lg font-bold tracking-tight">身体数据</h1>
         </div>
 
         {/* 公斤 / 斤 切换 */}
-        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
-          {(["kg", "jin"] as const).map((u) => (
-            <button
-              key={u}
-              type="button"
-              onClick={() => setWeightUnit(u)}
-              className={`pressable rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
-                weightUnit === u ? "bg-elevated text-ink shadow-sm" : "text-muted"
-              }`}
-            >
-              {u === "kg" ? "公斤" : "斤"}
-            </button>
-          ))}
+        <div className="smoked-glass flex rounded-full p-[3px]">
+          {(["kg", "jin"] as const).map((u) => {
+            const on = weightUnit === u;
+            return (
+              <button
+                key={u}
+                type="button"
+                onClick={() => setWeightUnit(u)}
+                className={`pressable relative rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
+                  on ? "text-ink" : "text-muted"
+                }`}
+              >
+                {on ? (
+                  <motion.span
+                    layoutId="body-unit-pill"
+                    className="smoked-glass absolute inset-0 rounded-full"
+                    transition={PILL_SPRING}
+                  />
+                ) : null}
+                <span className="relative z-10">{u === "kg" ? "公斤" : "斤"}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* 三段 Tab */}
-      <div className="mt-3.5 grid grid-cols-3 rounded-[12px] bg-line/80 p-[3px]">
+      <div className="smoked-glass mt-3.5 grid grid-cols-3 rounded-full p-[3px]">
         {(
           [
             { id: "data", label: "数据" },
             { id: "charts", label: "图表" },
             { id: "records", label: "记录" },
           ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`pressable rounded-[9px] py-1.5 text-[12px] font-bold ${
-              tab === item.id ? "bg-elevated text-ink shadow-sm" : "text-muted"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+        ).map((item) => {
+          const on = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`pressable relative rounded-full py-1.5 text-[12px] font-bold ${
+                on ? "text-ink" : "text-muted"
+              }`}
+            >
+              {on ? (
+                <motion.span
+                  layoutId="body-tab-pill"
+                  className="smoked-glass absolute inset-0 rounded-full"
+                  transition={PILL_SPRING}
+                />
+              ) : null}
+              <span className="relative z-10">{item.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* 顶部三指标卡片 */}
@@ -297,10 +315,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
         <button
           type="button"
           onClick={openWeightModal}
-          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+          className="hero-glass pressable rounded-xl px-3 py-2.5 text-left"
         >
           <p className="text-[11px] font-semibold text-muted">当前体重</p>
-          <p className="num mt-1.5 text-lg font-bold leading-none text-accent-text">
+          <p className="num font-num mt-1.5 text-lg font-bold leading-none text-accent-text">
             {formatDisplayWeight(profile.weight_kg, weightUnit)}
             <small className="ml-1 text-[10.5px] font-medium text-muted">{unitLabel}</small>
           </p>
@@ -316,10 +334,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
         <button
           type="button"
           onClick={openTargetModal}
-          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+          className="hero-glass pressable rounded-xl px-3 py-2.5 text-left"
         >
           <p className="text-[11px] font-semibold text-muted">目标体重</p>
-          <p className="num mt-1.5 text-lg font-bold leading-none text-ink">
+          <p className="num font-num mt-1.5 text-lg font-bold leading-none text-ink">
             {formatDisplayWeight(metrics.targetWeightKg, weightUnit)}
             <small className="ml-1 text-[10.5px] font-medium text-muted">{unitLabel}</small>
           </p>
@@ -336,10 +354,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
         <button
           type="button"
           onClick={openFatModal}
-          className="pressable rounded-xl border border-line bg-elevated px-3 py-2.5 text-left"
+          className="hero-glass pressable rounded-xl px-3 py-2.5 text-left"
         >
           <p className="text-[11px] font-semibold text-muted">体脂率</p>
-          <p className="num mt-1.5 text-lg font-bold leading-none text-ink">
+          <p className="num font-num mt-1.5 text-lg font-bold leading-none text-ink">
             {metrics.bodyFatPct != null ? metrics.bodyFatPct.toFixed(1) : "—"}
             <small className="ml-0.5 text-[10.5px] font-medium text-muted">%</small>
           </p>
@@ -356,7 +374,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       {/* Tab 1: 人体围度 + 热量参考 */}
       {tab === "data" && (
         <>
-          <section className="mt-3.5 rounded-xl border border-line bg-elevated px-3 py-3">
+          <section className="hero-glass mt-3.5 rounded-xl px-3 py-3">
             <div className="flex items-center justify-between px-1">
               <p className="text-[11px] font-bold text-muted">身体围度（cm）</p>
               <p className="text-[10.5px] text-muted">点击部位记录</p>
@@ -369,7 +387,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
           </section>
 
           {/* 每日热量与蛋白参考 */}
-          <section className="mt-3.5 rounded-xl border border-line bg-elevated p-3.5">
+          <section className="smoked-glass mt-3.5 rounded-xl p-3.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-bold text-muted">每日热量与营养参考</p>
               <span className="rounded-md bg-tint px-2 py-0.5 text-[10.5px] font-bold text-accent-text">
@@ -389,17 +407,17 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
                   </p>
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2">
-                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                  <div className="rounded-lg bg-bg/75 px-2.5 py-2">
                     <p className="text-[10.5px] text-muted">蛋白质</p>
-                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.protein_g} g</p>
+                    <p className="num font-num mt-0.5 text-sm font-bold text-ink">{nutrition.protein_g} g</p>
                   </div>
-                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                  <div className="rounded-lg bg-bg/75 px-2.5 py-2">
                     <p className="text-[10.5px] text-muted">碳水</p>
-                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.carbs_g} g</p>
+                    <p className="num font-num mt-0.5 text-sm font-bold text-ink">{nutrition.carbs_g} g</p>
                   </div>
-                  <div className="rounded-lg bg-bg px-2.5 py-2">
+                  <div className="rounded-lg bg-bg/75 px-2.5 py-2">
                     <p className="text-[10.5px] text-muted">脂肪</p>
-                    <p className="num mt-0.5 text-sm font-bold text-ink">{nutrition.fat_g} g</p>
+                    <p className="num font-num mt-0.5 text-sm font-bold text-ink">{nutrition.fat_g} g</p>
                   </div>
                 </div>
                 <p className="mt-2 text-[10.5px] text-muted">
@@ -426,7 +444,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       {/* Tab 2: 图表 */}
       {tab === "charts" && (
         <div className="mt-3.5 space-y-3.5">
-          <section className="rounded-xl border border-line bg-elevated p-3.5">
+          <section className="smoked-glass rounded-xl p-3.5">
             <div className="flex items-center justify-between">
               <p className="text-[12px] font-bold text-ink">体重趋势（{unitLabel}）</p>
               <span className="text-[11px] text-muted">近 {weightHistory.length} 次</span>
@@ -447,7 +465,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             )}
           </section>
 
-          <section className="rounded-xl border border-line bg-elevated p-3.5">
+          <section className="smoked-glass rounded-xl p-3.5">
             <p className="text-[12px] font-bold text-ink">围度趋势（cm）</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {CIRCUMFERENCE_GROUPS.flatMap((g) => g.keys).map((k) => {
@@ -458,8 +476,9 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
                     type="button"
                     onClick={() => setChartMeasure(k)}
                     className={`pressable rounded-md px-2.5 py-1 text-[11px] font-bold ${
-                      on ? "bg-tint text-accent-text" : "border border-line bg-bg text-muted"
+                      on ? "bg-tint text-accent-text" : "smoked-glass text-muted"
                     }`}
+                    style={on ? { boxShadow: "0 0 10px var(--accent-glow)" } : undefined}
                   >
                     {KEY_LABELS[k]}
                   </button>
@@ -480,10 +499,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       {/* Tab 3: 记录 */}
       {tab === "records" && (
         <div className="mt-3.5 space-y-3.5">
-          <section className="rounded-xl border border-line bg-elevated p-3.5">
+          <section className="smoked-glass rounded-xl p-3.5">
             <p className="text-[12px] font-bold text-ink">围度与体脂记录</p>
             {metrics.entries.length ? (
-              <div className="mt-2 divide-y divide-line">
+              <div className="mt-2 divide-y divide-line/70">
                 {metrics.entries.slice(0, 40).map((entry) => (
                   <div
                     key={entry.id}
@@ -516,10 +535,10 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             )}
           </section>
 
-          <section className="rounded-xl border border-line bg-elevated p-3.5">
+          <section className="smoked-glass rounded-xl p-3.5">
             <p className="text-[12px] font-bold text-ink">体重记录</p>
             {weightHistory.length ? (
-              <div className="mt-2 divide-y divide-line">
+              <div className="mt-2 divide-y divide-line/70">
                 {[...weightHistory].reverse().map((w, idx) => (
                   <div
                     key={`${w.recorded_at}-${idx}`}
@@ -549,14 +568,15 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
               value={weightInput}
               onChange={(e) => setWeightInput(e.target.value)}
               placeholder={weightUnit === "jin" ? "例如 140" : "例如 70.5"}
-              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              className="num mt-3 w-full rounded-lg border border-line bg-bg/75 px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              style={{ fontSize: 16 }}
               autoFocus
             />
             <button
               type="button"
               disabled={savingWeight}
               onClick={() => void saveWeight()}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink disabled:opacity-50"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold disabled:opacity-50"
             >
               {savingWeight ? "保存中…" : "保存"}
             </button>
@@ -574,13 +594,14 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
               placeholder={weightUnit === "jin" ? "例如 130" : "例如 65"}
-              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              className="num mt-3 w-full rounded-lg border border-line bg-bg/75 px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              style={{ fontSize: 16 }}
               autoFocus
             />
             <button
               type="button"
               onClick={saveTarget}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold"
             >
               保存
             </button>
@@ -598,13 +619,14 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
               value={fatInput}
               onChange={(e) => setFatInput(e.target.value)}
               placeholder="例如 18.5"
-              className="num mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              className="num mt-3 w-full rounded-lg border border-line bg-bg/75 px-3 py-3 text-[16px] font-bold text-ink outline-none"
+              style={{ fontSize: 16 }}
               autoFocus
             />
             <button
               type="button"
               onClick={handleEstimateBodyFat}
-              className="pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-bg py-2.5 text-[12.5px] font-bold text-accent-text"
+              className="smoked-glass pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-[12.5px] font-bold text-accent-text"
             >
               <Sparkles className="h-3.5 w-3.5" />
               按围度估算体脂（需身高 + 脖围 + 腰围{profile.gender === "女" || profile.gender === "female" ? " + 臀围" : ""}）
@@ -612,7 +634,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             <button
               type="button"
               onClick={saveFat}
-              className="pressable mt-3 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+              className="cta-primary pressable mt-3 w-full rounded-full py-3 text-sm font-bold"
             >
               保存
             </button>
@@ -634,7 +656,8 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
                     value={groupDraft[k] || ""}
                     onChange={(e) => setGroupDraft((prev) => ({ ...prev, [k]: e.target.value }))}
                     placeholder="输入厘米数，如 36.5"
-                    className="num mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
+                    className="num mt-1 w-full rounded-lg border border-line bg-bg/75 px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
+                    style={{ fontSize: 16 }}
                   />
                 </div>
               ))}
@@ -642,7 +665,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             <button
               type="button"
               onClick={saveGroup}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-bold text-accent-ink"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold"
             >
               保存记录
             </button>
@@ -665,7 +688,7 @@ function BottomSheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-3" onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-2xl border border-line bg-elevated p-4 pb-[max(16px,env(safe-area-inset-bottom))]"
+        className="smoked-glass w-full max-w-md rounded-2xl p-4 pb-[max(16px,env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">

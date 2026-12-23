@@ -1,16 +1,35 @@
 ---
-description: H5 移动端样式底线——保工程兼容与多主题，不锁死页面布局与视觉设计
+description: H5 / App 液态玻璃 UI、4 套皮肤、动效与移动端工程强制规范（摘要版，完整规范见根目录 DESIGN_SYSTEM.md）
 alwaysApply: true
 ---
 
-# H5 样式底线（松绑版）
+# Gym Coach H5 UI 强制规范（v3.0 摘要）
 
-布局、卡片层次、信息排布、圆角节奏与视觉表现可按产品体验自由迭代，**不再强制**套用固定页面顺序、「每屏只能一个主按钮」或只用 `components.css` 旧类。
+完整设计规范、页面范式与后续模块（视频分析 FormCheck / 二期营养）落位指引见仓库根 [`DESIGN_SYSTEM.md`](../../DESIGN_SYSTEM.md)。改动任何 `web/src/` UI 必须严格遵守以下红线：
 
-仅保留以下 **5 条移动端工程底线**（防真机翻车与主题错乱）：
+1. **4 套皮肤全兼容（`shadow` / `emerald` / `crimson` / `light-violet` 浅色）**
+   - 严禁写死暗/亮十六进制裸色（如 `#09090B`、`#131316`、`text-white`、`bg-zinc-*`、`bg-ink`），统一使用 `web/src/index.css` 语义变量（`--bg`、`--ink`、`--muted`、`--text-3`、`--line`、`--accent-text`、`--accent-ink`、`--tint`、`--mask`）。
+   - 强调色文字**必须**用 `text-accent-text`（避免 `crimson` 暗红字发糊）；遮罩层**必须**用 `bg-[var(--mask)]`（严禁 `bg-ink/NN`）。
+   - **严禁使用 `color-mix()`**，半透明必须走 `--*-rgb` 三元组（如 `rgb(var(--accent-rgb) / 0.20)`）。
 
-1. **主题色走变量**：颜色优先使用 `gym-ui/tokens.css` 的语义变量（`--bg`、`--surface`、`--text-*`、`--accent`、`--accent-text` 等），避免写死裸色导致深色模式不可读；亮色品牌色当文字时注意对比度（用 `--accent-text`）。
-2. **iOS 输入框防缩放**：`input`、`textarea`、`select` 字号必须 `>= 16px`（低于 16px 在 iPhone Safari 聚焦会强制放大整页）。
-3. **数字等宽对齐**：计时器、重量、组次、统计数字加 `class="num"`（`tabular-nums`），防止跳数抖动。
-4. **帧率与触屏友好**：动效优先用 `transform` / `opacity`；`:hover` 样式包在 `@media (hover: hover) and (pointer: fine)` 内，避免手机点按粘滞。
-5. **视口高度**：全屏容器用 `100dvh`，不用 `100vh`（防手机浏览器地址栏遮挡底部）。
+2. **液态玻璃 4 级材质与 60fps 性能红线**
+   - 普通卡片/表单/列表：统一 `.smoked-glass rounded-2xl`（**禁止** `backdrop-filter`，不再新增旧版实心 `bg-elevated` 卡片）。
+   - 顶部主卡/核心结果卡：统一 `.hero-glass rounded-2xl`（同样**禁止** `backdrop-filter`）。
+   - **唯一允许真模糊（`.smoked-glass-float`）**：底部 `3+1` 悬浮导航胶囊、`vaul` 抽屉本体、`BackButton variant="glass"` 与吸底浮条。
+   - 按钮：主 CTA 用 `.cta-primary pressable rounded-full`，次按钮用 `.smoked-glass pressable rounded-full`。
+
+3. **公共组件与交互范式**
+   - 二级页返回键统一用 `<BackButton variant="glass" />`（紧凑顶栏可用 `variant="ghost"`），禁止新写 `ArrowLeft + 返回` 或方框返回键。
+   - 高频弹窗/选择器统一用 `vaul` Drawer（`smoked-glass-float rounded-t-[28px]` + `Drawer.Handle` + `bg-[var(--mask)]`；含输入传 `repositionInputs={false}`；滚动区标 `data-vaul-no-drag`）。
+   - 分享海报（`TrainingPoster` / `ReportPoster`）：中性暗黑底图（`web/public/poster/`）+ `360×480` 流式数据层 + `toPng` + `saveOrShareDataUrl`，周/月报海报统一放 `vaul` 抽屉按需预览导出。
+
+4. **Framer Motion 60fps 动效**
+   - 分段/周期切换统一 `layoutId` 滑动玻璃胶囊（`{ type: "spring", stiffness: 420, damping: 32 }`）；局部切换用 `<AnimatePresence mode="wait">`（`0.18~0.22s`）；列表级联 `staggerChildren <= 0.045s`。
+   - 只动画 `transform` 和 `opacity`，避免重排属性。
+
+5. **移动端真机底线**
+   - 所有 `<input>` / `<textarea>` / `<select>` 字号必须 `>= 16px`（`text-[16px]`，防 iOS 聚焦放大）。
+   - 数字/重量/组次/日期/百分比一律加 `.num` 或 `.font-num`（`tabular-nums`）。
+   - 触控反馈用 `.pressable`；`:hover` 必须包在 `@media (hover: hover) and (pointer: fine)` 内。
+   - 全屏容器用 `h-dvh`（不用 `100vh`）；脱离 `AppShell` 的全屏 `createPortal` 浮层必须自补顶部/底部 `safe-area-inset`。
+   - 改动完成后必须在 `web/` 运行 `npm run build`（`tsc -b && vite build`）确认零报错。

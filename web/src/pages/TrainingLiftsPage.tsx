@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { motion } from "framer-motion";
+import { ChevronRight, Search, X } from "lucide-react";
+import { BackButton } from "../components/BackButton";
 import { api } from "../lib/api";
 import { formatDaysAgo } from "../components/training/exerciseHistory";
 import {
@@ -13,6 +15,8 @@ import { MUSCLE_OPTIONS } from "../types";
 import type { ExerciseStat } from "../types";
 
 type SortKey = "frequent" | "recent";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
 
 export function TrainingLiftsPage() {
   const navigate = useNavigate();
@@ -79,42 +83,48 @@ export function TrainingLiftsPage() {
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <BackButton
+            variant="glass"
             onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-            aria-label="返回"
-            className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
+          />
           <h1 className="font-display text-lg font-bold tracking-tight">全部动作走势</h1>
         </div>
 
         {/* 2 档极简排序：常用 / 最近 */}
-        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
+        <div className="smoked-glass flex rounded-full p-[3px]">
           {(
             [
               ["frequent", "常用"],
               ["recent", "最近"],
             ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSort(key)}
-              className={`pressable rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-                sort === key ? "bg-elevated text-ink shadow-sm" : "text-muted"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          ).map(([key, label]) => {
+            const on = sort === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSort(key)}
+                className={`pressable relative rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                  on ? "text-ink" : "text-muted"
+                }`}
+              >
+                {on ? (
+                  <motion.span
+                    layoutId="lifts-sort-pill"
+                    className="smoked-glass absolute inset-0 rounded-full"
+                    transition={PILL_SPRING}
+                  />
+                ) : null}
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* 搜索 + 练过的部位筛选 */}
-      <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3">
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-bg px-3 py-2">
+      <section className="smoked-glass mt-3.5 rounded-2xl p-3">
+        <div className="flex items-center gap-2 rounded-xl bg-bg/75 px-3 py-2">
           <Search className="h-4 w-4 shrink-0 text-muted" />
           <input
             type="text"
@@ -122,6 +132,7 @@ export function TrainingLiftsPage() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索做过的动作"
             className="min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink outline-none placeholder:text-muted/70"
+            style={{ fontSize: 16 }}
           />
           {query && (
             <button
@@ -145,8 +156,11 @@ export function TrainingLiftsPage() {
                 className={`pressable shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
                   muscle === item.key
                     ? "bg-tint text-accent-text"
-                    : "border border-line bg-bg text-muted"
+                    : "smoked-glass text-muted"
                 }`}
+                style={
+                  muscle === item.key ? { boxShadow: "0 0 10px var(--accent-glow)" } : undefined
+                }
               >
                 {item.label}
                 <span className="num ml-1 text-[10px] opacity-70">{item.count}</span>
@@ -158,7 +172,7 @@ export function TrainingLiftsPage() {
 
       {isLoading && <p className="mt-6 text-center text-sm text-muted">加载中…</p>}
       {!isLoading && shown.length === 0 && (
-        <div className="mt-6 rounded-2xl border border-line bg-elevated p-6 text-center">
+        <div className="smoked-glass mt-6 rounded-2xl p-6 text-center">
           <p className="text-sm text-muted">
             {exercises.length === 0
               ? "完成一次训练后，这里会出现你的动作走势。"
@@ -168,7 +182,7 @@ export function TrainingLiftsPage() {
       )}
 
       {!isLoading && shown.length > 0 && (
-        <ul className="mt-3.5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-elevated">
+        <ul className="smoked-glass mt-3.5 divide-y divide-line/70 overflow-hidden rounded-2xl">
           {shown.map((exercise) => {
             const ago = formatDaysAgo(exercise.last_date);
             const count = exercise.session_count ?? 0;
@@ -239,11 +253,11 @@ export function TrainingLiftsPage() {
 
                   <div className="flex shrink-0 items-center gap-2">
                     <div className="text-right">
-                      <p className="num text-[14.5px] font-extrabold text-ink">
+                      <p className="num font-num text-[14.5px] font-extrabold text-ink">
                         {primaryText}
                       </p>
                       {deltaText && (
-                        <p className={`num mt-0.5 text-[11px] font-bold ${deltaTone}`}>
+                        <p className={`num font-num mt-0.5 text-[11px] font-bold ${deltaTone}`}>
                           {deltaText}
                         </p>
                       )}

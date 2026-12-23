@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { BackButton } from "../components/BackButton";
 import { toPng } from "html-to-image";
 import { TrainingPoster, buildPosterModel } from "../components/TrainingPoster";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
@@ -121,15 +121,7 @@ export function RecapPage() {
 
   return (
     <div className="recap-poster relative flex min-h-full flex-col px-5 pb-[max(32px,env(safe-area-inset-bottom))] pt-4 text-ink">
-      <button
-        type="button"
-        onClick={goBack}
-        className="pressable -ml-1 mb-1 inline-flex h-9 w-fit items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-ink"
-        aria-label="返回"
-      >
-        <ArrowLeft size={18} strokeWidth={2.25} />
-        返回今日
-      </button>
+      <BackButton variant="glass" onClick={goBack} ariaLabel="返回今日" className="mb-1" />
 
       {isLoading && <p className="mt-8 text-sm text-muted">正在打开结算…</p>}
 

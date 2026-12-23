@@ -23,7 +23,7 @@
 | 评测、目录 | §9–§10 |
 | 进行中大功能 | §11 |
 
-H5 样式底线见 `.cursor/rules/gym-ui.mdc`；设计 token 在 `gym-ui/`（该目录另有 `AGENTS.md`）。
+H5 完整 UI 与动效规范见仓库根 [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md)（v3.0），自动规则摘要见 `.cursor/rules/gym-ui.mdc`；`gym-ui/` 仅保留底层 CSS（`tokens.css` / `base.css` / `components.css`）。
 
 ## 技术栈（极简）
 

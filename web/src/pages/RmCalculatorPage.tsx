@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { ChevronLeft } from "lucide-react";
+import { motion } from "framer-motion";
+import { BackButton } from "../components/BackButton";
 import { usePreferencesStore, weightUnitLabel } from "../store/preferences";
 
 const REP_PRESETS = [1, 3, 5, 8, 10, 12] as const;
@@ -16,6 +16,16 @@ const INTENSITY_ROWS = [
   { pct: 65, reps: "14–15 次", zone: "肌耐力 / 技术" },
   { pct: 60, reps: "18–20 次", zone: "热身 / 耐力" },
 ] as const;
+
+const CASCADE = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.035 } },
+};
+
+const ITEM = {
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" as const } },
+};
 
 /** 常见配重片最小梯度取整：kg 取 2.5 倍数，斤取 5 倍数 */
 function roundPlate(value: number, unit: "kg" | "jin"): string {
@@ -48,99 +58,101 @@ export function RmCalculatorPage() {
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3">
       <div className="flex items-center gap-2">
-        <Link
-          to="/me"
-          aria-label="返回"
-          className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Link>
+        <BackButton variant="glass" to="/me" />
         <h1 className="font-display text-lg font-bold tracking-tight">1RM / 配重计算器</h1>
       </div>
 
-      {/* 输入卡 */}
-      <section className="mt-4 rounded-xl border border-line bg-elevated p-4">
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-[11px] font-bold text-muted">完成重量（{unitLabel}）</label>
-            <input
-              type="number"
-              inputMode="decimal"
-              value={weightStr}
-              onChange={(e) => setWeightStr(e.target.value)}
-              placeholder="0"
-              className="num mt-1.5 w-full rounded-lg border border-line bg-bg px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
-            />
+      <motion.div initial="hidden" animate="show" variants={CASCADE}>
+        {/* 输入卡 */}
+        <motion.section variants={ITEM} className="smoked-glass mt-4 rounded-2xl p-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] font-bold text-muted">完成重量（{unitLabel}）</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={weightStr}
+                onChange={(e) => setWeightStr(e.target.value)}
+                placeholder="0"
+                className="num font-num mt-1.5 w-full rounded-lg border border-line bg-bg/75 px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
+                style={{ fontSize: 16 }}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-muted">连续完成次数</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={30}
+                value={repsStr}
+                onChange={(e) => setRepsStr(e.target.value)}
+                onBlur={() => {
+                  const n = Number(repsStr);
+                  const clamped = Number.isFinite(n) && n >= 1 ? Math.min(30, Math.round(n)) : 1;
+                  setRepsStr(String(clamped));
+                }}
+                className="num font-num mt-1.5 w-full rounded-lg border border-line bg-bg/75 px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
+                style={{ fontSize: 16 }}
+              />
+            </div>
           </div>
-          <div>
-            <label className="text-[11px] font-bold text-muted">连续完成次数</label>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={30}
-              value={repsStr}
-              onChange={(e) => setRepsStr(e.target.value)}
-              onBlur={() => {
-                const n = Number(repsStr);
-                const clamped = Number.isFinite(n) && n >= 1 ? Math.min(30, Math.round(n)) : 1;
-                setRepsStr(String(clamped));
-              }}
-              className="num mt-1.5 w-full rounded-lg border border-line bg-bg px-3 py-2.5 text-[16px] font-bold text-ink outline-none"
-            />
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {REP_PRESETS.map((r) => {
+              const on = reps === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRepsStr(String(r))}
+                  style={on ? { boxShadow: "0 0 10px var(--accent-glow)" } : undefined}
+                  className={`pressable num font-num rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
+                    on ? "bg-tint text-accent-text" : "smoked-glass text-muted"
+                  }`}
+                >
+                  {r} 次
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </motion.section>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {REP_PRESETS.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRepsStr(String(r))}
-              className={`pressable num rounded-md px-2.5 py-1 text-[11.5px] font-bold ${
-                reps === r ? "bg-tint text-accent-text" : "border border-line bg-bg text-muted"
-              }`}
-            >
-              {r} 次
-            </button>
-          ))}
-        </div>
-
-        <div className="mt-4 border-t border-line pt-3.5">
+        <motion.section variants={ITEM} className="hero-glass mt-3.5 rounded-2xl p-4">
           <p className="text-[11px] font-bold text-muted">预估极限 1RM</p>
-          <p className="num mt-1 text-3xl font-bold leading-none text-accent-text">
+          <p className="num font-num mt-1 text-3xl font-bold leading-none text-accent-text">
             {oneRm != null ? oneRm : "—"}
             <small className="ml-1.5 text-sm font-medium text-muted">{unitLabel}</small>
           </p>
           <p className="mt-1.5 text-[11px] text-muted">
             按 Epley 公式估算，适合用来规划正式组配重区间。
           </p>
-        </div>
-      </section>
+        </motion.section>
 
-      {/* 强度百分比对照表 */}
-      <section className="mt-3.5 rounded-xl border border-line bg-elevated p-3.5">
-        <p className="text-[11px] font-bold text-muted">各强度配重参考</p>
-        <div className="mt-2 divide-y divide-line">
-          {INTENSITY_ROWS.map((row) => {
-            const target = oneRm != null ? roundPlate((oneRm * row.pct) / 100, weightUnit) : "—";
-            return (
-              <div key={row.pct} className="flex items-center justify-between py-2.5 text-[13px]">
-                <div className="flex items-center gap-2.5">
-                  <span className="num w-11 font-bold text-ink">{row.pct}%</span>
-                  <span className="text-[12px] text-muted">{row.zone}</span>
+        {/* 强度百分比对照表 */}
+        <motion.section variants={ITEM} className="smoked-glass mt-3.5 rounded-2xl p-3.5">
+          <p className="text-[11px] font-bold text-muted">各强度配重参考</p>
+          <div className="mt-2 divide-y divide-line/70">
+            {INTENSITY_ROWS.map((row) => {
+              const target = oneRm != null ? roundPlate((oneRm * row.pct) / 100, weightUnit) : "—";
+              return (
+                <div key={row.pct} className="flex items-center justify-between py-2.5 text-[13px]">
+                  <div className="flex items-center gap-2.5">
+                    <span className="num font-num w-11 font-bold text-ink">{row.pct}%</span>
+                    <span className="text-[12px] text-muted">{row.zone}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="num font-num text-[12px] text-muted">{row.reps}</span>
+                    <span className="num font-num w-16 text-right font-bold text-ink">
+                      {target} {unitLabel}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="num text-[12px] text-muted">{row.reps}</span>
-                  <span className="num w-16 text-right font-bold text-ink">
-                    {target} {unitLabel}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+              );
+            })}
+          </div>
+        </motion.section>
+      </motion.div>
     </div>
   );
 }

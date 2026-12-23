@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BookOpen,
-  ChevronLeft,
   ChevronRight,
   MessageSquare,
   Sparkles,
 } from "lucide-react";
+import { BackButton } from "../components/BackButton";
 import { api } from "../lib/api";
 import { WeightTrendChart } from "../components/dashboard/WeightTrendChart";
 import {
@@ -25,6 +26,8 @@ import {
 import type { ExerciseHistoryResponse } from "../types";
 
 type ChartMetric = "weight" | "1rm" | "volume" | "reps";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
 
 function calcEpley1Rm(weight: number | null, reps: number | null): number | null {
   if (weight == null || weight <= 0) return null;
@@ -209,17 +212,10 @@ export function ExerciseTrendPage() {
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          aria-label="返回"
-          className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-md border border-line bg-elevated text-ink"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
+        <BackButton variant="glass" onClick={() => navigate(-1)} />
         <Link
           to={guideTo}
-          className="pressable inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-[11.5px] font-bold text-ink"
+          className="smoked-glass pressable inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11.5px] font-bold text-ink"
         >
           <BookOpen className="h-3.5 w-3.5 text-accent-text" />
           动作要领
@@ -251,28 +247,39 @@ export function ExerciseTrendPage() {
       </div>
 
       {/* 方案 A：顶部 2 格轻 Tab（数据趋势 | 历史记录） */}
-      <div className="mt-3.5 flex rounded-[12px] bg-line/80 p-[3px]">
-        <button
-          type="button"
-          onClick={() => setActiveTab("trend")}
-          className={`pressable flex-1 rounded-[9px] py-1.5 text-[12.5px] font-bold ${
-            activeTab === "trend" ? "bg-elevated text-ink shadow-sm" : "text-muted"
-          }`}
-        >
-          数据趋势
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("history")}
-          className={`pressable flex-1 rounded-[9px] py-1.5 text-[12.5px] font-bold ${
-            activeTab === "history" ? "bg-elevated text-ink shadow-sm" : "text-muted"
-          }`}
-        >
-          做组记录
-          {history.length > 0 && (
-            <span className="num ml-1 text-[11px] opacity-70">({history.length})</span>
-          )}
-        </button>
+      <div className="smoked-glass mt-3.5 flex rounded-full p-[3px]">
+        {(
+          [
+            ["trend", "数据趋势"],
+            ["history", "做组记录"],
+          ] as const
+        ).map(([key, label]) => {
+          const on = activeTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setActiveTab(key)}
+              className={`pressable relative flex-1 rounded-full py-1.5 text-[12.5px] font-bold ${
+                on ? "text-ink" : "text-muted"
+              }`}
+            >
+              {on ? (
+                <motion.span
+                  layoutId="exercise-trend-tab-pill"
+                  className="smoked-glass absolute inset-0 rounded-full"
+                  transition={PILL_SPRING}
+                />
+              ) : null}
+              <span className="relative z-10">
+                {label}
+                {key === "history" && history.length > 0 && (
+                  <span className="num font-num ml-1 text-[11px] opacity-70">({history.length})</span>
+                )}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {activeTab === "trend" ? (
@@ -330,7 +337,7 @@ export function ExerciseTrendPage() {
 
           {/* 2. 直白状态判定 + 趋势图 */}
           {verdict && (
-            <div className="mt-3.5 flex items-center gap-2.5 rounded-2xl border border-line bg-elevated px-3.5 py-2.5">
+            <div className="smoked-glass mt-3.5 flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5">
               <span
                 className={`shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-extrabold ${VERDICT_BADGE_CLS[verdict.tone]}`}
               >
@@ -346,7 +353,7 @@ export function ExerciseTrendPage() {
           )}
 
           {chartPoints.length > 0 && (
-            <section className="mt-3 rounded-2xl border border-line bg-elevated p-3.5">
+            <section className="smoked-glass mt-3 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <p className="text-[12px] font-bold text-ink">
@@ -359,51 +366,72 @@ export function ExerciseTrendPage() {
                           : "最大重量走势"}
                   </p>
                   {history.length > 10 && (
-                    <button
-                      type="button"
-                      onClick={() => setRange((r) => (r === "10" ? "all" : "10"))}
-                      className="pressable rounded-md bg-bg px-1.5 py-0.5 text-[10px] font-bold text-muted"
-                    >
-                      {range === "10" ? "近10场 ▾" : "全部 ▾"}
-                    </button>
+                    <div className="smoked-glass flex rounded-full p-0.5">
+                      {(
+                        [
+                          ["10", "近10场"],
+                          ["all", "全部"],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const on = range === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setRange(key)}
+                            className={`pressable relative rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                              on ? "text-ink" : "text-muted"
+                            }`}
+                          >
+                            {on ? (
+                              <motion.span
+                                layoutId="exercise-trend-range-pill"
+                                className="smoked-glass absolute inset-0 rounded-full"
+                                transition={PILL_SPRING}
+                              />
+                            ) : null}
+                            <span className="relative z-10">{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
 
                 {!isBodyweightOnly && (
-                  <div className="flex shrink-0 rounded-lg bg-bg p-0.5">
-                    {hasWeight && (
-                      <>
+                  <div className="smoked-glass flex shrink-0 rounded-full p-0.5">
+                    {(
+                      [
+                        ...(hasWeight
+                          ? ([
+                              ["weight", "重量"],
+                              ["1rm", "1RM"],
+                            ] as const)
+                          : []),
+                        ...(hasVolume ? ([["volume", "容量"]] as const) : []),
+                      ] as const
+                    ).map(([key, label]) => {
+                      const on = chartMetric === key;
+                      return (
                         <button
+                          key={key}
                           type="button"
-                          onClick={() => setMetric("weight")}
-                          className={`pressable rounded-md px-2 py-1 text-[10.5px] font-bold ${
-                            chartMetric === "weight" ? "bg-elevated text-ink shadow-sm" : "text-muted"
+                          onClick={() => setMetric(key)}
+                          className={`pressable relative rounded-full px-2 py-1 text-[10.5px] font-bold ${
+                            on ? "text-ink" : "text-muted"
                           }`}
                         >
-                          重量
+                          {on ? (
+                            <motion.span
+                              layoutId="exercise-trend-metric-pill"
+                              className="smoked-glass absolute inset-0 rounded-full"
+                              transition={PILL_SPRING}
+                            />
+                          ) : null}
+                          <span className="relative z-10">{label}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setMetric("1rm")}
-                          className={`pressable rounded-md px-2 py-1 text-[10.5px] font-bold ${
-                            chartMetric === "1rm" ? "bg-elevated text-ink shadow-sm" : "text-muted"
-                          }`}
-                        >
-                          1RM
-                        </button>
-                      </>
-                    )}
-                    {hasVolume && (
-                      <button
-                        type="button"
-                        onClick={() => setMetric("volume")}
-                        className={`pressable rounded-md px-2 py-1 text-[10.5px] font-bold ${
-                          chartMetric === "volume" ? "bg-elevated text-ink shadow-sm" : "text-muted"
-                        }`}
-                      >
-                        容量
-                      </button>
-                    )}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -412,11 +440,21 @@ export function ExerciseTrendPage() {
                 {isLoading ? (
                   <p className="py-8 text-center text-sm text-muted">加载中…</p>
                 ) : (
-                  <WeightTrendChart
-                    points={chartPoints}
-                    metric={chartMetric}
-                    unit={weightUnit}
-                  />
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={`${chartMetric}-${range}`}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <WeightTrendChart
+                        points={chartPoints}
+                        metric={chartMetric}
+                        unit={weightUnit}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
                 )}
               </div>
             </section>
@@ -424,7 +462,7 @@ export function ExerciseTrendPage() {
 
           {/* 3. 下次怎么练 + RM 速查 + AI 教练动态快捷提问 */}
           {history.length > 0 ? (
-            <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
+            <section className="smoked-glass mt-3.5 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-accent-text">
                   <Sparkles className="h-3.5 w-3.5" />
@@ -454,7 +492,7 @@ export function ExerciseTrendPage() {
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted">{coaching.reason}</p>
 
               {coaching.rmTable.length > 0 && (
-                <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-bg p-2 text-center">
+                <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-bg/75 p-2 text-center">
                   {coaching.rmTable.map((item) => (
                     <div key={item.rm}>
                       <p className="text-[10px] font-semibold text-muted">{item.rm}RM</p>
@@ -469,7 +507,7 @@ export function ExerciseTrendPage() {
                 </div>
               )}
 
-              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-line pt-3">
+              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-line/70 pt-3">
                 {coaching.prompts.map((item) => (
                   <button
                     key={item.label}
@@ -485,7 +523,7 @@ export function ExerciseTrendPage() {
             </section>
           ) : (
             !isLoading && (
-              <div className="mt-4 rounded-2xl border border-line bg-elevated p-6 text-center">
+              <div className="smoked-glass mt-4 rounded-2xl p-6 text-center">
                 <p className="text-sm text-muted">完成并勾选组次后，这里会出现走势与配重建议。</p>
               </div>
             )
@@ -497,7 +535,7 @@ export function ExerciseTrendPage() {
           {isLoading ? (
             <p className="mt-6 text-center text-sm text-muted">加载中…</p>
           ) : history.length === 0 ? (
-            <div className="rounded-2xl border border-line bg-elevated p-6 text-center">
+            <div className="smoked-glass rounded-2xl p-6 text-center">
               <p className="text-sm text-muted">完成并勾选组次后会出现在这里。</p>
             </div>
           ) : (
@@ -512,7 +550,7 @@ export function ExerciseTrendPage() {
                 return (
                   <article
                     key={`${p.date}-${p.sessionId}`}
-                    className="rounded-2xl border border-line bg-elevated px-4 py-3.5"
+                    className="smoked-glass rounded-2xl px-4 py-3.5"
                   >
                     {/* 场次头部 */}
                     <div className="flex items-start justify-between gap-2">
@@ -562,7 +600,7 @@ export function ExerciseTrendPage() {
 
                     {/* 极简单列组明细：左序号固定宽 / 中重量左对齐 / 右体感固定宽 */}
                     {p.sets.length > 0 && (
-                      <div className="mt-2.5 divide-y divide-line/60 border-t border-line pt-1">
+                      <div className="mt-2.5 divide-y divide-line/70 border-t border-line/70 pt-1">
                         {p.sets.map((s, idx) => {
                           if (!s.isWarmup) workingIndex += 1;
                           const isTop =
@@ -627,10 +665,10 @@ function StatTile({
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-line bg-elevated px-3 py-2.5">
+    <div className="hero-glass rounded-xl px-3 py-2.5">
       <p className="text-[11px] font-semibold text-muted">{label}</p>
       <p
-        className={`num mt-1 truncate text-lg font-bold leading-none ${
+        className={`num font-num mt-1 truncate text-lg font-bold leading-none ${
           accent ? "text-accent-text" : "text-ink"
         }`}
       >

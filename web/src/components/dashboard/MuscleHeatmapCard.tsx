@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { motion } from "framer-motion";
 import type { MusclePulse } from "../../types";
 import {
   BODY_MUSCLES,
@@ -6,6 +7,8 @@ import {
   type BodyFace,
   type BodyMuscle,
 } from "../BodyAnatomySvg";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
 
 type Props = {
   pulse: MusclePulse[] | undefined | null;
@@ -54,14 +57,14 @@ export function MuscleHeatmapCard({ pulse }: Props) {
   const hasHistory = maxCount > 0;
 
   return (
-    <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
+    <section className="smoked-glass mt-3.5 rounded-2xl p-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-1.5">
           <p className="text-[11px] font-bold text-muted">近期部位分布</p>
           <span className="text-[10px] text-muted/75">近 30 天</span>
         </div>
         {hasHistory && (
-          <div className="flex rounded-lg bg-bg p-0.5">
+          <div className="relative flex rounded-lg bg-bg/70 p-0.5">
             {(
               [
                 ["front", "正面"],
@@ -72,11 +75,18 @@ export function MuscleHeatmapCard({ pulse }: Props) {
                 key={id}
                 type="button"
                 onClick={() => setFace(id)}
-                className={`pressable rounded-md px-2.5 py-0.5 text-[10.5px] font-bold ${
-                  face === id ? "bg-elevated text-ink shadow-sm" : "text-muted"
+                className={`pressable relative rounded-md px-2.5 py-0.5 text-[10.5px] font-bold ${
+                  face === id ? "text-ink" : "text-muted"
                 }`}
               >
-                {label}
+                {face === id ? (
+                  <motion.span
+                    layoutId="heatmap-face-pill"
+                    className="smoked-glass absolute inset-0 rounded-md"
+                    transition={PILL_SPRING}
+                  />
+                ) : null}
+                <span className="relative z-10">{label}</span>
               </button>
             ))}
           </div>
@@ -124,7 +134,7 @@ export function MuscleHeatmapCard({ pulse }: Props) {
                   >
                     {r.muscle}
                   </span>
-                  <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-bg">
+                  <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-bg/70">
                     {r.count > 0 && (
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-text)] transition-all"

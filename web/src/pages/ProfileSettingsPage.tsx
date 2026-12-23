@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { motion } from "framer-motion";
+import { BackButton } from "../components/BackButton";
 import { DateWheelPickerSheet } from "../components/WheelPickerSheet";
 import { api } from "../lib/api";
 import {
@@ -27,6 +28,16 @@ function currentEquipment(profile: Profile): string[] {
   const prefs = profile.preferences || [];
   return prefs.length ? prefs : [...DEFAULT_EQUIPMENT];
 }
+
+const CASCADE = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.035 } },
+};
+
+const ITEM = {
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" as const } },
+};
 
 /** 训练资料：分组卡 + 画像摘要（方案 A） */
 export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: Props) {
@@ -118,21 +129,22 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
 
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3">
-      <Link to="/me" className="pressable -ml-1 mb-1 inline-flex w-fit text-[12px] font-bold text-muted">
-        ‹ 我的
-      </Link>
-      <h1 className="font-display text-[26px] font-bold tracking-tight">训练资料</h1>
+      <div className="flex items-center gap-2">
+        <BackButton variant="glass" to="/me" />
+        <h1 className="font-display text-[26px] font-bold tracking-tight">训练资料</h1>
+      </div>
 
-      <section className="mt-4 rounded-xl border border-line bg-tint/40 px-3.5 py-3">
+      <motion.div initial="hidden" animate="show" variants={CASCADE}>
+      <motion.section variants={ITEM} className="smoked-glass mt-4 rounded-2xl px-3.5 py-3">
         <p className="text-[11px] font-bold text-muted">你的画像</p>
         <p className="mt-1 text-sm font-bold">
           {profile.experience} · {profile.goal} · 每周 {profile.days_per_week} 练
           {(profile.injuries || []).length > 0 ? ` · 避伤：${profile.injuries.join("、")}` : ""}
         </p>
         <p className="mt-1 text-[11px] text-muted">排课会按这套画像挑动作和容量</p>
-      </section>
+      </motion.section>
 
-      <section className="mt-3 rounded-xl border border-line bg-elevated p-3.5">
+      <motion.section variants={ITEM} className="smoked-glass mt-3 rounded-2xl p-3.5">
         <p className="text-[11px] font-bold text-muted">伤病与避练</p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {AVOID_PARTS.map((part) => {
@@ -144,7 +156,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 disabled={busy}
                 onClick={() => toggleInjuryPart(part.stored, part.label)}
                 className={`rounded-full px-2.5 py-1 text-[12px] font-bold ${
-                  on ? "bg-tint text-[color:var(--warn)]" : "border border-line bg-bg text-muted"
+                  on ? "bg-tint text-[color:var(--warn)]" : "smoked-glass text-muted"
                 }`}
               >
                 {part.label}
@@ -176,19 +188,20 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             value={injuryDraft}
             onChange={(e) => setInjuryDraft(e.target.value)}
             placeholder="补充伤病说明"
-            className="min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-2 text-[16px] text-ink"
+            className="min-w-0 flex-1 rounded-md border border-line bg-bg/75 px-3 py-2 text-[16px] text-ink"
+            style={{ fontSize: 16 }}
           />
           <button
             type="button"
             disabled={busy || !injuryDraft.trim()}
             onClick={addInjuryNote}
-            className="rounded-md bg-accent px-3 py-2 text-[12px] font-bold text-accent-ink disabled:opacity-50"
+            className="cta-primary pressable rounded-full px-3 py-2 text-[12px] font-bold disabled:opacity-50"
           >
             添加
           </button>
         </div>
         {(profile.avoid_exercises || []).length > 0 && (
-          <div className="mt-3 border-t border-line pt-2.5">
+          <div className="mt-3 border-t border-line/70 pt-2.5">
             <p className="text-[11px] text-muted">避练动作</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {(profile.avoid_exercises || []).map((name) => (
@@ -197,7 +210,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                   type="button"
                   disabled={busy}
                   onClick={() => removeAvoid(name)}
-                  className="rounded-full border border-line px-2 py-0.5 text-[12px] text-muted"
+                  className="smoked-glass rounded-full px-2 py-0.5 text-[12px] text-muted"
                 >
                   {name} ×
                 </button>
@@ -205,9 +218,9 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             </div>
           </div>
         )}
-      </section>
+      </motion.section>
 
-      <section className="mt-3 rounded-xl border border-line bg-elevated p-3.5">
+      <motion.section variants={ITEM} className="smoked-glass mt-3 rounded-2xl p-3.5">
         <p className="text-[11px] font-bold text-muted">身体</p>
         <div className="mt-2 flex items-center justify-between gap-3">
           <button
@@ -217,7 +230,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             className="pressable text-left"
           >
             <p className="text-[12px] text-muted">身高</p>
-            <p className="num mt-0.5 text-base font-bold">
+            <p className="num font-num mt-0.5 text-base font-bold">
               {profile.height_cm != null ? `${profile.height_cm} cm` : "未填"}{" "}
               <span className="text-[11px] font-bold text-accent-text">修改 ›</span>
             </p>
@@ -229,13 +242,13 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             className="pressable text-right"
           >
             <p className="text-[12px] text-muted">体重</p>
-            <p className="num mt-0.5 text-base font-bold">
+            <p className="num font-num mt-0.5 text-base font-bold">
               {profile.weight_kg != null ? `${profile.weight_kg} kg` : "未填"}{" "}
               <span className="text-[11px] font-bold text-accent-text">记体重 ›</span>
             </p>
           </button>
         </div>
-        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/70 pt-3">
           <button
             type="button"
             disabled={busy}
@@ -255,7 +268,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             className="pressable text-right"
           >
             <p className="text-[12px] text-muted">出生日期</p>
-            <p className="num mt-0.5 text-sm font-bold">
+            <p className="num font-num mt-0.5 text-sm font-bold">
               {formatBirthDateLabel(profile.birth_date ?? null)}{" "}
               <span className="text-[11px] font-bold text-accent-text">修改 ›</span>
             </p>
@@ -265,11 +278,11 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
           <div className="mt-3 rounded-lg bg-tint/50 px-3 py-2.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-bold text-accent-text">每日热量参考（估算）</span>
-              <span className="num font-bold text-ink">
+              <span className="num font-num font-bold text-ink">
                 目标 {profile.nutrition.target_kcal} kcal
               </span>
             </div>
-            <p className="num mt-1 text-[11px] text-muted">
+            <p className="num font-num mt-1 text-[11px] text-muted">
               BMR {profile.nutrition.bmr} · TDEE {profile.nutrition.tdee} · 碳 {profile.nutrition.carbs_g}g / 蛋 {profile.nutrition.protein_g}g / 脂 {profile.nutrition.fat_g}g
             </p>
           </div>
@@ -278,9 +291,9 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             补全性别、出生日期、身高与体重后，即可在今日页解锁每日热量参考。
           </p>
         )}
-      </section>
+      </motion.section>
 
-      <section className="mt-3">
+      <motion.section variants={ITEM} className="mt-3">
         <p className="mb-2 text-[11px] font-bold text-muted">目标</p>
         <div className="grid grid-cols-2 gap-2">
           {GOALS.map((g) => {
@@ -291,8 +304,8 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 type="button"
                 disabled={busy}
                 onClick={() => void patch({ goal: g.value }, "目标已更新")}
-                className={`pressable relative rounded-xl border px-3 py-3 text-left disabled:opacity-50 ${
-                  on ? "border-transparent bg-tint" : "border-line bg-elevated"
+                className={`pressable relative rounded-2xl px-3 py-3 text-left disabled:opacity-50 ${
+                  on ? "bg-tint" : "smoked-glass"
                 }`}
               >
                 {on && (
@@ -304,9 +317,9 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
-      <section className="mt-4">
+      <motion.section variants={ITEM} className="mt-4">
         <p className="mb-2 text-[11px] font-bold text-muted">身份</p>
         <div className="grid gap-2">
           {EXPERIENCES.map((e) => {
@@ -317,8 +330,8 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 type="button"
                 disabled={busy}
                 onClick={() => void patch({ experience: e.value }, "身份已更新")}
-                className={`pressable relative rounded-xl border px-3 py-3 text-left disabled:opacity-50 ${
-                  on ? "border-transparent bg-tint" : "border-line bg-elevated"
+                className={`pressable relative rounded-2xl px-3 py-3 text-left disabled:opacity-50 ${
+                  on ? "bg-tint" : "smoked-glass"
                 }`}
               >
                 {on && (
@@ -330,9 +343,9 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
-      <section className="mt-4 rounded-xl border border-line bg-elevated px-3.5 py-3">
+      <motion.section variants={ITEM} className="smoked-glass mt-4 rounded-2xl px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-[11px] font-bold text-muted">节奏与活动量</p>
@@ -349,9 +362,9 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             修改 ›
           </button>
         </div>
-      </section>
+      </motion.section>
 
-      <section className="mt-4 rounded-xl border border-line bg-elevated p-3.5">
+      <motion.section variants={ITEM} className="smoked-glass mt-4 rounded-2xl p-3.5">
         <p className="text-[11px] font-bold text-muted">场地与器械</p>
         <p className="mt-1 text-[11px] text-muted">开关 = 我有 / 我没有</p>
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -363,22 +376,22 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 type="button"
                 disabled={busy}
                 onClick={() => toggleEquipment(e.value)}
-                className={`pressable flex items-center justify-between rounded-xl border px-3 py-3 text-left disabled:opacity-50 ${
-                  on ? "border-transparent bg-tint" : "border-line bg-bg"
+                className={`pressable flex items-center justify-between rounded-2xl px-3 py-3 text-left disabled:opacity-50 ${
+                  on ? "bg-tint" : "smoked-glass"
                 }`}
               >
                 <span className={`text-[13px] font-bold ${on ? "text-accent-text" : "text-ink"}`}>
                   {e.value}
                 </span>
                 <span
-                  className={`h-2.5 w-2.5 rounded-full ${on ? "bg-accent" : "border border-line bg-elevated"}`}
+                  className={`h-2.5 w-2.5 rounded-full ${on ? "bg-accent" : "border border-line bg-bg/75"}`}
                   aria-hidden
                 />
               </button>
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
       <button
         type="button"
@@ -395,6 +408,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
       >
         重新建画像
       </button>
+      </motion.div>
 
       {heightOpen &&
         createPortal(
@@ -402,7 +416,8 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             <input
               type="number"
               inputMode="decimal"
-              className="mt-3 w-full rounded-lg border border-line bg-bg px-3 py-3 text-[16px] font-bold outline-none"
+              className="num font-num mt-3 w-full rounded-lg border border-line bg-bg/75 px-3 py-3 text-[16px] font-bold outline-none"
+              style={{ fontSize: 16 }}
               value={heightDraft}
               placeholder="例如 172"
               onChange={(e) => setHeightDraft(e.target.value)}
@@ -410,7 +425,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             <button
               type="button"
               disabled={busy}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-extrabold text-accent-ink disabled:opacity-50"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-extrabold disabled:opacity-50"
               onClick={() => {
                 const n = Number(heightDraft);
                 const height_cm = !heightDraft || !Number.isFinite(n) || n <= 0 ? null : n;
@@ -437,7 +452,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                 −
               </button>
               <div className="text-center">
-                <p className="font-display text-4xl font-extrabold num">{weightDraft.toFixed(1)}</p>
+                <p className="font-display text-4xl font-extrabold num font-num">{weightDraft.toFixed(1)}</p>
                 <p className="text-xs text-muted">kg</p>
               </div>
               <button
@@ -453,7 +468,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             <button
               type="button"
               disabled={busy}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-extrabold text-accent-ink disabled:opacity-50"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-extrabold disabled:opacity-50"
               onClick={async () => {
                 setBusy(true);
                 try {
@@ -487,8 +502,8 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                   key={d}
                   type="button"
                   onClick={() => setDaysDraft(d)}
-                  className={`rounded-md py-2.5 text-sm font-extrabold ${
-                    daysDraft === d ? "bg-accent text-accent-ink" : "border border-line bg-elevated"
+                  className={`num font-num rounded-xl py-2.5 text-sm font-extrabold ${
+                    daysDraft === d ? "bg-accent text-accent-ink" : "smoked-glass"
                   }`}
                 >
                   {d}
@@ -502,10 +517,10 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                   key={item.value}
                   type="button"
                   onClick={() => setActivityDraft(item.value)}
-                  className={`rounded-md px-3 py-2 text-left text-xs ${
+                  className={`rounded-xl px-3 py-2 text-left text-xs ${
                     activityDraft === item.value
                       ? "bg-accent text-accent-ink"
-                      : "border border-line bg-elevated text-ink"
+                      : "smoked-glass text-ink"
                   }`}
                 >
                   <b className="block font-bold">{item.label}</b>
@@ -516,7 +531,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             <button
               type="button"
               disabled={busy}
-              className="pressable mt-4 w-full rounded-md bg-accent py-3 text-sm font-extrabold text-accent-ink disabled:opacity-50"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-extrabold disabled:opacity-50"
               onClick={() => {
                 void patch(
                   {
@@ -543,10 +558,10 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
                   type="button"
                   disabled={busy}
                   onClick={() => void patch({ gender: g }, "性别已更新").then(() => setGenderOpen(false))}
-                  className={`flex-1 rounded-md py-3 text-sm font-bold ${
+                  className={`flex-1 rounded-full py-3 text-sm font-bold ${
                     profile.gender === g
                       ? "bg-accent text-accent-ink"
-                      : "border border-line bg-bg text-ink"
+                      : "smoked-glass text-ink"
                   }`}
                 >
                   {g}
@@ -585,7 +600,7 @@ function Sheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center">
       <button type="button" className="absolute inset-0 bg-scrim" aria-label="关闭" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-line bg-elevated px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-4">
+      <div className="smoked-glass-float relative z-10 w-full max-w-md rounded-t-2xl px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold">{title}</h2>
           <button type="button" className="text-sm font-bold text-muted" onClick={onClose}>

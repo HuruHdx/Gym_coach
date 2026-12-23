@@ -15,7 +15,7 @@ export const TodayHeroCard = memo(function TodayHeroCard({ showPortrait, childre
   const meta = SKIN_META[skin];
 
   return (
-    <div className="smoked-glass relative mt-6 overflow-visible rounded-[24px] p-4">
+    <div className="hero-glass relative mt-6 overflow-visible rounded-[24px] p-4">
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px]">
         <motion.div
           key={`glow-${skin}`}
@@ -25,7 +25,7 @@ export const TodayHeroCard = memo(function TodayHeroCard({ showPortrait, childre
           transition={{ duration: 0.45 }}
           style={{
             background:
-              "radial-gradient(circle at 82% 55%, var(--accent-glow), transparent 68%)",
+              "radial-gradient(circle at 80% 48%, var(--accent-glow), transparent 66%)",
           }}
         />
       </div>

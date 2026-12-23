@@ -1,11 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "framer-motion";
 import {
   Activity,
   Calculator,
   ChevronRight,
   ClipboardList,
+  Palette,
   SlidersHorizontal,
   UserCog,
 } from "lucide-react";
@@ -33,6 +35,15 @@ type Props = {
   onUpdated: () => void;
   onLogout: () => void;
 };
+
+const ME_CARD_ENTER = {
+  initial: { opacity: 0, y: 10 },
+  animate: { opacity: 1, y: 0 },
+};
+
+function meCardTransition(index: number) {
+  return { duration: 0.24, delay: index * 0.04 };
+}
 
 export function MePage({ profile, onLogout }: Props) {
   const { skin } = useSkinStore();
@@ -95,25 +106,31 @@ export function MePage({ profile, onLogout }: Props) {
       </p>
 
       {/* 顶部个人名片卡 */}
-      <Link
-        to="/me/settings"
-        className="pressable mt-3 flex items-center gap-3 rounded-2xl border border-line bg-gradient-to-br from-[var(--hero-a)] via-elevated to-elevated px-3.5 py-3.5"
-      >
-        <div className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-line bg-elevated text-base font-semibold text-accent-text">
-          {letter}
-        </div>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-semibold tracking-tight text-ink">{name}</h1>
-          <p className="mt-0.5 text-[11.5px] text-muted">
-            {monthsTraining != null ? `训练第 ${monthsTraining} 个月 · ` : ""}
-            累计 {doneCount} 练 · 每周 {profile.days_per_week} 练
-          </p>
-        </div>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-      </Link>
+      <motion.div {...ME_CARD_ENTER} transition={meCardTransition(0)}>
+        <Link
+          to="/me/settings"
+          className="hero-glass pressable mt-3 flex items-center gap-3 rounded-2xl px-3.5 py-3.5"
+        >
+          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-[var(--accent)]/25 bg-[var(--tint)] text-base font-semibold text-accent-text">
+            {letter}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-xl font-semibold tracking-tight text-ink">{name}</h1>
+            <p className="mt-0.5 text-[11.5px] text-muted">
+              {monthsTraining != null ? `训练第 ${monthsTraining} 个月 · ` : ""}
+              累计 {doneCount} 练 · 每周 {profile.days_per_week} 练
+            </p>
+          </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+        </Link>
+      </motion.div>
 
       {/* 第 1 组：身体与教练档案 */}
-      <section className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated">
+      <motion.section
+        {...ME_CARD_ENTER}
+        transition={meCardTransition(1)}
+        className="smoked-glass mt-4 divide-y divide-line/70 overflow-hidden rounded-2xl"
+      >
         <MenuRow
           to="/me/body"
           icon={<Activity className="h-4 w-4 text-accent-text" />}
@@ -132,20 +149,28 @@ export function MePage({ profile, onLogout }: Props) {
           title="我的计划"
           value={planSummary}
         />
-      </section>
+      </motion.section>
 
       {/* 第 2 组：实用小工具 */}
-      <section className="mt-3.5 divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated">
+      <motion.section
+        {...ME_CARD_ENTER}
+        transition={meCardTransition(2)}
+        className="smoked-glass mt-3.5 divide-y divide-line/70 overflow-hidden rounded-2xl"
+      >
         <MenuRow
           to="/me/rm-calc"
           icon={<Calculator className="h-4 w-4 text-accent-text" />}
           title="1RM / 配重计算器"
           value="极限与训练重量"
         />
-      </section>
+      </motion.section>
 
       {/* 第 3 组：偏好与账号 */}
-      <section className="mt-3.5 divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated">
+      <motion.section
+        {...ME_CARD_ENTER}
+        transition={meCardTransition(3)}
+        className="smoked-glass mt-3.5 divide-y divide-line/70 overflow-hidden rounded-2xl"
+      >
         <button
           type="button"
           onClick={() => {
@@ -155,17 +180,19 @@ export function MePage({ profile, onLogout }: Props) {
           className="pressable flex w-full items-center gap-3 px-3.5 py-3.5 text-left"
         >
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-tint">
-            <SlidersHorizontal className="h-4 w-4 text-accent-text" />
+            <Palette className="h-4 w-4 text-accent-text" />
           </span>
           <span className="min-w-0 flex-1 text-[14px] font-semibold text-ink">外观主题</span>
-          <span className="max-w-[48%] truncate text-[12px] text-muted">{SKIN_LABEL[skin]}</span>
+          <span className="flex max-w-[48%] items-center gap-1.5 truncate text-[12px] text-muted">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
+            {SKIN_LABEL[skin]}
+          </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
         </button>
         <MenuRow
           to="/me/preferences"
           icon={<SlidersHorizontal className="h-4 w-4 text-accent-text" />}
           title="偏好设置"
-          value={SKIN_LABEL[skin]}
         />
         {!logoutAsk ? (
           <button
@@ -194,7 +221,7 @@ export function MePage({ profile, onLogout }: Props) {
             </button>
           </div>
         )}
-      </section>
+      </motion.section>
     </div>
   );
 }

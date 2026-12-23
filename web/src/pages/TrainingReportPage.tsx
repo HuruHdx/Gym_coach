@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Download, MessageSquare } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Drawer } from "vaul";
+import { ChevronLeft, ChevronRight, Download, ImageIcon, MessageSquare } from "lucide-react";
+import { BackButton } from "../components/BackButton";
 import { toPng } from "html-to-image";
 import { BODY_MUSCLES, BodyAnatomySvg, type BodyFace, type BodyMuscle } from "../components/BodyAnatomySvg";
+import { ReportPoster } from "../components/ReportPoster";
 import { api, fetchPeriodReport, resetCoachChat } from "../lib/api";
 import { saveOrShareDataUrl } from "../lib/native";
 import { feedbackError, toast } from "../feedback";
 import { usePreferencesStore, weightUnitLabel } from "../store/preferences";
 import type { TrainingSession } from "../types";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
 
 export function TrainingReportPage() {
   const navigate = useNavigate();
@@ -24,6 +30,7 @@ export function TrainingReportPage() {
   const [saving, setSaving] = useState(false);
   const [polls, setPolls] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const [posterOpen, setPosterOpen] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
 
   const { data: report, isLoading, isFetching, dataUpdatedAt } = useQuery({
@@ -119,9 +126,13 @@ export function TrainingReportPage() {
     if (!node || !report || saving) return;
     setSaving(true);
     try {
+      const posterImg = node.querySelector("img");
+      if (posterImg && !posterImg.complete) {
+        await posterImg.decode().catch(() => undefined);
+      }
       const dataUrl = await toPng(node, { pixelRatio: 2, cacheBust: true });
       const mode = await saveOrShareDataUrl(dataUrl, `训练报告-${report.period_key}.png`);
-      toast.ok(mode === "shared" ? "已调起系统分享" : "已保存训练报告长图");
+      toast.ok(mode === "shared" ? "已调起系统分享" : "已保存训练战报海报");
     } catch (e) {
       toast.err(feedbackError(e));
     } finally {
@@ -148,24 +159,22 @@ export function TrainingReportPage() {
     navigate("/coach");
   }
 
+  const unlocked = Boolean(report && !report.locked);
+
   return (
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <BackButton
+            variant="glass"
             onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-            aria-label="返回"
-            className="pressable grid h-9 w-9 place-items-center rounded-md border border-line bg-elevated text-ink"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
+          />
           <h1 className="font-display text-lg font-bold tracking-tight">
             {period === "week" ? "教练周报" : "教练月报"}
           </h1>
         </div>
 
-        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
+        <div className="relative flex rounded-[10px] bg-line/80 p-[3px]">
           {(["week", "month"] as const).map((p) => (
             <button
               key={p}
@@ -174,18 +183,24 @@ export function TrainingReportPage() {
                 setPeriod(p);
                 setOffset(0);
               }}
-              className={`pressable rounded-lg px-3 py-1 text-[11.5px] font-bold ${
-                period === p ? "bg-elevated text-ink shadow-sm" : "text-muted"
+              className={`pressable relative rounded-lg px-3 py-1 text-[11.5px] font-bold ${
+                period === p ? "text-ink" : "text-muted"
               }`}
             >
-              {p === "week" ? "周报" : "月报"}
+              {period === p ? (
+                <motion.span
+                  layoutId="report-period-pill"
+                  className="smoked-glass absolute inset-0 rounded-lg"
+                  transition={PILL_SPRING}
+                />
+              ) : null}
+              <span className="relative z-10">{p === "week" ? "周报" : "月报"}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* 周期翻页条 */}
-      <div className="mt-2 flex items-center justify-between rounded-xl border border-line bg-elevated px-3 py-2">
+      <div className="smoked-glass mt-2 flex items-center justify-between rounded-2xl px-3 py-2">
         <button
           type="button"
           disabled={offset <= -12}
@@ -209,254 +224,295 @@ export function TrainingReportPage() {
         </button>
       </div>
 
-      {isLoading ? (
-        <div className="mt-4 space-y-3" aria-busy="true">
-          <p className="text-[12px] text-muted">正在汇总本期训练数据…</p>
-          <div className="h-36 animate-pulse rounded-2xl bg-line/60" />
-          <div className="h-44 animate-pulse rounded-2xl bg-line/60" />
-        </div>
-      ) : !report ? (
-        <p className="mt-8 text-center text-sm text-muted">报告加载失败，请稍后重试。</p>
-      ) : report.locked ? (
-        <div className="mt-4 rounded-[22px] border border-line bg-elevated p-5 text-center">
-          <span className="rounded-full bg-tint px-3 py-1 text-[11px] font-extrabold text-accent-text">
-            暂未解锁报告
-          </span>
-          <h2 className="mt-3 font-display text-[19px] font-extrabold text-ink">
-            {report.period_label}
-          </h2>
-          <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
-            {report.stats.sessions === 0
-              ? "这个周期还没有已完成的训练记录。"
-              : `近 30 天已完成 ${report.completed_count}/${report.min_required} 场，练满 ${report.min_required} 场即可解锁完整教练周期诊断，避免数据太少瞎分析。`}
-          </p>
-          <div className="mx-auto mt-4 h-2 w-48 overflow-hidden rounded-full bg-line">
-            <div
-              className="h-full rounded-full bg-accent transition-all"
-              style={{
-                width: `${Math.min(100, Math.round((report.completed_count / report.min_required) * 100))}%`,
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            className="pressable mt-5 w-full rounded-xl bg-accent py-3 text-[13px] font-extrabold text-accent-ink"
-          >
-            去今日页开练 ›
-          </button>
-        </div>
-      ) : (
-        <>
-          <div
-            ref={reportRef}
-            className="mt-3 space-y-3 rounded-[24px] border border-line bg-bg p-3.5"
-          >
-            {/* 头部海报卡 */}
-            <div className="rounded-[20px] border border-line bg-gradient-to-br from-[var(--tint)] via-elevated to-elevated p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
-                  GYM COACH · {period === "week" ? "WEEKLY REPORT" : "MONTHLY REPORT"}
-                </span>
-                <span className="rounded-md bg-elevated/80 px-2 py-0.5 text-[10px] font-bold text-accent-text">
-                  {report.is_sealed ? "已封板" : "进行中"}
-                </span>
-              </div>
-              <h1 className="mt-2 font-display text-[21px] font-extrabold leading-snug text-ink">
-                {report.ai_summary?.headline || report.period_label}
-              </h1>
-              <p className="mt-1 text-[11.5px] font-semibold text-muted">
-                {report.start_date} 至 {report.end_date}
-                {report.stats.total_minutes > 0 ? ` · ${report.stats.total_minutes} 分钟` : ""}
-              </p>
-
-              <div className="mt-4 grid grid-cols-4 gap-2 border-t border-line pt-3 text-center">
-                <StatBox label="完成" value={String(report.stats.sessions)} unit="场" />
-                <StatBox
-                  label="总容量"
-                  value={
-                    periodVolumeKg > 0
-                      ? Math.round(periodVolumeKg * weightFactor).toLocaleString("zh-CN")
-                      : "—"
-                  }
-                  unit={periodVolumeKg > 0 ? unitLabel : ""}
-                />
-                <StatBox label="组数" value={String(report.stats.total_sets)} unit="组" />
-                <StatBox label="PR" value={String(report.stats.pr_count)} unit="个" highlight />
-              </div>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`${period}-${offset}-${report?.locked ? "locked" : report ? "ready" : isLoading ? "loading" : "empty"}`}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18 }}
+        >
+          {isLoading ? (
+            <div className="mt-4 space-y-3" aria-busy="true">
+              <p className="text-[12px] text-muted">正在汇总本期训练数据…</p>
+              <div className="hero-glass h-36 animate-pulse rounded-2xl" />
+              <div className="smoked-glass h-44 animate-pulse rounded-2xl" />
             </div>
+          ) : !report ? (
+            <p className="mt-8 text-center text-sm text-muted">报告加载失败，请稍后重试。</p>
+          ) : report.locked ? (
+            <div className="smoked-glass mt-4 rounded-2xl p-5 text-center">
+              <span className="rounded-full bg-tint px-3 py-1 text-[11px] font-extrabold text-accent-text">
+                暂未解锁报告
+              </span>
+              <h2 className="mt-3 font-display text-[19px] font-extrabold text-ink">
+                {report.period_label}
+              </h2>
+              <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
+                {report.stats.sessions === 0
+                  ? "这个周期还没有已完成的训练记录。"
+                  : `近 30 天已完成 ${report.completed_count}/${report.min_required} 场，练满 ${report.min_required} 场即可解锁完整教练周期诊断，避免数据太少瞎分析。`}
+              </p>
+              <div className="mx-auto mt-4 h-2 w-48 overflow-hidden rounded-full bg-line">
+                <div
+                  className="h-full rounded-full bg-accent transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((report.completed_count / report.min_required) * 100))}%`,
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate("/")}
+                className="cta-primary pressable mt-5 w-full rounded-xl py-3 text-[13px] font-extrabold"
+              >
+                去今日页开练 ›
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="hero-glass mt-3 rounded-2xl p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
+                    GYM COACH · {period === "week" ? "WEEKLY REPORT" : "MONTHLY REPORT"}
+                  </span>
+                  <span className="rounded-md bg-tint px-2 py-0.5 text-[10px] font-bold text-accent-text">
+                    {report.is_sealed ? "已封板" : "进行中"}
+                  </span>
+                </div>
+                <h1 className="mt-2 font-display text-[21px] font-extrabold leading-snug text-ink">
+                  {report.ai_summary?.headline || report.period_label}
+                </h1>
+                <p className="mt-1 text-[11.5px] font-semibold text-muted">
+                  {report.start_date} 至 {report.end_date}
+                  {report.stats.total_minutes > 0 ? ` · ${report.stats.total_minutes} 分钟` : ""}
+                </p>
 
-            {/* 部位热力分布 */}
-            <div className="rounded-[20px] border border-line bg-elevated p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-[13px] font-extrabold text-ink">周期部位分布</p>
-                <div className="flex rounded-full border border-line bg-bg p-0.5">
-                  {(
-                    [
-                      ["front", "正面"],
-                      ["back", "背面"],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setFace(id)}
-                      className={`pressable rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
-                        face === id ? "bg-accent text-accent-ink" : "text-muted"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                <div className="mt-4 grid grid-cols-4 gap-2 border-t border-line/70 pt-3 text-center">
+                  <StatBox label="完成" value={String(report.stats.sessions)} unit="场" />
+                  <StatBox
+                    label="总容量"
+                    value={
+                      periodVolumeKg > 0
+                        ? Math.round(periodVolumeKg * weightFactor).toLocaleString("zh-CN")
+                        : "—"
+                    }
+                    unit={periodVolumeKg > 0 ? unitLabel : ""}
+                  />
+                  <StatBox label="组数" value={String(report.stats.total_sets)} unit="组" />
+                  <StatBox label="PR" value={String(report.stats.pr_count)} unit="个" highlight />
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-3.5">
-                <BodyAnatomySvg mode="heatmap" face={face} levels={levels} />
-                <div className="min-w-0 flex-1 space-y-2">
-                  {sortedMuscles.map((item) => (
-                    <div key={item.muscle} className="flex items-center gap-2">
-                      <span className="w-7 shrink-0 text-[11.5px] font-bold text-ink">
-                        {item.muscle}
-                      </span>
-                      <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-bg">
-                        {item.count > 0 && (
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-text)] transition-all"
-                            style={{ width: `${item.pct}%` }}
-                          />
-                        )}
-                      </div>
-                      <span
-                        className={`num w-7 shrink-0 text-right text-[11px] font-bold ${
-                          item.count > 0 ? "text-ink" : "text-muted/60"
+
+              <div className="smoked-glass mt-3 rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <p className="text-[13px] font-extrabold text-ink">周期部位分布</p>
+                  <div className="relative flex rounded-full bg-bg/70 p-0.5">
+                    {(
+                      [
+                        ["front", "正面"],
+                        ["back", "背面"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setFace(id)}
+                        className={`pressable relative rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                          face === id ? "text-ink" : "text-muted"
                         }`}
                       >
-                        {item.count}场
-                      </span>
-                    </div>
-                  ))}
+                        {face === id ? (
+                          <motion.span
+                            layoutId="report-face-pill"
+                            className="smoked-glass absolute inset-0 rounded-full"
+                            transition={PILL_SPRING}
+                          />
+                        ) : null}
+                        <span className="relative z-10">{label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </div>
-
-            {/* AI 周期诊断 */}
-            <div className="rounded-[20px] border border-line bg-elevated p-4">
-              <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
-                教练周期诊断
-              </span>
-              {report.ai_status === "failed" && !report.ai_summary ? (
-                <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
-                  这次周期诊断没有写完。
-                </p>
-              ) : report.ai_summary ? (
-                <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed">
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 shrink-0 rounded bg-done-bg px-1.5 py-0.5 text-[10px] font-extrabold text-ok">
-                      节奏
-                    </span>
-                    <span className="text-ink">{report.ai_summary.volume_comment}</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
-                      平衡
-                    </span>
-                    <span className="text-ink">{report.ai_summary.balance_comment}</span>
-                  </li>
-                  {report.ai_summary.progress_comment && (
-                    <li className="flex items-start gap-2">
-                      <span className="mt-0.5 shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
-                        负荷
-                      </span>
-                      <span className="text-ink">{report.ai_summary.progress_comment}</span>
-                    </li>
-                  )}
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] font-extrabold text-muted">
-                      下期
-                    </span>
-                    <span className="text-ink">{report.ai_summary.next_period_focus}</span>
-                  </li>
-                </ul>
-              ) : (
-                <div className="mt-3 space-y-2" aria-busy="true">
-                  <div className="h-3.5 w-11/12 animate-pulse rounded bg-line" />
-                  <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
-                  <div className="h-3.5 w-3/5 animate-pulse rounded bg-line" />
-                  <p className="text-[11px] text-muted">
-                    {isFetching ? "教练正在结合本期训练数据撰写周期诊断…" : "正在准备周期诊断…"}
-                  </p>
-                </div>
-              )}
-              {diagnosisStalled && (
-                <button
-                  type="button"
-                  disabled={retrying}
-                  onClick={() => void regenerateDiagnosis()}
-                  className="pressable mt-3 text-[12px] font-bold text-accent-text disabled:opacity-50"
-                >
-                  {retrying ? "正在重新生成…" : "重新生成诊断"}
-                </button>
-              )}
-            </div>
-
-            {/* 核心动作表现 */}
-            {report.key_lifts.length > 0 && (
-              <div className="rounded-[20px] border border-line bg-elevated p-4">
-                <p className="text-[13px] font-extrabold text-ink">核心动作表现</p>
-                <ul className="mt-2.5 divide-y divide-line">
-                  {report.key_lifts.map((lift) => (
-                    <li key={lift.exercise_name}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate(`/training/exercise/${encodeURIComponent(lift.exercise_name)}`)
-                        }
-                        className="pressable flex w-full items-center justify-between gap-2 py-2 text-left"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-[13px] font-bold text-ink">
-                            {lift.exercise_name}
-                          </p>
-                          <p className="text-[11px] text-muted">{lift.load}</p>
+                <div className="mt-3 flex items-center gap-3.5">
+                  <BodyAnatomySvg mode="heatmap" face={face} levels={levels} />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    {sortedMuscles.map((item) => (
+                      <div key={item.muscle} className="flex items-center gap-2">
+                        <span className="w-7 shrink-0 text-[11.5px] font-bold text-ink">
+                          {item.muscle}
+                        </span>
+                        <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-bg">
+                          {item.count > 0 && (
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-text)] transition-all"
+                              style={{ width: `${item.pct}%` }}
+                            />
+                          )}
                         </div>
                         <span
-                          className={`shrink-0 text-[11.5px] font-extrabold ${
-                            lift.is_pr ? "text-ok" : "text-accent-text"
+                          className={`num w-7 shrink-0 text-right text-[11px] font-bold ${
+                            item.count > 0 ? "text-ink" : "text-muted/60"
                           }`}
                         >
-                          {lift.is_pr ? "PR · " : ""}
-                          {lift.delta_label} ›
+                          {item.count}场
                         </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* 底部导出 + 找教练深聊 */}
-          <div className="mt-4 flex gap-2.5">
+              <div className="smoked-glass mt-3 rounded-2xl p-4">
+                <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-extrabold text-accent-text">
+                  教练周期诊断
+                </span>
+                {report.ai_status === "failed" && !report.ai_summary ? (
+                  <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
+                    这次周期诊断没有写完。
+                  </p>
+                ) : report.ai_summary ? (
+                  <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 shrink-0 rounded bg-done-bg px-1.5 py-0.5 text-[10px] font-extrabold text-ok">
+                        节奏
+                      </span>
+                      <span className="text-ink">{report.ai_summary.volume_comment}</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+                        平衡
+                      </span>
+                      <span className="text-ink">{report.ai_summary.balance_comment}</span>
+                    </li>
+                    {report.ai_summary.progress_comment && (
+                      <li className="flex items-start gap-2">
+                        <span className="mt-0.5 shrink-0 rounded bg-tint px-1.5 py-0.5 text-[10px] font-extrabold text-accent-text">
+                          负荷
+                        </span>
+                        <span className="text-ink">{report.ai_summary.progress_comment}</span>
+                      </li>
+                    )}
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] font-extrabold text-muted">
+                        下期
+                      </span>
+                      <span className="text-ink">{report.ai_summary.next_period_focus}</span>
+                    </li>
+                  </ul>
+                ) : (
+                  <div className="mt-3 space-y-2" aria-busy="true">
+                    <div className="h-3.5 w-11/12 animate-pulse rounded bg-line" />
+                    <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
+                    <div className="h-3.5 w-3/5 animate-pulse rounded bg-line" />
+                    <p className="text-[11px] text-muted">
+                      {isFetching ? "教练正在结合本期训练数据撰写周期诊断…" : "正在准备周期诊断…"}
+                    </p>
+                  </div>
+                )}
+                {diagnosisStalled && (
+                  <button
+                    type="button"
+                    disabled={retrying}
+                    onClick={() => void regenerateDiagnosis()}
+                    className="pressable mt-3 text-[12px] font-bold text-accent-text disabled:opacity-50"
+                  >
+                    {retrying ? "正在重新生成…" : "重新生成诊断"}
+                  </button>
+                )}
+              </div>
+
+              {report.key_lifts.length > 0 && (
+                <div className="smoked-glass mt-3 rounded-2xl p-4">
+                  <p className="text-[13px] font-extrabold text-ink">核心动作表现</p>
+                  <ul className="mt-2.5 divide-y divide-line/70">
+                    {report.key_lifts.map((lift) => (
+                      <li key={lift.exercise_name}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(`/training/exercise/${encodeURIComponent(lift.exercise_name)}`)
+                          }
+                          className="pressable flex w-full items-center justify-between gap-2 py-2 text-left"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-[13px] font-bold text-ink">
+                              {lift.exercise_name}
+                            </p>
+                            <p className="text-[11px] text-muted">{lift.load}</p>
+                          </div>
+                          <span
+                            className={`shrink-0 text-[11.5px] font-extrabold ${
+                              lift.is_pr ? "text-ok" : "text-accent-text"
+                            }`}
+                          >
+                            {lift.is_pr ? "PR · " : ""}
+                            {lift.delta_label} ›
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="mt-4 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPosterOpen(true)}
+                  className="cta-primary pressable inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-3 text-[13px] font-extrabold"
+                >
+                  <ImageIcon size={15} />
+                  生成战报海报
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void talkWithCoach()}
+                  className="smoked-glass pressable inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-3 text-[13px] font-bold text-ink"
+                >
+                  <MessageSquare size={15} />
+                  问 AI 教练
+                </button>
+              </div>
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
+
+      <Drawer.Root open={posterOpen && unlocked} onOpenChange={setPosterOpen}>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--mask)] backdrop-blur-md" />
+          <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] max-w-md flex-col overflow-y-auto rounded-t-[28px] px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 outline-none">
+            <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
+            <Drawer.Title className="text-[15px] font-extrabold text-[var(--text-primary)]">
+              战报海报
+            </Drawer.Title>
+            <Drawer.Description className="mt-1 text-[12px] text-muted">
+              保存或分享本期训练战报高清图。
+            </Drawer.Description>
+            {report && unlocked ? (
+              <div className="mt-3" data-vaul-no-drag>
+                <ReportPoster
+                  ref={reportRef}
+                  report={report}
+                  sessions={sessions}
+                  periodVolumeKg={periodVolumeKg}
+                  sortedMuscles={sortedMuscles}
+                />
+              </div>
+            ) : null}
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || !unlocked}
               onClick={() => void saveImage()}
-              className="pressable inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent py-3 text-[13px] font-extrabold text-accent-ink disabled:opacity-50"
+              className="cta-primary pressable mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-3 text-[13px] font-extrabold disabled:opacity-50"
             >
               <Download size={15} />
-              {saving ? "导出中…" : "保存报告长图"}
+              {saving ? "导出中…" : "保存/分享海报"}
             </button>
-            <button
-              type="button"
-              onClick={() => void talkWithCoach()}
-              className="pressable inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-elevated py-3 text-[13px] font-bold text-ink"
-            >
-              <MessageSquare size={15} />
-              找教练聊聊这期
-            </button>
-          </div>
-        </>
-      )}
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }

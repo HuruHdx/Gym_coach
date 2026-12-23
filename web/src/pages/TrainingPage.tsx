@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BookOpen,
   ChevronRight,
@@ -26,6 +27,8 @@ import {
   weightUnitLabel,
 } from "../store/preferences";
 import type { TrainingDashboard as DashboardData, TrainingSession } from "../types";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
 
 export function TrainingPage() {
   const navigate = useNavigate();
@@ -150,17 +153,24 @@ export function TrainingPage() {
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-[26px] font-extrabold tracking-tight">训练</h1>
-        <div className="flex rounded-[10px] bg-line/80 p-[3px]">
+        <div className="relative flex rounded-[12px] bg-[var(--line)]/60 p-[3px]">
           {(["week", "month"] as const).map((item) => (
             <button
               key={item}
               type="button"
               onClick={() => setPeriod(item)}
-              className={`pressable rounded-lg px-3 py-1 text-[11.5px] font-bold ${
-                period === item ? "bg-elevated text-ink shadow-sm" : "text-muted"
+              className={`pressable relative rounded-[9px] px-3 py-1 text-[11.5px] font-bold ${
+                period === item ? "text-ink" : "text-muted"
               }`}
             >
-              {item === "week" ? "周" : "月"}
+              {period === item ? (
+                <motion.span
+                  layoutId="training-period-pill"
+                  className="smoked-glass absolute inset-0 rounded-[9px]"
+                  transition={PILL_SPRING}
+                />
+              ) : null}
+              <span className="relative z-10">{item === "week" ? "周" : "月"}</span>
             </button>
           ))}
         </div>
@@ -193,112 +203,129 @@ export function TrainingPage() {
       </div>
 
       {/* 训记风数据总览卡 */}
-      <section className="mt-3.5 overflow-hidden rounded-2xl border border-line bg-elevated">
+      <section className="hero-glass mt-3.5 overflow-hidden rounded-2xl">
         <div className="p-3.5">
-          {dashboard && hasOverview ? (
-            <>
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="num text-[28px] font-extrabold leading-none tracking-tight text-ink">
-                      {displayVolume ?? "—"}
-                    </span>
-                    {displayVolume && (
-                      <span className="text-[12px] font-bold text-muted">{unitLabel}</span>
-                    )}
-                    {metrics.volumeDeltaPct != null && (
-                      <span
-                        className={`num ml-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${
-                          metrics.volumeDeltaPct > 0
-                            ? "bg-done-bg text-ok"
-                            : metrics.volumeDeltaPct < 0
-                              ? "bg-bg text-muted"
-                              : "bg-bg text-muted"
-                        }`}
-                      >
-                        {metrics.volumeDeltaPct > 0 ? "+" : ""}
-                        {metrics.volumeDeltaPct}%
-                      </span>
-                    )}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={period}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+            >
+              {dashboard && hasOverview ? (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="num text-[28px] font-extrabold leading-none tracking-tight text-ink">
+                          {displayVolume ?? "—"}
+                        </span>
+                        {displayVolume && (
+                          <span className="text-[12px] font-bold text-muted">{unitLabel}</span>
+                        )}
+                        {metrics.volumeDeltaPct != null && (
+                          <span
+                            className={`num ml-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${
+                              metrics.volumeDeltaPct > 0
+                                ? "bg-done-bg text-ok"
+                                : metrics.volumeDeltaPct < 0
+                                  ? "bg-bg text-muted"
+                                  : "bg-bg text-muted"
+                            }`}
+                          >
+                            {metrics.volumeDeltaPct > 0 ? "+" : ""}
+                            {metrics.volumeDeltaPct}%
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] font-semibold text-muted">
+                        {period === "month" ? "本月总容量" : "本周总容量"}
+                      </p>
+                    </div>
+
+                    <WeekRing
+                      trained={dashboard.week.trained_days}
+                      target={dashboard.week.target_days || 3}
+                    />
                   </div>
-                  <p className="mt-1 text-[11px] font-semibold text-muted">
-                    {period === "month" ? "本月总容量" : "本周总容量"}
+
+                  <div className="mt-3 grid grid-cols-4 border-y border-line py-2 text-center">
+                    <StatCell label="场次" value={String(metrics.sessionCount)} unit="场" />
+                    <StatCell label="组数" value={String(metrics.sets)} unit="组" bordered />
+                    <StatCell
+                      label="时长"
+                      value={metrics.minutes > 0 ? String(metrics.minutes) : null}
+                      unit="分"
+                      bordered
+                    />
+                    <StatCell
+                      label="突破"
+                      value={metrics.prCount > 0 ? String(metrics.prCount) : "0"}
+                      unit="PR"
+                      highlight={metrics.prCount > 0}
+                      bordered
+                    />
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between">
+                    <span className="text-[10.5px] text-muted">点柱子看当天明细</span>
+                    <div className="relative flex rounded-lg bg-bg/70 p-0.5">
+                      {(
+                        [
+                          ["volume", "容量"],
+                          ["sets", "组数"],
+                        ] as const
+                      ).map(([k, text]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setChartMetric(k)}
+                          className={`pressable relative rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                            chartMetric === k ? "text-ink" : "text-muted"
+                          }`}
+                        >
+                          {chartMetric === k ? (
+                            <motion.span
+                              layoutId="training-metric-pill"
+                              className="smoked-glass absolute inset-0 rounded-md"
+                              transition={PILL_SPRING}
+                            />
+                          ) : null}
+                          <span className="relative z-10">{text}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-1">
+                    <PeriodBarChart
+                      days={dailyBars}
+                      metric={chartMetric}
+                      period={period}
+                      weightUnit={weightUnit}
+                      onSelectDay={handleSelectBarDay}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="py-5 text-center">
+                  <p className="text-[13px] text-muted">
+                    {period === "month"
+                      ? "本月还没开练，去今日页开始第一场吧。"
+                      : "本周还没开练，去今日页开始第一场吧。"}
                   </p>
                 </div>
-
-                <WeekRing
-                  trained={dashboard.week.trained_days}
-                  target={dashboard.week.target_days || 3}
-                />
-              </div>
-
-              <div className="mt-3 grid grid-cols-4 border-y border-line py-2 text-center">
-                <StatCell label="场次" value={String(metrics.sessionCount)} unit="场" />
-                <StatCell label="组数" value={String(metrics.sets)} unit="组" bordered />
-                <StatCell
-                  label="时长"
-                  value={metrics.minutes > 0 ? String(metrics.minutes) : null}
-                  unit="分"
-                  bordered
-                />
-                <StatCell
-                  label="突破"
-                  value={metrics.prCount > 0 ? String(metrics.prCount) : "0"}
-                  unit="PR"
-                  highlight={metrics.prCount > 0}
-                  bordered
-                />
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between">
-                <span className="text-[10.5px] text-muted">点柱子看当天明细</span>
-                <div className="flex rounded-lg bg-bg p-0.5">
-                  {(
-                    [
-                      ["volume", "容量"],
-                      ["sets", "组数"],
-                    ] as const
-                  ).map(([k, text]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setChartMetric(k)}
-                      className={`pressable rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
-                        chartMetric === k ? "bg-elevated text-ink shadow-sm" : "text-muted"
-                      }`}
-                    >
-                      {text}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-1">
-                <PeriodBarChart
-                  days={dailyBars}
-                  metric={chartMetric}
-                  period={period}
-                  weightUnit={weightUnit}
-                  onSelectDay={handleSelectBarDay}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="py-5 text-center">
-              <p className="text-[13px] text-muted">
-                {period === "month"
-                  ? "本月还没开练，去今日页开始第一场吧。"
-                  : "本周还没开练，去今日页开始第一场吧。"}
-              </p>
-            </div>
-          )}
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* 极简一行 AI 周/月报入口 */}
         <button
           type="button"
           onClick={() => navigate(`/training/report?period=${period}`)}
-          className="pressable flex w-full items-center justify-between gap-2 border-t border-line bg-tint/60 px-3.5 py-2.5 text-left"
+          className="pressable flex w-full items-center justify-between gap-2 border-t border-line/70 bg-tint/55 px-3.5 py-2.5 text-left"
         >
           <span className="flex items-center gap-1.5 text-[12.5px] font-bold text-accent-text">
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -315,7 +342,7 @@ export function TrainingPage() {
       <MuscleHeatmapCard pulse={dashboard?.muscle_pulse} />
 
       {/* 核心动作走势 */}
-      <section className="mt-3.5 rounded-2xl border border-line bg-elevated p-3.5">
+      <section className="smoked-glass mt-3.5 rounded-2xl p-3.5">
         <div className="flex items-center justify-between">
           <p className="text-[11px] font-bold text-muted">核心动作走势</p>
           {keyLifts.length > 0 && (
@@ -329,7 +356,7 @@ export function TrainingPage() {
           )}
         </div>
         {keyLifts.length > 0 ? (
-          <div className="mt-2 divide-y divide-line">
+          <div className="mt-2 divide-y divide-line/70">
             {keyLifts.map((lift) => {
               const displayLoad =
                 lift.weight != null
@@ -420,12 +447,12 @@ function QuickEntry({
     <button
       type="button"
       onClick={onClick}
-      className={`pressable relative flex flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-elevated px-1.5 py-2.5 ${
+      className={`pressable smoked-glass relative flex flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2.5 ${
         muted ? "opacity-65" : ""
       }`}
     >
       {badge && (
-        <span className="absolute right-1 top-1 rounded bg-bg px-1 py-[1px] text-[8.5px] font-bold text-muted">
+        <span className="absolute right-1 top-1 rounded border border-line/60 bg-bg/80 px-1 py-[1px] text-[8.5px] font-bold text-muted">
           {badge}
         </span>
       )}

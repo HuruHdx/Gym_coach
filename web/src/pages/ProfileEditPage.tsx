@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion } from "framer-motion";
+import { BackButton } from "../components/BackButton";
 import { DateWheelPickerSheet } from "../components/WheelPickerSheet";
 import { api } from "../lib/api";
 import { feedbackError, toast } from "../feedback";
@@ -26,6 +28,16 @@ import type { ActivityLevel, Experience, Goal, Profile } from "../types";
 type Props = {
   profile: Profile;
   onUpdated: () => Promise<unknown> | void;
+};
+
+const CASCADE = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.035 } },
+};
+
+const ITEM = {
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" as const } },
 };
 
 function preferencesFor(id: SceneId): string[] {
@@ -136,22 +148,27 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
   return (
     <div className="flex min-h-full flex-col px-page pb-8 pt-2">
       <header className="sticky top-0 z-10 -mx-page bg-bg px-page py-3">
-        <h1 className="font-display text-title font-semibold tracking-tight">编辑资料</h1>
+        <div className="flex items-center gap-2">
+          <BackButton variant="glass" to="/me" />
+          <h1 className="font-display text-title font-semibold tracking-tight">编辑资料</h1>
+        </div>
       </header>
 
-      <div className="mt-2 flex flex-col items-center gap-2 pb-4">
-        <div className="grid h-[84px] w-[84px] place-items-center rounded-xl bg-ink font-display text-display font-semibold text-accent-ink">
+      <motion.div initial="hidden" animate="show" variants={CASCADE}>
+      <motion.div variants={ITEM} className="mt-2 flex flex-col items-center gap-2 pb-4">
+        <div className="grid h-[84px] w-[84px] place-items-center rounded-2xl bg-ink font-display text-display font-semibold text-accent-ink">
           {letter}
         </div>
         <button
           type="button"
           onClick={() => flash("头像暂未接入")}
-          className="pressable rounded-full border border-line bg-elevated px-3.5 py-1.5 text-xs font-semibold"
+          className="smoked-glass pressable rounded-full px-3.5 py-1.5 text-xs font-semibold"
         >
           更换头像
         </button>
-      </div>
+      </motion.div>
 
+      <motion.div variants={ITEM}>
       <GroupTitle>称呼</GroupTitle>
       <Card>
         <FieldLabel>昵称</FieldLabel>
@@ -161,12 +178,14 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
           value={nick}
           placeholder="例如：阿虎"
           onChange={(e) => setNick(e.target.value)}
-          className="mt-2 w-full rounded-sm border border-line bg-bg px-3 py-2.5 text-[15px] font-semibold outline-none"
+          className="mt-2 w-full rounded-lg border border-line bg-bg/75 px-3 py-2.5 text-[16px] font-semibold outline-none"
           style={{ fontSize: 16 }}
         />
         <p className="mt-1.5 text-[11px] text-muted">不填则用系统给你取的默认称呼</p>
       </Card>
+      </motion.div>
 
+      <motion.div variants={ITEM}>
       <GroupTitle>训练目标</GroupTitle>
       <Card>
         <FieldLabel>目标</FieldLabel>
@@ -211,8 +230,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
                 key={item.value}
                 type="button"
                 onClick={() => setActivityLevel(item.value)}
-                className={`rounded-md border px-3 py-2.5 text-left ${
-                  active ? "border-accent bg-accent text-accent-ink" : "border-line bg-bg"
+                className={`rounded-xl px-3 py-2.5 text-left ${
+                  active ? "bg-tint text-accent-text" : "smoked-glass"
                 }`}
               >
                 <b className="block text-[13px] font-bold">{item.label}</b>
@@ -235,8 +254,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
                 key={item.id}
                 type="button"
                 onClick={() => setScene(item.id)}
-                className={`rounded-md border px-3.5 py-3 text-left ${
-                  on ? "border-accent bg-accent text-accent-ink" : "border-line bg-bg"
+                className={`rounded-xl px-3.5 py-3 text-left ${
+                  on ? "bg-tint text-accent-text" : "smoked-glass"
                 }`}
               >
                 <b className="block text-sm font-bold">{item.title}</b>
@@ -262,10 +281,13 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
           value={note}
           placeholder="说明一下（可选）"
           onChange={(event) => setNote(event.target.value)}
-          className="mt-2.5 w-full rounded-sm border border-line bg-bg px-3 py-2.5 text-base outline-none"
+          className="mt-2.5 w-full rounded-lg border border-line bg-bg/75 px-3 py-2.5 text-[16px] outline-none"
+          style={{ fontSize: 16 }}
         />
       </Card>
+      </motion.div>
 
+      <motion.div variants={ITEM}>
       <GroupTitle>身体数据</GroupTitle>
       <Card>
         <BodyRow label="体重">
@@ -275,7 +297,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
             value={weightText}
             placeholder="未填"
             onChange={(event) => setWeightText(event.target.value)}
-            className="w-20 rounded-sm border border-line bg-bg px-2.5 py-2 text-right text-base font-semibold outline-none"
+            className="num font-num w-20 rounded-lg border border-line bg-bg/75 px-2.5 py-2 text-right text-[16px] font-semibold outline-none"
+            style={{ fontSize: 16 }}
           />
           <span className="text-xs text-muted">kg</span>
         </BodyRow>
@@ -286,7 +309,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
             value={heightText}
             placeholder="未填"
             onChange={(event) => setHeightText(event.target.value)}
-            className="w-20 rounded-sm border border-line bg-bg px-2.5 py-2 text-right text-base font-semibold outline-none"
+            className="num font-num w-20 rounded-lg border border-line bg-bg/75 px-2.5 py-2 text-right text-[16px] font-semibold outline-none"
+            style={{ fontSize: 16 }}
           />
           <span className="text-xs text-muted">cm</span>
         </BodyRow>
@@ -295,20 +319,24 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
           <span className="text-sm text-muted">›</span>
         </BodyRow>
         <BodyRow label="出生日期" last onClick={() => setPicker("birth")}>
-          <span className="text-sm font-semibold">{formatBirthDateLabel(birthDate)}</span>
+          <span className="num font-num text-sm font-semibold">{formatBirthDateLabel(birthDate)}</span>
           <span className="text-sm text-muted">›</span>
         </BodyRow>
       </Card>
+      </motion.div>
 
+      <motion.div variants={ITEM}>
       <button
         type="button"
         disabled={busy}
         onClick={() => void save()}
-        className="pressable mt-5 w-full rounded-md bg-accent py-4 font-display text-base font-extrabold text-accent-ink disabled:opacity-60"
+        className="cta-primary pressable mt-5 w-full rounded-full py-4 font-display text-base font-extrabold disabled:opacity-60"
       >
         {busy ? "保存中…" : "保存"}
       </button>
       <p className="py-3 text-center text-[10px] text-muted/80">这些信息只用于生成安全的训练计划</p>
+      </motion.div>
+      </motion.div>
 
       {hint && (
         <p className="pointer-events-none fixed bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink px-3 py-1.5 text-xs font-bold text-[var(--bg)]">
@@ -327,8 +355,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
                   setGender(item);
                   setPicker(null);
                 }}
-                className={`flex-1 rounded-md py-3 text-sm font-bold ${
-                  gender === item ? "bg-accent text-accent-ink" : "border border-line bg-elevated"
+                className={`flex-1 rounded-full py-3 text-sm font-bold ${
+                  gender === item ? "bg-accent text-accent-ink" : "smoked-glass"
                 }`}
               >
                 {item}
@@ -340,8 +368,8 @@ export function ProfileEditPage({ profile, onUpdated }: Props) {
                 setGender(null);
                 setPicker(null);
               }}
-              className={`flex-1 rounded-md py-3 text-sm font-bold ${
-                gender === null ? "bg-accent text-accent-ink" : "border border-line bg-elevated"
+              className={`flex-1 rounded-full py-3 text-sm font-bold ${
+                gender === null ? "bg-accent text-accent-ink" : "smoked-glass"
               }`}
             >
               不填
@@ -371,7 +399,7 @@ function GroupTitle({ children }: { children: string }) {
 }
 
 function Card({ children }: { children: ReactNode }) {
-  return <section className="mb-2 rounded-md border border-line bg-elevated p-3.5">{children}</section>;
+  return <section className="smoked-glass mb-2 rounded-2xl p-3.5">{children}</section>;
 }
 
 function FieldLabel({ children }: { children: string }) {
@@ -392,7 +420,7 @@ function Pill({
       type="button"
       onClick={onClick}
       className={`rounded-full px-4 py-2 text-[13px] font-semibold ${
-        active ? "bg-accent text-accent-ink" : "border border-line"
+        active ? "bg-accent text-accent-ink" : "smoked-glass"
       }`}
     >
       {children}
@@ -411,7 +439,7 @@ function BodyRow({
   onClick?: () => void;
   children: ReactNode;
 }) {
-  const className = `flex w-full items-center justify-between gap-3 py-3 text-left ${last ? "" : "border-b border-line"}`;
+  const className = `flex w-full items-center justify-between gap-3 py-3 text-left ${last ? "" : "border-b border-line/70"}`;
   const inner = (
     <>
       <span className="text-[13px] text-muted">{label}</span>
@@ -440,7 +468,7 @@ function PickerSheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim sm:items-center sm:p-4">
       <button type="button" className="absolute inset-0 cursor-default" aria-label="关闭" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-line bg-bg px-5 pb-8 pt-5 sm:rounded-2xl">
+      <div className="smoked-glass-float relative z-10 w-full max-w-md rounded-t-2xl px-5 pb-8 pt-5 sm:rounded-2xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-lg font-extrabold">{title}</h2>
           <button type="button" className="text-sm font-bold text-muted" onClick={onClose}>

@@ -11,6 +11,7 @@ import { TodayPage } from "./pages/TodayPage";
 import { CoachPage } from "./pages/CoachPage";
 import { ExercisesPage, clearExercisesSavedState } from "./pages/ExercisesPage";
 import { MePage } from "./pages/MePage";
+import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { PageState } from "./feedback";
 
 const TrainingPage = lazy(() =>
@@ -33,9 +34,6 @@ const ExerciseDetailPage = lazy(() =>
 );
 const PlansPage = lazy(() =>
   import("./pages/PlansPage").then((m) => ({ default: m.PlansPage })),
-);
-const PlanDetailPage = lazy(() =>
-  import("./pages/PlanDetailPage").then((m) => ({ default: m.PlanDetailPage })),
 );
 const BodyDataPage = lazy(() =>
   import("./pages/BodyDataPage").then((m) => ({ default: m.BodyDataPage })),
@@ -249,14 +247,7 @@ export default function App() {
             </LazyRoute>
           }
         />
-        <Route
-          path="/plans/:id"
-          element={
-            <LazyRoute>
-              <PlanDetailPage />
-            </LazyRoute>
-          }
-        />
+        <Route path="/plans/:id" element={<PlanDetailPage />} />
         <Route
           path="/recap"
           element={

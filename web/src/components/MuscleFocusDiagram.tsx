@@ -46,7 +46,7 @@ export function MuscleFocusDiagram({ primary, secondary, subRegion }: Props) {
   const preferBack = preferredFaceForMuscle(main) === "back";
 
   return (
-    <section className="rounded-2xl border border-line bg-elevated p-4">
+    <section className="smoked-glass rounded-[20px] p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="grid h-6 w-6 place-items-center rounded-md bg-tint text-accent-text">
