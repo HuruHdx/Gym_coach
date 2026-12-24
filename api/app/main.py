@@ -18,6 +18,7 @@ from app.routers import (
     auth,
     brain,
     catalog,
+    form_check,
     plan,
     profile,
     training,
@@ -73,6 +74,7 @@ app.include_router(auth.router)
 app.include_router(profile.router)
 app.include_router(brain.router)
 app.include_router(training.router)
+app.include_router(form_check.router)
 app.include_router(catalog.router)
 app.include_router(plan.router)
 app.include_router(admin.router)
@@ -90,6 +92,9 @@ app.mount("/static/plans", StaticFiles(directory=str(_plans_dir)), name="plan_me
 _studio_dir = _STATIC_DIR / "studio"
 _studio_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/static/studio", StaticFiles(directory=str(_studio_dir)), name="studio_media")
+_form_check_dir = _STATIC_DIR / "form-check"
+_form_check_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/static/form-check", StaticFiles(directory=str(_form_check_dir)), name="form_check_media")
 
 
 @app.get("/api/health")

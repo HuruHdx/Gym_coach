@@ -62,6 +62,11 @@ _JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
     ("studio_tasks", "draft_json", "'{}'::jsonb"),
     ("studio_tasks", "score", "'{}'::jsonb"),
     ("studio_tasks", "result_ref", "'{}'::jsonb"),
+    ("form_check_tasks", "keyframes_json", "'[]'::jsonb"),
+    ("form_check_tasks", "pose_summary_json", "'{}'::jsonb"),
+    ("form_check_tasks", "metrics_json", "'{}'::jsonb"),
+    ("form_check_tasks", "precheck_notes", "'[]'::jsonb"),
+    ("form_check_tasks", "ai_diagnosis_json", "NULL"),
 )
 
 
@@ -687,6 +692,7 @@ def _backfill_plan_template_substance() -> None:
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
+    from app.form_check import models as _form_check_models  # noqa: F401
     from app.services.plan_seed import ensure_plan_seeds
 
     SQLModel.metadata.create_all(engine)

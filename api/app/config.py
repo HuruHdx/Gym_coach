@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     admin_password: str = ""
     # 可选 Redis（家里 Docker 跑实战演练；未配置或断连时自动优雅降级，不阻塞公司机开发）
     redis_url: str = ""
+    form_check_daily_quota: int = 5
+    form_check_queue_limit: int = 20
+    # upload-intent 申报上限（与 H5 一致）；落盘/precheck 硬上限略留余量
+    form_check_intent_max_bytes: int = 150 * 1024 * 1024
+    form_check_max_bytes: int = 155 * 1024 * 1024
+    # FormCheck 器械无关 VLM 静态姿态观察员（默认关；对 H5 用户无可见开关，复用 VLM_* 凭据）
+    form_check_vlm_enabled: bool = False
     # 配了 key 才把同一张图送到 LangSmith；本地 Debug 轨迹始终写库
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""

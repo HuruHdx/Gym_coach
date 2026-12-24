@@ -276,6 +276,15 @@ class MockLLM(LLMClient):
                 "confidence_note": note,
             }
 
+        if "【FORM_CHECK_DIAGNOSIS】" in system:
+            return {
+                "headline": "这组节奏可控",
+                "summary": "按整组走势看，动作还能稳住，速度掉得不算凶。先把离心下放控住别砸底，向心照常主动推起，动作稳了再谈加重。",
+                "load_decision": "下组先保持当前重量，把下放做完整。",
+                "highlights": ["次数识别完整", "节奏可以继续打磨"],
+                "cautions": [],
+            }
+
         if "【SESSION_SUMMARY】" in system:
             return {"text": "按你写下的备注和这次的重量来看，下次同一动作先用这次的最高重量。"}
 

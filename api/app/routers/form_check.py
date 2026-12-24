@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlmodel import Session, col, func, select
+
+from app.auth import User, require_user
+from app.config import settings
+from app.db import get_session
+from app.form_check.enqueue import enqueue_form_check
+from app.form_check.limits import (
+    acquire_user_lock,
+    clear_progress,
+    consume_quota,
+    get_progress,
+    queue_limit,
+    quota_left,
+    refund_quota,
+    release_user_lock,
+    set_progress,
+)
+from app.form_check.models import FormCheckTask
+from app.form_check.precheck import (
+    CLIENT_MAX_DURATION_SEC,
+    CLIENT_MIN_DURATION_SEC,
+    hard_limit_error,
+)
+from app.form_check.renderer import normalize_theme
+from app.form_check.storage_ext import (
+    create_presigned_put_url,
+    delete_object,
+    object_exists,
+    storage_backend,
+    write_object_stream,
+)
+from app.models import utcnow
+from app.time_utils import utc_iso
+
+router = APIRouter(prefix="/api/form-check", tags=["form-check"])
+
+MODES = {"squat", "deadlift", "bench", "lat_pulldown"}
+ACTIVE = {"uploading", "queued", "running"}
+
+
+class UploadIntentIn(BaseModel):
+    exercise_mode: str
+    exercise_name: Optional[str] = None
+    exercise_id: Optional[str] = None
+    weight_kg: Optional[float] = None
+    theme: Optional[str] = None
+    filename: str = "clip.mp4"
+    file_size: int = Field(ge=1)
+    duration_sec: float
+    content_type: str = "video/mp4"
+
+
+def _owned(session: Session, task_id: str, user_id: int) -> FormCheckTask:
+    task = session.get(FormCheckTask, task_id)
+    if not task or task.user_id != user_id:
+        raise HTTPException(status_code=404, detail="分析记录不存在")
+    return task
+
+
+def _queue_pos(session: Session, task: FormCheckTask) -> int:
+    if task.status not in {"queued", "running"}:
+        return 0
+    n = session.exec(
+        select(func.count()).select_from(FormCheckTask).where(
+            FormCheckTask.status == "queued",
+            FormCheckTask.created_at <= task.created_at,
+        )
+    ).one()
+    return int(n or 0)
+
+
+def _pending_count(session: Session) -> int:
+    n = session.exec(
+        select(func.count()).select_from(FormCheckTask).where(
+            col(FormCheckTask.status).in_(["queued", "running"])
+        )
+    ).one()
+    return int(n or 0)
+
+
+def _task_out(session: Session, task: FormCheckTask, *, detail: bool = False) -> dict[str, Any]:
+    progress = get_progress(task.id) or {}
+    payload: dict[str, Any] = {
+        "id": task.id,
+        "status": task.status,
+        "exercise_mode": task.exercise_mode,
+        "exercise_name": task.exercise_name,
+        "exercise_id": task.exercise_id,
+        "weight_kg": task.weight_kg,
+        "theme": task.theme,
+        "source_duration_sec": task.source_duration_sec,
+        "rendered_video_url": task.rendered_video_url,
+        "precheck_level": task.precheck_level,
+        "precheck_notes": task.precheck_notes or [],
+        "error_code": task.error_code,
+        "error_message": task.error_message,
+        "elapsed_ms": task.elapsed_ms,
+        "created_at": utc_iso(task.created_at),
+        "completed_at": utc_iso(task.completed_at),
+        "progress": {
+            "pct": int(progress.get("pct") or (100 if task.status in {"done", "rejected", "failed"} else 0)),
+            "stage_label": progress.get("stage_label")
+            or {
+                "uploading": "等待上传",
+                "queued": "排队中",
+                "running": "分析中",
+                "done": "分析完成",
+                "rejected": task.error_message or "请重新拍摄",
+                "failed": task.error_message or "分析失败",
+            }.get(task.status, ""),
+            "queue_pos": int(progress.get("queue_pos") or _queue_pos(session, task)),
+        },
+    }
+    if detail:
+        payload.update(
+            {
+                "keyframes": task.keyframes_json or [],
+                "metrics": task.metrics_json or {},
+                "diagnosis": task.ai_diagnosis_json,
+            }
+        )
+    return payload
+
+
+@router.post("/upload-intent")
+def upload_intent(
+    body: UploadIntentIn,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    if body.exercise_mode not in MODES:
+        raise HTTPException(status_code=400, detail="请选择深蹲、硬拉、卧推或高位下拉")
+    if body.duration_sec < CLIENT_MIN_DURATION_SEC:
+        raise HTTPException(status_code=400, detail="视频太短，请拍完整的一组动作")
+    if body.duration_sec > CLIENT_MAX_DURATION_SEC:
+        raise HTTPException(status_code=400, detail="视频超过 1 分钟，请裁到这一组动作再上传")
+    err = hard_limit_error(
+        duration_sec=None,
+        size_bytes=body.file_size,
+        filename=body.filename,
+        max_bytes=int(settings.form_check_intent_max_bytes),
+    )
+    if err:
+        raise HTTPException(status_code=400, detail=err[1])
+    if _pending_count(session) > queue_limit():
+        raise HTTPException(status_code=429, detail="当前分析高峰，请 2 分钟后再试")
+    if quota_left(user.id) <= 0:
+        raise HTTPException(status_code=429, detail="今天的分析次数已用完，明天再来")
+    if not acquire_user_lock(user.id):
+        raise HTTPException(status_code=429, detail="你有一条分析还在进行，请等它完成")
+
+    suffix = Path(body.filename).suffix.lower() or ".mp4"
+    task = FormCheckTask(
+        user_id=user.id,
+        status="uploading",
+        exercise_mode=body.exercise_mode,
+        exercise_name=(body.exercise_name or "").strip() or None,
+        exercise_id=(body.exercise_id or "").strip() or None,
+        weight_kg=body.weight_kg,
+        theme=normalize_theme(body.theme),
+        upload_token=secrets.token_urlsafe(24),
+    )
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    task.source_object_key = f"form-check/{user.id}/{task.id}/source{suffix}"
+    session.add(task)
+    session.commit()
+
+    signed = create_presigned_put_url(
+        task.source_object_key,
+        content_type=body.content_type or "video/mp4",
+        upload_token=task.upload_token,
+    )
+    return {
+        "task_id": task.id,
+        "upload_url": signed["upload_url"],
+        "upload_headers": signed["upload_headers"],
+        "quota_left": quota_left(user.id),
+    }
+
+
+@router.put("/local-upload/{token}")
+async def local_upload(token: str, request: Request, session: Session = Depends(get_session)):
+    if storage_backend() != "local":
+        raise HTTPException(status_code=404, detail="当前存储模式不支持本地直传")
+    task = session.exec(select(FormCheckTask).where(FormCheckTask.upload_token == token)).first()
+    if not task or task.status != "uploading":
+        raise HTTPException(status_code=404, detail="上传凭证无效或已过期")
+
+    max_bytes = int(settings.form_check_max_bytes)
+    written = 0
+    dest_chunks: list[bytes] = []
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        written += len(chunk)
+        if written > max_bytes:
+            delete_object(task.source_object_key)
+            raise HTTPException(status_code=400, detail="视频超过 150MB，请先压缩或裁短后再传")
+        dest_chunks.append(chunk)
+    try:
+        write_object_stream(task.source_object_key, dest_chunks, max_bytes=max_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "bytes": written}
+
+
+@router.post("/tasks/{task_id}/submit")
+def submit_task(
+    task_id: str,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    task = _owned(session, task_id, user.id)
+    if task.status != "uploading":
+        raise HTTPException(status_code=400, detail="这条记录已经提交过了")
+    if not object_exists(task.source_object_key):
+        raise HTTPException(status_code=400, detail="还没有收到视频，请重新上传")
+    if _pending_count(session) > queue_limit():
+        raise HTTPException(status_code=429, detail="当前分析高峰，请 2 分钟后再试")
+    if not consume_quota(user.id):
+        release_user_lock(user.id)
+        raise HTTPException(status_code=429, detail="今天的分析次数已用完，明天再来")
+    task.quota_consumed = True
+    task.status = "queued"
+    session.add(task)
+    session.commit()
+    pos = _queue_pos(session, task)
+    set_progress(task.id, {"pct": 2, "stage_label": "排队中", "queue_pos": pos})
+    try:
+        enqueue_form_check(task.id)
+    except Exception as exc:  # noqa: BLE001
+        task.status = "failed"
+        task.error_code = "queue_unavailable"
+        task.error_message = "分析队列暂时不可用，请稍后重试"
+        task.completed_at = utcnow()
+        session.add(task)
+        session.commit()
+        refund_quota(user.id)
+        release_user_lock(user.id)
+        raise HTTPException(status_code=503, detail=task.error_message) from exc
+    return {"task_id": task.id, "status": "queued", "queue_pos": pos, "quota_left": quota_left(user.id)}
+
+
+@router.get("/tasks")
+def list_tasks(
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+):
+    rows = session.exec(
+        select(FormCheckTask)
+        .where(FormCheckTask.user_id == user.id)
+        .order_by(FormCheckTask.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return {"items": [_task_out(session, row) for row in rows], "limit": limit, "offset": offset}
+
+
+@router.get("/tasks/{task_id}")
+def get_task(
+    task_id: str,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    task = _owned(session, task_id, user.id)
+    return _task_out(session, task, detail=True)
+
+
+@router.delete("/tasks/{task_id}")
+def delete_task(
+    task_id: str,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """随时取消/删除本人任务：任意状态均可，并释放锁、清进度；进行中已扣额度则退还。"""
+    task = _owned(session, task_id, user.id)
+    status = task.status
+    consumed = bool(task.quota_consumed)
+    prefix = f"form-check/{task.user_id}/{task.id}"
+    delete_object(task.source_object_key)
+    delete_object(f"{prefix}/replay.mp4")
+    for kf in task.keyframes_json or []:
+        url = str((kf or {}).get("url") or "")
+        if url.startswith("/static/"):
+            delete_object(url[len("/static/") :])
+    session.delete(task)
+    session.commit()
+    # 任意状态都释放锁并清进度，避免取消后仍占并发位或界面卡在旧进度
+    release_user_lock(user.id)
+    clear_progress(task_id)
+    if status in ACTIVE and consumed:
+        refund_quota(user.id)
+    return {"ok": True}

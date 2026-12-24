@@ -20,12 +20,19 @@ dependencies = [
     "yt-dlp>=2024.1.0",
     "imageio-ffmpeg>=0.5.0",
     "langfuse>=3.0.0",
+    "redis>=5.0.0",
+    "arq>=0.26.0",
 ]
 
 [project.optional-dependencies]
 studio = [
     "faster-whisper>=1.0.0",
     "zhconv>=1.4.0",
+]
+form_check = [
+    "ultralytics>=8.3.0",
+    "opencv-python-headless>=4.10.0",
+    "scipy>=1.14.0",
 ]
 
 [dependency-groups]

@@ -20,7 +20,6 @@ import {
   type DailyBarPoint,
 } from "../components/dashboard/PeriodBarChart";
 import { SessionDetailSheet } from "../components/training/SessionDetailSheet";
-import { toast } from "../feedback";
 import {
   formatDisplayWeight,
   usePreferencesStore,
@@ -194,11 +193,9 @@ export function TrainingPage() {
           onClick={() => navigate("/training/records")}
         />
         <QuickEntry
-          icon={<Video className="h-4 w-4 text-muted" />}
+          icon={<Video className="h-4 w-4 text-accent-text" />}
           label="动作分析"
-          badge="待上线"
-          muted
-          onClick={() => toast.ok("动作视频分析正在准备中")}
+          onClick={() => navigate("/training/form-check")}
         />
       </div>
 

@@ -26,7 +26,8 @@ export function AppShell() {
   const onPlanDetail = /^\/plans\/[^/]+/.test(pathname);
   const onExercise =
     pathname.startsWith("/training/exercise") || pathname.startsWith("/exercises/");
-  const showTabBar = !onRecap && !onExercise && !onReview && !onPlanDetail;
+  const onFormCheckDetail = /^\/training\/form-check\/[^/]+/.test(pathname);
+  const showTabBar = !onRecap && !onExercise && !onReview && !onPlanDetail && !onFormCheckDetail;
   const innerScroll = onCoach || onExercisesList;
   // 低版本 Android WebView 在 overlay 后可能拿不到 safe-area-inset-top，保底状态栏高度
   const androidTopFallback = isNative() && getPlatform() === "android";

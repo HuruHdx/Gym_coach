@@ -125,6 +125,51 @@ def release_lock(key: str) -> None:
     delete(key)
 
 
+def incr(key: str, *, ttl_sec: int | None = None) -> Optional[int]:
+    """INCR a counter. Returns None when Redis is absent."""
+    client = _get_client()
+    if client is None:
+        return None
+    try:
+        count = int(client.incr(key))
+        if count == 1 and ttl_sec:
+            client.expire(key, max(1, int(ttl_sec)))
+        return count
+    except Exception as exc:  # noqa: BLE001
+        _warn_once(f"redis incr failed ({key}): {exc}")
+        return None
+
+
+def decr_floor(key: str, *, floor: int = 0) -> Optional[int]:
+    """DECR a counter and clamp at `floor`. Returns None when Redis is absent."""
+    client = _get_client()
+    if client is None:
+        return None
+    try:
+        count = int(client.decr(key))
+        if count < floor:
+            client.set(key, str(floor))
+            return floor
+        return count
+    except Exception as exc:  # noqa: BLE001
+        _warn_once(f"redis decr_floor failed ({key}): {exc}")
+        return None
+
+
+def get_int(key: str) -> Optional[int]:
+    client = _get_client()
+    if client is None:
+        return None
+    try:
+        raw = client.get(key)
+        if raw is None:
+            return None
+        return int(raw)
+    except Exception as exc:  # noqa: BLE001
+        _warn_once(f"redis get_int failed ({key}): {exc}")
+        return None
+
+
 def allow_rate_limit(key: str, *, limit: int = 20, window_sec: int = 60) -> bool:
     """Fixed-window counter via INCR + EXPIRE. Fails open (True) when Redis is absent."""
     client = _get_client()
