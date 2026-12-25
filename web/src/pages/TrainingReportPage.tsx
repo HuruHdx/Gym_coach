@@ -162,66 +162,69 @@ export function TrainingReportPage() {
   const unlocked = Boolean(report && !report.locked);
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <BackButton
-            variant="glass"
-            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-          />
-          <h1 className="font-display text-lg font-bold tracking-tight">
-            {period === "week" ? "教练周报" : "教练月报"}
-          </h1>
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* 吸顶顶栏 + 周/月切期栏 */}
+      <div className="sticky top-0 z-20 -mx-4 border-b border-line/40 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BackButton
+              variant="glass"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+            />
+            <h1 className="font-display text-lg font-bold tracking-tight">
+              {period === "week" ? "教练周报" : "教练月报"}
+            </h1>
+          </div>
+
+          <div className="relative flex rounded-[10px] bg-line/80 p-[3px]">
+            {(["week", "month"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setPeriod(p);
+                  setOffset(0);
+                }}
+                className={`pressable relative rounded-lg px-3 py-1 text-[11.5px] font-bold ${
+                  period === p ? "text-ink" : "text-muted"
+                }`}
+              >
+                {period === p ? (
+                  <motion.span
+                    layoutId="report-period-pill"
+                    className="smoked-glass absolute inset-0 rounded-lg"
+                    transition={PILL_SPRING}
+                  />
+                ) : null}
+                <span className="relative z-10">{p === "week" ? "周报" : "月报"}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative flex rounded-[10px] bg-line/80 p-[3px]">
-          {(["week", "month"] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => {
-                setPeriod(p);
-                setOffset(0);
-              }}
-              className={`pressable relative rounded-lg px-3 py-1 text-[11.5px] font-bold ${
-                period === p ? "text-ink" : "text-muted"
-              }`}
-            >
-              {period === p ? (
-                <motion.span
-                  layoutId="report-period-pill"
-                  className="smoked-glass absolute inset-0 rounded-lg"
-                  transition={PILL_SPRING}
-                />
-              ) : null}
-              <span className="relative z-10">{p === "week" ? "周报" : "月报"}</span>
-            </button>
-          ))}
+        <div className="smoked-glass mt-2.5 flex items-center justify-between rounded-2xl px-3 py-2">
+          <button
+            type="button"
+            disabled={offset <= -12}
+            onClick={() => setOffset((v) => Math.max(-12, v - 1))}
+            className="pressable inline-flex items-center gap-0.5 text-[12px] font-bold text-ink disabled:opacity-35"
+          >
+            <ChevronLeft size={16} />
+            {period === "week" ? "上一周" : "上一月"}
+          </button>
+          <span className="text-[12.5px] font-extrabold text-ink">
+            {report?.period_label || (period === "week" ? "本周" : "本月")}
+          </span>
+          <button
+            type="button"
+            disabled={offset >= 0}
+            onClick={() => setOffset((v) => Math.min(0, v + 1))}
+            className="pressable inline-flex items-center gap-0.5 text-[12px] font-bold text-ink disabled:opacity-35"
+          >
+            {period === "week" ? "下一周" : "下一月"}
+            <ChevronRight size={16} />
+          </button>
         </div>
-      </div>
-
-      <div className="smoked-glass mt-2 flex items-center justify-between rounded-2xl px-3 py-2">
-        <button
-          type="button"
-          disabled={offset <= -12}
-          onClick={() => setOffset((v) => Math.max(-12, v - 1))}
-          className="pressable inline-flex items-center gap-0.5 text-[12px] font-bold text-ink disabled:opacity-35"
-        >
-          <ChevronLeft size={16} />
-          {period === "week" ? "上一周" : "上一月"}
-        </button>
-        <span className="text-[12.5px] font-extrabold text-ink">
-          {report?.period_label || (period === "week" ? "本周" : "本月")}
-        </span>
-        <button
-          type="button"
-          disabled={offset >= 0}
-          onClick={() => setOffset((v) => Math.min(0, v + 1))}
-          className="pressable inline-flex items-center gap-0.5 text-[12px] font-bold text-ink disabled:opacity-35"
-        >
-          {period === "week" ? "下一周" : "下一月"}
-          <ChevronRight size={16} />
-        </button>
       </div>
 
       <AnimatePresence mode="wait">

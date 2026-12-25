@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import { Drawer } from "vaul";
 import {
   AlertCircle,
@@ -8,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
+  Film,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -40,6 +42,8 @@ type Detail = {
   precheck_notes: string[];
   error_code?: string | null;
   error_message: string | null;
+  suggested_mode?: "squat" | "deadlift" | "bench" | "lat_pulldown" | null;
+  suggested_reason?: string | null;
   elapsed_ms?: number | null;
   created_at?: string | null;
   keyframes: { label: string; url: string }[];
@@ -82,21 +86,58 @@ const KF_LABEL: Record<string, string> = {
   mid: "中间帧",
 };
 
+const MODE_LABEL: Record<string, string> = {
+  squat: "深蹲",
+  deadlift: "硬拉",
+  bench: "卧推",
+  lat_pulldown: "高位下拉",
+};
+
+const SUGGEST_VIEW_OPTIONS: Record<
+  string,
+  readonly { id: "side" | "oblique" | "front" | "back"; label: string }[]
+> = {
+  squat: [
+    { id: "side", label: "侧方视角" },
+    { id: "front", label: "正背视角" },
+  ],
+  lat_pulldown: [
+    { id: "oblique", label: "斜前视角" },
+    { id: "back", label: "背面视角" },
+  ],
+};
+
+const VIEW_LABEL: Record<string, string> = {
+  side: "侧方视角",
+  oblique: "斜前视角",
+  front: "正面视角",
+  back: "背面视角",
+};
+
 const PIPELINE_STEPS = [
   { key: "queue", label: "视频校验与排队", minPct: 0, donePct: 18 },
-  { key: "pose", label: "识别关键点与动作轨迹", minPct: 18, donePct: 65 },
-  { key: "render", label: "渲染霓虹轨迹回放", minPct: 65, donePct: 88 },
-  { key: "ai", label: "生成 AI 教练诊断", minPct: 88, donePct: 100 },
+  { key: "pose", label: "提取姿态与运动指标", minPct: 18, donePct: 65 },
+  { key: "render", label: "生成分析回放视频", minPct: 65, donePct: 88 },
+  { key: "ai", label: "生成教练诊断", minPct: 88, donePct: 100 },
 ] as const;
 
 export function FormCheckDetailPage() {
   const { id = "" } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const backTo =
+    ((location.state as { from?: string } | null)?.from as string | undefined) ||
+    "/training/form-check";
   const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmView, setConfirmView] = useState<"side" | "oblique" | "front" | "back" | null>(
+    null,
+  );
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [pendingStartMs, setPendingStartMs] = useState<number | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["form-check-task", id],
@@ -104,32 +145,106 @@ export function FormCheckDetailPage() {
     enabled: Boolean(id),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === "queued" || status === "running" ? 1500 : false;
+      return status === "queued" || status === "running" || status === "rendering" ? 1500 : false;
     },
   });
 
+  // 详情状态变化时原地同步列表缓存，返回列表页既实时准确又零闪烁
+  useEffect(() => {
+    if (!data?.id) return;
+    qc.setQueryData<{ items: Array<Record<string, unknown>> }>(
+      ["form-check-tasks"],
+      (prev) => {
+        if (!prev?.items) return prev;
+        let changed = false;
+        const next = prev.items.map((it) => {
+          if (it.id !== data.id) return it;
+          if (
+            it.status === data.status &&
+            it.exercise_mode === data.exercise_mode &&
+            it.exercise_name === data.exercise_name &&
+            it.error_message === data.error_message
+          ) {
+            return it;
+          }
+          changed = true;
+          return {
+            ...it,
+            status: data.status,
+            exercise_mode: data.exercise_mode,
+            exercise_name: data.exercise_name,
+            precheck_level: data.precheck_level,
+            error_message: data.error_message,
+          };
+        });
+        return changed ? { ...prev, items: next } : prev;
+      },
+    );
+  }, [
+    qc,
+    data?.id,
+    data?.status,
+    data?.exercise_mode,
+    data?.exercise_name,
+    data?.precheck_level,
+    data?.error_message,
+  ]);
+
   const videoUrl = resolveMediaUrl(data?.rendered_video_url);
   const posterUrl = resolveMediaUrl(data?.keyframes?.[0]?.url);
+  const metrics = data?.metrics || {};
+  const diagnosis = data?.diagnosis;
   const uploadAbandoned = Boolean(data && data.status === "uploading");
-  const pending = Boolean(data && (data.status === "queued" || data.status === "running"));
+  const needsConfirm = Boolean(data && data.status === "needs_confirm");
+  const isRendering = Boolean(data && data.status === "rendering");
+  const hasPartialReport = Boolean(
+    data &&
+      (data.status === "done" ||
+        isRendering ||
+        (data.status === "running" && (Boolean(diagnosis) || metrics.rep_count != null))),
+  );
+  // 全页等待卡仅在「尚无任何可读结论/指标」的排队或前期分析阶段展示
+  const pending = Boolean(
+    data && (data.status === "queued" || data.status === "running") && !hasPartialReport,
+  );
+  const isActiveTask = Boolean(
+    data &&
+      (data.status === "queued" || data.status === "running" || data.status === "rendering"),
+  );
   const failedOrRejected = Boolean(
     data && (data.status === "rejected" || data.status === "failed"),
   );
+  const suggestedMode = data?.suggested_mode || null;
+  const suggestedViewChoices = suggestedMode ? SUGGEST_VIEW_OPTIONS[suggestedMode] ?? null : null;
 
   useEffect(() => {
-    if (!pending) {
+    if (!needsConfirm || !suggestedMode) {
+      setConfirmView(null);
+      return;
+    }
+    const choices = SUGGEST_VIEW_OPTIONS[suggestedMode];
+    if (!choices) {
+      setConfirmView("side");
+      return;
+    }
+    const detected = data?.metrics?.camera_view;
+    const matched = choices.find((c) => c.id === detected);
+    setConfirmView(matched ? matched.id : choices[0].id);
+  }, [needsConfirm, suggestedMode, data?.metrics?.camera_view]);
+
+  useEffect(() => {
+    if (!isActiveTask) {
       setElapsedSec(0);
       return;
     }
     const createdMs = data?.created_at ? Date.parse(data.created_at) : Number.NaN;
-    const baseMs = Number.isFinite(createdMs) ? createdMs : Date.now();
+    const baseMs = pendingStartMs ?? (Number.isFinite(createdMs) ? createdMs : Date.now());
     const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
     tick();
     const t = window.setInterval(tick, 1000);
     return () => window.clearInterval(t);
-  }, [pending, data?.created_at]);
+  }, [isActiveTask, data?.created_at, pendingStartMs]);
 
-  const metrics = data?.metrics || {};
   const reps = metrics.reps ?? [];
   const maxRepSpeed = useMemo(() => {
     const vals = reps
@@ -141,7 +256,6 @@ export function FormCheckDetailPage() {
     () => reps.some((r) => typeof r.concentric_mps === "number" && r.concentric_mps > 0),
     [reps],
   );
-  const diagnosis = data?.diagnosis;
   const pct = Math.max(0, Math.min(100, data?.progress?.pct ?? 0));
 
   const title = useMemo(
@@ -156,9 +270,41 @@ export function FormCheckDetailPage() {
       const blob = await res.blob();
       const dataUrl = await blobToDataUrl(blob);
       await saveOrShareDataUrl(dataUrl, `gymcoach-form-check-${id}.mp4`);
-      toast.ok("已开始保存回放");
+      toast.ok("已开始保存");
     } catch {
       toast.err("保存失败，请稍后重试");
+    }
+  }
+
+  async function confirmAnalyze(useSuggested: boolean) {
+    if (!id || !data || confirming) return;
+    const targetMode = useSuggested && suggestedMode ? suggestedMode : data.exercise_mode;
+    const targetName = MODE_LABEL[targetMode] || data.exercise_name || targetMode;
+    const targetView = useSuggested
+      ? confirmView || (SUGGEST_VIEW_OPTIONS[targetMode]?.[0]?.id ?? "side")
+      : data.metrics?.camera_view || null;
+    setConfirming(true);
+    try {
+      await api(`/api/form-check/tasks/${id}/confirm`, {
+        method: "POST",
+        body: JSON.stringify({
+          exercise_mode: targetMode,
+          exercise_name: targetName,
+          camera_view: targetView,
+          skip_mismatch_check: true,
+        }),
+      });
+      setPendingStartMs(Date.now());
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["form-check-task", id] }),
+        qc.invalidateQueries({ queryKey: ["form-check-tasks"] }),
+      ]);
+      toast.ok(`已按「${targetName}」继续分析`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.replace(/^\d+:\s*/, "") : "提交失败，请稍后重试";
+      toast.err(msg);
+    } finally {
+      setConfirming(false);
     }
   }
 
@@ -167,9 +313,12 @@ export function FormCheckDetailPage() {
     setDeleting(true);
     try {
       await api(`/api/form-check/tasks/${id}`, { method: "DELETE" });
+      qc.setQueryData<{ items: Array<{ id: string }> }>(["form-check-tasks"], (prev) =>
+        prev ? { ...prev, items: prev.items.filter((x) => x.id !== id) } : prev,
+      );
       await qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
-      toast.ok(pending ? "已取消并删除" : "已删除记录");
-      navigate("/training/form-check", { replace: true });
+      toast.ok(isActiveTask ? "已取消并删除" : "已删除记录");
+      navigate(backTo, { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message.replace(/^\d+:\s*/, "") : "操作失败，请稍后重试";
       toast.err(msg);
@@ -188,7 +337,7 @@ export function FormCheckDetailPage() {
   if (isError || !data) {
     return (
       <div className="px-4 pt-3">
-        <BackButton to="/training/form-check" />
+        <BackButton variant="glass" to={backTo} />
         <PageState
           kind="error"
           title="记录不存在"
@@ -207,26 +356,33 @@ export function FormCheckDetailPage() {
   }
 
   return (
-    <div className="flex min-h-full flex-col pb-8">
-      {/* 顶部统一导航栏 */}
-      <header className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
+    <div className="flex min-h-full flex-col pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* 顶部统一吸顶导航栏 */}
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <div className="flex items-center gap-2.5">
-          <BackButton to="/training/form-check" />
+          <BackButton variant="glass" to={backTo} />
           <div>
             <h1 className="font-display text-[18px] font-bold leading-tight text-ink">
               {title}
             </h1>
             <p className="text-[11px] text-muted">
               {data.weight_kg != null ? <span className="num">{data.weight_kg}kg · </span> : null}
-              {pending
-                ? "后台分析中"
-                : uploadAbandoned
-                  ? "上传未完成"
-                  : data.status === "done"
-                    ? "轨迹与诊断报告"
-                    : data.status === "rejected"
-                      ? "拍摄预检未通过"
-                      : "分析异常"}
+              {metrics.camera_view && VIEW_LABEL[metrics.camera_view]
+                ? `${VIEW_LABEL[metrics.camera_view]} · `
+                : ""}
+              {isRendering || (hasPartialReport && isActiveTask)
+                ? "指标与结论已就绪 · 视频渲染中"
+                : pending
+                  ? "分析处理中"
+                  : needsConfirm
+                    ? "等待确认动作"
+                    : uploadAbandoned
+                      ? "上传未完成"
+                      : data.status === "done"
+                        ? "动作分析报告"
+                        : data.status === "rejected"
+                          ? "视频预检未通过"
+                          : "分析异常"}
             </p>
           </div>
         </div>
@@ -238,26 +394,76 @@ export function FormCheckDetailPage() {
             setConfirmDeleteOpen(true);
           }}
           className="smoked-glass pressable flex h-9 w-9 items-center justify-center rounded-full text-muted disabled:opacity-50"
-          aria-label={pending ? "取消并删除" : "删除记录"}
+          aria-label={isActiveTask ? "取消并删除" : "删除记录"}
         >
           <Trash2 className="h-4 w-4" />
         </button>
       </header>
 
-      {/* 已完成：视频播放器（自适应横竖屏 + 首帧封面，杜绝刚出结果时白屏只剩播放键） */}
-      {data.status === "done" && videoUrl && (
+      {/* 渐进式视频区域：渲染中展示首帧封面 + 实时渲染条，出片后原地平滑切入播放器 */}
+      {hasPartialReport && (videoUrl || isActiveTask) && (
         <div className="px-4 pt-1">
-          <div className="smoked-glass overflow-hidden rounded-2xl bg-black">
-            <video
-              key={videoUrl}
-              className="block max-h-[58dvh] w-full object-contain"
-              src={videoUrl}
-              poster={posterUrl || undefined}
-              preload="metadata"
-              controls
-              playsInline
-            />
-          </div>
+          <AnimatePresence mode="wait">
+            {videoUrl ? (
+              <motion.div
+                key="video-ready"
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.22 }}
+                className="smoked-glass overflow-hidden rounded-2xl bg-black"
+              >
+                <video
+                  key={videoUrl}
+                  className="block max-h-[58dvh] w-full object-contain"
+                  src={videoUrl}
+                  poster={posterUrl || undefined}
+                  preload="metadata"
+                  controls
+                  playsInline
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="video-rendering"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="smoked-glass relative overflow-hidden rounded-2xl bg-[var(--bg-elevated)]"
+              >
+                {posterUrl ? (
+                  <img
+                    src={posterUrl}
+                    alt="关键帧预览"
+                    className="block max-h-[42dvh] w-full object-contain opacity-45"
+                  />
+                ) : (
+                  <div className="h-44 w-full" />
+                )}
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--mask)] px-5 text-center">
+                  <div className="smoked-glass-float flex w-full max-w-[260px] flex-col items-center rounded-2xl px-4 py-3.5">
+                    <div className="flex items-center gap-2 text-[13px] font-bold text-ink">
+                      <Film className="h-4 w-4 text-accent-text" />
+                      <span>回放视频渲染中</span>
+                      <span className="num text-accent-text">{pct}%</span>
+                    </div>
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                      <motion.div
+                        className="h-full rounded-full bg-[var(--accent-primary)]"
+                        initial={false}
+                        animate={{ width: `${Math.max(12, pct)}%` }}
+                        transition={{ duration: 0.35, ease: "easeOut" }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] text-muted">
+                      下方教练结论与核心数据已就绪，可先浏览
+                    </p>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -276,9 +482,9 @@ export function FormCheckDetailPage() {
                   </p>
                   <p className="num mt-0.5 text-[12px] text-muted">
                     已等待 {elapsedSec}s
-                    {(data.progress?.queue_pos ?? 0) > 0
+                    {data.status === "queued" && (data.progress?.queue_pos ?? 0) > 0
                       ? ` · 前方排队 ${data.progress.queue_pos} 位`
-                      : " · 正在本机处理"}
+                      : " · 正在分析处理"}
                   </p>
                 </div>
               </div>
@@ -326,7 +532,7 @@ export function FormCheckDetailPage() {
             </div>
 
             <p className="mt-4 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-[11px] leading-relaxed text-muted">
-              视频识别与轨迹渲染通常需要 20～40 秒。你可以先切回其他页面，处理完会自动出现在「最近分析」列表里。
+              分析通常耗时 20～40 秒，可先切回其他页面，完成后将在记录列表中展示。
             </p>
 
             <button
@@ -339,8 +545,95 @@ export function FormCheckDetailPage() {
               className="smoked-glass pressable mt-3 flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-[13px] font-semibold text-muted disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {deleting ? "正在取消…" : "选错动作了 / 取消并删除"}
+              {deleting ? "正在取消…" : "取消分析并删除"}
             </button>
+          </section>
+        </div>
+      )}
+
+      {/* 预检检测到动作不匹配：暂停确认（免重传，0 额外 LLM 消耗） */}
+      {needsConfirm && (
+        <div className="px-4 pt-2">
+          <section className="hero-glass rounded-2xl p-5">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-warn/15 text-warn">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[16px] font-bold text-ink">请确认分析动作</h2>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-ink">
+                  {data.suggested_reason ||
+                    data.error_message ||
+                    (suggestedMode
+                      ? `检测到视频动作更接近「${MODE_LABEL[suggestedMode] || suggestedMode}」（当前选择：${MODE_LABEL[data.exercise_mode] || data.exercise_mode}），可直接切换继续分析，无需重新上传。`
+                      : "检测到视频与当前所选动作可能不一致，请确认继续方式。")}
+                </p>
+                <p className="mt-2 text-[12px] text-muted">
+                  当前仅完成快速预检，尚未消耗当日分析额度。
+                </p>
+              </div>
+            </div>
+
+            {suggestedViewChoices && (
+              <div className="mt-4 border-t border-line/50 pt-3">
+                <p className="text-[12px] font-semibold text-muted">
+                  切换后视角（{MODE_LABEL[suggestedMode || ""] || suggestedMode}）
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {suggestedViewChoices.map((opt) => {
+                    const active = opt.id === confirmView;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={confirming}
+                        onClick={() => {
+                          setConfirmView(opt.id);
+                          void hapticLight();
+                        }}
+                        className={`pressable rounded-xl px-3 py-2 text-center text-[13px] font-semibold transition-colors disabled:opacity-50 ${
+                          active
+                            ? "border-2 border-[var(--accent-primary)] bg-[var(--accent-soft)] text-accent-text"
+                            : "smoked-glass border border-transparent text-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-col gap-2.5">
+              {suggestedMode && (
+                <button
+                  type="button"
+                  disabled={confirming || deleting}
+                  onClick={() => {
+                    void hapticLight();
+                    void confirmAnalyze(true);
+                  }}
+                  className="cta-primary pressable flex w-full items-center justify-center gap-1.5 rounded-full py-3 text-[14px] font-bold disabled:opacity-50"
+                >
+                  {confirming ? <Spinner size={15} /> : null}
+                  {confirming
+                    ? "正在提交…"
+                    : `按「${MODE_LABEL[suggestedMode] || suggestedMode}」继续分析`}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={confirming || deleting}
+                onClick={() => {
+                  void hapticLight();
+                  void confirmAnalyze(false);
+                }}
+                className="smoked-glass pressable flex w-full items-center justify-center rounded-full py-2.5 text-[13px] font-semibold text-ink disabled:opacity-50"
+              >
+                按原选「{MODE_LABEL[data.exercise_mode] || data.exercise_mode}」继续
+              </button>
+            </div>
           </section>
         </div>
       )}
@@ -354,9 +647,9 @@ export function FormCheckDetailPage() {
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-[16px] font-bold text-ink">这条视频尚未完成上传</h2>
+                <h2 className="text-[16px] font-bold text-ink">上传未完成</h2>
                 <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                  可能中途退出页面或切了网络，后台没有收到完整视频。删掉这条记录重新选片即可。
+                  网络中断或页面提前退出，未收到完整视频，请删除后重新上传。
                 </p>
               </div>
             </div>
@@ -388,15 +681,15 @@ export function FormCheckDetailPage() {
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-[16px] font-bold text-ink">
-                  {data.status === "rejected" ? "这段视频暂未通过预检" : "视频分析未完成"}
+                  {data.status === "rejected" ? "视频未通过预检" : "分析未完成"}
                 </h2>
                 <p className="mt-1.5 text-[13px] leading-relaxed text-ink">
-                  {data.error_message || "这段视频暂时没法分析，请按侧身全身重新拍"}
+                  {data.error_message || "视频画面暂不满足分析条件，请参考视角示例后重新上传"}
                 </p>
                 <p className="mt-2 text-[12px] text-muted">
                   {data.status === "rejected"
-                    ? "已自动退还本次额度，不扣今日次数。"
-                    : "系统异常已自动退还本次额度，可重新上传试试。"}
+                    ? "本次分析额度已自动退还。"
+                    : "分析异常，本次额度已自动退还，请稍后重试。"}
                 </p>
               </div>
             </div>
@@ -419,7 +712,7 @@ export function FormCheckDetailPage() {
                 className="cta-primary pressable flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-[14px] font-bold"
               >
                 <RotateCcw className="h-4 w-4" />
-                重新选一段视频
+                重新上传
               </button>
               <button
                 type="button"
@@ -446,11 +739,16 @@ export function FormCheckDetailPage() {
           </div>
         )}
 
-        {data.status === "done" && (
+        {hasPartialReport && (
           <>
-            {/* 1. AI 教练人话结论（首屏最核心：练到位没 + 下组怎么调） */}
-            {diagnosis && (
-              <section className="hero-glass rounded-2xl p-4">
+            {/* 1. AI 教练人话结论（首屏最核心：先出先读，支持渐进淡入） */}
+            {diagnosis ? (
+              <motion.section
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: "easeOut" }}
+                className="hero-glass rounded-2xl p-4"
+              >
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
                   <Sparkles className="h-3.5 w-3.5 text-accent-text" />
                   <span>教练结论</span>
@@ -483,11 +781,28 @@ export function FormCheckDetailPage() {
                     ))}
                   </div>
                 )}
-              </section>
-            )}
+              </motion.section>
+            ) : isActiveTask ? (
+              <motion.section
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+                className="hero-glass rounded-2xl p-4"
+              >
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-muted">
+                  <Spinner size={15} />
+                  <span>正在生成教练诊断…</span>
+                </div>
+              </motion.section>
+            ) : null}
 
             {/* 2. 极简核心数据卡（3 秒看完：次数 + 节奏 + 向心均速/停顿 + 速度衰减） */}
-            <section className="smoked-glass mt-3 rounded-2xl p-3.5">
+            <motion.section
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22, delay: 0.05, ease: "easeOut" }}
+              className="smoked-glass mt-3 rounded-2xl p-3.5"
+            >
               <div className="grid grid-cols-3 gap-2">
                 <Metric label="有效次数" value={metrics.rep_count ?? "—"} />
                 <Metric
@@ -525,7 +840,7 @@ export function FormCheckDetailPage() {
                   {BAND_LABEL[metrics.fatigue_band || ""] || "已完成"}
                 </span>
               </div>
-            </section>
+            </motion.section>
 
             {/* 3. 默认折叠：逐次节奏明细与关键帧（想复盘细节时点开） */}
             {(reps.length > 0 || (data.keyframes && data.keyframes.length > 0)) && (
@@ -640,7 +955,7 @@ export function FormCheckDetailPage() {
                 onClick={() => void saveVideo()}
                 className="cta-primary pressable mt-4 w-full rounded-full py-3 text-[15px] font-bold"
               >
-                保存回放到相册
+                保存分析视频
               </button>
             )}
           </>
@@ -659,12 +974,12 @@ export function FormCheckDetailPage() {
           <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-md flex-col rounded-t-[28px] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
             <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
             <Drawer.Title className="text-[17px] font-bold text-[var(--text-primary)]">
-              {pending ? "取消并删除这次分析？" : "删除这条分析记录？"}
+              {isActiveTask ? "取消分析并删除？" : "删除分析记录？"}
             </Drawer.Title>
             <Drawer.Description className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-              {pending
-                ? "取消后将终止本次后台分析，并自动退还今日额度，记录不会保留。"
-                : "删除后对应的轨迹回放视频、关键帧与教练诊断将一并清除，无法恢复。"}
+              {isActiveTask
+                ? "取消后将终止本次后台分析并自动退还当日额度，记录不会保留。"
+                : "删除后对应的回放视频、关键帧与诊断数据将同步清除且不可恢复。"}
             </Drawer.Description>
             <div className="mt-4 flex gap-2.5">
               <button
@@ -681,7 +996,7 @@ export function FormCheckDetailPage() {
                 onClick={() => void deleteTask()}
                 className="pressable flex-1 rounded-full bg-danger py-3 text-[14px] font-bold text-bg disabled:opacity-50"
               >
-                {deleting ? "处理中…" : pending ? "确认取消并删除" : "确认删除"}
+                {deleting ? "处理中…" : isActiveTask ? "确认取消并删除" : "确认删除"}
               </button>
             </div>
           </Drawer.Content>

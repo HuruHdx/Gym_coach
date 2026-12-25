@@ -23,6 +23,12 @@ class FormCheckTask(SQLModel, table=True):
     exercise_id: Optional[str] = Field(default=None, max_length=32)
     weight_kg: Optional[float] = None
     theme: str = Field(default="shadow", max_length=24)
+    # Client-declared camera view (side|oblique|front|back); None = auto-detect fallback.
+    camera_view: Optional[str] = Field(default=None, max_length=16)
+    # After needs_confirm continue: skip strong cross-mode mismatch gate (idempotent).
+    skip_mismatch_check: bool = Field(default=False)
+    suggested_mode: Optional[str] = Field(default=None, max_length=24)
+    suggested_reason: Optional[str] = Field(default=None, max_length=240)
     source_object_key: str = Field(default="", max_length=256)
     source_duration_sec: Optional[float] = None
     rendered_video_url: Optional[str] = Field(default=None, max_length=512)

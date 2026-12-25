@@ -28,10 +28,16 @@ def track_barbell_plate(
     video_path: str,
     *,
     source_frames: list[Any] | None = None,
+    mode: str | None = None,
+    pose_frames: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Return normalized plate centers or None if the clip has no valid disc.
 
     Prefer ``source_frames`` (already decoded BGR) to skip a second disk decode.
+    For ``mode=squat``, search is constrained to the lifter's upper-body box near
+    shoulder height so spare floor plates / mirrors / rack uprights don't win.
+    For ``mode=deadlift``, search is constrained below the hips near the wrists so
+    the disc cannot lock onto chest / traps.
     """
     import cv2
 
@@ -62,11 +68,24 @@ def track_barbell_plate(
     h, w = grays[0].shape
     n = len(grays)
     motion_map = _motion_map(grays)
-    anchor = _select_anchor(grays, motion_map)
+    pose_hints = None
+    if mode == "squat":
+        pose_hints = _squat_pose_hints(pose_frames, n=n, width=w, height=h)
+    elif mode == "deadlift":
+        pose_hints = _deadlift_pose_hints(pose_frames, n=n, width=w, height=h)
+    anchor = _select_anchor(grays, motion_map, pose_hints=pose_hints)
     if anchor is None:
         return None
     anc_fi, anc_cx, anc_cy, anc_r, rg_sign = anchor
-    xs_px, ys_px, rs, scores = _bidirectional_track(grays, anc_fi, anc_cx, anc_cy, anc_r, rg_sign)
+    xs_px, ys_px, rs, scores = _bidirectional_track(
+        grays,
+        anc_fi,
+        anc_cx,
+        anc_cy,
+        anc_r,
+        rg_sign,
+        pose_hints=pose_hints,
+    )
     if not scores:
         return None
     ys_arr = np.asarray(ys_px, dtype=float)
@@ -95,6 +114,106 @@ def track_barbell_plate(
         "median_radius_px": float(np.nanmedian(np.asarray(radii_px, dtype=float))),
         "plate_diameter_m": PLATE_DIAMETER_M,
     }
+
+
+def _squat_pose_hints(
+    pose_frames: list[dict[str, Any]] | None,
+    *,
+    n: int,
+    width: int,
+    height: int,
+) -> list[dict[str, Any] | None]:
+    """Per-frame shoulder + upper-body ROI in tracker pixel coords (or None)."""
+    out: list[dict[str, Any] | None] = [None] * n
+    if not pose_frames:
+        return out
+    for i in range(min(n, len(pose_frames))):
+        fr = pose_frames[i] or {}
+        sh = _pose_mid(fr, "left_shoulder", "right_shoulder")
+        hip = _pose_mid(fr, "left_hip", "right_hip")
+        box = fr.get("box")
+        if not sh:
+            continue
+        sx, sy = float(sh[0]) * width, float(sh[1]) * height
+        if box and len(box) >= 4:
+            x0 = float(box[0]) * width
+            y0 = float(box[1]) * height
+            x1 = float(box[2]) * width
+            y1 = float(box[3]) * height
+        else:
+            # Fallback box around torso if detector box missing.
+            hx = float(hip[0]) * width if hip else sx
+            hy = float(hip[1]) * height if hip else min(height - 1.0, sy + 0.35 * height)
+            bw = max(40.0, abs(hx - sx) * 3.0 + 0.12 * width)
+            x0, x1 = sx - bw, sx + bw
+            y0, y1 = sy - 0.12 * height, hy + 0.05 * height
+        # Upper half of the person box (shoulder / trap bar zone).
+        mid_y = y0 + 0.55 * max(1.0, y1 - y0)
+        out[i] = {
+            "sx": sx,
+            "sy": sy,
+            "x0": max(0.0, x0),
+            "y0": max(0.0, y0),
+            "x1": min(float(width - 1), x1),
+            "y1": min(float(height - 1), mid_y),
+        }
+    return out
+
+
+def _pose_mid(frame: dict[str, Any], a: str, b: str) -> tuple[float, float] | None:
+    pa, pb = frame.get(a), frame.get(b)
+    pts = [p for p in (pa, pb) if p and float(p.get("c") or 0) >= 0.25]
+    if not pts:
+        return None
+    return (
+        sum(float(p["x"]) for p in pts) / len(pts),
+        sum(float(p["y"]) for p in pts) / len(pts),
+    )
+
+
+def _deadlift_pose_hints(
+    pose_frames: list[dict[str, Any]] | None,
+    *,
+    n: int,
+    width: int,
+    height: int,
+) -> list[dict[str, Any] | None]:
+    """Per-frame wrist + below-hip ROI — reject chest/trap false locks."""
+    out: list[dict[str, Any] | None] = [None] * n
+    if not pose_frames:
+        return out
+    for i in range(min(n, len(pose_frames))):
+        fr = pose_frames[i] or {}
+        wr = _pose_mid(fr, "left_wrist", "right_wrist")
+        hip = _pose_mid(fr, "left_hip", "right_hip")
+        ank = _pose_mid(fr, "left_ankle", "right_ankle")
+        box = fr.get("box")
+        if not wr or not hip:
+            continue
+        wx, wy = float(wr[0]) * width, float(wr[1]) * height
+        hx, hy = float(hip[0]) * width, float(hip[1]) * height
+        ay = float(ank[1]) * height if ank else min(height - 1.0, hy + 0.35 * height)
+        if box and len(box) >= 4:
+            x0 = float(box[0]) * width
+            x1 = float(box[2]) * width
+            y1 = float(box[3]) * height
+        else:
+            bw = max(50.0, 0.22 * width)
+            x0, x1 = min(wx, hx) - bw, max(wx, hx) + bw
+            y1 = ay + 0.04 * height
+        # From just below the hip crease down to the ankles / floor.
+        y0 = max(0.0, hy - 0.02 * height)
+        out[i] = {
+            "kind": "deadlift",
+            "sx": wx,
+            "sy": wy,
+            "hy": hy,
+            "x0": max(0.0, x0),
+            "y0": y0,
+            "x1": min(float(width - 1), x1),
+            "y1": min(float(height - 1), max(y1, wy + 0.08 * height)),
+        }
+    return out
 
 
 def calibrate_px_per_m(
@@ -134,9 +253,17 @@ def _motion_map(grays: list[Any]) -> Any:
     return np.std(stack, axis=0)
 
 
-def _select_anchor(grays: list[Any], motion_map: Any) -> tuple[int, float, float, float, int] | None:
+def _select_anchor(
+    grays: list[Any],
+    motion_map: Any,
+    *,
+    pose_hints: list[dict[str, Any] | None] | None = None,
+    squat_hints: list[dict[str, Any] | None] | None = None,
+) -> tuple[int, float, float, float, int] | None:
     import cv2
 
+    # squat_hints kept as deprecated alias so older call sites stay safe.
+    hints = pose_hints if pose_hints is not None else squat_hints
     h, w = grays[0].shape
     n = len(grays)
     step = max(1, n // 30)
@@ -144,6 +271,7 @@ def _select_anchor(grays: list[Any], motion_map: Any) -> tuple[int, float, float
     max_r = int(h * 0.28)
     cands: list[tuple[float, int, float, float, float, float]] = []
     for fi in range(0, n, step):
+        hint = hints[fi] if hints and fi < len(hints) else None
         blur = cv2.GaussianBlur(grays[fi], (9, 9), 1.5)
         circles = cv2.HoughCircles(
             blur,
@@ -161,16 +289,47 @@ def _select_anchor(grays: list[Any], motion_map: Any) -> tuple[int, float, float
             cx_i, cy_i, r_i = int(round(cx)), int(round(cy)), int(round(r))
             if cy_i - r_i < 0 or cy_i + r_i >= h or cx_i - r_i < 0 or cx_i + r_i >= w:
                 continue
-            # Prefer the moving near-side plate: mid-lower, larger radius, high local motion.
-            mot = float(
-                motion_map[
-                    max(0, cy_i - r_i) : min(h, cy_i + r_i + 1),
-                    max(0, cx_i - r_i) : min(w, cx_i + r_i + 1),
-                ].mean()
-            )
-            rg_val = _ring_gradient(grays[fi], cx, cy, r)
-            y_bias = 1.0 + 0.35 * max(0.0, (cy / h) - 0.25)
-            score = mot * 1.4 + abs(rg_val) * 0.08 + r * 0.55 * y_bias
+            if hint is not None:
+                # Must sit in mode ROI (squat: upper body; deadlift: below hip / near wrist).
+                if not (hint["x0"] <= cx <= hint["x1"] and hint["y0"] <= cy <= hint["y1"]):
+                    continue
+                # Reject static spare plates: require local motion energy.
+                mot = float(
+                    motion_map[
+                        max(0, cy_i - r_i) : min(h, cy_i + r_i + 1),
+                        max(0, cx_i - r_i) : min(w, cx_i + r_i + 1),
+                    ].mean()
+                )
+                if mot < 2.5:
+                    continue
+                if hint.get("kind") == "deadlift":
+                    # Hard reject anything above the hip crease (chest / traps).
+                    if cy < float(hint["hy"]) - 0.01 * h:
+                        continue
+                    anchor_dist = abs(cy - float(hint["sy"])) / max(1.0, float(h))
+                    if anchor_dist > 0.18:
+                        continue
+                    rg_val = _ring_gradient(grays[fi], cx, cy, r)
+                    bias = 1.0 + 1.1 * max(0.0, 1.0 - anchor_dist / 0.18)
+                    score = mot * 2.0 + abs(rg_val) * 0.08 + r * 0.40 * bias
+                else:
+                    sh_dist = abs(cy - float(hint["sy"])) / max(1.0, float(h))
+                    if sh_dist > 0.14:
+                        continue
+                    rg_val = _ring_gradient(grays[fi], cx, cy, r)
+                    shoulder_bias = 1.0 + 1.2 * max(0.0, 1.0 - sh_dist / 0.14)
+                    score = mot * 2.0 + abs(rg_val) * 0.08 + r * 0.35 * shoulder_bias
+            else:
+                # Prefer the moving near-side plate: mid-lower, larger radius, high local motion.
+                mot = float(
+                    motion_map[
+                        max(0, cy_i - r_i) : min(h, cy_i + r_i + 1),
+                        max(0, cx_i - r_i) : min(w, cx_i + r_i + 1),
+                    ].mean()
+                )
+                rg_val = _ring_gradient(grays[fi], cx, cy, r)
+                y_bias = 1.0 + 0.35 * max(0.0, (cy / h) - 0.25)
+                score = mot * 1.4 + abs(rg_val) * 0.08 + r * 0.55 * y_bias
             cands.append((score, fi, float(cx), float(cy), float(r), float(rg_val)))
     if not cands:
         return None
@@ -274,6 +433,9 @@ def _bidirectional_track(
     anc_cy: float,
     anc_r: float,
     rg_sign: int,
+    *,
+    pose_hints: list[dict[str, Any] | None] | None = None,
+    squat_hints: list[dict[str, Any] | None] | None = None,
 ) -> tuple[list[float], list[float], list[float], list[float]]:
     n = len(grays)
     xs = [float("nan")] * n
@@ -281,17 +443,39 @@ def _bidirectional_track(
     rs = [float("nan")] * n
     scores = [float("nan")] * n
     xs[anc_fi], ys[anc_fi], rs[anc_fi], scores[anc_fi] = anc_cx, anc_cy, anc_r, 20.0
+    hints = pose_hints if pose_hints is not None else squat_hints
+    h0 = float(grays[0].shape[0])
+
+    def _pred_for(fi: int, pred_x: float, pred_y: float) -> tuple[float, float]:
+        hint = hints[fi] if hints and fi < len(hints) else None
+        if hint is None:
+            return pred_x, pred_y
+        # Soft-pull toward wrist (deadlift) or shoulder (squat).
+        return 0.65 * pred_x + 0.35 * float(hint["sx"]), 0.65 * pred_y + 0.35 * float(hint["sy"])
+
+    def _in_roi(hint: dict[str, Any], nx: float, ny: float) -> bool:
+        y_pad_lo = 0.02 * h0
+        y_pad_hi = 0.05 * h0
+        if not (hint["x0"] <= nx <= hint["x1"] and hint["y0"] - y_pad_lo <= ny <= hint["y1"] + y_pad_hi):
+            return False
+        if hint.get("kind") == "deadlift" and ny < float(hint["hy"]) - 0.01 * h0:
+            return False
+        return True
 
     # forward
     cx, cy, r_cur = anc_cx, anc_cy, anc_r
     vx, vy = 0.0, 0.0
     for fi in range(anc_fi + 1, n):
-        pred_x, pred_y = cx + 0.5 * vx, cy + 0.5 * vy
+        pred_x, pred_y = _pred_for(fi, cx + 0.5 * vx, cy + 0.5 * vy)
         hit = _match_frame(grays[fi], pred_x, pred_y, r_cur, anc_r, rg_sign, fi % 2 == 0)
         if hit is None:
             xs[fi], ys[fi], rs[fi], scores[fi] = cx, cy, r_cur, 0.0
             continue
         nx, ny, nr, sc = hit
+        hint = hints[fi] if hints and fi < len(hints) else None
+        if hint is not None and not _in_roi(hint, nx, ny):
+            xs[fi], ys[fi], rs[fi], scores[fi] = cx, cy, r_cur, 0.0
+            continue
         vx, vy = nx - cx, ny - cy
         cx = 0.65 * nx + 0.35 * cx
         cy = 0.65 * ny + 0.35 * cy
@@ -302,12 +486,16 @@ def _bidirectional_track(
     cx, cy, r_cur = anc_cx, anc_cy, anc_r
     vx, vy = 0.0, 0.0
     for fi in range(anc_fi - 1, -1, -1):
-        pred_x, pred_y = cx + 0.5 * vx, cy + 0.5 * vy
+        pred_x, pred_y = _pred_for(fi, cx + 0.5 * vx, cy + 0.5 * vy)
         hit = _match_frame(grays[fi], pred_x, pred_y, r_cur, anc_r, rg_sign, fi % 2 == 0)
         if hit is None:
             xs[fi], ys[fi], rs[fi], scores[fi] = cx, cy, r_cur, 0.0
             continue
         nx, ny, nr, sc = hit
+        hint = hints[fi] if hints and fi < len(hints) else None
+        if hint is not None and not _in_roi(hint, nx, ny):
+            xs[fi], ys[fi], rs[fi], scores[fi] = cx, cy, r_cur, 0.0
+            continue
         vx, vy = nx - cx, ny - cy
         cx = 0.65 * nx + 0.35 * cx
         cy = 0.65 * ny + 0.35 * cy
@@ -315,7 +503,6 @@ def _bidirectional_track(
         xs[fi], ys[fi], rs[fi], scores[fi] = cx, cy, r_cur, sc
 
     return xs, ys, rs, scores
-
 
 def _match_frame(
     gray: Any,

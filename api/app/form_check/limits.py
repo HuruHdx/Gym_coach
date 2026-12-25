@@ -43,8 +43,39 @@ def progress_key(task_id: str) -> str:
     return f"fc:prog:{task_id}"
 
 
+# Shown to clients when daily quota is disabled (0 / negative) or user is whitelisted.
+UNLIMITED_QUOTA_LEFT = 10_000
+
+
 def daily_quota() -> int:
-    return max(1, int(settings.form_check_daily_quota or 5))
+    """Per-user daily FormCheck cap. ``<= 0`` means unlimited for everyone."""
+    try:
+        return int(settings.form_check_daily_quota)
+    except (TypeError, ValueError):
+        return 5
+
+
+def unlimited_user_ids() -> set[int]:
+    """Parse ``FORM_CHECK_UNLIMITED_USER_IDS`` (comma-separated ints)."""
+    raw = str(getattr(settings, "form_check_unlimited_user_ids", "") or "").strip()
+    if not raw:
+        return set()
+    out: set[int] = set()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.add(int(part))
+        except ValueError:
+            continue
+    return out
+
+
+def is_quota_unlimited(user_id: int) -> bool:
+    if daily_quota() <= 0:
+        return True
+    return int(user_id) in unlimited_user_ids()
 
 
 def queue_limit() -> int:
@@ -82,12 +113,17 @@ def quota_used(user_id: int) -> int:
 
 
 def quota_left(user_id: int) -> int:
-    return max(0, daily_quota() - quota_used(user_id))
+    if is_quota_unlimited(user_id):
+        return UNLIMITED_QUOTA_LEFT
+    limit = daily_quota()
+    return max(0, limit - quota_used(user_id))
 
 
 def consume_quota(user_id: int) -> bool:
-    key = quota_key(user_id)
+    if is_quota_unlimited(user_id):
+        return True
     limit = daily_quota()
+    key = quota_key(user_id)
     if cache.cache_status() == "enabled":
         count = cache.incr(key, ttl_sec=QUOTA_TTL_SEC)
         if count is None:
@@ -105,6 +141,8 @@ def consume_quota(user_id: int) -> bool:
 
 
 def refund_quota(user_id: int) -> None:
+    if is_quota_unlimited(user_id):
+        return
     key = quota_key(user_id)
     if cache.cache_status() == "enabled":
         cache.decr_floor(key, floor=0)

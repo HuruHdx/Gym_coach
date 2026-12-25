@@ -53,6 +53,9 @@ const ProfileSettingsPage = lazy(() =>
 const FormCheckPage = lazy(() =>
   import("./pages/FormCheckPage").then((m) => ({ default: m.FormCheckPage })),
 );
+const FormCheckHistoryPage = lazy(() =>
+  import("./pages/FormCheckHistoryPage").then((m) => ({ default: m.FormCheckHistoryPage })),
+);
 const FormCheckDetailPage = lazy(() =>
   import("./pages/FormCheckDetailPage").then((m) => ({ default: m.FormCheckDetailPage })),
 );
@@ -214,6 +217,14 @@ export default function App() {
           element={
             <LazyRoute>
               <FormCheckPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/training/form-check/history"
+          element={
+            <LazyRoute>
+              <FormCheckHistoryPage />
             </LazyRoute>
           }
         />

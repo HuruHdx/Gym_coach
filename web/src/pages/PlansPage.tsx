@@ -114,7 +114,7 @@ export function PlansPage() {
   return (
     <>
       <motion.div
-        className={`flex min-h-full flex-col px-4 pb-6 pt-3 ${overlayOpen ? "pointer-events-none" : ""}`}
+        className={`flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))] ${overlayOpen ? "pointer-events-none" : ""}`}
         animate={
           overlayOpen
             ? { scale: 0.94, opacity: 0.55, borderRadius: 24, y: 8 }
@@ -123,43 +123,40 @@ export function PlansPage() {
         transition={STACK_SPRING}
         style={{ transformOrigin: "50% 12%" }}
       >
-        <div className="flex items-center gap-1">
-          <BackButton variant="glass" onClick={() => navigate(-1)} />
-          <div className="flex min-w-0 flex-1 justify-center">
-            <div className="smoked-glass inline-flex max-w-full rounded-full p-0.5">
-              <SegTab
-                active={tab === "train"}
-                onClick={() => setTab("train")}
-                label="锻炼"
-              />
-              <SegTab
-                active={tab === "nutrition"}
-                onClick={() => setTab("nutrition")}
-                label="营养计划"
-                later
-              />
+        {/* 吸顶顶栏 + 搜索 + 栏目筛选 */}
+        <div className="sticky top-0 z-20 -mx-4 border-b border-line/40 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
+          <div className="flex items-center gap-1">
+            <BackButton variant="glass" onClick={() => navigate(-1)} />
+            <div className="flex min-w-0 flex-1 justify-center">
+              <div className="smoked-glass inline-flex max-w-full rounded-full p-0.5">
+                <SegTab
+                  active={tab === "train"}
+                  onClick={() => setTab("train")}
+                  label="锻炼"
+                />
+                <SegTab
+                  active={tab === "nutrition"}
+                  onClick={() => setTab("nutrition")}
+                  label="营养计划"
+                  later
+                />
+              </div>
             </div>
+            <span className="h-9 w-9 shrink-0" aria-hidden />
           </div>
-          <span className="h-9 w-9 shrink-0" aria-hidden />
-        </div>
 
-        <label className="smoked-glass mt-3 flex items-center gap-2 rounded-full px-3.5 py-2.5">
-          <Search size={16} className="shrink-0 text-[var(--text-secondary)]" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索训练计划"
-            className="w-full bg-transparent text-[16px] outline-none placeholder:text-[var(--text-secondary)]"
-          />
-        </label>
+          <label className="smoked-glass mt-2.5 flex items-center gap-2 rounded-full px-3.5 py-2">
+            <Search size={16} className="shrink-0 text-[var(--text-secondary)]" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="搜索训练计划"
+              className="w-full bg-transparent text-[16px] outline-none placeholder:text-[var(--text-secondary)]"
+            />
+          </label>
 
-        {tab === "nutrition" ? (
-          <p className="mt-8 text-center text-sm text-[var(--text-secondary)]">
-            营养计划后期再接，饮食问答先走教练页。
-          </p>
-        ) : (
-          <>
-            <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">
+          {tab === "train" && (
+            <div className="no-scrollbar mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
               {sceneChips.map((item) => (
                 <button
                   key={item}
@@ -175,7 +172,15 @@ export function PlansPage() {
                 </button>
               ))}
             </div>
+          )}
+        </div>
 
+        {tab === "nutrition" ? (
+          <p className="mt-8 text-center text-sm text-[var(--text-secondary)]">
+            营养计划后期再接，饮食问答先走教练页。
+          </p>
+        ) : (
+          <>
             {query.isLoading && (
               <p className="mt-4 text-sm text-[var(--text-secondary)]">加载中…</p>
             )}

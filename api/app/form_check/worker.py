@@ -1,7 +1,8 @@
 """ARQ worker entry: `arq app.form_check.worker.WorkerSettings`.
 
-Pipeline runs CV serially, then 720p render ∥ DeepSeek diagnosis (optional VLM)
-so LLM latency folds into render wall-clock.
+Pipeline runs CV serially, flips ``status=rendering`` once metrics/keyframes are
+persisted, then 720p render ∥ DeepSeek diagnosis so the client can read the
+report while encode continues.
 """
 
 from __future__ import annotations

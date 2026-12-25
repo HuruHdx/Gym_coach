@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -43,7 +43,11 @@ from app.time_utils import utc_iso
 router = APIRouter(prefix="/api/form-check", tags=["form-check"])
 
 MODES = {"squat", "deadlift", "bench", "lat_pulldown"}
-ACTIVE = {"uploading", "queued", "running"}
+CAMERA_VIEWS = {"side", "oblique", "front", "back"}
+# 进行中：已扣额度、可退还；needs_confirm 在暂停时已退还，删除时不再退。
+# rendering = 指标/诊断已可见、720p 仍在烧录（仍占并发锁，删除可退额度）。
+ACTIVE = {"uploading", "queued", "running", "rendering"}
+TERMINAL_PCT = {"done", "rejected", "failed", "needs_confirm"}
 
 
 class UploadIntentIn(BaseModel):
@@ -52,10 +56,18 @@ class UploadIntentIn(BaseModel):
     exercise_id: Optional[str] = None
     weight_kg: Optional[float] = None
     theme: Optional[str] = None
+    camera_view: Optional[Literal["side", "oblique", "front", "back"]] = None
     filename: str = "clip.mp4"
     file_size: int = Field(ge=1)
     duration_sec: float
     content_type: str = "video/mp4"
+
+
+class ConfirmIn(BaseModel):
+    exercise_mode: str
+    exercise_name: Optional[str] = None
+    camera_view: Optional[Literal["side", "oblique", "front", "back"]] = None
+    skip_mismatch_check: bool = True
 
 
 def _owned(session: Session, task_id: str, user_id: int) -> FormCheckTask:
@@ -66,11 +78,15 @@ def _owned(session: Session, task_id: str, user_id: int) -> FormCheckTask:
 
 
 def _queue_pos(session: Session, task: FormCheckTask) -> int:
-    if task.status not in {"queued", "running"}:
+    """前方排队数：排除当前任务本身；running/rendering 恒为 0。"""
+    if task.status in {"running", "rendering"}:
+        return 0
+    if task.status != "queued":
         return 0
     n = session.exec(
         select(func.count()).select_from(FormCheckTask).where(
             FormCheckTask.status == "queued",
+            FormCheckTask.id != task.id,
             FormCheckTask.created_at <= task.created_at,
         )
     ).one()
@@ -80,14 +96,41 @@ def _queue_pos(session: Session, task: FormCheckTask) -> int:
 def _pending_count(session: Session) -> int:
     n = session.exec(
         select(func.count()).select_from(FormCheckTask).where(
-            col(FormCheckTask.status).in_(["queued", "running"])
+            col(FormCheckTask.status).in_(["queued", "running", "rendering"])
         )
     ).one()
     return int(n or 0)
 
 
+def _progress_pct(task: FormCheckTask, progress: dict[str, Any]) -> int:
+    if "pct" in progress and progress.get("pct") is not None:
+        return int(progress["pct"])
+    if task.status in TERMINAL_PCT:
+        return 100
+    return 0
+
+
+def _progress_queue_pos(session: Session, task: FormCheckTask, progress: dict[str, Any]) -> int:
+    # Critical: queue_pos=0 is falsy — must not use `or` fallback.
+    if "queue_pos" in progress and progress.get("queue_pos") is not None:
+        return int(progress["queue_pos"])
+    if task.status in {"running", "rendering"}:
+        return 0
+    return _queue_pos(session, task)
+
+
 def _task_out(session: Session, task: FormCheckTask, *, detail: bool = False) -> dict[str, Any]:
     progress = get_progress(task.id) or {}
+    stage_fallback = {
+        "uploading": "等待上传",
+        "queued": "排队中",
+        "running": "分析中",
+        "rendering": "结论已出，正在生成回放",
+        "done": "分析完成",
+        "needs_confirm": task.suggested_reason or "请确认动作模式",
+        "rejected": task.error_message or "请重新拍摄",
+        "failed": task.error_message or "分析失败",
+    }.get(task.status, "")
     payload: dict[str, Any] = {
         "id": task.id,
         "status": task.status,
@@ -96,6 +139,7 @@ def _task_out(session: Session, task: FormCheckTask, *, detail: bool = False) ->
         "exercise_id": task.exercise_id,
         "weight_kg": task.weight_kg,
         "theme": task.theme,
+        "camera_view": task.camera_view,
         "source_duration_sec": task.source_duration_sec,
         "rendered_video_url": task.rendered_video_url,
         "precheck_level": task.precheck_level,
@@ -105,21 +149,16 @@ def _task_out(session: Session, task: FormCheckTask, *, detail: bool = False) ->
         "elapsed_ms": task.elapsed_ms,
         "created_at": utc_iso(task.created_at),
         "completed_at": utc_iso(task.completed_at),
+        "suggested_mode": task.suggested_mode,
+        "suggested_reason": task.suggested_reason,
         "progress": {
-            "pct": int(progress.get("pct") or (100 if task.status in {"done", "rejected", "failed"} else 0)),
-            "stage_label": progress.get("stage_label")
-            or {
-                "uploading": "等待上传",
-                "queued": "排队中",
-                "running": "分析中",
-                "done": "分析完成",
-                "rejected": task.error_message or "请重新拍摄",
-                "failed": task.error_message or "分析失败",
-            }.get(task.status, ""),
-            "queue_pos": int(progress.get("queue_pos") or _queue_pos(session, task)),
+            "pct": _progress_pct(task, progress),
+            "stage_label": progress.get("stage_label") or stage_fallback,
+            "queue_pos": _progress_queue_pos(session, task, progress),
         },
     }
     if detail:
+        # status=rendering：指标/诊断/关键帧已落库，与 Redis progress 一并返回。
         payload.update(
             {
                 "keyframes": task.keyframes_json or [],
@@ -138,6 +177,9 @@ def upload_intent(
 ):
     if body.exercise_mode not in MODES:
         raise HTTPException(status_code=400, detail="请选择深蹲、硬拉、卧推或高位下拉")
+    declared_view = (body.camera_view or "").strip() or None
+    if declared_view is not None and declared_view not in CAMERA_VIEWS:
+        raise HTTPException(status_code=400, detail="请选择侧面、斜侧、正面或背面视角")
     if body.duration_sec < CLIENT_MIN_DURATION_SEC:
         raise HTTPException(status_code=400, detail="视频太短，请拍完整的一组动作")
     if body.duration_sec > CLIENT_MAX_DURATION_SEC:
@@ -166,6 +208,7 @@ def upload_intent(
         exercise_id=(body.exercise_id or "").strip() or None,
         weight_kg=body.weight_kg,
         theme=normalize_theme(body.theme),
+        camera_view=declared_view,
         upload_token=secrets.token_urlsafe(24),
     )
     session.add(task)
@@ -205,7 +248,7 @@ async def local_upload(token: str, request: Request, session: Session = Depends(
         written += len(chunk)
         if written > max_bytes:
             delete_object(task.source_object_key)
-            raise HTTPException(status_code=400, detail="视频超过 150MB，请先压缩或裁短后再传")
+            raise HTTPException(status_code=400, detail="视频超过 310MB，请先压缩或裁短后再传")
         dest_chunks.append(chunk)
     try:
         write_object_stream(task.source_object_key, dest_chunks, max_bytes=max_bytes)
@@ -249,6 +292,81 @@ def submit_task(
         release_user_lock(user.id)
         raise HTTPException(status_code=503, detail=task.error_message) from exc
     return {"task_id": task.id, "status": "queued", "queue_pos": pos, "quota_left": quota_left(user.id)}
+
+
+@router.post("/tasks/{task_id}/confirm")
+def confirm_task(
+    task_id: str,
+    body: ConfirmIn,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """免重传继续：复用 source_object_key，切动作后重新入队。"""
+    task = _owned(session, task_id, user.id)
+    if task.status != "needs_confirm":
+        raise HTTPException(status_code=400, detail="当前状态不需要确认动作")
+    if body.exercise_mode not in MODES:
+        raise HTTPException(status_code=400, detail="请选择深蹲、硬拉、卧推或高位下拉")
+    declared_view = (body.camera_view or "").strip() or None
+    if declared_view is not None and declared_view not in CAMERA_VIEWS:
+        raise HTTPException(status_code=400, detail="请选择侧面、斜侧、正面或背面视角")
+    if not object_exists(task.source_object_key):
+        raise HTTPException(status_code=400, detail="原片已丢失，请重新上传")
+    if _pending_count(session) > queue_limit():
+        raise HTTPException(status_code=429, detail="当前分析高峰，请 2 分钟后再试")
+    if quota_left(user.id) <= 0:
+        raise HTTPException(status_code=429, detail="今天的分析次数已用完，明天再来")
+    if not acquire_user_lock(user.id):
+        raise HTTPException(status_code=429, detail="你有一条分析还在进行，请等它完成")
+    if not consume_quota(user.id):
+        release_user_lock(user.id)
+        raise HTTPException(status_code=429, detail="今天的分析次数已用完，明天再来")
+
+    task.exercise_mode = body.exercise_mode
+    if body.exercise_name is not None:
+        task.exercise_name = (body.exercise_name or "").strip() or None
+    if body.camera_view is not None:
+        task.camera_view = declared_view
+    task.skip_mismatch_check = bool(body.skip_mismatch_check)
+    task.suggested_mode = None
+    task.suggested_reason = None
+    task.precheck_level = None
+    task.precheck_notes = []
+    task.error_code = None
+    task.error_message = None
+    task.rendered_video_url = None
+    task.keyframes_json = []
+    task.pose_summary_json = {}
+    task.metrics_json = {}
+    task.ai_diagnosis_json = None
+    task.elapsed_ms = None
+    task.completed_at = None
+    task.quota_consumed = True
+    task.status = "queued"
+    session.add(task)
+    session.commit()
+    pos = _queue_pos(session, task)
+    clear_progress(task.id)
+    set_progress(task.id, {"pct": 2, "stage_label": "排队中", "queue_pos": pos})
+    try:
+        enqueue_form_check(task.id)
+    except Exception as exc:  # noqa: BLE001
+        task.status = "failed"
+        task.error_code = "queue_unavailable"
+        task.error_message = "分析队列暂时不可用，请稍后重试"
+        task.completed_at = utcnow()
+        session.add(task)
+        session.commit()
+        refund_quota(user.id)
+        release_user_lock(user.id)
+        raise HTTPException(status_code=503, detail=task.error_message) from exc
+    return {
+        "task_id": task.id,
+        "status": "queued",
+        "queue_pos": pos,
+        "quota_left": quota_left(user.id),
+        "exercise_mode": task.exercise_mode,
+    }
 
 
 @router.get("/tasks")
@@ -300,6 +418,7 @@ def delete_task(
     # 任意状态都释放锁并清进度，避免取消后仍占并发位或界面卡在旧进度
     release_user_lock(user.id)
     clear_progress(task_id)
+    # needs_confirm 暂停时已退还额度（quota_consumed=False），此处不重复退还
     if status in ACTIVE and consumed:
         refund_quota(user.id)
     return {"ok": True}

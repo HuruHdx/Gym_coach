@@ -1,28 +1,28 @@
 """Translate objective FormCheck metrics into coach language via get_llm('default').
 
-User context is silent-by-default: only humanized objective facts, never behavior bans.
+User context is silent-by-default: only pure objective facts, never behavior bans
+or fixed Chinese fatigue slogans that induce parroting.
 """
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from app.brain.llm import get_llm
 
 DIAGNOSIS_SYSTEM = """【FORM_CHECK_DIAGNOSIS】
-你是站在学员身旁的资深力量私教。根据下方客观事实，用「你」称呼，像现场 10 秒能看完的点评。
+你是站在学员身旁的资深力量私教。根据下方本组客观事实，用「你」称呼，抓住最核心的 1～2 个事实自然点评，像真人私教随口说几句。
 
-评判准则：
-1. summary（60～95 字）讲整组走势与动作质量结论。卡片上已展示的均值秒数严禁逐项复读成流水账。严禁吐露任何内部系数、英文黑话或字段名。
-2. 离心与向心区分：离心强调慢控下放（约 1.5～2.5s，不砸底）；向心强调在安全控制下主动加速推起/拉起。严禁建议「放慢/控制向心速度」去过粘滞点。
-3. 动作质量一票否决（双渐进）：增肌目标下，轻松完成 ≥8 次且速度衰减 <15%，且动作控制稳、无砸底借力时，才建议下组或下次小幅加重——有填重量时给具体参考（如 +2.5～5kg）；未填重量只用相对幅度，严禁编造公斤数。若离心砸底或明显借力代偿，哪怕余量足也不催加重，先抠动作质量。
-4. 伤病分层（仅当上下文注入了相关旧伤时才提）：动作稳、疲劳适中时轻提醒保持无痛即可；相关旧伤叠加高疲劳（衰减 >35%）或明显代偿时，明确建议下组降载 5～10% 或留 1～2 次余力，并给出「如出现刺痛/拉扯感立即停练，可改用低关节压力替代动作」止损线。不做医疗诊断。
-5. 诚实边界：严禁评价「本视角未测维度」里的任何项；严禁把拍摄角度提示写进 cautions。cautions 只写影响发力或安全的动作/伤病注意点；无明显问题返回空数组。
+专业原则（内化执行，勿逐条背诵给用户）：
+1. 发力方向按动作区分：高位下拉＝向下拉向心、向上回放离心；卧推＝下放离心、推起向心；深蹲/硬拉＝下放离心、站起或拉起向心。向心宜在安全控制下主动加速；高位下拉只用下拉/回放措辞。
+2. 速度与负荷：依据逐次数据如实指出速度变化的真实拐点；衰减低且动作稳可讨论小幅加重，衰减高或接近力竭则先稳住质量。有效次数不足三、未给出衰减数据时，不编造走势或力竭结论。
+3. 动作质量一票否决：速度轻松但若甩腰、半程、明显单侧不对称或拉幅偏浅，先要求控质量，不催加重。
+4. 伤病：仅当上下文写明相关旧伤时才提；高疲劳或明显代偿时建议降载或留余力，并点明刺痛/拉扯感立即停练。不做医疗诊断。
+5. 诚实边界：未测或已跳过的维度不评价；拍摄角度不写进 cautions；未给出的重量、次数、角度不编造。cautions 只写影响发力或安全的点；无明显问题返回空数组。
 
 只输出 JSON：
 {"headline":"","summary":"","load_decision":"","highlights":[],"cautions":[]}
-headline 不超过 18 字。load_decision 给下组或下次的明确调整。
+headline 不超过 18 字。summary 约 60～95 字，卡片上已展示的均值秒数勿逐项复读。load_decision 给下组或下次的明确调整。
 """
 
 _MODE_JOINTS: dict[str, set[str]] = {
@@ -57,17 +57,26 @@ _SKIPPED_ZH = {
     "pause_sec": "底部停顿",
     "sticking": "粘滞点",
     "torso_lean_delta": "躯干前倾变化",
+    "torso_lean_max": "躯干后仰角",
     "bar_shin_gap": "杠铃贴腿距离",
     "hip_shoulder_sync": "髋肩同步",
     "torso_swing": "躯干摆动",
+    "elbow_angles": "手肘夹角",
+    "elbow_height_delta": "双肘高低差",
+    "shoulder_level_tilt": "双肩水平",
+    "hip_level_tilt": "双髋水平",
+    "knee_angles": "膝关节角",
+    "knee_ankle_align": "膝踝对齐",
+    "hip_angles": "髋关节角",
+    "forearm_vref": "前臂垂线",
+    "left_right_symmetry": "左右对称",
+    "rom_fade": "行程衰减",
 }
 
-_FATIGUE_ZH = {
-    "reserve": "余量充足",
-    "moderate": "轻度疲劳",
-    "stimulus": "刺激到位",
-    "high": "偏疲劳",
-    "near_failure": "接近力竭",
+_SYMMETRY_ZH = {
+    "balanced": "左右较对称",
+    "mild_asym": "左右轻度不对称",
+    "clear_asym": "左右不对称较明显",
 }
 
 
@@ -93,6 +102,60 @@ def _injury_joints(text: str) -> set[str]:
         if key in text:
             out.add(joint)
     return out
+
+
+def velocity_trend_label(speeds: list[float]) -> str | None:
+    """Faithful inflection label — never collapse to「从第2次一路下滑」from end-to-end VL% alone."""
+    if len(speeds) < 2:
+        return None
+    arr = [float(s) for s in speeds]
+    n = len(arr)
+
+    def _mean(xs: list[float]) -> float:
+        return sum(xs) / max(1, len(xs))
+
+    def _cv(xs: list[float]) -> float:
+        m = _mean(xs)
+        if m <= 1e-9 or len(xs) < 2:
+            return 0.0
+        var = sum((x - m) ** 2 for x in xs) / len(xs)
+        return (var**0.5) / m
+
+    if n == 2:
+        drop = (arr[0] - arr[1]) / max(arr[0], 1e-9)
+        if drop < 0.10:
+            return "两次向心速度接近"
+        return "末次相对首次明显变慢" if drop >= 0.20 else "末次略慢于首次"
+
+    # Front/mid held: first→penultimate may drift mildly; last step crashes.
+    almost_drop = (arr[0] - arr[-2]) / max(arr[0], 1e-9)
+    last_step = (arr[-2] - arr[-1]) / max(arr[-2], 1e-9)
+    if almost_drop < 0.35 and last_step >= 0.25:
+        return "前中段平稳，仅末次明显掉速"
+    if almost_drop < 0.18 and last_step >= 0.12:
+        return "前中段平稳，仅末次明显掉速"
+
+    if n >= 4:
+        head = arr[:-2]
+        head_drop = (head[0] - head[-1]) / max(head[0], 1e-9)
+        late_step = (head[-1] - _mean(arr[-2:])) / max(head[-1], 1e-9)
+        if head_drop < 0.22 and late_step >= 0.15:
+            return "前中段平稳，仅末 1～2 次明显掉速"
+
+    # Sustained early decline across the first half.
+    half = arr[: max(2, n // 2 + 1)]
+    step_drops = [(half[i] - half[i + 1]) / max(half[i], 1e-9) for i in range(len(half) - 1)]
+    if len(step_drops) >= 2 and _mean(step_drops) >= 0.08 and min(step_drops) >= 0.03:
+        return "从前段开始持续变慢"
+
+    body = arr[:-1]
+    last_drop = (_mean(body) - arr[-1]) / max(_mean(body), 1e-9)
+    first_last = (arr[0] - arr[-1]) / max(arr[0], 1e-9)
+    if last_drop >= 0.20:
+        return "后段掉速更明显"
+    if first_last < 0.15 and _cv(body) <= 0.18:
+        return "整组向心速度走势稳定"
+    return "速度逐步下降"
 
 
 def _path_stability_zh(value: Any) -> str | None:
@@ -128,7 +191,7 @@ def build_user_context(
     body_weight_kg: float | None = None,
     vlm_observations: list[str] | None = None,
 ) -> str:
-    """Assemble silent-by-default humanized facts. Never leak internal field names."""
+    """Assemble pure objective facts. Never leak internal keys or fatigue slogan labels."""
     lines: list[str] = []
     name = (exercise_name or "").strip() or {
         "bench": "卧推",
@@ -151,15 +214,42 @@ def build_user_context(
         lines.append("相关旧伤：" + "、".join(related))
 
     reps = int(metrics.get("rep_count") or 0)
-    vl = float(metrics.get("velocity_loss_pct") or 0)
-    band = _FATIGUE_ZH.get(str(metrics.get("fatigue_band") or ""), "")
-    lines.append(f"完成次数：{reps} 次")
-    lines.append(f"速度衰减约 {vl:.0f}%")
-    if band:
-        lines.append(f"疲劳感受：{band}")
+    lines.append(f"有效次数：{reps} 次")
+
+    # <3 次：不输出速度衰减趋势与力竭档位（样本不足）
+    vl_raw = metrics.get("velocity_loss_pct")
+    band_raw = metrics.get("fatigue_band")
+    speeds = metrics.get("concentric_speeds") if isinstance(metrics.get("concentric_speeds"), list) else []
+    if reps >= 3 and vl_raw is not None:
+        try:
+            vl = float(vl_raw)
+            trend = velocity_trend_label([float(s) for s in speeds if s is not None])
+            if trend:
+                lines.append(f"速度衰减：{vl:.1f}%（{trend}）")
+            else:
+                lines.append(f"速度衰减：{vl:.1f}%")
+        except (TypeError, ValueError):
+            pass
+    elif reps < 3:
+        lines.append("速度衰减与力竭分档：样本不足（有效次数少于 3 次）")
+    del band_raw  # 故意不把 reserve/stimulus 等内部档位或中文口号写入上下文
 
     mode_m = metrics.get("mode_metrics") if isinstance(metrics.get("mode_metrics"), dict) else {}
     skipped = set(skipped_metrics or [])
+
+    ecc = metrics.get("mean_eccentric_sec")
+    pause = metrics.get("mean_pause_sec")
+    con = metrics.get("mean_concentric_sec")
+    tempo_bits: list[str] = []
+    if ecc is not None:
+        tempo_bits.append(f"离心均时：{float(ecc):.1f}s")
+    if pause is not None:
+        tempo_bits.append(f"停顿均时：{float(pause):.1f}s")
+    if con is not None:
+        tempo_bits.append(f"向心均时：{float(con):.1f}s")
+    if tempo_bits:
+        lines.append("，".join(tempo_bits))
+
     quality_bits: list[str] = []
     if "path_stability" not in skipped and "path_stability" in mode_m:
         zh = _path_stability_zh(mode_m.get("path_stability"))
@@ -175,6 +265,10 @@ def build_user_context(
             quality_bits.append("未见明显粘滞")
     if quality_bits:
         lines.append("动作控制：" + "，".join(quality_bits))
+
+    posture_bits = _posture_fact_lines(mode_m, skipped)
+    if posture_bits:
+        lines.append("姿态与关节：" + "；".join(posture_bits))
 
     tempo_lines = _tempo_trend_lines(metrics)
     if tempo_lines:
@@ -192,6 +286,57 @@ def build_user_context(
             lines.append(f"- {item}")
 
     return "\n".join(lines)
+
+
+def _posture_fact_lines(mode_m: dict[str, Any], skipped: set[str]) -> list[str]:
+    """Humanized angle / symmetry facts only. Never emit internal keys."""
+    bits: list[str] = []
+    if "elbow_angles" not in skipped and mode_m.get("elbow_angle_l_bottom") is not None and mode_m.get("elbow_angle_r_bottom") is not None:
+        l = float(mode_m["elbow_angle_l_bottom"])
+        r = float(mode_m["elbow_angle_r_bottom"])
+        d = float(mode_m.get("elbow_angle_lr_delta") if mode_m.get("elbow_angle_lr_delta") is not None else (l - r))
+        ad = abs(d)
+        bits.append(f"最低点左肘 {l:.0f}° / 右肘 {r:.0f}°（左右差 {ad:.0f}°）")
+    if "elbow_angles" not in skipped and mode_m.get("elbow_angle_near_bottom") is not None:
+        ne = float(mode_m["elbow_angle_near_bottom"])
+        bits.append(f"最低点近侧肘角 {ne:.0f}°")
+    if mode_m.get("pull_depth_grade") == "shallow" and "elbow_angles" not in skipped:
+        if not any("拉幅" in b for b in bits):
+            bits.append("底部肘角偏大，拉幅偏浅")
+    if mode_m.get("elbow_angle_top_mean") is not None and "elbow_angles" not in skipped:
+        bits.append(f"顶部伸展肘角 {float(mode_m['elbow_angle_top_mean']):.0f}°")
+    if "knee_angles" not in skipped and mode_m.get("knee_angle_near_bottom") is not None:
+        bits.append(f"最低点近侧膝角 {float(mode_m['knee_angle_near_bottom']):.0f}°")
+    if "hip_angles" not in skipped and mode_m.get("hip_angle_near") is not None:
+        bits.append(f"起拉过程近侧髋角 {float(mode_m['hip_angle_near']):.0f}°")
+    if "torso_lean_delta" not in skipped and mode_m.get("torso_lean_delta") is not None:
+        d = float(mode_m["torso_lean_delta"])
+        bits.append(f"第 1 次到末次躯干倾角变化 {d:+.0f}°")
+    elif "torso_lean_max" not in skipped and mode_m.get("torso_lean_max") is not None:
+        bits.append(f"躯干最大倾角 {float(mode_m['torso_lean_max']):.0f}°")
+    if "depth" not in skipped and "depth_ok" in mode_m:
+        bits.append("最低点髋膝深度达标（平行或更深）" if mode_m.get("depth_ok") else "最低点髋膝深度偏浅")
+    if "elbow_height_delta" not in skipped and mode_m.get("elbow_height_delta") is not None:
+        bits.append(f"双肘最低点相对高度差约 {abs(float(mode_m['elbow_height_delta'])) * 100:.0f}% 画面高")
+    if "hip_level_tilt" not in skipped and mode_m.get("hip_level_tilt") is not None:
+        ht = abs(float(mode_m["hip_level_tilt"]))
+        bits.append("骨盆水平较稳" if ht < 0.03 else "骨盆左右偏移偏明显")
+    if "knee_ankle_align" not in skipped and mode_m.get("knee_ankle_align") is not None:
+        ka = abs(float(mode_m["knee_ankle_align"]))
+        bits.append("膝踝对齐较好" if ka < 0.04 else "膝内扣或外展趋势偏明显")
+    grade = mode_m.get("symmetry_grade")
+    if grade and "elbow_angles" not in skipped and not any("左右差" in b for b in bits):
+        zh = _SYMMETRY_ZH.get(str(grade))
+        if zh:
+            bits.append(zh)
+    if "rom_fade" not in skipped and mode_m.get("rom_fade_pct") is not None:
+        fade = float(mode_m["rom_fade_pct"])
+        # Positive = later ROM shortened; negative/near-zero = no fade (do not alarm).
+        if fade >= 8:
+            bits.append(f"末段行程相对首下缩短约 {fade:.0f}%")
+        elif fade <= -8:
+            bits.append("末段行程未缩水")
+    return bits
 
 
 def _tempo_trend_lines(metrics: dict[str, Any]) -> list[str]:
@@ -219,43 +364,91 @@ def _tempo_trend_lines(metrics: dict[str, Any]) -> list[str]:
 
 
 def fallback_diagnosis(metrics: dict[str, Any], *, weight_kg: float | None, notes: list[str]) -> dict[str, Any]:
-    vl = float(metrics.get("velocity_loss_pct") or 0)
-    band = str(metrics.get("fatigue_band") or "")
+    del notes
     reps = int(metrics.get("rep_count") or 0)
+    vl_raw = metrics.get("velocity_loss_pct")
+    band = str(metrics.get("fatigue_band") or "") if reps >= 3 else ""
+    try:
+        vl = float(vl_raw) if vl_raw is not None and reps >= 3 else None
+    except (TypeError, ValueError):
+        vl = None
     mode_m = metrics.get("mode_metrics") if isinstance(metrics.get("mode_metrics"), dict) else {}
     bounced = bool(mode_m.get("bounced"))
-    if band in {"near_failure", "high"} or vl >= 35:
+    label = str(metrics.get("label") or "")
+    is_pulldown = label.startswith("高位")
+    quality_block = _quality_blocks_load_bump(mode_m)
+
+    if reps < 3:
+        decision = "这组有效次数偏少，先拍完整一组再判断要不要加重。"
+        headline = "次数样本不足"
+        summary = f"这组识别到 {reps} 次，样本不足以判断速度衰减与力竭走势。"
+    elif band in {"near_failure", "high"} or (vl is not None and vl >= 35):
         decision = "这组已经接近力竭，下组先稳住动作质量，不要再加重。"
         headline = "这组接近力竭"
-    elif bounced:
-        decision = "先把离心下放控住、避免砸底，动作稳了再谈加重。"
+        summary = f"这组识别到 {reps} 次，速度衰减约 {vl:.0f}%。"
+    elif bounced and not is_pulldown:
+        decision = "先把离心下放控住、避免失控砸到底，动作稳了再谈加重。"
         headline = "先抠下放控制"
-    elif band == "stimulus" or vl >= 20:
+        summary = f"这组识别到 {reps} 次" + (f"，速度衰减约 {vl:.0f}%。" if vl is not None else "。")
+        summary += "下放偏失控，优先把离心控稳。"
+    elif quality_block and (vl is None or vl < 15):
+        decision = "速度还有空间，但动作质量未稳，先控对称与幅度，暂不加重。"
+        headline = "先稳住动作质量"
+        summary = f"这组识别到 {reps} 次" + (f"，速度衰减约 {vl:.0f}%。" if vl is not None else "。")
+        summary += "速度尚可，但对称或幅度仍需收紧后再谈加重。"
+    elif band == "stimulus" or (vl is not None and vl >= 20):
         decision = "刺激已经到位，下组保持这个重量，把动作做稳。"
         headline = "这组刺激到位"
-    elif reps >= 8 and vl < 15 and not bounced:
+        summary = f"这组识别到 {reps} 次，速度衰减约 {vl:.0f}%。按整组走势先稳住动作。"
+    elif reps >= 8 and (vl is None or vl < 15) and not bounced and not quality_block:
         if weight_kg is not None:
             decision = f"动作控制还稳，下次可试着在 {float(weight_kg):g}kg 基础上加 2.5 到 5kg。"
         else:
-            decision = "动作控制还稳、余量也够，下次可以小幅加重。"
-        headline = "还有余量可加"
-    else:
-        decision = "还有余量，动作稳定的话下次可以小幅加重。"
-        headline = "还有余量可加"
-    summary = f"这组识别到 {reps} 次，速度衰减约 {vl:.0f}%。"
-    if bounced:
-        summary += "下放偏砸，优先把离心控稳。"
-    elif vl < 15 and reps >= 8:
+            decision = "动作控制还稳，下次可以小幅加重。"
+        headline = "动作稳定可加重"
+        summary = f"这组识别到 {reps} 次" + (f"，速度衰减约 {vl:.0f}%。" if vl is not None else "。")
         summary += "整组速度掉得不多，动作若继续稳住就有加重空间。"
     else:
+        decision = "动作稳定的话下次可以小幅加重；若不稳，先把质量做牢。"
+        headline = "按走势微调"
+        summary = f"这组识别到 {reps} 次" + (f"，速度衰减约 {vl:.0f}%。" if vl is not None else "。")
         summary += "按整组走势先稳住动作，再决定要不要加重。"
+
+    highlights = [f"完成 {reps} 次"]
+    if vl is not None:
+        highlights.append(f"速度衰减约 {vl:.0f}%")
     return {
         "headline": headline,
         "summary": summary,
         "load_decision": decision,
-        "highlights": [f"完成 {reps} 次", f"速度衰减约 {vl:.0f}%"],
+        "highlights": highlights,
         "cautions": [],
     }
+
+
+def _quality_blocks_load_bump(mode_m: dict[str, Any]) -> bool:
+    """True when form defects veto a load bump despite easy velocity."""
+    if mode_m.get("pull_depth_grade") == "shallow":
+        return True
+    if mode_m.get("symmetry_grade") == "clear_asym":
+        return True
+    if mode_m.get("yanked_back"):
+        return True
+    try:
+        fade = float(mode_m.get("rom_fade_pct") or 0)
+        if fade >= 15:
+            return True
+    except (TypeError, ValueError):
+        pass
+    try:
+        d = float(mode_m.get("torso_lean_delta") or 0)
+        if abs(d) >= 10:
+            return True
+    except (TypeError, ValueError):
+        pass
+    if mode_m.get("depth_ok") is False:
+        return True
+    return False
 
 
 def sanitize_diagnosis(raw: dict[str, Any] | None, fallback: dict[str, Any]) -> dict[str, Any]:

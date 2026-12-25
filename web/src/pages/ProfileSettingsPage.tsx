@@ -128,11 +128,11 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
   }
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-8 pt-3">
-      <div className="flex items-center gap-2">
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-20 -mx-4 flex items-center gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <BackButton variant="glass" to="/me" />
-        <h1 className="font-display text-[26px] font-bold tracking-tight">训练资料</h1>
-      </div>
+        <h1 className="font-display text-[22px] font-bold tracking-tight">训练资料</h1>
+      </header>
 
       <motion.div initial="hidden" animate="show" variants={CASCADE}>
       <motion.section variants={ITEM} className="smoked-glass mt-4 rounded-2xl px-3.5 py-3">

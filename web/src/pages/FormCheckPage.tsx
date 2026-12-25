@@ -2,44 +2,95 @@ import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Drawer } from "vaul";
-import { motion } from "framer-motion";
-import { Camera, Check, Trash2, Video, X } from "lucide-react";
+import { Camera, Check, ChevronRight, Trash2, Upload, X } from "lucide-react";
 import { BackButton } from "../components/BackButton";
-import { CameraAngleGuideDrawer } from "../components/formCheck/CameraAngleGuideDrawer";
+import {
+  CameraAngleGuideDrawer,
+  type FormCheckModeId,
+  type FormCheckViewId,
+} from "../components/formCheck/CameraAngleGuideDrawer";
 import { api, apiUrl, getToken } from "../lib/api";
 import { hapticLight } from "../lib/native";
 import { Spinner, toast } from "../feedback";
 import { useSkinStore } from "../store/skin";
 
 const GUIDE_KEY = "gym-form-check-guide-skip";
-const MODES = [
+type ViewOption = {
+  id: FormCheckViewId;
+  label: string;
+  desc: string;
+  guideSummary: string;
+};
+
+type ModeConfig = {
+  id: FormCheckModeId;
+  label: string;
+  hint: string;
+  defaultView: FormCheckViewId;
+  viewOptions?: readonly ViewOption[];
+  guideSummary: string;
+};
+
+const MODES: readonly ModeConfig[] = [
   {
     id: "squat",
     label: "深蹲",
-    hint: "推荐侧方 45°～90°，看深度与轨迹",
-    angleTip: "推荐侧方 45°～90° 全身入镜（正面拍也可测对称与节奏，会自动跳过前后偏移项）",
+    hint: "深度 · 躯干角 · 重心轨迹",
+    defaultView: "side",
+    guideSummary: "侧方视角评估深度、躯干倾角与杠铃轨迹；正背视角评估双膝对齐与对称度。",
+    viewOptions: [
+      {
+        id: "side",
+        label: "侧方视角",
+        desc: "深度 · 躯干角 · 垂直轨迹",
+        guideSummary: "侧方视角重点评估下蹲深度、躯干前倾变化、膝角与杠铃垂直轨迹。",
+      },
+      {
+        id: "front",
+        label: "正背视角",
+        desc: "膝踝对齐 · 双侧对称",
+        guideSummary: "正背视角重点评估膝内扣趋势与骨盆/双肩水平对称度。",
+      },
+    ],
   },
   {
     id: "deadlift",
     label: "硬拉",
-    hint: "推荐侧方 45°～90°，看贴腿与起拉",
-    angleTip: "推荐侧方 45°～90° 拍全杠铃与全身，手机放稳不晃动",
+    hint: "贴腿轨迹 · 起拉同步",
+    defaultView: "side",
+    guideSummary: "侧方或斜前 45° 视角评估杠铃贴腿轨迹、起拉髋肩同步与下放控制。",
   },
   {
     id: "bench",
     label: "卧推",
-    hint: "推荐侧方或前侧 45°，拍全杠铃片",
-    angleTip: "推荐正侧或前侧 45° 拍全杠铃片与胸口；有保护者站后方也可自动锁定本人",
+    hint: "斜 J 轨迹 · 停顿与速度",
+    defaultView: "side",
+    guideSummary: "侧方或斜前 45° 视角评估杠铃斜 J 轨迹、触胸停顿与向心速度。",
   },
   {
     id: "lat_pulldown",
     label: "高位下拉",
-    hint: "推荐前侧 45°，看落点与后仰",
-    angleTip: "推荐前侧 45°（斜前方）看下拉落点、手肘与后仰幅度；背面拍则自动切为双侧对称评估",
+    hint: "对称度 · 肘角 · 后仰控制",
+    defaultView: "oblique",
+    guideSummary: "斜前视角评估躯干后仰与下拉路线；背面视角评估双臂对称与肘部角度。",
+    viewOptions: [
+      {
+        id: "oblique",
+        label: "斜前视角",
+        desc: "后仰幅度 · 肘角 · 下拉轨迹",
+        guideSummary: "斜前 45° 视角重点评估躯干后仰幅度、肘部角度与下拉行程轨迹。",
+      },
+      {
+        id: "back",
+        label: "背面视角",
+        desc: "双臂对称 · 肘角 · 高低肩",
+        guideSummary: "背面视角重点评估左右肘角对称度、双肘高度差与双肩稳定性。",
+      },
+    ],
   },
-] as const;
+];
 
-type ModeId = (typeof MODES)[number]["id"];
+type ModeId = FormCheckModeId;
 
 type TaskItem = {
   id: string;
@@ -67,7 +118,7 @@ function readGuideSkip(): boolean {
   }
 }
 
-const MAX_BYTES = 150 * 1024 * 1024;
+const MAX_BYTES = 300 * 1024 * 1024;
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
@@ -204,11 +255,13 @@ function putFileWithProgress(
 function statusLabel(status: string): string {
   return (
     {
-      uploading: "未传完",
+      uploading: "未完成",
       queued: "排队中",
       running: "分析中",
+      rendering: "渲染中",
+      needs_confirm: "待确认",
       done: "已完成",
-      rejected: "需重拍",
+      rejected: "未通过",
       failed: "失败",
     }[status] || status
   );
@@ -216,7 +269,9 @@ function statusLabel(status: string): string {
 
 function statusBadgeClass(status: string): string {
   if (status === "done") return "bg-done-bg text-ok";
-  if (status === "rejected" || status === "uploading") return "bg-warn/15 text-warn";
+  if (status === "rejected" || status === "uploading" || status === "needs_confirm") {
+    return "bg-warn/15 text-warn";
+  }
   if (status === "failed") return "bg-danger/15 text-danger";
   return "bg-[var(--accent-soft)] text-accent-text";
 }
@@ -252,6 +307,7 @@ export function FormCheckPage() {
   const abortRef = useRef<AbortController | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
   const [mode, setMode] = useState<ModeId | null>(null);
+  const [cameraView, setCameraView] = useState<FormCheckViewId | null>(null);
   const [weight, setWeight] = useState("");
   const [guideOpen, setGuideOpen] = useState(false);
   const [neverGuide, setNeverGuide] = useState(false);
@@ -264,26 +320,63 @@ export function FormCheckPage() {
   const [angleGuideOpen, setAngleGuideOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TaskItem | null>(null);
 
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ["form-check-tasks"],
-    queryFn: () => api<{ items: TaskItem[] }>("/api/form-check/tasks?limit=20"),
+    queryFn: () => api<{ items: TaskItem[] }>("/api/form-check/tasks?limit=50"),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
     refetchInterval: (query) => {
       const list = query.state.data?.items ?? [];
-      const hasActive = list.some((it) => it.status === "queued" || it.status === "running");
+      const hasActive = list.some(
+        (it) => it.status === "queued" || it.status === "running" || it.status === "rendering",
+      );
       return hasActive ? 2000 : false;
     },
   });
   const items = data?.items ?? [];
+  const recentItems = items.slice(0, 3);
   const selected = useMemo(
     () => (mode ? MODES.find((m) => m.id === mode) ?? null : null),
     [mode],
   );
+  const viewOptions = selected?.viewOptions ?? null;
+  const effectiveView: FormCheckViewId | null = useMemo(() => {
+    if (!selected) return null;
+    if (!selected.viewOptions) return selected.defaultView;
+    return cameraView && selected.viewOptions.some((v) => v.id === cameraView)
+      ? cameraView
+      : null;
+  }, [selected, cameraView]);
+  const selectedViewOption = useMemo(
+    () => viewOptions?.find((v) => v.id === effectiveView) ?? null,
+    [viewOptions, effectiveView],
+  );
+  const canUpload = Boolean(selected && effectiveView);
+
+  function selectMode(nextMode: ModeId, presetView?: FormCheckViewId) {
+    setMode(nextMode);
+    setInlineError("");
+    const cfg = MODES.find((m) => m.id === nextMode);
+    if (!cfg?.viewOptions) {
+      setCameraView(cfg?.defaultView ?? null);
+      return;
+    }
+    if (presetView && cfg.viewOptions.some((v) => v.id === presetView)) {
+      setCameraView(presetView);
+    } else if (nextMode !== mode) {
+      setCameraView(null);
+    }
+  }
 
   function startPick() {
     void hapticLight();
     setInlineError("");
     if (!selected) {
-      toast.info("请先在上方选择这次要分析的动作");
+      toast.info("请先选择动作模式");
+      return;
+    }
+    if (!effectiveView) {
+      toast.info("请先选择视频视角");
       return;
     }
     if (!readGuideSkip()) {
@@ -339,7 +432,7 @@ export function FormCheckPage() {
   }
 
   async function onFile(file: File | undefined) {
-    if (!file || !selected) return;
+    if (!file || !selected || !effectiveView) return;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     activeTaskIdRef.current = null;
@@ -348,16 +441,16 @@ export function FormCheckPage() {
     setBusy(true);
     setUploadPct(null);
     setUploadDetail(`${file.name || "视频"} · ${formatMb(file.size)}`);
-    setStage("正在检查视频…");
+    setStage("正在校验视频…");
 
     try {
       if (!isSupportedVideo(file)) {
-        reportFail("请选择 mp4、mov 或 webm 视频");
+        reportFail("仅支持 mp4、mov 或 webm 格式视频");
         return;
       }
       if (file.size > MAX_BYTES) {
         reportFail(
-          `这段视频有 ${formatMb(file.size)}，超过 H5 150MB 上限，请先在相册裁短或降为 1080p`,
+          `视频体积 ${formatMb(file.size)}，超过 300MB 上限，请裁剪或降低分辨率后重试`,
         );
         return;
       }
@@ -367,18 +460,18 @@ export function FormCheckPage() {
       if (ctrl.signal.aborted) return;
       if (probed != null) {
         if (probed < 5) {
-          reportFail(`视频约 ${Math.round(probed)} 秒，太短了，请拍完整的一组动作（5～60 秒）`);
+          reportFail(`视频时长约 ${Math.round(probed)} 秒，需在 5～60 秒范围内`);
           return;
         }
         if (probed > 60) {
-          reportFail(`视频约 ${Math.round(probed)} 秒，超过 1 分钟，请先裁出这一组动作`);
+          reportFail(`视频时长约 ${Math.round(probed)} 秒，单次分析不超过 60 秒`);
           return;
         }
       }
       // 手机端个别编码（如 HEVC .mov）读不到元数据时长时，回落 15s 交由后端 ffmpeg 实测时长
       const durationSec = probed != null ? Number(probed.toFixed(2)) : 15;
 
-      setStage(`正在申请上传「${selected.label}」…`);
+      setStage(`正在创建「${selected.label}」分析任务…`);
       const weightKg = weight.trim() ? Number(weight) : null;
       const intent = await api<{
         task_id: string;
@@ -390,6 +483,7 @@ export function FormCheckPage() {
         body: JSON.stringify({
           exercise_mode: selected.id,
           exercise_name: selected.label,
+          camera_view: effectiveView,
           weight_kg: Number.isFinite(weightKg) ? weightKg : null,
           theme: skin,
           filename: safeVideoFilename(file),
@@ -417,21 +511,21 @@ export function FormCheckPage() {
         (loaded, total) => {
           const pct = Math.min(100, Math.max(0, Math.round((loaded / Math.max(1, total)) * 100)));
           setUploadPct(pct);
-          setStage(`正在上传「${selected.label}」 ${pct}%`);
+          setStage(`正在上传 ${pct}%`);
           setUploadDetail(`${formatMb(loaded)} / ${formatMb(total)}`);
         },
         ctrl.signal,
       );
 
       setUploadPct(100);
-      setStage("上传完成，正在提交分析队列…");
+      setStage("正在提交分析队列…");
       await api(`/api/form-check/tasks/${intent.task_id}/submit`, {
         method: "POST",
         signal: ctrl.signal,
       });
       activeTaskIdRef.current = null;
       await qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
-      toast.ok("已提交分析，马上出结果");
+      toast.ok("已提交分析");
       navigate(`/training/form-check/${intent.task_id}`);
     } catch (err) {
       const aborted =
@@ -462,13 +556,15 @@ export function FormCheckPage() {
   }
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-6 pt-3">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <div className="flex items-center gap-2">
-          <BackButton to="/training" />
+          <BackButton variant="glass" to="/training" />
           <div>
-            <h1 className="font-display text-[24px] font-bold tracking-tight">动作分析</h1>
-            <p className="text-[12px] text-muted">拍完一组，看次数、节奏和速度衰减</p>
+            <h1 className="font-display text-[22px] font-bold leading-tight tracking-tight">
+              动作分析
+            </h1>
+            <p className="text-[11.5px] text-muted">上传训练视频，评估动作质量与负荷状态</p>
           </div>
         </div>
         <button
@@ -480,21 +576,19 @@ export function FormCheckPage() {
           className="smoked-glass pressable inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold text-accent-text"
         >
           <Camera className="h-3.5 w-3.5" />
-          机位示例
+          视角参考
         </button>
-      </div>
+      </header>
 
-      <section className="hero-glass mt-4 rounded-2xl p-3.5">
+      <section className="hero-glass mt-2 rounded-2xl p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[12px] font-semibold text-muted">
-            第一步：选择本次动作模式
-          </p>
+          <p className="text-[12px] font-semibold text-muted">动作模式</p>
           {selected ? (
             <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
-              已选 · {selected.label}
+              {selected.label}
             </span>
           ) : (
-            <span className="text-[11px] font-medium text-warn">请先点选动作</span>
+            <span className="text-[11px] font-medium text-warn">必选</span>
           )}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -506,8 +600,7 @@ export function FormCheckPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setMode(item.id);
-                  setInlineError("");
+                  selectMode(item.id);
                   void hapticLight();
                 }}
                 className={`pressable relative rounded-2xl px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
@@ -533,29 +626,85 @@ export function FormCheckPage() {
             );
           })}
         </div>
+
+        {viewOptions && (
+          <div className="mt-3 border-t border-line/50 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-semibold text-muted">视频视角</p>
+              {selectedViewOption ? (
+                <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
+                  {selectedViewOption.label}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-warn">必选</span>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {viewOptions.map((opt) => {
+                const active = opt.id === effectiveView;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setCameraView(opt.id);
+                      setInlineError("");
+                      void hapticLight();
+                    }}
+                    className={`pressable relative rounded-2xl px-3 py-2 text-left transition-colors disabled:opacity-60 ${
+                      active
+                        ? "border-2 border-[var(--accent-primary)] bg-[var(--accent-soft)]"
+                        : "smoked-glass border border-transparent"
+                    }`}
+                  >
+                    {active && (
+                      <span className="absolute right-2.5 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-accent-ink">
+                        <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                      </span>
+                    )}
+                    <span
+                      className={`block pr-5 text-[13px] font-bold ${
+                        active ? "text-accent-text" : "text-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-muted">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <label className="mt-3 block text-[12px] font-semibold text-muted">
-          本组重量（可选）
+          负重 kg（可选）
           <input
             value={weight}
             disabled={busy}
             onChange={(e) => setWeight(e.target.value)}
             inputMode="decimal"
-            placeholder="例如 80"
+            placeholder="如 80"
             className="mt-1 w-full rounded-xl border border-line bg-[var(--bg-elevated)] px-3 py-2.5 text-[16px] text-ink outline-none disabled:opacity-60"
           />
         </label>
         <button
           type="button"
-          disabled={busy || !selected}
+          disabled={busy || !canUpload}
           onClick={startPick}
           className="cta-primary pressable mt-3 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50"
         >
-          {busy ? <Spinner size={16} /> : <Video className="h-4 w-4" />}
+          {busy ? <Spinner size={16} /> : <Upload className="h-4 w-4" />}
           {busy
             ? stage || "处理中…"
-            : selected
-              ? `拍摄或选择「${selected.label}」视频`
-              : "请先选择上面的动作模式"}
+            : !selected
+              ? "请选择动作模式"
+              : !effectiveView
+                ? "请选择视频视角"
+                : selectedViewOption
+                  ? `上传「${selected.label} · ${selectedViewOption.label}」视频`
+                  : `上传「${selected.label}」视频`}
         </button>
 
         {busy && (
@@ -607,11 +756,11 @@ export function FormCheckPage() {
           </div>
         )}
 
-        <p className="mt-2 text-center text-[11px] text-muted">时长 5～60 秒，体积不超过 150MB</p>
+        <p className="mt-2 text-center text-[11px] text-muted">支持 5～60 秒视频，单文件不超过 300MB</p>
         <input
           ref={fileRef}
           type="file"
-          accept="video/*,.mp4,.mov,.webm"
+          accept="video/mp4,video/quicktime,video/webm,video/*,.mp4,.mov,.webm"
           className="sr-only"
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
@@ -620,29 +769,44 @@ export function FormCheckPage() {
       <section className="mt-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[13px] font-bold text-ink">最近分析</h2>
-          {items.length > 0 && (
+          {items.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => {
+                void hapticLight();
+                navigate("/training/form-check/history");
+              }}
+              className="pressable inline-flex items-center gap-0.5 text-[12px] font-semibold text-accent-text"
+            >
+              查看全部（{items.length}）
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ) : items.length > 0 ? (
             <span className="num text-[11px] text-muted">共 {items.length} 条</span>
-          )}
+          ) : null}
         </div>
-        <div className="mt-2 grid max-h-[360px] gap-2 overflow-y-auto overscroll-contain pr-0.5">
-          {items.length === 0 && (
+        <div className="mt-2 grid gap-2">
+          {!isLoading && items.length === 0 && (
             <div className="smoked-glass rounded-2xl px-4 py-8 text-center text-[13px] text-muted">
-              还没有分析记录。练完一组后，先在上面点选动作再上传即可。
+              暂无分析记录，选择动作并上传训练视频即可开始。
             </div>
           )}
-          {items.map((item, idx) => (
-            <motion.div
+          {recentItems.map((item) => (
+            <div
               key={item.id}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.18, delay: Math.min(idx, 6) * 0.04 }}
-              onClick={() => navigate(`/training/form-check/${item.id}`)}
+              onClick={() =>
+                navigate(`/training/form-check/${item.id}`, {
+                  state: { from: "/training/form-check" },
+                })
+              }
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  navigate(`/training/form-check/${item.id}`);
+                  navigate(`/training/form-check/${item.id}`, {
+                    state: { from: "/training/form-check" },
+                  });
                 }
               }}
               className="pressable smoked-glass flex cursor-pointer items-center justify-between gap-2 rounded-2xl px-3.5 py-3 text-left"
@@ -675,13 +839,26 @@ export function FormCheckPage() {
                 type="button"
                 disabled={deletingId === item.id}
                 onClick={(e) => requestDeleteItem(e, item)}
-                className="pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-danger disabled:opacity-40"
-                aria-label="删除这条记录"
+                className="pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted disabled:opacity-40"
+                aria-label="删除记录"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
-            </motion.div>
+            </div>
           ))}
+          {items.length > 3 && (
+            <button
+              type="button"
+              onClick={() => {
+                void hapticLight();
+                navigate("/training/form-check/history");
+              }}
+              className="smoked-glass pressable mt-0.5 flex w-full items-center justify-center gap-1 rounded-2xl py-2.5 text-[12.5px] font-semibold text-accent-text"
+            >
+              查看全部 {items.length} 条分析记录
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </section>
 
@@ -691,17 +868,21 @@ export function FormCheckPage() {
           <Drawer.Content className="smoked-glass-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-md flex-col rounded-t-[28px] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 outline-none">
             <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
             <Drawer.Title className="text-[17px] font-semibold text-[var(--text-primary)]">
-              {selected ? `${selected.label} · 拍摄站位` : "拍摄站位"}
+              {selected
+                ? selectedViewOption
+                  ? `${selected.label} · ${selectedViewOption.label}`
+                  : `${selected.label} · 上传须知`
+                : "上传须知"}
             </Drawer.Title>
             <Drawer.Description className="mt-1 text-[13px] text-[var(--text-secondary)]">
-              {selected
-                ? selected.angleTip
-                : "选好黄金机位效果更全；其他角度系统也会自动识别并按可见维度分析。"}
+              {selectedViewOption?.guideSummary ??
+                selected?.guideSummary ??
+                "请确认视频画面清晰、主体完整入镜，以便准确提取姿态与节奏指标。"}
             </Drawer.Description>
             <div className="smoked-glass mt-3 space-y-1.5 rounded-2xl px-3.5 py-3.5 text-[12px] leading-relaxed text-muted">
-              <p>· <strong className="text-ink">时长限制</strong>：5～60 秒（只保留这一组完整动作即可）</p>
-              <p>· <strong className="text-ink">体积限制</strong>：网页版 ≤ 150MB（手机 1080p/4K 拍一组 20～40 秒基本都能直接传）</p>
-              <p>· <strong className="text-ink">机位提醒</strong>：横屏竖屏均可，手机架稳、光线均匀；单机位直传，系统会按画面角度自动适配可测指标</p>
+              <p>· <strong className="text-ink">时长范围</strong>：5～60 秒（建议保留单组完整动作）</p>
+              <p>· <strong className="text-ink">文件上限</strong>：不超过 300MB（支持 mp4 / mov / webm）</p>
+              <p>· <strong className="text-ink">画面要求</strong>：横竖屏均可，保持画面稳定与光线充足</p>
             </div>
             <button
               type="button"
@@ -712,7 +893,7 @@ export function FormCheckPage() {
               className="smoked-glass pressable mt-3 flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-[13px] font-semibold text-accent-text"
             >
               <Camera className="h-3.5 w-3.5" />
-              查看「{selected?.label ?? "各动作"}」拍摄角度示意图
+              查看「{selected?.label ?? "各动作"}」视角参考图
             </button>
             <label className="mt-3 flex items-center gap-2 text-[13px] text-muted">
               <input
@@ -727,19 +908,19 @@ export function FormCheckPage() {
               onClick={confirmGuide}
               className="cta-primary pressable mt-3 rounded-full py-3 text-[15px] font-bold"
             >
-              {selected ? `继续选择「${selected.label}」视频` : "继续选视频"}
+              选择视频文件
             </button>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
 
-      {/* 四动作俯视拍摄角度示例图抽屉 */}
+      {/* 四动作视角参考图抽屉 */}
       <CameraAngleGuideDrawer
         open={angleGuideOpen}
         onOpenChange={setAngleGuideOpen}
         initialMode={mode}
-        onPickMode={(picked) => {
-          if (!busy) setMode(picked);
+        onPickMode={(picked, presetView) => {
+          if (!busy) selectMode(picked, presetView);
         }}
       />
 
@@ -756,13 +937,15 @@ export function FormCheckPage() {
             <Drawer.Handle className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--handle-bg)]" />
             <Drawer.Title className="text-[17px] font-bold text-[var(--text-primary)]">
               {deleteTarget &&
-              (deleteTarget.status === "queued" || deleteTarget.status === "running")
-                ? "取消并删除这次分析？"
-                : "删除这条分析记录？"}
+              (deleteTarget.status === "queued" ||
+                deleteTarget.status === "running" ||
+                deleteTarget.status === "rendering")
+                ? "取消分析并删除？"
+                : "删除分析记录？"}
             </Drawer.Title>
             <Drawer.Description className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
               {deleteTarget
-                ? `「${deleteTarget.exercise_name || MODE_LABEL[deleteTarget.exercise_mode] || "动作分析"}」删除后，对应的回放视频与教练诊断将一并清理，无法恢复。`
+                ? `删除「${deleteTarget.exercise_name || MODE_LABEL[deleteTarget.exercise_mode] || "动作分析"}」后，对应的回放视频与诊断数据将同步清除且不可恢复。`
                 : ""}
             </Drawer.Description>
             <div className="mt-4 flex gap-2.5">

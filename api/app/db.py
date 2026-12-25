@@ -176,11 +176,16 @@ def _ensure_columns() -> None:
         ("pendingmemory", "user_id", "INTEGER"),
         ("pendingmemory", "conversation_id", "VARCHAR"),
         ("pendingmemory", "status", "VARCHAR"),
+        # FormCheck：客户端声明机位（兼容旧行 NULL → 自动检测兜底）
+        ("form_check_tasks", "camera_view", "VARCHAR"),
+        ("form_check_tasks", "skip_mismatch_check", "BOOLEAN"),
+        ("form_check_tasks", "suggested_mode", "VARCHAR"),
+        ("form_check_tasks", "suggested_reason", "VARCHAR"),
     ]
     url = settings.database_url
 
     def _patch_type(table: str, column: str, coltype: str) -> str:
-        if column == "is_warmup":
+        if column in {"is_warmup", "skip_mismatch_check"}:
             # SQLite 用 0；Postgres 必须用 FALSE，不能写 DEFAULT 0
             return "BOOLEAN DEFAULT 0" if url.startswith("sqlite") else "BOOLEAN DEFAULT FALSE"
         if not url.startswith("sqlite") and (table, column) in {

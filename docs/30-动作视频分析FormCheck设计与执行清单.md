@@ -1,7 +1,7 @@
 # 30 · 动作视频分析（FormCheck）设计与执行清单（跨机施工工单）
 
-> 日期：2026-12-23  
-> 状态：**Step 0 / 2 / 3 已落地 · Step 1 样片 PoC 与 Step 4 App 压片/OSS 待真机验收**（先服务端验证效果，再补 H5 独立页与 App 原生压缩）  
+> 日期：2026-12-23（更新：2026-12-25 晚）  
+> 状态：**Step 0 / 2 / 3 + v2.6 已落地 · 回家待做全量白盒 Code Review 与卧推/代理清理微调（见 §7） · Step 4 App 压片/OSS 待上线冲刺**  
 > 关联文档：[`项目地图.md`](./项目地图.md)（唯一现状台账） · [`23-多端App化与API独立及视频分析演进方案.md`](./23-多端App化与API独立及视频分析演进方案.md)（App 化与对象存储底座） · [`../DESIGN_SYSTEM.md`](../DESIGN_SYSTEM.md)（v3.0 四皮肤设计体系）
 
 ---
@@ -254,3 +254,34 @@ Worker 解码后前 2 秒抽样跑预检，避免真实健身房复杂环境频�
 3. **推理速度优化**：如果纯 CPU 跑 30fps 逐帧 Pose 偏慢，把 Pose 推理降采样到 **15fps（隔一帧算一次，中间线性插值）**，对速度和轨迹精度几乎无损，但计算耗时直接砍半。
 4. **AI 教练严禁胡编数值**：`diagnosis.py` 喂给 LLM 的 `metrics_json` 只传真实算出的客观数值与黄灯跳过的字段列表，严守项目「系统规则与上下文数据分层」规范——黄灯跳过的维度禁止 LLM 瞎评价。
 5. **严防隐私泄露**：用户上传的训练原片与烧录成品走私有/难以猜测的 UUID 路径，严格校验 `user_id` 归属权，原片默认 7 天自动清理。
+
+---
+
+## 7. 跨机交接：回家必查与微调清单（2026-12-25 晚）
+
+> **背景**：2026-12-25 在公司机上 `.py` 文件受透明加密影响，后端 `api/app/form_check/` 由 Cursor 连续推进了 **v2 → v2.6**（声明机位、声明式叠层、关节角、入口 720p 代理、均匀预检、`needs_confirm` 免重传确认、深蹲/硬拉假 Rep 与空间护栏、`status=rendering` 渐进出结果、配额白名单），前端（含全站二级页 TabBar 白名单、二级页吸顶顶栏、`/training/form-check/history` 独立历史页、首页 3 条收口与渐进式动效）已直接落完并跑通 `npm run build`。  
+> **回家在未加密环境拉代码后，按以下优先级逐项白盒审查与微调：**
+
+### P0 · 必查代码质量与隐患（白盒 Code Review）
+1. **逐行白盒总审 `api/app/form_check/` 全目录**（重点文件：`engine.py`、`barbell_tracker.py`、`precheck.py`、`overlay_policy.py`、`joint_angles.py`、`preprocess.py`、`renderer.py`、`diagnosis.py`、`pipeline.py`、`worker.py`、`limits.py`、`analyzers/*.py`、`routers/form_check.py`、`tests/test_form_check.py`）：
+   - 核查是否存在针对今日 4 段样片写死的**过拟合魔数/特判**，能否泛化到不同身高/光线/健身房场景；
+   - 核查 `AGENTS.md` 反硬编码与系统规则/上下文数据分层是否全部合规；
+   - 核查并发锁（`fc:lock`）、额度扣减/退还（含 `needs_confirm` / `rendering` / 取消 / 超时）在异常路径下是否严密无泄漏；
+   - 核查 `tests/test_form_check.py`（72 passed）是否为有效核心逻辑测试而非注水 mock，梳理并瘦身过长的函数或重复分支。
+2. **排查 720p 临时代理片泄漏到 `api/` 根目录的 Bug**：
+   - 公司机收工检查 `git status` 时发现 `api/` 下残留 9 个未删除的 `api/fc_proxy720_*.mp4`（以及旧 `api/gym-fc-uprke6a9.mov`），**本次提交已剔除未入仓**。
+   - 回家立即核查 `preprocess.py` 与 `pipeline.py`：确保代理文件必须落系统临时目录（`tempfile.gettempdir()`，而非当前工作目录 `api/`）且无论正常/异常/取消都在 `finally` 中彻底删除，防止生产磁盘被撑爆。
+
+### P1 · 实拍体验微调
+1. **卧推画面回退纯净斜 J 轨迹（刚发现的小瑕疵）**：
+   - 最新卧推实拍（任务 `33d1bb3f`，`bench` / `side` / `barbell_plate`）中，叠加的前臂角度直线导致画面里一直有一根直线跟着晃动，影响卧推纯净杠铃轨迹观感。
+   - **修法**：检查 `overlay_policy.py` / `renderer.py` 的 `bench + side/oblique` 策略，**默认关闭卧推逐帧前臂直线**，保持卧推成片 = 纯净斜 J 杠铃轨迹 + 极简 HUD。
+2. **性能与 4 动作回归复核**：
+   - 排查 51 秒深蹲片总耗时（当前 ~43–48s）的分阶段瓶颈（`preprocess / pose / render / diag`）；
+   - 在家复测 4 动作代表片（卧推 / 高位下拉背拍 / 深蹲侧拍 / 硬拉侧拍）与 `status=rendering` 渐进式前后端联调。
+
+### P2 · 数据库 / 本地环境同步备忘（回家拉代码后操作）
+- **【DB 结构变更】**：`form_check_tasks` 新增了幂等列（`camera_view`、`skip_mismatch_check`、`suggested_mode`、`suggested_reason` 等，走 `db.py` `init_db()` / `_ensure_columns` 自动补列）——回家拉完代码重启 API 即可自动生效，**无需手写 SQL**。
+- **【本地数据未入仓】**：`api/data/gym.db` 与 `api/static/form-check/` 均在 `.gitignore` 中，不随 Git 同步；若需在家复测今日样片需另行传片或直拍新片。
+- **【本地 `.env` 补配】**：如需测试号无限次分析，在家机 `api/.env` 追加一行：`FORM_CHECK_UNLIMITED_USER_IDS=1`（或 `FORM_CHECK_DAILY_QUOTA=0`）。
+- **【后续 v3 规划备忘】**：如需让 45° 斜拍黑杠铃片（深蹲/硬拉）也能稳定画杠铃轨迹，再在 `barbell_tracker.py` 替换为 6MB 本地微调的轻量 YOLO/YOLOX 杠铃片检测小模型（`barbell_tracker.py` 已解耦，单文件可平替）。

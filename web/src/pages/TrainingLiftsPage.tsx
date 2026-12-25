@@ -79,96 +79,98 @@ export function TrainingLiftsPage() {
   }, [exercises, query, muscle, sort]);
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
-      {/* 顶栏 */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <BackButton
-            variant="glass"
-            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-          />
-          <h1 className="font-display text-lg font-bold tracking-tight">全部动作走势</h1>
-        </div>
-
-        {/* 2 档极简排序：常用 / 最近 */}
-        <div className="smoked-glass flex rounded-full p-[3px]">
-          {(
-            [
-              ["frequent", "常用"],
-              ["recent", "最近"],
-            ] as const
-          ).map(([key, label]) => {
-            const on = sort === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setSort(key)}
-                className={`pressable relative rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                  on ? "text-ink" : "text-muted"
-                }`}
-              >
-                {on ? (
-                  <motion.span
-                    layoutId="lifts-sort-pill"
-                    className="smoked-glass absolute inset-0 rounded-full"
-                    transition={PILL_SPRING}
-                  />
-                ) : null}
-                <span className="relative z-10">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 搜索 + 练过的部位筛选 */}
-      <section className="smoked-glass mt-3.5 rounded-2xl p-3">
-        <div className="flex items-center gap-2 rounded-xl bg-bg/75 px-3 py-2">
-          <Search className="h-4 w-4 shrink-0 text-muted" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索做过的动作"
-            className="min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink outline-none placeholder:text-muted/70"
-            style={{ fontSize: 16 }}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => setQuery("")}
-              className="rounded-full p-0.5 text-muted"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-
-        {muscleTabs.length > 1 && (
-          <div className="no-scrollbar mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
-            {muscleTabs.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setMuscle(item.key)}
-                className={`pressable shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
-                  muscle === item.key
-                    ? "bg-tint text-accent-text"
-                    : "smoked-glass text-muted"
-                }`}
-                style={
-                  muscle === item.key ? { boxShadow: "0 0 10px var(--accent-glow)" } : undefined
-                }
-              >
-                {item.label}
-                <span className="num ml-1 text-[10px] opacity-70">{item.count}</span>
-              </button>
-            ))}
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* 吸顶顶栏 + 搜索/部位筛选 */}
+      <div className="sticky top-0 z-20 -mx-4 border-b border-line/40 bg-[var(--bg-canvas)] px-4 pb-3 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BackButton
+              variant="glass"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
+            />
+            <h1 className="font-display text-lg font-bold tracking-tight">全部动作走势</h1>
           </div>
-        )}
-      </section>
+
+          {/* 2 档极简排序：常用 / 最近 */}
+          <div className="smoked-glass flex rounded-full p-[3px]">
+            {(
+              [
+                ["frequent", "常用"],
+                ["recent", "最近"],
+              ] as const
+            ).map(([key, label]) => {
+              const on = sort === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSort(key)}
+                  className={`pressable relative rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    on ? "text-ink" : "text-muted"
+                  }`}
+                >
+                  {on ? (
+                    <motion.span
+                      layoutId="lifts-sort-pill"
+                      className="smoked-glass absolute inset-0 rounded-full"
+                      transition={PILL_SPRING}
+                    />
+                  ) : null}
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 搜索 + 练过的部位筛选 */}
+        <section className="smoked-glass mt-3 rounded-2xl p-2.5">
+          <div className="flex items-center gap-2 rounded-xl bg-bg/75 px-3 py-1.5">
+            <Search className="h-4 w-4 shrink-0 text-muted" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索做过的动作"
+              className="min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink outline-none placeholder:text-muted/70"
+              style={{ fontSize: 16 }}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                onClick={() => setQuery("")}
+                className="rounded-full p-0.5 text-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {muscleTabs.length > 1 && (
+            <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {muscleTabs.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setMuscle(item.key)}
+                  className={`pressable shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-bold ${
+                    muscle === item.key
+                      ? "bg-tint text-accent-text"
+                      : "smoked-glass text-muted"
+                  }`}
+                  style={
+                    muscle === item.key ? { boxShadow: "0 0 10px var(--accent-glow)" } : undefined
+                  }
+                >
+                  {item.label}
+                  <span className="num ml-1 text-[10px] opacity-70">{item.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
 
       {isLoading && <p className="mt-6 text-center text-sm text-muted">加载中…</p>}
       {!isLoading && shown.length === 0 && (

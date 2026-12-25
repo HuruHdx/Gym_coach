@@ -40,11 +40,14 @@ class Settings(BaseSettings):
     admin_password: str = ""
     # 可选 Redis（家里 Docker 跑实战演练；未配置或断连时自动优雅降级，不阻塞公司机开发）
     redis_url: str = ""
+    # 日限额；0 / 负数 = 不限次。白名单用户见 form_check_unlimited_user_ids。
     form_check_daily_quota: int = 5
+    # 逗号分隔用户 ID；命中则跳过每日限额扣减（开发测试号）
+    form_check_unlimited_user_ids: str = ""
     form_check_queue_limit: int = 20
-    # upload-intent 申报上限（与 H5 一致）；落盘/precheck 硬上限略留余量
-    form_check_intent_max_bytes: int = 150 * 1024 * 1024
-    form_check_max_bytes: int = 155 * 1024 * 1024
+    # upload-intent / local-upload 硬上限：H5 客户端 300MB，服务端留 10MB 容差
+    form_check_intent_max_bytes: int = 310 * 1024 * 1024
+    form_check_max_bytes: int = 310 * 1024 * 1024
     # FormCheck 器械无关 VLM 静态姿态观察员（默认关；对 H5 用户无可见开关，复用 VLM_* 凭据）
     form_check_vlm_enabled: bool = False
     # 配了 key 才把同一张图送到 LangSmith；本地 Debug 轨迹始终写库

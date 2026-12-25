@@ -102,6 +102,7 @@ def main() -> int:
         pose["frames"],
         args.mode,
         raw_frames=pose.get("raw_frames"),
+        fps=float(pose["fps"]),
     )
     analyzed = analyze_track(
         ys,
@@ -111,7 +112,7 @@ def main() -> int:
         frames=pose["frames"],
         track_name=track_name,
         camera_view=str(visual.get("camera_view") or "side"),
-        trim_unrack=used_plate,
+        trim_unrack=used_plate or args.mode in {"squat", "deadlift", "bench"},
         plate_meta=plate_meta,
     )
     metrics = analyzed["metrics"]

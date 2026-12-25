@@ -243,9 +243,9 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
   }, [metrics.entries, chartMeasure]);
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-8 pt-3">
-      {/* 顶栏 */}
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* 吸顶顶栏 */}
+      <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <div className="flex items-center gap-2">
           <BackButton variant="glass" to="/me" />
           <h1 className="font-display text-lg font-bold tracking-tight">身体数据</h1>
@@ -276,7 +276,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             );
           })}
         </div>
-      </div>
+      </header>
 
       {/* 三段 Tab */}
       <div className="smoked-glass mt-3.5 grid grid-cols-3 rounded-full p-[3px]">

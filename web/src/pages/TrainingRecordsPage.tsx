@@ -213,9 +213,9 @@ export function TrainingRecordsPage() {
   const selectedLabel = `${selectedDate.slice(5)} ${formatWeekday(selectedDate)}`;
 
   return (
-    <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
-      {/* 顶栏 */}
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-full flex-col px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* 吸顶极简顶栏（月历本体保持可滚动，避免挤压下方记录） */}
+      <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <div className="flex items-center gap-2">
           <BackButton
             variant="glass"
@@ -237,10 +237,10 @@ export function TrainingRecordsPage() {
             回今天
           </button>
         )}
-      </div>
+      </header>
 
       {/* 上半屏：带部位标签的紧凑训练月历 */}
-      <section className="smoked-glass mt-3.5 rounded-[22px] p-4">
+      <section className="smoked-glass mt-1.5 rounded-[22px] p-4">
         <div className="flex items-center justify-between">
           <button
             type="button"

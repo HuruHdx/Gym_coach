@@ -4,8 +4,11 @@ import { Camera, CheckCircle2, ImageOff, Info } from "lucide-react";
 import { hapticLight } from "../../lib/native";
 
 export type FormCheckModeId = "squat" | "deadlift" | "bench" | "lat_pulldown";
+export type FormCheckViewId = "side" | "oblique" | "front" | "back";
 
 type AngleOption = {
+  view: FormCheckViewId;
+  shortLabel: string;
   badge: string;
   recommended: boolean;
   title: string;
@@ -27,24 +30,28 @@ const GUIDES: Record<FormCheckModeId, ModeGuide> = {
   squat: {
     id: "squat",
     label: "深蹲",
-    summary: "优先看下蹲深度、杠铃垂直轨迹与起身躯干前倾",
+    summary: "侧方视角评估深度、躯干倾角与重心轨迹；正背视角评估双膝对齐与对称度",
     options: [
       {
-        badge: "黄金推荐",
+        view: "side",
+        shortLabel: "侧方视角",
+        badge: "推荐视角",
         recommended: true,
-        title: "正侧 90°（全身入镜）",
-        angle: "与身体侧面呈 45°～90°",
-        measures: "深度 · 杠铃轨迹 · 重心前飘 · 躯干前倾 · 节奏与 VL%",
-        note: "退后 2～3 米让头部到脚踝 + 杠铃片完整入镜，效果最全",
+        title: "正侧 90°",
+        angle: "侧面 45°～90°",
+        measures: "下蹲深度 · 躯干前倾角 · 膝角 · 杠铃垂直轨迹 · VL%",
+        note: "全身与杠铃完整入镜（头顶至脚踝），可获取完整下肢与轨迹指标。",
         photo: "/form-check/squat-side.jpg",
       },
       {
-        badge: "备选可用",
+        view: "front",
+        shortLabel: "正背视角",
+        badge: "可选视角",
         recommended: false,
-        title: "正面视角",
-        angle: "身体正前方",
-        measures: "次数 · 离心/向心节奏 · 双侧对称 · 速度衰减",
-        note: "系统会自动跳过前后偏移与前倾角，只评当前视角可见维度",
+        title: "正面 / 背面视角",
+        angle: "正前方或正后方",
+        measures: "膝踝对齐 · 骨盆与双肩水平 · 节奏与 VL%",
+        note: "专注评估膝内扣与左右重心偏移，自动跳过侧向偏移与前倾角指标。",
         photo: "/form-check/squat-front.jpg",
       },
     ],
@@ -52,24 +59,28 @@ const GUIDES: Record<FormCheckModeId, ModeGuide> = {
   deadlift: {
     id: "deadlift",
     label: "硬拉",
-    summary: "优先看杠铃贴腿距离、起拉髋肩同步与下放控制",
+    summary: "优先侧方视角，评估杠铃贴腿轨迹、起拉髋肩同步与下放控制",
     options: [
       {
-        badge: "黄金推荐",
+        view: "side",
+        shortLabel: "侧方视角",
+        badge: "推荐视角",
         recommended: true,
-        title: "正侧 90°（对齐杆端）",
-        angle: "与杠铃杆端对齐",
-        measures: "贴腿偏移 · 起拉髋先抬 · 下放控制 · 节奏与 VL%",
-        note: "确保杠铃片从地面拉到锁定全程不出画，手机放稳不晃动",
+        title: "正侧 90°",
+        angle: "对齐杠铃杆端",
+        measures: "贴腿偏移 · 起拉髋肩同步 · 躯干角 · 节奏与 VL%",
+        note: "确保杠铃从离地至锁定全程完整入镜，机位保持静止。",
         photo: "/form-check/deadlift-side.jpg",
       },
       {
-        badge: "备选可用",
+        view: "side",
+        shortLabel: "斜前视角",
+        badge: "可选视角",
         recommended: false,
-        title: "前侧 45° 避架机位",
-        angle: "身体斜前方 45°",
-        measures: "杠铃轨迹 · 锁定节奏 · 速度衰减",
-        note: "力量架旁空间窄时可用斜前方 45° 避开立柱遮挡",
+        title: "斜前 45°",
+        angle: "斜前方 45°",
+        measures: "杠铃轨迹 · 锁定节奏 · VL%",
+        note: "器械架空间受限时可采用斜前 45° 避开立柱遮挡。",
         photo: "/form-check/deadlift-oblique.jpg",
       },
     ],
@@ -77,24 +88,28 @@ const GUIDES: Record<FormCheckModeId, ModeGuide> = {
   bench: {
     id: "bench",
     label: "卧推",
-    summary: "优先拍全圆形杠铃片，精准追踪斜 J 轨迹与底部停顿",
+    summary: "优先侧方或斜前视角，完整呈现杠铃片与胸口以追踪斜 J 轨迹",
     options: [
       {
-        badge: "黄金推荐",
+        view: "side",
+        shortLabel: "侧方视角",
+        badge: "推荐视角",
         recommended: true,
-        title: "正侧 90°（拍全杠铃片）",
+        title: "正侧 90°",
         angle: "正对卧推凳侧面",
-        measures: "杠铃斜 J 轨迹 · 触胸停顿 vs 弹胸 · 粘滞点 · VL%",
-        note: "横屏竖屏均可，让大杠铃片与胸口完整在画面中间；后方有保护者也能自动锁本人",
+        measures: "斜 J 轨迹 · 触胸停顿 · 向心速度 · VL%",
+        note: "杠铃片与胸口位于画面主体区域；画面中存在保护者时可自动锁定主训练者。",
         photo: "/form-check/bench-side.jpg",
       },
       {
-        badge: "备选可用",
+        view: "side",
+        shortLabel: "斜前视角",
+        badge: "可选视角",
         recommended: false,
-        title: "斜前侧 45°",
-        angle: "从脚侧斜前 45° 拍向胸口",
+        title: "斜前 45°",
+        angle: "脚侧斜前 45°",
         measures: "杠铃轨迹 · 触胸控制 · 节奏与 VL%",
-        note: "侧面紧贴墙或架子时，可从斜前方拍全胸口与杠铃片",
+        note: "侧面紧靠墙体或力量架时，可改用斜前 45° 确保杠铃片完整入镜。",
         photo: "/form-check/bench-oblique.jpg",
       },
     ],
@@ -102,24 +117,28 @@ const GUIDES: Record<FormCheckModeId, ModeGuide> = {
   lat_pulldown: {
     id: "lat_pulldown",
     label: "高位下拉",
-    summary: "推荐斜前方 45°，同时看清杆落点、手肘下沉与后仰幅度",
+    summary: "斜前视角侧重后仰控制与下拉路线；背面视角侧重双臂对称与肘部角度",
     options: [
       {
-        badge: "黄金推荐",
+        view: "oblique",
+        shortLabel: "斜前视角",
+        badge: "推荐视角",
         recommended: true,
-        title: "前侧 45°（斜前方）",
+        title: "斜前 45°",
         angle: "坐姿斜前方 45°",
-        measures: "下拉杆落点 · 手肘下沉 · 躯干后仰摆幅 · 行程衰减 · VL%",
-        note: "把顶部的拉杆到腰部都拍进去，最能看清借力后仰与拉不到位",
+        measures: "躯干后仰幅度 · 肘部角度 · 下拉轨迹与行程 · VL%",
+        note: "顶部拉杆至髋部完整入镜，便于评估后仰代偿与拉杆落点。",
         photo: "/form-check/pulldown-front45.jpg",
       },
       {
-        badge: "备选可用",
+        view: "back",
+        shortLabel: "背面视角",
+        badge: "可选视角",
         recommended: false,
         title: "正背面视角",
         angle: "身体正后方",
-        measures: "左右手臂对称度 · 双肘下沉高度 · 节奏与 VL%",
-        note: "背面看不出前后仰角度，系统会自动切换为双侧对称评估",
+        measures: "双臂对称度 · 左右肘角 · 双肘高度差 · 节奏与 VL%",
+        note: "专注评估双侧发力对称与耸肩/高低肘代偿，自动隐藏杆中轨迹。",
         photo: "/form-check/pulldown-back.jpg",
       },
     ],
@@ -132,7 +151,7 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialMode: FormCheckModeId | null;
-  onPickMode?: (mode: FormCheckModeId) => void;
+  onPickMode?: (mode: FormCheckModeId, view?: FormCheckViewId) => void;
 };
 
 export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPickMode }: Props) {
@@ -143,6 +162,7 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
   }, [open, initialMode]);
 
   const guide = GUIDES[tab];
+  const needsExplicitView = tab === "squat" || tab === "lat_pulldown";
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange}>
@@ -153,7 +173,7 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
           <div className="flex items-center justify-between gap-2">
             <Drawer.Title className="flex items-center gap-2 text-[17px] font-bold text-[var(--text-primary)]">
               <Camera className="h-4 w-4 text-accent-text" />
-              拍摄机位示例参考
+              视频视角参考
             </Drawer.Title>
             <button
               type="button"
@@ -164,7 +184,7 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
             </button>
           </div>
           <Drawer.Description className="mt-1 text-[12px] text-[var(--text-secondary)]">
-            按真人参考构图摆放手机即可：选黄金机位数据最全，其他角度系统也会自动适配。
+            不同视角对应不同的生物力学评估维度，上传前请按视频实际机位选择对应视角。
           </Drawer.Description>
 
           {/* 4 动作快速切换 */}
@@ -189,7 +209,7 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
             })}
           </div>
 
-          <div className="mt-3 flex-1 space-y-3 overflow-y-auto pr-0.5">
+          <div data-vaul-no-drag className="mt-3 flex-1 space-y-3 overflow-y-auto pr-0.5">
             <p className="text-[12px] font-medium text-muted">{guide.summary}</p>
 
             {guide.options.map((opt) => (
@@ -218,7 +238,7 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
                 </div>
 
                 {/* 真人实拍机位参考图 */}
-                <AnglePhoto src={opt.photo} alt={`${guide.label} ${opt.title} 拍摄示例`} />
+                <AnglePhoto src={opt.photo} alt={`${guide.label} ${opt.title} 视角参考`} />
 
                 <div className="mt-2.5 space-y-1 text-[12px]">
                   <p className="flex items-start gap-1.5 text-ink">
@@ -228,20 +248,34 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
                       }`}
                     />
                     <span>
-                      <strong className="font-semibold">可测维度：</strong>
+                      <strong className="font-semibold">评估维度：</strong>
                       {opt.measures}
                     </span>
                   </p>
                   <p className="pl-5 text-[11px] leading-relaxed text-muted">{opt.note}</p>
                 </div>
+
+                {needsExplicitView && onPickMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void hapticLight();
+                      onPickMode(tab, opt.view);
+                      onOpenChange(false);
+                    }}
+                    className="smoked-glass pressable mt-2.5 w-full rounded-full py-2 text-[12px] font-semibold text-accent-text"
+                  >
+                    选用此视角（{opt.shortLabel}）
+                  </button>
+                )}
               </div>
             ))}
 
             <div className="smoked-glass flex items-start gap-2 rounded-2xl px-3.5 py-2.5 text-[11px] leading-relaxed text-muted">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-text" />
               <span>
-                通用建议：单视频时长 <strong className="text-ink">5～60 秒</strong>、体积{" "}
-                <strong className="text-ink">≤ 150MB</strong>；横竖屏都可以，尽量把手机架稳、光线均匀。
+                通用规格：单段视频时长 <strong className="text-ink">5～60 秒</strong>，体积不超过{" "}
+                <strong className="text-ink">300MB</strong>；横竖屏均可，保持画面稳定与光线充足。
               </span>
             </div>
           </div>
@@ -250,12 +284,12 @@ export function CameraAngleGuideDrawer({ open, onOpenChange, initialMode, onPick
             type="button"
             onClick={() => {
               void hapticLight();
-              onPickMode?.(tab);
+              onPickMode?.(tab, needsExplicitView ? undefined : "side");
               onOpenChange(false);
             }}
             className="cta-primary pressable mt-3 w-full rounded-full py-3 text-[14px] font-bold"
           >
-            知道了，用「{guide.label}」拍
+            选用「{guide.label}」
           </button>
         </Drawer.Content>
       </Drawer.Portal>
@@ -274,7 +308,7 @@ function AnglePhoto({ src, alt }: { src: string; alt: string }) {
     return (
       <div className="mt-2.5 flex aspect-[4/3] w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-4 text-center text-[11px] text-muted">
         <ImageOff className="h-5 w-5 opacity-60" />
-        <span>待放入真人参考图</span>
+        <span>暂无参考图</span>
         <code className="rounded bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px]">{src}</code>
       </div>
     );

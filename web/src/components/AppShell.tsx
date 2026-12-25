@@ -21,13 +21,8 @@ export function AppShell() {
   const navigate = useNavigate();
   const onCoach = pathname.startsWith("/coach");
   const onExercisesList = pathname === "/exercises";
-  const onRecap = pathname.startsWith("/recap");
-  const onReview = pathname.startsWith("/coach/review/");
-  const onPlanDetail = /^\/plans\/[^/]+/.test(pathname);
-  const onExercise =
-    pathname.startsWith("/training/exercise") || pathname.startsWith("/exercises/");
-  const onFormCheckDetail = /^\/training\/form-check\/[^/]+/.test(pathname);
-  const showTabBar = !onRecap && !onExercise && !onReview && !onPlanDetail && !onFormCheckDetail;
+  // 底部主 TabBar 仅在 4 个一级主 Tab 展示，全站所有二级内页统一隐藏
+  const showTabBar = PRIMARY_TABS.has(pathname);
   const innerScroll = onCoach || onExercisesList;
   // 低版本 Android WebView 在 overlay 后可能拿不到 safe-area-inset-top，保底状态栏高度
   const androidTopFallback = isNative() && getPlatform() === "android";

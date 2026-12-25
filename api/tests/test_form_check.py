@@ -16,12 +16,19 @@ from app.form_check.diagnosis import (
     fallback_diagnosis,
     filter_injuries_for_mode,
     sanitize_diagnosis,
+    velocity_trend_label,
 )
 from app.form_check.engine import (
     analyze_track,
+    deadlift_plate_consistent,
+    deadlift_working_window,
     fatigue_band,
+    filter_deadlift_fake_reps,
+    filter_squat_fake_reps,
     is_background_box,
     select_main_person,
+    squat_plate_consistent,
+    squat_working_window,
     velocity_loss_pct,
 )
 from app.form_check.precheck import detect_camera_view
@@ -102,11 +109,39 @@ def _user(engine, phone: str) -> tuple[User, dict[str, str]]:
 @pytest.fixture(autouse=True)
 def _isolate_limits(monkeypatch):
     reset_memory_limits()
+    # Unit tests keep a finite daily cap + empty whitelist (matches default 5).
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_daily_quota", 5)
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_unlimited_user_ids", "")
     monkeypatch.setattr("app.form_check.limits.cache.cache_status", lambda: "disabled")
     monkeypatch.setattr("app.routers.form_check.enqueue_form_check", lambda task_id: None)
     yield
     reset_memory_limits()
     app.dependency_overrides.clear()
+
+
+def test_daily_quota_zero_means_unlimited(monkeypatch):
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_daily_quota", 0)
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_unlimited_user_ids", "")
+    reset_memory_limits()
+    for _ in range(20):
+        assert consume_quota(42) is True
+    assert quota_left(42) >= 1000
+    refund_quota(42)  # no-op when unlimited
+    assert quota_left(42) >= 1000
+
+
+def test_unlimited_user_ids_skip_daily_quota(monkeypatch):
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_daily_quota", 5)
+    monkeypatch.setattr("app.form_check.limits.settings.form_check_unlimited_user_ids", "1, 99")
+    reset_memory_limits()
+    for _ in range(20):
+        assert consume_quota(1) is True
+    assert quota_left(1) >= 1000
+    # Non-whitelist still capped.
+    for _ in range(5):
+        assert consume_quota(2) is True
+    assert consume_quota(2) is False
+    assert quota_left(2) == 0
 
 
 def test_velocity_loss_and_fatigue_bands():
@@ -155,10 +190,11 @@ def test_four_modes_rep_split_and_vl(mode, invert):
 
 
 def test_hard_limits_reject_size_and_duration():
-    hard_max = 155 * 1024 * 1024
+    hard_max = 310 * 1024 * 1024
     assert hard_limit_error(duration_sec=3, size_bytes=100, filename="a.mp4", max_bytes=hard_max)[0] == "too_short"
     assert hard_limit_error(duration_sec=70, size_bytes=100, filename="a.mp4", max_bytes=hard_max)[0] == "too_long"
-    assert hard_limit_error(duration_sec=12, size_bytes=160 * 1024 * 1024, filename="a.mp4", max_bytes=hard_max)[0] == "file_too_large"
+    assert hard_limit_error(duration_sec=12, size_bytes=311 * 1024 * 1024, filename="a.mp4", max_bytes=hard_max)[0] == "file_too_large"
+    assert hard_limit_error(duration_sec=12, size_bytes=300 * 1024 * 1024, filename="a.mp4", max_bytes=hard_max) is None
     assert hard_limit_error(duration_sec=12, size_bytes=1000, filename="a.avi", max_bytes=hard_max)[0] == "unsupported_format"
 
 
@@ -230,18 +266,33 @@ def _upright_pose_frame() -> dict:
     }
 
 
-def test_mode_mismatch_warns_when_upright_selected_on_lying_clip():
+def test_mode_mismatch_needs_confirm_when_upright_selected_on_lying_clip():
     frames = [_lying_pose_frame() for _ in range(20)]
     out = visual_precheck(frames, fps=15, exercise_mode="squat")
-    assert out["level"] == "yellow"
-    assert MODE_MISMATCH_UPRIGHT in out["notes"]
+    assert out["level"] == "needs_confirm"
+    assert out["suggested_mode"] == "bench"
+    assert out.get("suggested_reason")
+    # Soft yellow copy still available via legacy helper
+    from app.form_check.precheck import _mode_mismatch_note
+
+    assert _mode_mismatch_note(frames, "squat") == MODE_MISMATCH_UPRIGHT
 
 
-def test_mode_mismatch_warns_when_bench_selected_on_upright_clip():
+def test_mode_mismatch_needs_confirm_when_bench_selected_on_upright_clip():
     frames = [_upright_pose_frame() for _ in range(20)]
     out = visual_precheck(frames, fps=15, exercise_mode="bench")
-    assert out["level"] == "yellow"
-    assert MODE_MISMATCH_BENCH in out["notes"]
+    assert out["level"] == "needs_confirm"
+    assert out["suggested_mode"] == "squat"
+    from app.form_check.precheck import _mode_mismatch_note
+
+    assert _mode_mismatch_note(frames, "bench") == MODE_MISMATCH_BENCH
+
+
+def test_skip_mismatch_check_bypasses_needs_confirm():
+    frames = [_lying_pose_frame() for _ in range(20)]
+    out = visual_precheck(frames, fps=15, exercise_mode="squat", skip_mismatch_check=True)
+    assert out["level"] != "needs_confirm"
+    assert out.get("suggested_mode") is None
 
 
 def test_camera_view_side_for_lying_bench_and_skips_front_squat_metrics():
@@ -386,12 +437,23 @@ def test_upload_intent_rejects_oversize_and_duration():
         json={
             "exercise_mode": "squat",
             "filename": "a.mp4",
-            "file_size": 151 * 1024 * 1024,
+            "file_size": 311 * 1024 * 1024,
             "duration_sec": 12,
         },
     )
     assert too_big.status_code == 400
-    assert "150MB" in too_big.json()["detail"]
+    assert "310MB" in too_big.json()["detail"]
+    ok_near_cap = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={
+            "exercise_mode": "squat",
+            "filename": "a.mp4",
+            "file_size": 300 * 1024 * 1024,
+            "duration_sec": 12,
+        },
+    )
+    assert ok_near_cap.status_code == 200, ok_near_cap.text
     too_short = client.post(
         "/api/form-check/upload-intent",
         headers=headers,
@@ -605,10 +667,14 @@ def test_diagnosis_context_silent_defaults_and_no_internal_leaks():
     assert "体重" not in ctx
     assert "右肩不适" in ctx
     assert "左膝旧伤" not in ctx
+    assert "有效次数：6 次" in ctx
     assert "轻度偏移" in ctx or "轨迹稳定" in ctx or "偏移明显" in ctx
     assert "第1次" in ctx and "第2次" in ctx
     assert "本视角未测维度" in ctx
-    for leak in ("0.087", "path_stability", "camera_view", "barbell_plate", "VL", "velocity_loss"):
+    # 禁止死标签词诱导复读
+    for slogan in ("余量充足", "刺激到位", "接近力竭", "轻度疲劳", "偏疲劳"):
+        assert slogan not in ctx
+    for leak in ("0.087", "path_stability", "camera_view", "barbell_plate", "VL", "velocity_loss", "fatigue_band"):
         assert leak not in ctx
     assert filter_injuries_for_mode(["左膝旧伤", "右肩不适"], "bench") == ["右肩不适"]
     assert filter_injuries_for_mode(["左膝旧伤"], "squat") == ["左膝旧伤"]
@@ -734,6 +800,190 @@ def test_delete_active_task_refunds_quota_releases_lock_and_clears_progress():
         assert session.get(FormCheckTask, task_id) is None
 
 
+def test_rendering_status_returns_partial_report_and_progress():
+    """status=rendering：详情可读 metrics/diagnosis/keyframes，并带 Redis 渲染进度。"""
+    client, engine = _client()
+    user, headers = _user(engine, "13800138140")
+    assert acquire_user_lock(user.id)
+    assert consume_quota(user.id) is True
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="rendering",
+            exercise_mode="squat",
+            exercise_name="杠铃深蹲",
+            source_object_key=f"form-check/{user.id}/rendering/source.mp4",
+            quota_consumed=True,
+            metrics_json={"rep_count": 7, "velocity_loss_pct": 30.0, "reps": []},
+            keyframes_json=[{"label": "bottom", "url": "/static/x/kf_bottom.jpg"}],
+            ai_diagnosis_json={
+                "headline": "末次掉速",
+                "summary": "前中段稳",
+                "load_decision": "先不加重",
+                "highlights": [],
+                "cautions": [],
+            },
+            precheck_level="green",
+            precheck_notes=[],
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+    set_progress(task_id, {"pct": 80, "stage_label": "正在烧录轨迹回放 · 80%", "queue_pos": 0})
+    detail = client.get(f"/api/form-check/tasks/{task_id}", headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["status"] == "rendering"
+    assert body["metrics"]["rep_count"] == 7
+    assert body["diagnosis"]["headline"] == "末次掉速"
+    assert body["keyframes"][0]["label"] == "bottom"
+    assert body["progress"]["pct"] == 80
+    assert body["progress"]["queue_pos"] == 0
+    assert "烧录" in (body["progress"]["stage_label"] or "")
+
+
+def test_delete_rendering_task_refunds_and_clears_progress():
+    client, engine = _client()
+    user, headers = _user(engine, "13800138141")
+    assert acquire_user_lock(user.id)
+    assert consume_quota(user.id) is True
+    assert quota_left(user.id) == 4
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="rendering",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user.id}/ren-del/source.mp4",
+            quota_consumed=True,
+            metrics_json={"rep_count": 5},
+            keyframes_json=[],
+            ai_diagnosis_json={"headline": "x", "summary": "y", "load_decision": "z", "highlights": [], "cautions": []},
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+    set_progress(task_id, {"pct": 70, "stage_label": "结论已出，正在烧录回放 · 70%", "queue_pos": 0})
+    deleted = client.delete(f"/api/form-check/tasks/{task_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert quota_left(user.id) == 5
+    assert get_progress(task_id) is None
+    with Session(engine) as session:
+        assert session.get(FormCheckTask, task_id) is None
+
+
+def test_persist_done_keeps_report_when_render_fails(monkeypatch):
+    """视频渲染失败：仍落 done，保留 metrics/diagnosis/keyframes，附提示语。"""
+    from app.form_check.pipeline import RENDER_FAIL_NOTE, _persist_done, _persist_rendering, _patch_diagnosis
+
+    client, engine = _client()
+    user, headers = _user(engine, "13800138142")
+    del client, headers
+    monkeypatch.setattr("app.form_check.pipeline.engine", engine)
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="running",
+            exercise_mode="bench",
+            source_object_key=f"form-check/{user.id}/ren-fail/source.mp4",
+            quota_consumed=True,
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+
+    metrics = {"rep_count": 4, "velocity_loss_pct": 20.0, "reps": [], "skipped_metrics": []}
+    kfs = [{"label": "bottom", "url": "/static/a.jpg"}]
+    diag = {
+        "headline": "节奏稳定",
+        "summary": "这组还行",
+        "load_decision": "可小幅加重",
+        "highlights": [],
+        "cautions": [],
+    }
+    _persist_rendering(
+        task_id,
+        metrics=metrics,
+        keyframes=kfs,
+        pose_summary={"fps": 30},
+        precheck_level="green",
+        precheck_notes=[],
+        duration_sec=12.0,
+        diagnosis=None,
+        started=0.0,
+    )
+    _patch_diagnosis(task_id, diag)
+    _persist_done(
+        task_id,
+        metrics=metrics,
+        keyframes=kfs,
+        pose_summary={"fps": 30},
+        precheck_level="green",
+        precheck_notes=[RENDER_FAIL_NOTE],
+        duration_sec=12.0,
+        diagnosis=diag,
+        rendered_video_url=None,
+        elapsed_ms=9000,
+    )
+    with Session(engine) as session:
+        row = session.get(FormCheckTask, task_id)
+        assert row is not None
+        assert row.status == "done"
+        assert row.rendered_video_url is None
+        assert row.metrics_json["rep_count"] == 4
+        assert row.ai_diagnosis_json["headline"] == "节奏稳定"
+        assert row.keyframes_json[0]["label"] == "bottom"
+        assert RENDER_FAIL_NOTE in (row.precheck_notes or [])
+
+
+def test_fail_salvages_rendering_partial_instead_of_wiping(monkeypatch):
+    """晚到的 timeout/异常：若已是 rendering 且有指标，收成 done 而非 failed 清空。"""
+    from app.form_check.pipeline import RENDER_FAIL_NOTE, _fail
+
+    client, engine = _client()
+    user, _headers = _user(engine, "13800138143")
+    del client
+    monkeypatch.setattr("app.form_check.pipeline.engine", engine)
+    assert consume_quota(user.id) is True
+    assert quota_left(user.id) == 4
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="rendering",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user.id}/salvage/source.mp4",
+            quota_consumed=True,
+            metrics_json={"rep_count": 6, "skipped_metrics": []},
+            keyframes_json=[{"label": "last", "url": "/static/l.jpg"}],
+            ai_diagnosis_json={
+                "headline": "已有结论",
+                "summary": "保留",
+                "load_decision": "稳住",
+                "highlights": [],
+                "cautions": [],
+            },
+            precheck_notes=[],
+            weight_kg=60,
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+    _fail(task_id, user.id, "timeout", "分析超时", refund=True, started=0.0)
+    with Session(engine) as session:
+        row = session.get(FormCheckTask, task_id)
+        assert row is not None
+        assert row.status == "done"
+        assert row.metrics_json["rep_count"] == 6
+        assert row.ai_diagnosis_json["headline"] == "已有结论"
+        assert RENDER_FAIL_NOTE in (row.precheck_notes or [])
+        assert row.error_code is None
+    # 已 salvage 为 done：不退额度
+    assert quota_left(user.id) == 4
+
+
 def test_delete_done_task_clears_progress_without_refund():
     client, engine = _client()
     user, headers = _user(engine, "13800138111")
@@ -777,3 +1027,978 @@ def test_worker_progress_aborts_when_task_deleted(monkeypatch):
         _ensure_task_alive("deleted-task")
     with pytest.raises(TaskCancelled):
         _report_progress("deleted-task", 40, "正在识别动作轨迹 · 40%")
+
+
+def _front_pose_frame() -> dict:
+    fr = _upright_pose_frame()
+    fr["left_shoulder"] = {"x": 0.34, "y": 0.28, "c": 0.95}
+    fr["right_shoulder"] = {"x": 0.66, "y": 0.28, "c": 0.95}
+    fr["left_hip"] = {"x": 0.38, "y": 0.55, "c": 0.9}
+    fr["right_hip"] = {"x": 0.62, "y": 0.55, "c": 0.9}
+    fr["nose"] = {"x": 0.50, "y": 0.16, "c": 0.95}
+    fr["left_eye"] = {"x": 0.47, "y": 0.14, "c": 0.95}
+    fr["right_eye"] = {"x": 0.53, "y": 0.14, "c": 0.95}
+    fr["left_elbow"] = {"x": 0.28, "y": 0.40, "c": 0.9}
+    fr["right_elbow"] = {"x": 0.72, "y": 0.40, "c": 0.9}
+    fr["left_wrist"] = {"x": 0.24, "y": 0.52, "c": 0.9}
+    fr["right_wrist"] = {"x": 0.76, "y": 0.52, "c": 0.9}
+    return fr
+
+
+def _back_pose_frame() -> dict:
+    fr = _front_pose_frame()
+    # Face nearly invisible; shoulders still clear; anatomical left appears on image left → back.
+    fr["nose"] = {"x": 0.50, "y": 0.16, "c": 0.05}
+    fr["left_eye"] = {"x": 0.47, "y": 0.14, "c": 0.04}
+    fr["right_eye"] = {"x": 0.53, "y": 0.14, "c": 0.04}
+    fr["left_shoulder"] = {"x": 0.34, "y": 0.28, "c": 0.92}
+    fr["right_shoulder"] = {"x": 0.66, "y": 0.28, "c": 0.92}
+    return fr
+
+
+def _side_pose_frame() -> dict:
+    # Narrow shoulder/hip span + tall torso → side
+    return {
+        "person_count": 1,
+        "nearby_count": 1,
+        "main_locked": True,
+        "mean_conf": 0.7,
+        "box": [0.40, 0.10, 0.62, 0.95],
+        "left_shoulder": {"x": 0.48, "y": 0.28, "c": 0.9},
+        "right_shoulder": {"x": 0.51, "y": 0.29, "c": 0.85},
+        "left_hip": {"x": 0.49, "y": 0.55, "c": 0.9},
+        "right_hip": {"x": 0.51, "y": 0.56, "c": 0.85},
+        "left_knee": {"x": 0.50, "y": 0.74, "c": 0.85},
+        "right_knee": {"x": 0.51, "y": 0.75, "c": 0.5},
+        "left_ankle": {"x": 0.50, "y": 0.92, "c": 0.85},
+        "right_ankle": {"x": 0.51, "y": 0.93, "c": 0.5},
+        "left_elbow": {"x": 0.45, "y": 0.40, "c": 0.85},
+        "right_elbow": {"x": 0.46, "y": 0.41, "c": 0.4},
+        "left_wrist": {"x": 0.43, "y": 0.50, "c": 0.85},
+        "right_wrist": {"x": 0.44, "y": 0.51, "c": 0.35},
+        "nose": {"x": 0.47, "y": 0.18, "c": 0.55},
+    }
+
+
+def test_camera_view_classifies_front_back_side_oblique():
+    assert detect_camera_view([_side_pose_frame() for _ in range(24)], "squat") == "side"
+    assert detect_camera_view([_front_pose_frame() for _ in range(24)], "squat") == "front"
+    assert detect_camera_view([_back_pose_frame() for _ in range(24)], "lat_pulldown") == "back"
+    # Mid shoulder span → oblique
+    oblique = []
+    for _ in range(24):
+        fr = _upright_pose_frame()
+        fr["left_shoulder"] = {"x": 0.44, "y": 0.28, "c": 0.9}
+        fr["right_shoulder"] = {"x": 0.56, "y": 0.28, "c": 0.9}
+        fr["nose"] = {"x": 0.50, "y": 0.16, "c": 0.6}
+        oblique.append(fr)
+    assert detect_camera_view(oblique, "squat") == "oblique"
+
+
+def test_overlay_policy_matrix_for_key_mode_views():
+    from app.form_check.overlay_policy import policy_summary, resolve_overlay_policy
+
+    pulldown_back = resolve_overlay_policy("lat_pulldown", "back")
+    s = policy_summary(pulldown_back)
+    assert s["show_path"] is False
+    assert s["path_style"] == "none"
+    assert "chain" in s["overlay_kinds"] and "angle" in s["overlay_kinds"]
+    assert "hline_pair" in s["overlay_kinds"]
+
+    pulldown_oblique = resolve_overlay_policy("lat_pulldown", "oblique")
+    assert pulldown_oblique.show_path is True
+    assert pulldown_oblique.path_style == "subtle"
+    labels = {o.label for o in pulldown_oblique.joint_overlays if o.label}
+    assert "elbow_near" in labels
+    assert "torso" in labels
+    # Back view: no shoulder–hip / bar trail — only arm chains + elbow level.
+    assert "shoulder_level" not in (policy_summary(pulldown_back).get("overlay_labels") or [])
+
+    squat_side_plate = resolve_overlay_policy("squat", "side", track="barbell_plate")
+    assert squat_side_plate.show_path is True
+    assert any(o.kind == "angle" for o in squat_side_plate.joint_overlays)
+
+    squat_side_shoulder = resolve_overlay_policy("squat", "side", track="shoulder")
+    assert squat_side_shoulder.show_path is False
+    assert squat_side_shoulder.path_style == "none"
+    # Skeleton / knee / depth lines remain.
+    assert any(o.kind == "chain" for o in squat_side_shoulder.joint_overlays)
+    assert any(o.kind == "angle" for o in squat_side_shoulder.joint_overlays)
+    assert any(o.kind == "hline_pair" for o in squat_side_shoulder.joint_overlays)
+
+    squat_front = resolve_overlay_policy("squat", "front")
+    assert squat_front.show_path is False
+    assert squat_front.path_style == "none"
+    assert any(o.kind == "hline_pair" for o in squat_front.joint_overlays)
+
+    dl_side_plate = resolve_overlay_policy("deadlift", "side", track="barbell_plate")
+    assert dl_side_plate.show_path is True
+    dl_side_wrist = resolve_overlay_policy("deadlift", "side", track="wrist")
+    assert dl_side_wrist.show_path is False
+    assert dl_side_wrist.path_style == "none"
+    assert any(o.kind == "chain" for o in dl_side_wrist.joint_overlays)
+    assert any(o.kind == "angle" for o in dl_side_wrist.joint_overlays)
+
+
+def test_joint_angle_confidence_gate_skips_without_crash():
+    from app.form_check.analyzers import lat_pulldown as lp
+    from app.form_check.joint_angles import elbow_angle_deg
+
+    # Occluded elbows → None, no exception
+    blank = {"left_shoulder": {"x": 0.3, "y": 0.3, "c": 0.1}}
+    assert elbow_angle_deg(blank, "left") is None
+
+    frames = []
+    for i in range(30):
+        fr = _back_pose_frame()
+        # Wipe elbows/wrists → gate should skip elbow_angles
+        fr["left_elbow"] = {"x": 0.2, "y": 0.4, "c": 0.05}
+        fr["right_elbow"] = {"x": 0.8, "y": 0.4, "c": 0.05}
+        fr["left_wrist"] = {"x": 0.2, "y": 0.5, "c": 0.05}
+        fr["right_wrist"] = {"x": 0.8, "y": 0.5, "c": 0.05}
+        fr["x"] = 0.5
+        fr["y"] = 0.3 + 0.01 * (i % 10)
+        frames.append(fr)
+    reps = [{"index": 1, "start_idx": 0, "bottom_idx": 10, "end_idx": 20, "eccentric_sec": 1.2}]
+    out = lp.extra_metrics(frames, reps, camera_view="back")
+    assert "elbow_angles" in out["skipped"]
+    assert "elbow_angle_l_bottom" not in out["metrics"]
+
+
+def test_lat_pulldown_back_emits_elbow_symmetry_metrics():
+    from app.form_check.analyzers import lat_pulldown as lp
+
+    frames = []
+    for i in range(40):
+        fr = _back_pose_frame()
+        # Asymmetric elbows at bottom-ish
+        fr["left_elbow"] = {"x": 0.30, "y": 0.42, "c": 0.9}
+        fr["right_elbow"] = {"x": 0.70, "y": 0.48, "c": 0.9}
+        fr["left_wrist"] = {"x": 0.28, "y": 0.55, "c": 0.9}
+        fr["right_wrist"] = {"x": 0.72, "y": 0.58, "c": 0.9}
+        fr["x"] = 0.5
+        fr["y"] = 0.35 + 0.008 * abs(20 - i)
+        frames.append(fr)
+    reps = [
+        {"index": 1, "start_idx": 0, "bottom_idx": 12, "end_idx": 24, "eccentric_sec": 1.4},
+        {"index": 2, "start_idx": 24, "bottom_idx": 30, "end_idx": 39, "eccentric_sec": 1.1},
+    ]
+    out = lp.extra_metrics(frames, reps, camera_view="back")
+    m = out["metrics"]
+    assert "elbow_angle_l_bottom" in m and "elbow_angle_r_bottom" in m
+    assert "elbow_angle_lr_delta" in m
+    assert "symmetry_grade" in m
+
+
+def test_hud_compact_no_bar_and_warn_below_65():
+    from app.form_check.renderer import _hud_speed_line, _render_hud_rgba
+
+    text, warn = _hud_speed_line(
+        phase="concentric", calibrated=False, live_mps=None, rel_pct=50.0, use_zh=True
+    )
+    assert "速度维持 50%" in text
+    assert warn is True
+    text_ok, warn_ok = _hud_speed_line(
+        phase="concentric", calibrated=False, live_mps=None, rel_pct=80.0, use_zh=True
+    )
+    assert "80%" in text_ok
+    assert warn_ok is False
+    # Compact card: shorter than old 78–112 bar HUD.
+    patch = _render_hud_rgba(
+        box_w=160,
+        box_h=64,
+        line1="REP 1/7",
+        line2="向心 0.8s",
+        line3=text,
+        line3_warn=True,
+        hi=(180, 220, 40),
+        warn=(48, 140, 255),
+        fonts={},
+        use_zh=False,
+    )
+    assert patch.shape[0] == 64
+    assert patch.shape[1] == 160
+    assert patch.shape[2] == 4
+
+
+def test_diagnosis_boundaries_no_invented_kg_or_pulldown_push_jargon():
+    """Deterministic boundary checks on context + sanitize + system prompt."""
+    import re
+
+    from app.form_check.diagnosis import DIAGNOSIS_SYSTEM
+
+    # System: positive inflection principle; no quoted anti-example slogans.
+    assert "依据逐次数据如实指出速度变化的真实拐点" in DIAGNOSIS_SYSTEM
+    assert "只用下拉/回放措辞" in DIAGNOSIS_SYSTEM
+    assert "从第 2 次一路下滑" not in DIAGNOSIS_SYSTEM
+    assert "不是全程" not in DIAGNOSIS_SYSTEM
+
+    metrics = {
+        "rep_count": 5,
+        "velocity_loss_pct": 18.0,
+        "fatigue_band": "stimulus",
+        "mode_metrics": {"pull_depth_grade": "ok", "rom_fade_pct": 5.0},
+        "reps": [{"index": 1, "eccentric_sec": 1.2, "pause_sec": 0.0, "concentric_sec": 0.9}],
+        "concentric_speeds": [1.0, 0.95, 0.9, 0.88, 0.85],
+        "label": "高位下拉类",
+        "camera_view": "back",
+        "skipped_metrics": ["torso_swing", "horizontal_drift"],
+    }
+    ctx = build_user_context(
+        metrics=metrics,
+        weight_kg=None,
+        exercise_name="高位下拉",
+        exercise_mode="lat_pulldown",
+        skipped_metrics=["torso_swing", "horizontal_drift"],
+    )
+    assert "本组重量" not in ctx
+    assert "本视角未测维度" in ctx
+    for leak in ("overlay_policy", "skipped_metrics", "elbow_angle_l_bottom", "symmetry_grade", "camera_view", "torso_swing"):
+        assert leak not in ctx
+
+    fb = fallback_diagnosis(metrics, weight_kg=None, notes=[])
+    assert not re.search(r"\d+(\.\d+)?\s*kg", fb["load_decision"], flags=re.I)
+    assert not re.search(r"\d+(\.\d+)?\s*kg", fb["summary"], flags=re.I)
+    assert "砸底" not in fb["summary"] and "推起" not in fb["summary"]
+
+    dirty = {
+        "headline": "下拉不错",
+        "summary": "你这组高位下拉控制还行。",
+        "load_decision": "保持",
+        "highlights": ["ok"],
+        "cautions": ["拍摄角度偏斜"],
+    }
+    cleaned = sanitize_diagnosis(dirty, fb)
+    assert all("拍摄角度" not in c for c in cleaned["cautions"])
+
+
+def test_renderer_smoke_with_overlay_policy(tmp_path, monkeypatch):
+    import numpy as np
+
+    from app.form_check.renderer import render_form_check_video
+
+    monkeypatch.setattr(
+        "app.form_check.renderer.local_path_for",
+        lambda key: tmp_path / key.replace("/", "_"),
+    )
+    monkeypatch.setattr("app.form_check.renderer.public_url_for", lambda key: f"/static/{key}")
+    monkeypatch.setattr("app.form_check.renderer.save_public_asset", lambda *a, **k: "/static/x.jpg")
+    monkeypatch.setattr(
+        "app.form_check.renderer._encode_h264",
+        lambda src, dest: dest.write_bytes(b"\x00\x00\x00\x01ftypisom"),
+    )
+
+    n = 24
+    raw = [np.zeros((360, 640, 3), dtype=np.uint8) for _ in range(n)]
+    frames = []
+    for i in range(n):
+        fr = _back_pose_frame()
+        fr["x"] = 0.5
+        fr["y"] = 0.4
+        frames.append(fr)
+    metrics = {
+        "label": "高位下拉类",
+        "track": "wrist",
+        "camera_view": "back",
+        "rep_count": 2,
+        "reps": [
+            {"index": 1, "start_idx": 0, "bottom_idx": 8, "end_idx": 12, "ecc_start_idx": 0, "con_start_idx": 9},
+            {"index": 2, "start_idx": 12, "bottom_idx": 18, "end_idx": 23, "ecc_start_idx": 12, "con_start_idx": 19},
+        ],
+        "concentric_speeds": [1.0, 0.9],
+        "skipped_metrics": [],
+        "mode_metrics": {
+            "elbow_angle_l_bottom": 48.0,
+            "elbow_angle_r_bottom": 54.0,
+            "elbow_angle_lr_delta": -6.0,
+            "elbow_height_delta": 0.05,
+        },
+        "physics_calibrated": False,
+    }
+    out = render_form_check_video(
+        raw_frames=raw,
+        frames=frames,
+        metrics=metrics,
+        fps=12,
+        theme="emerald",
+        exercise_name="高位下拉",
+        weight_kg=50,
+        object_prefix="form-check/test/v2",
+    )
+    assert out["rendered_video_url"]
+    assert out["width"] == 640 and out["height"] == 360
+    assert len(out["keyframes"]) >= 1
+
+
+def test_diagnosis_context_includes_angle_facts_without_internal_leaks():
+    metrics = {
+        "rep_count": 5,
+        "velocity_loss_pct": 22.0,
+        "fatigue_band": "stimulus",
+        "mode_metrics": {
+            "elbow_angle_l_bottom": 48.0,
+            "elbow_angle_r_bottom": 58.0,
+            "elbow_angle_lr_delta": -10.0,
+            "symmetry_grade": "mild_asym",
+            "rom_fade_pct": 12.0,
+            "pull_depth_grade": "ok",
+        },
+        "reps": [{"index": 1, "eccentric_sec": 1.5, "pause_sec": 0.0, "concentric_sec": 1.0}],
+        "concentric_speeds": [1.0],
+        "camera_view": "back",
+        "label": "高位下拉类",
+    }
+    ctx = build_user_context(
+        metrics=metrics,
+        weight_kg=40,
+        exercise_name="高位下拉",
+        exercise_mode="lat_pulldown",
+        skipped_metrics=["torso_swing"],
+        injuries=[],
+    )
+    assert "最低点左肘 48° / 右肘 58°" in ctx
+    assert "左右差 10°" in ctx
+    assert "末段行程相对首下缩短约 12%" in ctx
+    for slogan in ("余量充足", "刺激到位", "接近力竭"):
+        assert slogan not in ctx
+    for leak in ("overlay_policy", "camera_view", "elbow_angle_l_bottom", "symmetry_grade", "skipped_metrics"):
+        assert leak not in ctx
+    # Skipped dimension mentioned in human words, not the gated angle keys
+    assert "本视角未测维度" in ctx
+    assert "躯干摆动" in ctx
+
+
+def test_upload_intent_persists_camera_view():
+    client, engine = _client()
+    user, headers = _user(engine, "13800138991")
+    res = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={
+            "exercise_mode": "lat_pulldown",
+            "exercise_name": "高位下拉",
+            "camera_view": "back",
+            "filename": "pulldown.mov",
+            "file_size": 1024 * 1024,
+            "duration_sec": 20,
+            "content_type": "video/quicktime",
+        },
+    )
+    assert res.status_code == 200, res.text
+    task_id = res.json()["task_id"]
+    with Session(engine) as session:
+        task = session.get(FormCheckTask, task_id)
+        assert task is not None
+        assert task.user_id == user.id
+        assert task.camera_view == "back"
+        assert task.exercise_mode == "lat_pulldown"
+
+
+def test_lat_pulldown_precheck_skips_ankle_knee_and_bench_mismatch():
+    """Seated pulldown: wide box must not fire lying-bench yellow; no ankle/knee depth warns."""
+    frames = []
+    for _ in range(24):
+        fr = _back_pose_frame()
+        # Wide whole-body box that would look "horizontal" for standing modes.
+        fr["box"] = [0.10, 0.20, 0.90, 0.55]
+        fr["left_ankle"] = {"x": 0.40, "y": 0.95, "c": 0.05}
+        fr["right_ankle"] = {"x": 0.60, "y": 0.95, "c": 0.05}
+        fr["left_knee"] = {"x": 0.42, "y": 0.80, "c": 0.08}
+        fr["right_knee"] = {"x": 0.58, "y": 0.80, "c": 0.08}
+        frames.append(fr)
+    out = visual_precheck(frames, fps=15, exercise_mode="lat_pulldown", camera_view="back")
+    assert out["camera_view"] == "back"
+    assert MODE_MISMATCH_UPRIGHT not in out["notes"]
+    assert not any("脚踝" in n for n in out["notes"])
+    assert not any("膝盖" in n for n in out["notes"])
+    assert "horizontal_drift" not in out["skipped"]
+    assert "depth" not in out["skipped"]
+
+
+def test_detect_camera_view_back_via_shoulder_order_not_oblique():
+    """Mid-wide torso + weak face + ls.x < rs.x must classify as back, not oblique."""
+    frames = []
+    for _ in range(24):
+        fr = _upright_pose_frame()
+        # Ratio lands in former oblique band (~0.4) but shoulder order + weak face → back.
+        fr["left_shoulder"] = {"x": 0.38, "y": 0.28, "c": 0.92}
+        fr["right_shoulder"] = {"x": 0.62, "y": 0.28, "c": 0.92}
+        fr["left_hip"] = {"x": 0.40, "y": 0.55, "c": 0.9}
+        fr["right_hip"] = {"x": 0.60, "y": 0.55, "c": 0.9}
+        fr["nose"] = {"x": 0.50, "y": 0.16, "c": 0.06}
+        fr["left_eye"] = {"x": 0.47, "y": 0.14, "c": 0.05}
+        fr["right_eye"] = {"x": 0.53, "y": 0.14, "c": 0.05}
+        frames.append(fr)
+    assert detect_camera_view(frames, "lat_pulldown") == "back"
+
+
+def test_declared_camera_view_overrides_auto_detect_in_precheck():
+    frames = [_front_pose_frame() for _ in range(20)]
+    out = visual_precheck(frames, fps=15, exercise_mode="lat_pulldown", camera_view="back")
+    assert out["camera_view"] == "back"
+    assert "torso_swing" in out["skipped"]
+
+
+def test_joint_hold_smoother_bridges_brief_occlusion():
+    from app.form_check.renderer import _JointHoldSmoother
+
+    sm = _JointHoldSmoother(hold_frames=5, alpha=1.0, min_conf=0.3)
+    good = {"left_elbow": {"x": 0.3, "y": 0.4, "c": 0.9}}
+    bad = {"left_elbow": {"x": 0.3, "y": 0.4, "c": 0.05}}
+    p0 = sm.resolve_px(good, "left_elbow", src_w=100, src_h=100, scale_x=1.0, scale_y=1.0)
+    assert p0 == (30, 40)
+    held = sm.resolve_px(bad, "left_elbow", src_w=100, src_h=100, scale_x=1.0, scale_y=1.0)
+    assert held == (30, 40)
+    # After hold window expires → None
+    for _ in range(6):
+        sm.resolve_px(bad, "left_elbow", src_w=100, src_h=100, scale_x=1.0, scale_y=1.0)
+    assert sm.resolve_px(bad, "left_elbow", src_w=100, src_h=100, scale_x=1.0, scale_y=1.0) is None
+
+
+def test_put_deg_clamps_inside_frame():
+    import numpy as np
+
+    from app.form_check.renderer import _put_deg
+
+    canvas = np.zeros((200, 200, 3), dtype=np.uint8)
+    # Near right edge — must not raise and must stay drawable.
+    _put_deg(canvas, (195, 100), 142.0, (0, 255, 0))
+    _put_deg(canvas, (5, 100), 51.0, (0, 255, 0))
+    assert canvas.sum() > 0
+
+
+def test_lat_pulldown_rom_fade_positive_means_shortened():
+    from app.form_check.analyzers import lat_pulldown as lp
+
+    frames = []
+    for i in range(40):
+        fr = _back_pose_frame()
+        # First rep larger Y travel; second smaller → positive fade.
+        fr["x"] = 0.5
+        fr["y"] = 0.30 + (0.25 if i < 20 else 0.12) * abs((i % 20) - 10) / 10
+        fr["left_elbow"] = {"x": 0.30, "y": 0.45, "c": 0.9}
+        fr["right_elbow"] = {"x": 0.70, "y": 0.45, "c": 0.9}
+        fr["left_wrist"] = {"x": 0.28, "y": 0.55, "c": 0.9}
+        fr["right_wrist"] = {"x": 0.72, "y": 0.55, "c": 0.9}
+        frames.append(fr)
+    reps = [
+        {"index": 1, "start_idx": 0, "bottom_idx": 10, "end_idx": 19, "eccentric_sec": 1.2},
+        {"index": 2, "start_idx": 20, "bottom_idx": 30, "end_idx": 39, "eccentric_sec": 1.0},
+    ]
+    out = lp.extra_metrics(frames, reps, camera_view="back")
+    assert out["metrics"]["rom_fade_pct"] > 0
+
+
+def test_diagnosis_system_pulldown_direction_and_quality_veto():
+    from app.form_check.diagnosis import DIAGNOSIS_SYSTEM, _quality_blocks_load_bump
+
+    assert "高位下拉" in DIAGNOSIS_SYSTEM
+    assert "向下拉向心" in DIAGNOSIS_SYSTEM
+    assert "一票否决" in DIAGNOSIS_SYSTEM
+    assert "只用下拉/回放措辞" in DIAGNOSIS_SYSTEM
+    assert _quality_blocks_load_bump({"pull_depth_grade": "shallow"}) is True
+    assert _quality_blocks_load_bump({"symmetry_grade": "clear_asym"}) is True
+    assert _quality_blocks_load_bump({"pull_depth_grade": "ok", "symmetry_grade": "balanced"}) is False
+
+
+def test_preprocess_needs_proxy_branch():
+    from app.form_check.preprocess import needs_proxy
+
+    assert needs_proxy({"width": 1920, "height": 1080, "fps": 30}) is True
+    assert needs_proxy({"width": 1080, "height": 1920, "fps": 60}) is True
+    assert needs_proxy({"width": 1280, "height": 720, "fps": 30}) is False
+    assert needs_proxy({"width": 1280, "height": 720, "fps": 60}) is True
+    assert needs_proxy({"width": 640, "height": 360, "fps": 24}) is False
+
+
+def test_uniform_sample_frames_spans_whole_clip_not_just_opening():
+    from app.form_check.precheck import PRECHECK_SAMPLE_MAX, PRECHECK_SAMPLE_MIN, uniform_sample_frames
+
+    # Simulate early empty frames + later clear subject (fed7c8c9-style).
+    frames = [{"mean_conf": 0.0, "main_locked": False} for _ in range(30)]
+    frames.extend([_upright_pose_frame() for _ in range(90)])
+    sample = uniform_sample_frames(frames)
+    assert PRECHECK_SAMPLE_MIN <= len(sample) <= PRECHECK_SAMPLE_MAX
+    # Must include mid/late frames, not only the empty opening.
+    idxs = [frames.index(f) if f in frames else -1 for f in sample]
+    # At least one sampled frame should be in the clear-subject half.
+    locked = [f for f in sample if f.get("main_locked")]
+    assert locked, "uniform sample should catch clear subject in later half"
+    out = visual_precheck(frames, fps=30, exercise_mode="squat", skip_mismatch_check=True)
+    assert out["level"] != "red" or "主体不清楚" not in (out.get("notes") or [""])[0]
+
+
+def test_deadlift_like_squat_triggers_needs_confirm():
+    from app.form_check.precheck import detect_strong_mode_conflict
+
+    frames = []
+    for _ in range(16):
+        fr = _upright_pose_frame()
+        # Hands well below mid-torso, never near shoulders → deadlift-like bar path.
+        fr["left_shoulder"] = {"x": 0.46, "y": 0.28, "c": 0.9}
+        fr["right_shoulder"] = {"x": 0.54, "y": 0.28, "c": 0.9}
+        fr["left_hip"] = {"x": 0.47, "y": 0.55, "c": 0.9}
+        fr["right_hip"] = {"x": 0.53, "y": 0.55, "c": 0.9}
+        fr["left_wrist"] = {"x": 0.46, "y": 0.62, "c": 0.9}
+        fr["right_wrist"] = {"x": 0.54, "y": 0.62, "c": 0.9}
+        frames.append(fr)
+    conflict = detect_strong_mode_conflict(frames, "squat")
+    assert conflict is not None
+    assert conflict["suggested_mode"] == "deadlift"
+    out = visual_precheck(frames, fps=15, exercise_mode="squat")
+    assert out["level"] == "needs_confirm"
+    assert out["suggested_mode"] == "deadlift"
+
+    # True back-squat: hands near shoulders → must NOT fire.
+    squat_frames = []
+    for _ in range(16):
+        fr = _upright_pose_frame()
+        fr["left_wrist"] = {"x": 0.40, "y": 0.30, "c": 0.9}
+        fr["right_wrist"] = {"x": 0.60, "y": 0.30, "c": 0.9}
+        squat_frames.append(fr)
+    assert detect_strong_mode_conflict(squat_frames, "squat") is None
+
+
+def test_few_reps_skip_fatigue_band_and_diagnosis_context():
+    ys, xs = _rep_wave(2)
+    out = analyze_track(ys, xs, fps=30, mode="squat")
+    m = out["metrics"]
+    assert m["rep_count"] == 2
+    assert m["velocity_loss_pct"] is None
+    assert m["fatigue_band"] is None
+    ctx = build_user_context(
+        metrics=m,
+        weight_kg=60,
+        exercise_name="杠铃深蹲",
+        exercise_mode="squat",
+        skipped_metrics=[],
+    )
+    assert "样本不足" in ctx
+    assert "余量充足" not in ctx
+    assert "刺激到位" not in ctx
+    fb = fallback_diagnosis(m, weight_kg=60, notes=[])
+    assert "样本不足" in fb["headline"] or "样本不足" in fb["summary"]
+
+
+def test_queue_pos_excludes_self_and_running_forces_zero():
+    client, engine = _client()
+    user, headers = _user(engine, "13800138201")
+    intent = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={"exercise_mode": "squat", "filename": "a.mp4", "file_size": 1200, "duration_sec": 10},
+    )
+    assert intent.status_code == 200, intent.text
+    task_id = intent.json()["task_id"]
+    token = intent.json()["upload_url"].rsplit("/", 1)[-1]
+    assert client.put(f"/api/form-check/local-upload/{token}", content=b"clip").status_code == 200
+    submitted = client.post(f"/api/form-check/tasks/{task_id}/submit", headers=headers)
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["queue_pos"] == 0
+
+    detail = client.get(f"/api/form-check/tasks/{task_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["progress"]["queue_pos"] == 0
+
+    # Simulate worker: progress with queue_pos=0 must not fall back via falsy `or`
+    set_progress(task_id, {"pct": 20, "stage_label": "正在识别动作轨迹 · 20%", "queue_pos": 0})
+    with Session(engine) as session:
+        row = session.get(FormCheckTask, task_id)
+        row.status = "running"
+        session.add(row)
+        session.commit()
+    running = client.get(f"/api/form-check/tasks/{task_id}", headers=headers)
+    body = running.json()
+    assert body["progress"]["queue_pos"] == 0
+    assert body["progress"]["pct"] == 20
+
+
+def test_progress_callbacks_advance_in_order(monkeypatch):
+    from app.form_check import pipeline as pl
+
+    seen: list[tuple[int, str]] = []
+
+    def _fake_set(task_id, payload):  # noqa: ARG001
+        seen.append((int(payload["pct"]), str(payload.get("stage_label") or "")))
+
+    monkeypatch.setattr(pl, "set_progress", _fake_set)
+    monkeypatch.setattr(pl, "_ensure_task_alive", lambda task_id: None)
+    pl._report_progress("t1", 5, "正在预处理视频")
+    pl._report_progress("t1", 15, "正在预检画面")
+    pl._report_progress("t1", 20, "正在识别动作轨迹 · 20%")
+    pl._report_progress("t1", 45, "正在识别动作轨迹 · 45%")
+    pl._report_progress("t1", 65, "正在烧录轨迹回放 · 65%")
+    pl._report_progress("t1", 88, "正在烧录轨迹回放 · 88%")
+    pl._report_progress("t1", 100, "分析完成")
+    pcts = [p for p, _ in seen]
+    assert pcts == sorted(pcts)
+    assert pcts[0] == 5 and pcts[-1] == 100
+    assert 15 in pcts and 20 in pcts and 65 in pcts
+
+
+def test_confirm_requeues_without_reupload_and_idor():
+    client, engine = _client()
+    user_a, headers_a = _user(engine, "13800138202")
+    _, headers_b = _user(engine, "13800138203")
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user_a.id,
+            status="needs_confirm",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user_a.id}/confirm-test/source.mov",
+            suggested_mode="deadlift",
+            suggested_reason="更像硬拉",
+            quota_consumed=False,
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+
+    from app.form_check.storage_ext import write_object_stream
+
+    write_object_stream(f"form-check/{user_a.id}/confirm-test/source.mov", [b"fake-clip"], max_bytes=1024)
+
+    stolen = client.post(
+        f"/api/form-check/tasks/{task_id}/confirm",
+        headers=headers_b,
+        json={"exercise_mode": "deadlift", "skip_mismatch_check": True},
+    )
+    assert stolen.status_code == 404
+
+    ok = client.post(
+        f"/api/form-check/tasks/{task_id}/confirm",
+        headers=headers_a,
+        json={"exercise_mode": "deadlift", "exercise_name": "杠铃硬拉", "skip_mismatch_check": True},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["status"] == "queued"
+    assert body["exercise_mode"] == "deadlift"
+    assert body["queue_pos"] == 0
+    with Session(engine) as session:
+        row = session.get(FormCheckTask, task_id)
+        assert row.exercise_mode == "deadlift"
+        assert row.skip_mismatch_check is True
+        assert row.suggested_mode is None
+        assert row.quota_consumed is True
+        assert row.status == "queued"
+
+
+def test_delete_needs_confirm_clears_source_without_double_refund():
+    client, engine = _client()
+    user, headers = _user(engine, "13800138204")
+    assert consume_quota(user.id) is True  # simulate prior consume then refund on needs_confirm
+    refund_quota(user.id)
+    left_before = quota_left(user.id)
+    with Session(engine) as session:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="needs_confirm",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user.id}/nc-del/source.mov",
+            suggested_mode="deadlift",
+            suggested_reason="更像硬拉",
+            quota_consumed=False,
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task_id = task.id
+    set_progress(task_id, {"pct": 100, "stage_label": "请确认", "queue_pos": 0})
+    deleted = client.delete(f"/api/form-check/tasks/{task_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert quota_left(user.id) == left_before
+    assert get_progress(task_id) is None
+
+
+def test_filter_squat_fake_reps_long_pause_shallow_and_walk():
+    import numpy as np
+
+    # 5 synthetic bottoms on a hip-Y signal; #1 long pause, #2 shallow, #3 walk-out X.
+    signal = np.zeros(200, dtype=float)
+    xs = [0.50] * 200
+    reps = []
+    speeds = []
+    # Real-ish reps at 40, 80, 120, 160 with amp ~0.20
+    for i, bot in enumerate([40, 80, 120, 160]):
+        signal[bot - 10 : bot + 1] = np.linspace(0.40, 0.60, 11)
+        signal[bot : bot + 11] = np.linspace(0.60, 0.40, 11)
+        reps.append(
+            {
+                "index": i + 1,
+                "start_idx": bot - 10,
+                "bottom_idx": bot,
+                "end_idx": bot + 10,
+                "pause_sec": 0.4,
+            }
+        )
+        speeds.append(0.20)
+    # Insert fake unrack before: long pause + shallow + large X travel
+    fake = {
+        "index": 0,
+        "start_idx": 5,
+        "bottom_idx": 15,
+        "end_idx": 25,
+        "pause_sec": 6.1,
+    }
+    signal[5:26] = 0.48
+    signal[15] = 0.52  # shallow amp
+    xs[5:26] = [0.20 + 0.02 * i for i in range(21)]  # walk-in X span > 0.16
+    reps = [fake, *reps]
+    speeds = [0.05, *speeds]
+    # One more shallow mid fake
+    shallow = {
+        "index": 99,
+        "start_idx": 95,
+        "bottom_idx": 100,
+        "end_idx": 105,
+        "pause_sec": 0.3,
+    }
+    signal[95:106] = 0.42
+    signal[100] = 0.45
+    reps.insert(2, shallow)
+    speeds.insert(2, 0.04)
+
+    kept, kept_s = filter_squat_fake_reps(reps, speeds, signal, xs, fps=30.0)
+    assert len(kept) == 4
+    assert all(r["pause_sec"] <= 3.0 for r in kept)
+    assert [r["index"] for r in kept] == [1, 2, 3, 4]
+
+
+def test_squat_working_window_trims_walk_in_for_trail():
+    import math
+
+    fps = 30.0
+    n = 300
+    xs = []
+    ys = []
+    # Walk-in: large hip X travel, little vertical
+    for i in range(90):
+        xs.append(0.15 + 0.004 * i)
+        ys.append(0.40 + 0.002 * math.sin(i / 5))
+    # Working set: stable X, clear vertical squat cycles
+    for r in range(4):
+        for i in range(20):
+            xs.append(0.52)
+            ys.append(0.40 + 0.22 * (i / 19))
+        for i in range(20):
+            xs.append(0.52)
+            ys.append(0.62 - 0.22 * (i / 19))
+    # Rerack walk-out
+    while len(xs) < n:
+        xs.append(0.52 + 0.003 * (len(xs) - 250))
+        ys.append(0.40)
+    xs = xs[:n]
+    ys = ys[:n]
+    lo, hi = squat_working_window(xs, ys, fps)
+    assert lo >= 30  # walk-in trimmed (not starting at frame 0)
+    assert lo < 120  # still starts around the working set, not mid-set
+    # Trail policy: work_window drives renderer — only in-window indices count
+    assert hi - lo > fps * 3
+    # Full-clip trail would start at 0; window must exclude the walk-in head.
+    assert lo > 0
+
+
+def test_squat_plate_consistent_rejects_head_lock_and_accepts_shoulder_lock():
+    fps = 30.0
+    n = 120
+    frames = []
+    plate_good = []
+    plate_head = []
+    for i in range(n):
+        # Two squat cycles in the back half
+        phase = (i % 40) / 39
+        sh_y = 0.30 + 0.18 * (phase if phase < 0.5 else 1 - phase)
+        hip_y = sh_y + 0.22
+        frames.append(
+            {
+                "left_shoulder": {"x": 0.45, "y": sh_y, "c": 0.9},
+                "right_shoulder": {"x": 0.55, "y": sh_y, "c": 0.9},
+                "left_hip": {"x": 0.46, "y": hip_y, "c": 0.9},
+                "right_hip": {"x": 0.54, "y": hip_y, "c": 0.9},
+            }
+        )
+        plate_good.append(sh_y + 0.01)
+        plate_head.append(sh_y - 0.12)  # well above shoulders → head/neck
+    assert squat_plate_consistent(plate_good, frames, fps=fps) is True
+    assert squat_plate_consistent(plate_head, frames, fps=fps) is False
+
+
+def test_resolve_track_squat_falls_back_to_shoulder_when_plate_inconsistent(monkeypatch):
+    from app.form_check import engine as eng
+
+    frames = []
+    for i in range(60):
+        y = 0.35 + 0.05 * (i % 10) / 9
+        frames.append(
+            {
+                "left_shoulder": {"x": 0.42, "y": y, "c": 0.9},
+                "right_shoulder": {"x": 0.48, "y": y + 0.01, "c": 0.85},
+                "left_hip": {"x": 0.43, "y": y + 0.25, "c": 0.9},
+                "right_hip": {"x": 0.49, "y": y + 0.25, "c": 0.9},
+            }
+        )
+
+    def _fake_plate(*_a, **_k):
+        # Vertically anti-correlated / head-offset junk lock
+        return {
+            "ok": True,
+            "xs": [0.2] * 60,
+            "ys": [0.08 + 0.01 * ((i * 3) % 7) for i in range(60)],
+            "radii_px": [20.0] * 60,
+            "height": 480,
+            "width": 480,
+            "median_radius_px": 20.0,
+            "plate_diameter_m": 0.45,
+        }
+
+    monkeypatch.setattr("app.form_check.barbell_tracker.track_barbell_plate", _fake_plate)
+    xs, ys, track, physics, _meta = eng.resolve_track_series(
+        "dummy.mp4",
+        frames,
+        "squat",
+        fps=30.0,
+    )
+    assert track == "shoulder"
+    assert physics is False
+    assert len(xs) == len(frames) == len(ys)
+
+
+def test_velocity_trend_label_faithful_to_inflection():
+    # Stable then last crash — must NOT say continuous decline from rep 2.
+    assert "末次" in (velocity_trend_label([0.23, 0.20, 0.21, 0.18, 0.17, 0.22, 0.14]) or "")
+    assert "从前段" in (velocity_trend_label([1.0, 0.85, 0.7, 0.55, 0.4]) or "")
+    assert "稳定" in (velocity_trend_label([0.2, 0.21, 0.19, 0.20, 0.18]) or "")
+    # Real-clip shaped: mild mid drift, hard last crash
+    label = velocity_trend_label([0.28, 0.26, 0.26, 0.21, 0.23, 0.20, 0.09]) or ""
+    assert "末次" in label
+    assert "从第" not in label and "一路" not in label
+
+
+def test_deadlift_plate_consistent_rejects_chest_lock():
+    fps = 30.0
+    n = 150
+    frames = []
+    plate_good = []
+    plate_chest = []
+    plate_xs = []
+    for i in range(n):
+        # Three pull cycles: wrists travel floor → lockout near hips.
+        phase = (i % 40) / 39
+        pull = phase if phase < 0.5 else 1 - phase  # 0 floor … 1 lockout
+        wr_y = 0.78 - 0.28 * pull
+        hip_y = 0.55
+        sh_y = 0.32
+        frames.append(
+            {
+                "left_wrist": {"x": 0.48, "y": wr_y, "c": 0.9},
+                "right_wrist": {"x": 0.52, "y": wr_y, "c": 0.9},
+                "left_hip": {"x": 0.48, "y": hip_y, "c": 0.9},
+                "right_hip": {"x": 0.52, "y": hip_y, "c": 0.9},
+                "left_knee": {"x": 0.48, "y": 0.70, "c": 0.9},
+                "right_knee": {"x": 0.52, "y": 0.70, "c": 0.9},
+                "left_shoulder": {"x": 0.40, "y": sh_y, "c": 0.9},
+                "right_shoulder": {"x": 0.44, "y": sh_y, "c": 0.9},
+            }
+        )
+        plate_good.append(wr_y + 0.01)
+        plate_chest.append(sh_y + 0.04)  # stuck on chest / traps
+        plate_xs.append(0.50)
+    assert deadlift_plate_consistent(plate_good, plate_xs, frames, fps=fps) is True
+    assert deadlift_plate_consistent(plate_chest, plate_xs, frames, fps=fps) is False
+
+
+def test_resolve_track_deadlift_falls_back_to_wrist_when_plate_inconsistent(monkeypatch):
+    from app.form_check import engine as eng
+
+    frames = []
+    for i in range(80):
+        wr_y = 0.75 - 0.2 * ((i % 20) / 19)
+        frames.append(
+            {
+                "left_wrist": {"x": 0.48, "y": wr_y, "c": 0.9},
+                "right_wrist": {"x": 0.52, "y": wr_y, "c": 0.9},
+                "left_hip": {"x": 0.48, "y": 0.55, "c": 0.9},
+                "right_hip": {"x": 0.52, "y": 0.55, "c": 0.9},
+                "left_knee": {"x": 0.48, "y": 0.70, "c": 0.9},
+                "right_knee": {"x": 0.52, "y": 0.70, "c": 0.9},
+                "left_shoulder": {"x": 0.40, "y": 0.32, "c": 0.9},
+                "right_shoulder": {"x": 0.44, "y": 0.32, "c": 0.9},
+            }
+        )
+
+    def _fake_plate(*_a, **_k):
+        return {
+            "ok": True,
+            "xs": [0.5] * 80,
+            "ys": [0.30] * 80,  # above hips → chest lock
+            "radii_px": [22.0] * 80,
+            "height": 480,
+            "width": 480,
+            "median_radius_px": 22.0,
+            "plate_diameter_m": 0.45,
+        }
+
+    monkeypatch.setattr("app.form_check.barbell_tracker.track_barbell_plate", _fake_plate)
+    xs, ys, track, physics, _meta = eng.resolve_track_series(
+        "dummy.mp4",
+        frames,
+        "deadlift",
+        fps=30.0,
+    )
+    assert track == "wrist"
+    assert physics is False
+    assert len(xs) == len(frames) == len(ys)
+
+
+def test_deadlift_fake_rep_filter_drops_teardown_ghost():
+    import numpy as np
+
+    fps = 30.0
+    n = 200
+    frames = []
+    signal = []
+    # 3 real pulls + teardown: wrists rise to chest while turning front.
+    for i in range(n):
+        if i < 150:
+            phase = (i % 40) / 39
+            pull = phase if phase < 0.5 else 1 - phase
+            wr_y = 0.80 - 0.30 * pull
+            hip_y, sh_y = 0.55, 0.32
+            ls_x, rs_x = 0.40, 0.44  # side profile
+        else:
+            wr_y = 0.38  # hands at chest
+            hip_y, sh_y = 0.55, 0.32
+            ls_x, rs_x = 0.35, 0.62  # turned to camera
+        frames.append(
+            {
+                "left_wrist": {"x": 0.48, "y": wr_y, "c": 0.9},
+                "right_wrist": {"x": 0.52, "y": wr_y, "c": 0.9},
+                "left_hip": {"x": 0.48, "y": hip_y, "c": 0.9},
+                "right_hip": {"x": 0.52, "y": hip_y, "c": 0.9},
+                "left_knee": {"x": 0.48, "y": 0.72, "c": 0.9},
+                "right_knee": {"x": 0.52, "y": 0.72, "c": 0.9},
+                "left_shoulder": {"x": ls_x, "y": sh_y, "c": 0.9},
+                "right_shoulder": {"x": rs_x, "y": sh_y, "c": 0.9},
+            }
+        )
+        signal.append(wr_y)
+    xs = [0.5] * n
+    lo, hi = deadlift_working_window(frames, xs, signal, fps)
+    assert hi < 180  # teardown tail trimmed
+
+    # Synthetic reps: 3 good + 1 shallow teardown peak
+    reps = [
+        {"index": 1, "start_idx": 5, "bottom_idx": 20, "end_idx": 35, "pause_sec": 0.1},
+        {"index": 2, "start_idx": 45, "bottom_idx": 60, "end_idx": 75, "pause_sec": 0.1},
+        {"index": 3, "start_idx": 85, "bottom_idx": 100, "end_idx": 115, "pause_sec": 0.1},
+        {"index": 4, "start_idx": 155, "bottom_idx": 165, "end_idx": 175, "pause_sec": 0.1},
+    ]
+    speeds = [0.2, 0.19, 0.18, 0.05]
+    kept, kept_spd = filter_deadlift_fake_reps(
+        reps, speeds, np.asarray(signal, dtype=float), frames, fps=fps
+    )
+    assert len(kept) == 3
+    assert len(kept_spd) == 3
+    assert all(r["index"] == i + 1 for i, r in enumerate(kept))

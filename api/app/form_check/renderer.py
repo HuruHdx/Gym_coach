@@ -13,6 +13,12 @@ from typing import Any
 
 import numpy as np
 
+from app.form_check import joint_angles as ja
+from app.form_check.overlay_policy import (
+    OverlayPolicy,
+    resolve_joint_names,
+    resolve_overlay_policy,
+)
 from app.form_check.storage_ext import local_path_for, public_url_for, save_public_asset
 from app.services.media_clip import resolve_ffmpeg
 
@@ -103,6 +109,32 @@ def normalize_theme(theme: str | None) -> str:
     return value if value in THEMES else "shadow"
 
 
+def export_form_check_keyframes(
+    *,
+    raw_frames: list[Any],
+    frames: list[dict[str, Any]],
+    metrics: dict[str, Any],
+    fps: float,
+    theme: str,
+    exercise_name: str,
+    weight_kg: float | None,
+    object_prefix: str,
+) -> list[dict[str, Any]]:
+    """Burn overlay on keyframe indices only (full trail walk, no video encode)."""
+    out = render_form_check_video(
+        raw_frames=raw_frames,
+        frames=frames,
+        metrics=metrics,
+        fps=fps,
+        theme=theme,
+        exercise_name=exercise_name,
+        weight_kg=weight_kg,
+        object_prefix=object_prefix,
+        keyframes_only=True,
+    )
+    return list(out.get("keyframes") or [])
+
+
 def render_form_check_video(
     *,
     raw_frames: list[Any],
@@ -114,6 +146,7 @@ def render_form_check_video(
     weight_kg: float | None,
     object_prefix: str,
     on_progress: Any = None,
+    keyframes_only: bool = False,
 ) -> dict[str, Any]:
     import cv2
 
@@ -139,9 +172,25 @@ def render_form_check_video(
     calibrated = bool(metrics.get("physics_calibrated"))
     frame_v = metrics.get("frame_v_mps") or []
     rep_total = max(1, int(metrics.get("rep_count") or len(reps) or 1))
+    # Only draw path inside the formal working set (no walk-in white streak).
+    ww = metrics.get("work_window") if isinstance(metrics.get("work_window"), list) else None
+    trail_lo = int(ww[0]) if ww and len(ww) >= 2 else 0
+    trail_hi = int(ww[1]) if ww and len(ww) >= 2 else (len(raw_frames) - 1)
     concentric = "up"
     if (metrics.get("label") or "").startswith("高位"):
         concentric = "down"
+
+    mode = _mode_from_metrics(metrics)
+    policy = resolve_overlay_policy(
+        mode,
+        str(metrics.get("camera_view") or "side"),
+        skipped_metrics=list(metrics.get("skipped_metrics") or []),
+        track=str(metrics.get("track") or ""),
+    )
+    mode_m = metrics.get("mode_metrics") if isinstance(metrics.get("mode_metrics"), dict) else {}
+    warn = _bgr(palette["warn"])
+    # Amber for concentric hold <65% (BGR).
+    hud_warn = (48, 140, 255)
 
     # Preload font faces once (never ImageFont.truetype inside the frame loop).
     scale = max(0.45, min(out_w, out_h) / 900)
@@ -154,8 +203,9 @@ def render_form_check_video(
     fonts = {k: _get_font(font_path, sz) for k, sz in font_sizes.items()} if use_zh else {}
 
     margin = int(max(10, min(out_w, out_h) * 0.025))
-    box_w = int(max(150, min(out_w * 0.36, 280)))
-    box_h = int(max(78, min(out_h * 0.20, 112)))
+    box_w = int(max(148, min(out_w * 0.34, 268)))
+    # Compact 3-line HUD — no bottom speed bar; less occlusion on landscape.
+    box_h = int(max(58, min(out_h * 0.145, 86)))
     hud_xy = (margin, margin)
     wm_patch = _build_watermark_rgba(
         exercise_name=exercise_name,
@@ -173,22 +223,33 @@ def render_form_check_video(
 
     kf_wanted = _keyframe_indices(reps, len(raw_frames))
     keyframe_bufs: dict[int, Any] = {}
+    last_kf = max(kf_wanted) if kf_wanted else (len(raw_frames) - 1)
 
-    tmp_raw = Path(local_path_for(f"{object_prefix}/_raw.mp4"))
-    tmp_raw.parent.mkdir(parents=True, exist_ok=True)
-    writer = cv2.VideoWriter(
-        str(tmp_raw),
-        cv2.VideoWriter_fourcc(*"mp4v"),
-        fps,
-        (out_w, out_h),
-    )
-    if not writer.isOpened():
-        raise RuntimeError("无法创建视频写入器")
+    writer = None
+    tmp_raw: Path | None = None
+    if not keyframes_only:
+        tmp_raw = Path(local_path_for(f"{object_prefix}/_raw.mp4"))
+        tmp_raw.parent.mkdir(parents=True, exist_ok=True)
+        writer = cv2.VideoWriter(
+            str(tmp_raw),
+            cv2.VideoWriter_fourcc(*"mp4v"),
+            fps,
+            (out_w, out_h),
+        )
+        if not writer.isOpened():
+            raise RuntimeError("无法创建视频写入器")
 
     total = max(1, len(raw_frames))
     last_bucket = -1
+    # ~0.35–0.5s hold at typical render fps; EMA keeps bilateral chains from blinking.
+    joint_hold = _JointHoldSmoother(hold_frames=max(4, int(round(fps * 0.4))), alpha=0.42)
+    hud_safe_bottom = margin + box_h + int(12 * scale)
+    loop_start = int(trail_lo) if keyframes_only else 0
+    loop_end = min(len(raw_frames) - 1, int(last_kf)) if keyframes_only else (len(raw_frames) - 1)
     try:
-        for i, src in enumerate(raw_frames):
+        for i in range(loop_start, loop_end + 1):
+            src = raw_frames[i]
+            # Single working buffer per frame (resize OR copy — never both + full-frame blend).
             if need_resize:
                 canvas = cv2.resize(src, (out_w, out_h), interpolation=cv2.INTER_AREA)
             else:
@@ -198,11 +259,28 @@ def render_form_check_video(
             x = fr.get("x")
             y = fr.get("y")
             phase = _phase_at(i, reps)
-            if x is not None and y is not None:
+            if policy.show_path and x is not None and y is not None and trail_lo <= i <= trail_hi:
                 px = int(float(x) * src_w * scale_x)
                 py = int(float(y) * src_h * scale_y)
                 trail.append((px, py, phase))
-            _draw_trail(canvas, trail, hi, hi2, ecc)
+            if policy.show_path and policy.path_style != "none" and trail:
+                path_hi, path_hi2 = (hi, hi2) if policy.path_style == "primary" else (ecc, ecc)
+                _draw_trail(canvas, trail, path_hi, path_hi2, ecc)
+
+            _draw_joint_overlays(
+                canvas,
+                fr,
+                policy,
+                mode_m,
+                hi=hi,
+                hi2=hi2,
+                warn=warn,
+                src_w=src_w,
+                src_h=src_h,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                smoother=joint_hold,
+            )
 
             rep_n = _rep_at(i, reps)
             live_v = float(frame_v[i]) if i < len(frame_v) else None
@@ -214,15 +292,14 @@ def render_form_check_video(
             clock_name = (PHASE_CLOCK_ZH if use_zh else PHASE_CLOCK_EN).get(phase, PHASE_CLOCK_EN["idle"])
             line1 = f"REP {max(0, rep_n)}/{rep_total}"
             line2 = f"{clock_name} {phase_sec:.1f}s"
-            line3, bar_ratio = _hud_speed_line(
+            line3, line3_warn = _hud_speed_line(
                 phase=phase,
                 calibrated=calibrated,
                 live_mps=live_mps,
                 rel_pct=rel_pct,
                 use_zh=use_zh,
             )
-            # Quantize bar so tiny float noise does not thrash the HUD cache.
-            key = (line1, line2, line3, int(round(bar_ratio * 40)))
+            key = (line1, line2, line3, bool(line3_warn))
             if key != hud_cache_key or hud_rgba is None:
                 hud_rgba = _render_hud_rgba(
                     box_w=box_w,
@@ -230,8 +307,9 @@ def render_form_check_video(
                     line1=line1,
                     line2=line2,
                     line3=line3,
-                    bar_ratio=bar_ratio,
+                    line3_warn=bool(line3_warn),
                     hi=hi2,
+                    warn=hud_warn,
                     fonts=fonts,
                     use_zh=use_zh,
                 )
@@ -239,11 +317,20 @@ def render_form_check_video(
             _alpha_blit(canvas, hud_rgba, hud_xy)
             _alpha_blit(canvas, wm_patch, wm_xy)
 
-            writer.write(canvas)
             if i in kf_wanted:
+                _annotate_keyframe_angles(
+                    canvas,
+                    mode_m,
+                    hi=hi2,
+                    warn=warn,
+                    hud_safe_bottom=hud_safe_bottom,
+                    margin=margin,
+                )
                 keyframe_bufs[i] = canvas.copy()
+            if writer is not None:
+                writer.write(canvas)
 
-            if on_progress:
+            if on_progress and not keyframes_only:
                 ratio = (i + 1) / total
                 bucket = int(ratio * 10)
                 if bucket != last_bucket:
@@ -251,9 +338,20 @@ def render_form_check_video(
                     pct = 65 + int(ratio * 23)
                     on_progress(pct, f"正在烧录轨迹回放 · {pct}%")
     finally:
-        writer.release()
+        if writer is not None:
+            writer.release()
 
     keyframes = _save_keyframes_from_bufs(keyframe_bufs, kf_wanted, object_prefix)
+    if keyframes_only:
+        return {
+            "rendered_video_url": None,
+            "keyframes": keyframes,
+            "object_key": None,
+            "width": out_w,
+            "height": out_h,
+        }
+
+    assert tmp_raw is not None
     out_key = f"{object_prefix}/replay.mp4"
     out_path = local_path_for(out_key)
     _encode_h264(tmp_raw, out_path)
@@ -353,27 +451,307 @@ def _hud_speed_line(
     live_mps: float | None,
     rel_pct: float | None,
     use_zh: bool,
-) -> tuple[str, float]:
-    """Humanized speed HUD: keep relative %, avoid 0% / 「相对」 on ecc/pause."""
+) -> tuple[str, bool]:
+    """Humanized speed HUD line + warn flag when concentric hold < 65%."""
     if phase == "eccentric":
-        return ("控制下放" if use_zh else "Control down", 0.35)
+        return ("控制下放" if use_zh else "Control down", False)
     if phase == "pause":
-        return ("底部停顿" if use_zh else "Bottom pause", 0.25)
+        return ("底部停顿" if use_zh else "Bottom pause", False)
     if phase != "concentric":
         tip = "出杠准备" if use_zh else "Ready"
         if phase == "done":
             tip = "完成" if use_zh else "Done"
-        return tip, 0.0
+        return tip, False
 
-    pct = rel_pct if rel_pct is not None else 100.0
-    bar_ratio = min(1.0, pct / 100.0)
+    pct = float(rel_pct) if rel_pct is not None else 100.0
+    warn = pct < 65.0
     if calibrated and live_mps is not None:
         if use_zh:
-            return f"{live_mps:.2f} m/s · 维持 {pct:.0f}%", min(1.0, live_mps / 0.8)
-        return f"{live_mps:.2f} m/s · hold {pct:.0f}%", min(1.0, live_mps / 0.8)
+            return f"{live_mps:.2f} m/s · 维持 {pct:.0f}%", warn
+        return f"{live_mps:.2f} m/s · hold {pct:.0f}%", warn
     if use_zh:
-        return f"速度维持 {pct:.0f}%", bar_ratio
-    return f"Speed hold {pct:.0f}%", bar_ratio
+        return f"速度维持 {pct:.0f}%", warn
+    return f"Speed hold {pct:.0f}%", warn
+
+
+def _mode_from_metrics(metrics: dict[str, Any]) -> str:
+    label = str(metrics.get("label") or "")
+    if label.startswith("高位"):
+        return "lat_pulldown"
+    if label.startswith("深蹲"):
+        return "squat"
+    if label.startswith("硬拉"):
+        return "deadlift"
+    if label.startswith("卧推"):
+        return "bench"
+    track = str(metrics.get("track") or "")
+    if track == "shoulder":
+        return "squat"
+    return "bench"
+
+
+def _px(
+    frame: dict[str, Any],
+    name: str,
+    *,
+    src_w: int,
+    src_h: int,
+    scale_x: float,
+    scale_y: float,
+) -> tuple[int, int] | None:
+    p = ja.point(frame, name)
+    if not p:
+        return None
+    return (
+        int(p[0] * src_w * scale_x),
+        int(p[1] * src_h * scale_y),
+    )
+
+
+class _JointHoldSmoother:
+    """EMA + short occlusion hold so bilateral arm bones do not flicker on/off."""
+
+    def __init__(self, *, hold_frames: int = 8, alpha: float = 0.42, min_conf: float = 0.28):
+        self.hold_frames = max(1, int(hold_frames))
+        self.alpha = float(alpha)
+        self.min_conf = float(min_conf)
+        self._state: dict[str, tuple[float, float, int]] = {}
+
+    def resolve_px(
+        self,
+        frame: dict[str, Any],
+        name: str,
+        *,
+        src_w: int,
+        src_h: int,
+        scale_x: float,
+        scale_y: float,
+    ) -> tuple[int, int] | None:
+        raw = frame.get(name)
+        conf = float((raw or {}).get("c") or 0) if raw else 0.0
+        if raw and conf >= self.min_conf:
+            x = float(raw["x"]) * src_w * scale_x
+            y = float(raw["y"]) * src_h * scale_y
+            prev = self._state.get(name)
+            if prev is not None:
+                x = self.alpha * x + (1.0 - self.alpha) * prev[0]
+                y = self.alpha * y + (1.0 - self.alpha) * prev[1]
+            self._state[name] = (x, y, 0)
+            return int(round(x)), int(round(y))
+        prev = self._state.get(name)
+        if prev is not None and prev[2] < self.hold_frames:
+            self._state[name] = (prev[0], prev[1], prev[2] + 1)
+            return int(round(prev[0])), int(round(prev[1]))
+        return None
+
+
+def _draw_joint_overlays(
+    canvas,
+    frame: dict[str, Any],
+    policy: OverlayPolicy,
+    mode_m: dict[str, Any],
+    *,
+    hi,
+    hi2,
+    warn,
+    src_w: int,
+    src_h: int,
+    scale_x: float,
+    scale_y: float,
+    smoother: _JointHoldSmoother | None = None,
+) -> None:
+    import cv2
+
+    if not policy.joint_overlays or not frame:
+        return
+    side = ja.near_side(frame)
+
+    def _pt(name: str) -> tuple[int, int] | None:
+        if smoother is not None:
+            return smoother.resolve_px(
+                frame, name, src_w=src_w, src_h=src_h, scale_x=scale_x, scale_y=scale_y
+            )
+        return _px(frame, name, src_w=src_w, src_h=src_h, scale_x=scale_x, scale_y=scale_y)
+
+    for ov in policy.joint_overlays:
+        names = resolve_joint_names(ov, side)
+        color = hi2
+        if ov.warn_metric and ov.warn_threshold is not None:
+            try:
+                if abs(float(mode_m.get(ov.warn_metric) or 0)) >= float(ov.warn_threshold):
+                    color = warn
+            except (TypeError, ValueError):
+                pass
+        if ov.kind == "chain":
+            pts = [_pt(n) for n in names]
+            if any(p is None for p in pts) or len(pts) < 2:
+                continue
+            for a, b in zip(pts, pts[1:]):
+                cv2.line(canvas, a, b, color, 2, cv2.LINE_AA)
+            for p in pts:
+                cv2.circle(canvas, p, 4, color, -1, cv2.LINE_AA)
+                cv2.circle(canvas, p, 4, (255, 255, 255), 1, cv2.LINE_AA)
+        elif ov.kind == "angle" and len(names) >= 3:
+            a = _pt(names[0])
+            b = _pt(names[1])
+            c = _pt(names[2])
+            if not a or not b or not c:
+                continue
+            _draw_angle_arc(canvas, a, b, c, color)
+            deg = ja.angle_abc(
+                (a[0], a[1]),
+                (b[0], b[1]),
+                (c[0], c[1]),
+            )
+            _put_deg(canvas, b, deg, color)
+        elif ov.kind == "hline_pair" and len(names) >= 2:
+            p1 = _pt(names[0])
+            p2 = _pt(names[1])
+            if not p1 or not p2:
+                continue
+            y = (p1[1] + p2[1]) // 2
+            x0, x1 = min(p1[0], p2[0]) - 18, max(p1[0], p2[0]) + 18
+            _dashed_hline(canvas, x0, x1, y, color)
+        elif ov.kind == "vref" and len(names) >= 2:
+            p1 = _pt(names[0])
+            p2 = _pt(names[1])
+            if not p1 or not p2:
+                continue
+            # Light forearm segment + faint vertical guide through wrist.
+            cv2.line(canvas, p1, p2, color, 2, cv2.LINE_AA)
+            top = (p2[0], max(0, p2[1] - 36))
+            bot = (p2[0], min(canvas.shape[0] - 1, p2[1] + 36))
+            _dashed_vline(canvas, p2[0], top[1], bot[1], ecc_color=color)
+
+
+def _draw_angle_arc(canvas, a, b, c, color) -> None:
+    import cv2
+    import math
+
+    ang1 = math.degrees(math.atan2(a[1] - b[1], a[0] - b[0]))
+    ang2 = math.degrees(math.atan2(c[1] - b[1], c[0] - b[0]))
+    start = ang1
+    end = ang2
+    # OpenCV ellipse angles: degrees, clockwise from positive x.
+    # Normalize sweep to the interior angle ≤ 180.
+    sweep = (end - start) % 360.0
+    if sweep > 180:
+        start, sweep = end, (start - end) % 360.0
+    radius = 18
+    cv2.ellipse(canvas, b, (radius, radius), 0, start, start + sweep, color, 2, cv2.LINE_AA)
+
+
+def _put_deg(canvas, origin, deg: float, color) -> None:
+    import cv2
+
+    text = f"{deg:.0f}deg"
+    h, w = canvas.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.45
+    (tw, th), _ = cv2.getTextSize(text, font, scale, 1)
+    margin = max(10, int(min(w, h) * 0.02))
+    # Prefer inward offset: left half → right of joint; right half → left of joint.
+    # Extra pull-in when the joint itself sits near the frame edge.
+    if origin[0] < w // 2:
+        x = origin[0] + 12
+        if origin[0] < margin + tw:
+            x = origin[0] + 8
+    else:
+        x = origin[0] - tw - 12
+        if origin[0] > w - margin - tw:
+            x = origin[0] - tw - 16
+    y = origin[1] - 10
+    x = int(max(margin, min(w - tw - margin, x)))
+    y = int(max(th + margin, min(h - margin, y)))
+    cv2.putText(canvas, text, (x, y), font, scale, (20, 20, 24), 3, cv2.LINE_AA)
+    cv2.putText(canvas, text, (x, y), font, scale, color, 1, cv2.LINE_AA)
+
+
+def _dashed_hline(canvas, x0: int, x1: int, y: int, color, dash: int = 8) -> None:
+    import cv2
+
+    if x1 < x0:
+        x0, x1 = x1, x0
+    x = x0
+    while x < x1:
+        cv2.line(canvas, (x, y), (min(x + dash, x1), y), color, 1, cv2.LINE_AA)
+        x += dash * 2
+
+
+def _dashed_vline(canvas, x: int, y0: int, y1: int, *, ecc_color, dash: int = 6) -> None:
+    import cv2
+
+    if y1 < y0:
+        y0, y1 = y1, y0
+    y = y0
+    while y < y1:
+        cv2.line(canvas, (x, y), (x, min(y + dash, y1)), ecc_color, 1, cv2.LINE_AA)
+        y += dash * 2
+
+
+def _annotate_keyframe_angles(
+    canvas,
+    mode_m: dict[str, Any],
+    *,
+    hi,
+    warn,
+    hud_safe_bottom: int = 120,
+    margin: int = 12,
+) -> None:
+    """ASCII callouts on keyframes only — smoked tag below HUD / top-right, never over REP HUD."""
+    import cv2
+
+    lines: list[str] = []
+    if "elbow_angle_l_bottom" in mode_m and "elbow_angle_r_bottom" in mode_m:
+        lines.append(
+            f"L{float(mode_m['elbow_angle_l_bottom']):.0f} R{float(mode_m['elbow_angle_r_bottom']):.0f}deg"
+        )
+        if mode_m.get("elbow_angle_lr_delta") is not None:
+            lines.append(f"dLR {float(mode_m['elbow_angle_lr_delta']):+.0f}deg")
+    if mode_m.get("elbow_angle_near_bottom") is not None:
+        lines.append(f"elbow {float(mode_m['elbow_angle_near_bottom']):.0f}deg")
+    if mode_m.get("knee_angle_near_bottom") is not None:
+        lines.append(f"knee {float(mode_m['knee_angle_near_bottom']):.0f}deg")
+    if mode_m.get("torso_lean_delta") is not None:
+        lines.append(f"torso d {float(mode_m['torso_lean_delta']):+.0f}deg")
+    if mode_m.get("hip_angle_near") is not None:
+        lines.append(f"hip {float(mode_m['hip_angle_near']):.0f}deg")
+    if not lines:
+        return
+    color = warn if any(
+        abs(float(mode_m.get(k) or 0)) >= 8
+        for k in ("elbow_angle_lr_delta", "torso_lean_delta")
+        if mode_m.get(k) is not None
+    ) else hi
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.5
+    thickness = 1
+    lines = lines[:3]
+    sizes = [cv2.getTextSize(t, font, scale, thickness)[0] for t in lines]
+    tw = max(s[0] for s in sizes) + 16
+    line_h = max(s[1] for s in sizes) + 8
+    th = line_h * len(lines) + 10
+    h, w = canvas.shape[:2]
+    # Prefer top-right smoked tag; fall back below HUD on the left if too narrow.
+    x1 = w - margin
+    x0 = x1 - tw
+    y0 = margin
+    if x0 < w * 0.42:
+        x0 = margin
+        x1 = x0 + tw
+        y0 = max(margin, int(hud_safe_bottom))
+    y1 = min(h - margin, y0 + th)
+    overlay = canvas[y0:y1, x0:x1]
+    if overlay.size:
+        dim = overlay.astype(np.float32) * 0.45
+        canvas[y0:y1, x0:x1] = dim.astype(np.uint8)
+    for i, text in enumerate(lines):
+        tx = x0 + 8
+        ty = y0 + 6 + (i + 1) * line_h - 4
+        tx = int(max(margin, min(w - sizes[i][0] - margin, tx)))
+        ty = int(max(sizes[i][1] + margin, min(h - margin, ty)))
+        cv2.putText(canvas, text, (tx, ty), font, scale, (20, 20, 24), 3, cv2.LINE_AA)
+        cv2.putText(canvas, text, (tx, ty), font, scale, color, thickness, cv2.LINE_AA)
 
 
 def _draw_trail(canvas, trail, hi, hi2, ecc) -> None:
@@ -433,32 +811,29 @@ def _render_hud_rgba(
     line1: str,
     line2: str,
     line3: str,
-    bar_ratio: float,
+    line3_warn: bool,
     hi: tuple[int, int, int],
+    warn: tuple[int, int, int],
     fonts: dict[str, Any],
     use_zh: bool,
 ) -> np.ndarray:
-    """Build a small BGRA HUD patch (Pillow once per text change)."""
+    """Build a compact 3-line BGRA HUD patch (no bottom speed bar)."""
     from PIL import Image, ImageDraw
 
     img = Image.new("RGBA", (box_w, box_h), (12, 12, 14, 148))
     draw = ImageDraw.Draw(img)
     hi_rgb = (int(hi[2]), int(hi[1]), int(hi[0]), 255)
+    warn_rgb = (int(warn[2]), int(warn[1]), int(warn[0]), 255)
+    line3_fill = warn_rgb if line3_warn else (220, 220, 220, 255)
+    y1, y2, y3 = 5, int(box_h * 0.34), int(box_h * 0.62)
     if use_zh and fonts:
-        draw.text((12, 6), line1, font=fonts["hud1"], fill=hi_rgb)
-        draw.text((12, int(box_h * 0.32)), line2, font=fonts["hud2"], fill=(235, 235, 235, 255))
-        draw.text((12, int(box_h * 0.56)), line3, font=fonts["hud3"], fill=(220, 220, 220, 255))
+        draw.text((10, y1), line1, font=fonts["hud1"], fill=hi_rgb)
+        draw.text((10, y2), line2, font=fonts["hud2"], fill=(235, 235, 235, 255))
+        draw.text((10, y3), line3, font=fonts["hud3"], fill=line3_fill)
     else:
-        # Fallback: rasterize with default bitmap font (still cached as patch).
-        draw.text((12, 8), line1, fill=hi_rgb)
-        draw.text((12, int(box_h * 0.36)), line2, fill=(235, 235, 235, 255))
-        draw.text((12, int(box_h * 0.62)), line3, fill=(220, 220, 220, 255))
-
-    bar_w = max(80, int(box_w * 0.78))
-    bar_y = box_h - max(10, int(box_h * 0.12))
-    fill = int(bar_w * min(1.0, max(0.0, bar_ratio)))
-    draw.rectangle((12, bar_y, 12 + bar_w, bar_y + 7), fill=(60, 60, 66, 220))
-    draw.rectangle((12, bar_y, 12 + fill, bar_y + 7), fill=hi_rgb)
+        draw.text((10, y1 + 2), line1, fill=hi_rgb)
+        draw.text((10, y2), line2, fill=(235, 235, 235, 255))
+        draw.text((10, y3), line3, fill=line3_fill)
 
     rgba = np.asarray(img)  # RGB A
     # Convert to BGRA for OpenCV canvas.
