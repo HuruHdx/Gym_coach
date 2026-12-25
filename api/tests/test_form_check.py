@@ -2002,3 +2002,538 @@ def test_deadlift_fake_rep_filter_drops_teardown_ghost():
     assert len(kept) == 3
     assert len(kept_spd) == 3
     assert all(r["index"] == i + 1 for i, r in enumerate(kept))
+
+
+def test_deadlift_phase_direction_concentric_pull_and_physical_mps():
+    """Deadlift starts from floor (high Y) → lockout (low Y) = concentric; lowering = eccentric."""
+    from app.form_check.renderer import _phase_at, _phase_elapsed_sec
+
+    fps = 30.0
+    ys: list[float] = []
+    xs: list[float] = []
+    # 3 reps: fast upward pull (12 frames = 0.4s), short lockout (4f), slow eccentric (36 frames = 1.2s)
+    for _ in range(3):
+        ys.extend([0.80] * 6)
+        xs.extend([0.50] * 6)
+        for i in range(12):
+            ys.append(0.80 - 0.30 * (i / 11))
+            xs.append(0.50)
+        ys.extend([0.50] * 4)
+        xs.extend([0.50] * 4)
+        for i in range(36):
+            ys.append(0.50 + 0.30 * (i / 35))
+            xs.append(0.50)
+    ys.extend([0.80] * 6)
+    xs.extend([0.50] * 6)
+
+    out = analyze_track(
+        ys,
+        xs,
+        fps=fps,
+        mode="deadlift",
+        track_name="barbell_plate",
+        camera_view="side",
+        plate_meta={"radii_px": [48.0] * len(ys), "height_px": 360.0, "plate_diameter_m": 0.45},
+    )
+    m = out["metrics"]
+    assert m["mode"] == "deadlift"
+    assert m["concentric_first"] is True
+    assert m["rep_count"] == 3
+    # Fast pull (~0.35s) must be concentric; slow lower (~1.1s) must be eccentric.
+    assert m["mean_concentric_sec"] < m["mean_eccentric_sec"]
+    assert m["mean_concentric_sec"] < 0.65
+    assert m["mean_eccentric_sec"] > 0.85
+    assert m["physics_calibrated"] is True
+    assert m["mean_concentric_mps"] is not None and m["mean_concentric_mps"] > 0.25
+
+    rep0 = m["reps"][0]
+    pull_mid = (rep0["start_idx"] + rep0["bottom_idx"]) // 2
+    lower_mid = (rep0["bottom_idx"] + rep0["end_idx"]) // 2
+    assert _phase_at(pull_mid, m["reps"], concentric_first=True, fps=fps) == "concentric"
+    assert _phase_at(lower_mid, m["reps"], concentric_first=True, fps=fps) == "eccentric"
+    assert _phase_elapsed_sec(pull_mid, m["reps"], "concentric", fps, concentric_first=True) > 0
+
+
+def test_lat_pulldown_renderer_phase_and_peak_relative_speed():
+    from app.form_check.renderer import _hud_speed_line, _phase_at, _relative_speed_pct
+
+    reps = [{"index": 1, "start_idx": 0, "bottom_idx": 15, "end_idx": 35, "pause_sec": 0.1, "ecc_start_idx": 18}]
+    assert _phase_at(6, reps, concentric_first=True, fps=30.0) == "concentric"
+    assert _phase_at(28, reps, concentric_first=True, fps=30.0) == "eccentric"
+    # Relative speed uses peak rep (1.0), not rep 1 (0.8)
+    assert _relative_speed_pct(reps, 1, [0.8, 1.0, 0.7]) == pytest.approx(80.0)
+    assert _relative_speed_pct(reps, 2, [0.8, 1.0, 0.7]) == pytest.approx(100.0)
+    assert _relative_speed_pct(reps, 3, [0.8, 1.0, 0.7]) == pytest.approx(70.0)
+    text, warn = _hud_speed_line(
+        phase="eccentric", calibrated=False, live_mps=None, rel_pct=80.0, use_zh=True, mode="lat_pulldown"
+    )
+    assert text == "控制回放" and warn is False
+
+
+def test_squat_analyze_track_drops_long_pause_unrack_fake_rep():
+    """Real analyze_track path must filter >3s squat bottom holds even though display pause is capped at 1s."""
+    fps = 30.0
+    ys: list[float] = []
+    xs: list[float] = []
+    # Fake unrack: dip to 0.56 and hold for 4.0s (120 frames)
+    ys.extend([0.38] * 10)
+    xs.extend([0.50] * 10)
+    for i in range(12):
+        ys.append(0.38 + 0.18 * (i / 11))
+        xs.append(0.50)
+    ys.extend([0.56] * 120)
+    xs.extend([0.50] * 120)
+    for i in range(12):
+        ys.append(0.56 - 0.18 * (i / 11))
+        xs.append(0.50)
+    ys.extend([0.38] * 15)
+    xs.extend([0.50] * 15)
+    # 3 real reps
+    wave_y, wave_x = _rep_wave(3, fps=30, invert=False)
+    ys.extend(wave_y)
+    xs.extend(wave_x)
+
+    out = analyze_track(ys, xs, fps=fps, mode="squat")
+    m = out["metrics"]
+    assert m["rep_count"] == 3
+    for r in m["reps"]:
+        assert "_raw_pause_sec" not in r
+        assert r["pause_sec"] <= 1.0
+
+
+def test_bench_overlay_pure_j_path_and_skips_ankle_knee_precheck():
+    from app.form_check.overlay_policy import resolve_overlay_policy
+
+    for view in ("side", "oblique"):
+        pol = resolve_overlay_policy("bench", view, track="barbell_plate")
+        assert pol.show_path is True
+        assert pol.path_style == "primary"
+        assert pol.joint_overlays == ()
+
+    # Lying bench with missing ankles/knees must not emit lower-body yellow warnings.
+    frames = []
+    for _ in range(20):
+        fr = _lying_pose_frame()
+        fr["left_ankle"] = {"x": 0.9, "y": 0.6, "c": 0.05}
+        fr["right_ankle"] = {"x": 0.9, "y": 0.6, "c": 0.05}
+        fr["left_knee"] = {"x": 0.8, "y": 0.6, "c": 0.05}
+        fr["right_knee"] = {"x": 0.8, "y": 0.6, "c": 0.05}
+        frames.append(fr)
+    out = visual_precheck(frames, fps=15, exercise_mode="bench", camera_view="side")
+    assert not any("脚踝" in n for n in out["notes"])
+    assert not any("膝盖" in n for n in out["notes"])
+    assert "depth" not in out["skipped"]
+    assert "horizontal_drift" not in out["skipped"]
+
+
+def test_squat_single_missing_frame_does_not_skip_depth():
+    from app.form_check.analyzers import squat as sq
+
+    good = _side_pose_frame()
+    good["left_hip"] = {"x": 0.50, "y": 0.72, "c": 0.9}
+    good["right_hip"] = {"x": 0.51, "y": 0.72, "c": 0.9}
+    good["left_knee"] = {"x": 0.52, "y": 0.70, "c": 0.9}
+    good["right_knee"] = {"x": 0.53, "y": 0.70, "c": 0.9}
+    good["x"] = 0.5
+    good["y"] = 0.6
+
+    missing_knee = dict(good)
+    missing_knee["left_knee"] = {"x": 0.52, "y": 0.70, "c": 0.05}
+    missing_knee["right_knee"] = {"x": 0.53, "y": 0.70, "c": 0.05}
+
+    frames = [good, good, missing_knee, good, good]
+    reps = [
+        {"index": 1, "start_idx": 0, "bottom_idx": 1, "end_idx": 2},
+        {"index": 2, "start_idx": 1, "bottom_idx": 2, "end_idx": 3},
+        {"index": 3, "start_idx": 2, "bottom_idx": 3, "end_idx": 4},
+    ]
+    out = sq.extra_metrics(frames, reps, camera_view="side")
+    assert out["metrics"]["depth_ok"] is True
+    assert "depth" not in out["skipped"]
+
+
+def test_deadlift_oblique_constant_shoulder_width_not_dropped_as_teardown():
+    """Oblique 45° deadlift naturally has shoulder span >=0.18 — must not be filtered out as turnaround."""
+    import numpy as np
+
+    fps = 30.0
+    n = 140
+    frames = []
+    signal = []
+    for i in range(n):
+        phase = (i % 40) / 39
+        pull = phase if phase < 0.5 else 1 - phase
+        wr_y = 0.80 - 0.28 * pull
+        frames.append(
+            {
+                "left_wrist": {"x": 0.48, "y": wr_y, "c": 0.9},
+                "right_wrist": {"x": 0.52, "y": wr_y, "c": 0.9},
+                "left_hip": {"x": 0.45, "y": 0.55, "c": 0.9},
+                "right_hip": {"x": 0.55, "y": 0.55, "c": 0.9},
+                "left_knee": {"x": 0.46, "y": 0.72, "c": 0.9},
+                "right_knee": {"x": 0.54, "y": 0.72, "c": 0.9},
+                # Constant oblique shoulder span = 0.22 throughout the entire set
+                "left_shoulder": {"x": 0.39, "y": 0.32, "c": 0.9},
+                "right_shoulder": {"x": 0.61, "y": 0.32, "c": 0.9},
+            }
+        )
+        signal.append(wr_y)
+    reps = [
+        {"index": 1, "start_idx": 2, "bottom_idx": 20, "end_idx": 38, "pause_sec": 0.1},
+        {"index": 2, "start_idx": 42, "bottom_idx": 60, "end_idx": 78, "pause_sec": 0.1},
+        {"index": 3, "start_idx": 82, "bottom_idx": 100, "end_idx": 118, "pause_sec": 0.1},
+    ]
+    kept, _ = filter_deadlift_fake_reps(
+        reps, [0.2, 0.2, 0.2], np.asarray(signal, dtype=float), frames, fps=fps
+    )
+    assert len(kept) == 3
+
+
+def test_delete_done_task_preserves_lock_when_another_task_is_active():
+    from app.routers.form_check import _keyframe_object_key
+
+    client, engine = _client()
+    user, headers = _user(engine, "13800138998")
+    assert acquire_user_lock(user.id) is True
+    with Session(engine) as session:
+        running = FormCheckTask(
+            user_id=user.id,
+            status="running",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user.id}/active/source.mp4",
+            quota_consumed=True,
+        )
+        old_done = FormCheckTask(
+            user_id=user.id,
+            status="done",
+            exercise_mode="bench",
+            source_object_key=f"form-check/{user.id}/old/source.mp4",
+            quota_consumed=True,
+        )
+        session.add(running)
+        session.add(old_done)
+        session.commit()
+        session.refresh(old_done)
+        old_id = old_done.id
+
+    res = client.delete(f"/api/form-check/tasks/{old_id}", headers=headers)
+    assert res.status_code == 200
+    # Active running task still owns the lock — another acquire must fail!
+    assert acquire_user_lock(user.id) is False
+
+    assert _keyframe_object_key({"label": "bottom", "url": "/static/form-check/1/a/kf_bottom.jpg"}, "form-check/1/a") == "form-check/1/a/kf_bottom.jpg"
+    assert _keyframe_object_key({"label": "top", "url": "https://cdn.example.com/form-check/1/a/kf_top.jpg"}, "form-check/1/a") == "form-check/1/a/kf_top.jpg"
+
+
+def test_renderer_stream_video_path_keyframes_and_s3_upload(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+
+    from app.form_check.renderer import export_form_check_keyframes, render_form_check_video
+
+    clip = tmp_path / "sample.mp4"
+    writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 240))
+    for _ in range(24):
+        writer.write(np.full((240, 320, 3), 40, dtype=np.uint8))
+    writer.release()
+
+    fc_tmp = tmp_path / "fc_tmp"
+    fc_tmp.mkdir()
+    uploaded: list[tuple[str, str]] = []
+
+    monkeypatch.setattr("app.form_check.renderer.form_check_temp_dir", lambda: fc_tmp)
+    monkeypatch.setattr("app.form_check.renderer.storage_backend", lambda: "s3")
+    monkeypatch.setattr("app.form_check.renderer.save_public_asset", lambda data, key, ctype: f"https://cdn.example.com/{key}")
+
+    def _fake_upload_file(src_path, key, ctype):
+        assert src_path.is_file() and src_path.stat().st_size > 0
+        uploaded.append((key, ctype))
+        return f"https://cdn.example.com/{key}"
+
+    monkeypatch.setattr("app.form_check.renderer.save_public_file", _fake_upload_file)
+    monkeypatch.setattr(
+        "app.form_check.renderer._encode_h264",
+        lambda src, dest: dest.write_bytes(b"\x00\x00\x00\x01ftypisom"),
+    )
+
+    frames = []
+    for _ in range(24):
+        fr = _side_pose_frame()
+        fr["x"] = 0.5
+        fr["y"] = 0.45
+        frames.append(fr)
+    metrics = {
+        "mode": "deadlift",
+        "concentric_first": True,
+        "label": "硬拉类",
+        "track": "barbell_plate",
+        "camera_view": "side",
+        "rep_count": 2,
+        "reps": [
+            {"index": 1, "start_idx": 2, "bottom_idx": 8, "end_idx": 12, "con_start_idx": 2, "ecc_start_idx": 9},
+            {"index": 2, "start_idx": 13, "bottom_idx": 18, "end_idx": 22, "con_start_idx": 13, "ecc_start_idx": 19},
+        ],
+        "concentric_speeds": [0.9, 1.0],
+        "skipped_metrics": [],
+        "mode_metrics": {"hip_angle_near": 120.0},
+        "physics_calibrated": False,
+    }
+
+    kfs = export_form_check_keyframes(
+        video_path=str(clip),
+        frames=frames,
+        metrics=metrics,
+        fps=12,
+        theme="emerald",
+        exercise_name="硬拉",
+        weight_kg=100,
+        object_prefix="form-check/1/s3test",
+    )
+    assert len(kfs) >= 2
+    assert kfs[0]["label"] == "top"
+    assert kfs[0]["url"].startswith("https://cdn.example.com/")
+
+    out = render_form_check_video(
+        video_path=str(clip),
+        frames=frames,
+        metrics=metrics,
+        fps=12,
+        theme="emerald",
+        exercise_name="硬拉",
+        weight_kg=100,
+        object_prefix="form-check/1/s3test",
+    )
+    assert out["rendered_video_url"] == "https://cdn.example.com/form-check/1/s3test/replay.mp4"
+    assert uploaded == [("form-check/1/s3test/replay.mp4", "video/mp4")]
+    # No leaked temp files left behind in fc_tmp
+    assert list(fc_tmp.iterdir()) == []
+
+
+def test_reap_orphan_form_check_tasks_salvages_rendering_and_refunds_running(monkeypatch):
+    from app.form_check.pipeline import RENDER_FAIL_NOTE, reap_orphan_form_check_tasks
+
+    _client_unused, engine = _client()
+    del _client_unused
+    user1, _ = _user(engine, "13800138995")
+    user2, _ = _user(engine, "13800138996")
+    monkeypatch.setattr("app.form_check.pipeline.engine", engine)
+
+    assert acquire_user_lock(user1.id) is True
+    assert consume_quota(user1.id) is True
+    assert acquire_user_lock(user2.id) is True
+    assert consume_quota(user2.id) is True
+    with Session(engine) as session:
+        t_ren = FormCheckTask(
+            user_id=user1.id,
+            status="rendering",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user1.id}/r1/source.mp4",
+            quota_consumed=True,
+            metrics_json={"rep_count": 5, "skipped_metrics": []},
+            precheck_notes=[],
+        )
+        t_run = FormCheckTask(
+            user_id=user2.id,
+            status="running",
+            exercise_mode="bench",
+            source_object_key=f"form-check/{user2.id}/r2/source.mp4",
+            quota_consumed=True,
+        )
+        session.add(t_ren)
+        session.add(t_run)
+        session.commit()
+        session.refresh(t_ren)
+        session.refresh(t_run)
+        ren_id, run_id = t_ren.id, t_run.id
+
+    count = reap_orphan_form_check_tasks(max_age_sec=0)
+    assert count == 2
+    with Session(engine) as session:
+        r1 = session.get(FormCheckTask, ren_id)
+        r2 = session.get(FormCheckTask, run_id)
+        assert r1 is not None and r1.status == "done"
+        assert RENDER_FAIL_NOTE in (r1.precheck_notes or [])
+        assert r1.ai_diagnosis_json is not None
+        assert r2 is not None and r2.status == "failed"
+        assert r2.quota_consumed is False
+    # user1 salvaged to done → no refund; user2 failed → refunded; both locks released
+    assert quota_left(user1.id) == 4
+    assert quota_left(user2.id) == 5
+    assert acquire_user_lock(user1.id) is True
+    assert acquire_user_lock(user2.id) is True
+
+
+def test_upload_intent_validates_weight_kg():
+    client, engine = _client()
+    _, headers = _user(engine, "13800138990")
+    for bad in (0, -20, 650):
+        res = client.post(
+            "/api/form-check/upload-intent",
+            headers=headers,
+            json={
+                "exercise_mode": "bench",
+                "weight_kg": bad,
+                "filename": "a.mp4",
+                "file_size": 1200,
+                "duration_sec": 10,
+            },
+        )
+        assert res.status_code == 400
+        assert "负重" in res.json()["detail"]
+
+    ok = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={
+            "exercise_mode": "bench",
+            "weight_kg": 82.5,
+            "filename": "a.mp4",
+            "file_size": 1200,
+            "duration_sec": 10,
+        },
+    )
+    assert ok.status_code == 200, ok.text
+
+
+def test_upload_intent_reclaims_stale_uploading_zombie_lock():
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    client, engine = _client()
+    user, headers = _user(engine, "13800138991")
+    first = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={"exercise_mode": "squat", "filename": "a.mp4", "file_size": 1200, "duration_sec": 10},
+    )
+    assert first.status_code == 200, first.text
+    stale_id = first.json()["task_id"]
+
+    # Fresh uploading (<125s) still blocks duplicate concurrent uploads.
+    fresh_dup = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={"exercise_mode": "squat", "filename": "b.mp4", "file_size": 1200, "duration_sec": 10},
+    )
+    assert fresh_dup.status_code == 429
+
+    # Age the abandoned uploading row past the 125s reclaim threshold.
+    with Session(engine) as session:
+        row = session.get(FormCheckTask, stale_id)
+        assert row is not None
+        row.created_at = utcnow() - timedelta(seconds=140)
+        session.add(row)
+        session.commit()
+
+    retried = client.post(
+        "/api/form-check/upload-intent",
+        headers=headers,
+        json={"exercise_mode": "squat", "filename": "c.mp4", "file_size": 1200, "duration_sec": 10},
+    )
+    assert retried.status_code == 200, retried.text
+    new_id = retried.json()["task_id"]
+    assert new_id != stale_id
+    with Session(engine) as session:
+        assert session.get(FormCheckTask, stale_id) is None
+        assert session.get(FormCheckTask, new_id) is not None
+    del user
+
+
+def test_reap_orphan_respects_fresh_heartbeat_and_gcs_stale_uploading(monkeypatch):
+    import time as _time
+    from datetime import timedelta
+
+    from app.form_check.pipeline import reap_orphan_form_check_tasks
+    from app.models import utcnow
+
+    _client_unused, engine = _client()
+    del _client_unused
+    user1, _ = _user(engine, "13800138992")
+    user2, _ = _user(engine, "13800138993")
+    monkeypatch.setattr("app.form_check.pipeline.engine", engine)
+
+    old_ts = utcnow() - timedelta(minutes=15)
+    with Session(engine) as session:
+        t_live = FormCheckTask(
+            user_id=user1.id,
+            status="running",
+            exercise_mode="squat",
+            source_object_key=f"form-check/{user1.id}/live/source.mp4",
+            quota_consumed=True,
+            created_at=old_ts,
+        )
+        t_dead_up = FormCheckTask(
+            user_id=user2.id,
+            status="uploading",
+            exercise_mode="bench",
+            source_object_key=f"form-check/{user2.id}/deadup/source.mp4",
+            quota_consumed=False,
+            created_at=old_ts,
+        )
+        session.add(t_live)
+        session.add(t_dead_up)
+        session.commit()
+        session.refresh(t_live)
+        session.refresh(t_dead_up)
+        live_id, dead_up_id = t_live.id, t_dead_up.id
+
+    set_progress(live_id, {"pct": 35, "stage_label": "正在识别动作轨迹", "queue_pos": 0, "updated_at": int(_time.time())})
+
+    reaped = reap_orphan_form_check_tasks(max_age_sec=300)
+    assert reaped == 0
+    with Session(engine) as session:
+        alive = session.get(FormCheckTask, live_id)
+        assert alive is not None and alive.status == "running"
+        assert session.get(FormCheckTask, dead_up_id) is None
+
+
+def test_encode_h264_raises_instead_of_serving_unplayable_mp4v(tmp_path, monkeypatch):
+    from app.form_check.renderer import _encode_h264
+
+    src = tmp_path / "raw.mp4"
+    dest = tmp_path / "out.mp4"
+    src.write_bytes(b"mp4v-raw-bytes")
+
+    monkeypatch.setattr("app.form_check.renderer.resolve_ffmpeg", lambda: None)
+    with pytest.raises(RuntimeError, match="ffmpeg"):
+        _encode_h264(src, dest)
+    assert not dest.exists()
+
+
+def test_redis_cache_retries_after_cooldown(monkeypatch):
+    from app import cache
+
+    cache.reset_cache_client()
+    calls = {"n": 0}
+
+    class _FakeClient:
+        def ping(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ConnectionError("redis booting")
+            return True
+
+    class _FakeRedisMod:
+        class Redis:
+            @staticmethod
+            def from_url(*args, **kwargs):
+                return _FakeClient()
+
+    monkeypatch.setattr("app.cache.settings.redis_url", "redis://localhost:6379/0")
+    monkeypatch.setitem(__import__("sys").modules, "redis", _FakeRedisMod)
+    monkeypatch.setattr(cache, "_RETRY_COOLDOWN_SEC", 5.0)
+    now = {"t": 100.0}
+    monkeypatch.setattr(cache.time, "monotonic", lambda: now["t"])
+
+    assert cache._get_client() is None
+    assert calls["n"] == 1
+    # Within cooldown: no reconnect spam.
+    now["t"] = 102.0
+    assert cache._get_client() is None
+    assert calls["n"] == 1
+    # After cooldown: reconnects cleanly!
+    now["t"] = 106.0
+    assert cache._get_client() is not None
+    assert calls["n"] == 2
+    cache.reset_cache_client()

@@ -16,8 +16,14 @@ import {
 } from "lucide-react";
 import { BackButton } from "../components/BackButton";
 import { api, resolveMediaUrl } from "../lib/api";
-import { hapticLight, saveOrShareDataUrl } from "../lib/native";
+import { MODE_LABEL, formCheckErrorMessage, viewLabel } from "../lib/formCheck";
+import { hapticLight, saveOrShareMediaUrl } from "../lib/native";
 import { PageState, Spinner, toast } from "../feedback";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
 
 type RepMetric = {
   index: number;
@@ -37,6 +43,7 @@ type Detail = {
   exercise_mode: string;
   exercise_name: string | null;
   weight_kg: number | null;
+  camera_view?: string | null;
   rendered_video_url: string | null;
   precheck_level: string | null;
   precheck_notes: string[];
@@ -80,17 +87,11 @@ const BAND_LABEL: Record<string, string> = {
 };
 
 const KF_LABEL: Record<string, string> = {
+  top: "顶部锁定",
   bottom: "最低点",
   lockout: "结束位",
   last: "末次对比",
   mid: "中间帧",
-};
-
-const MODE_LABEL: Record<string, string> = {
-  squat: "深蹲",
-  deadlift: "硬拉",
-  bench: "卧推",
-  lat_pulldown: "高位下拉",
 };
 
 const SUGGEST_VIEW_OPTIONS: Record<
@@ -107,13 +108,6 @@ const SUGGEST_VIEW_OPTIONS: Record<
   ],
 };
 
-const VIEW_LABEL: Record<string, string> = {
-  side: "侧方视角",
-  oblique: "斜前视角",
-  front: "正面视角",
-  back: "背面视角",
-};
-
 const PIPELINE_STEPS = [
   { key: "queue", label: "视频校验与排队", minPct: 0, donePct: 18 },
   { key: "pose", label: "提取姿态与运动指标", minPct: 18, donePct: 65 },
@@ -126,10 +120,13 @@ export function FormCheckDetailPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
   const backTo =
     ((location.state as { from?: string } | null)?.from as string | undefined) ||
     "/training/form-check";
   const [deleting, setDeleting] = useState(false);
+  const [savingVideo, setSavingVideo] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmView, setConfirmView] = useState<"side" | "oblique" | "front" | "back" | null>(
     null,
@@ -217,6 +214,9 @@ export function FormCheckDetailPage() {
   const suggestedMode = data?.suggested_mode || null;
   const suggestedViewChoices = suggestedMode ? SUGGEST_VIEW_OPTIONS[suggestedMode] ?? null : null;
 
+  const effectiveCameraView = data?.camera_view || metrics.camera_view || null;
+  const headerViewText = viewLabel(data?.exercise_mode, effectiveCameraView);
+
   useEffect(() => {
     if (!needsConfirm || !suggestedMode) {
       setConfirmView(null);
@@ -227,10 +227,10 @@ export function FormCheckDetailPage() {
       setConfirmView("side");
       return;
     }
-    const detected = data?.metrics?.camera_view;
+    const detected = data?.camera_view || data?.metrics?.camera_view;
     const matched = choices.find((c) => c.id === detected);
     setConfirmView(matched ? matched.id : choices[0].id);
-  }, [needsConfirm, suggestedMode, data?.metrics?.camera_view]);
+  }, [needsConfirm, suggestedMode, data?.camera_view, data?.metrics?.camera_view]);
 
   useEffect(() => {
     if (!isActiveTask) {
@@ -264,25 +264,33 @@ export function FormCheckDetailPage() {
   );
 
   async function saveVideo() {
-    if (!videoUrl) return;
+    if (!videoUrl || savingVideo) return;
+    void hapticLight();
+    const filename = `gymcoach-form-check-${id}.mp4`;
+    setSavingVideo(true);
     try {
-      const res = await fetch(videoUrl);
-      const blob = await res.blob();
-      const dataUrl = await blobToDataUrl(blob);
-      await saveOrShareDataUrl(dataUrl, `gymcoach-form-check-${id}.mp4`);
-      toast.ok("已开始保存");
+      const outcome = await saveOrShareMediaUrl(videoUrl, filename);
+      if (outcome === "saved") {
+        toast.ok("已开始保存");
+      } else if (outcome === "shared") {
+        toast.ok("已打开保存与分享");
+      }
     } catch {
       toast.err("保存失败，请稍后重试");
+    } finally {
+      setSavingVideo(false);
     }
   }
 
   async function confirmAnalyze(useSuggested: boolean) {
     if (!id || !data || confirming) return;
     const targetMode = useSuggested && suggestedMode ? suggestedMode : data.exercise_mode;
-    const targetName = MODE_LABEL[targetMode] || data.exercise_name || targetMode;
+    const targetName = useSuggested
+      ? MODE_LABEL[targetMode] || targetMode
+      : data.exercise_name || MODE_LABEL[targetMode] || targetMode;
     const targetView = useSuggested
       ? confirmView || (SUGGEST_VIEW_OPTIONS[targetMode]?.[0]?.id ?? "side")
-      : data.metrics?.camera_view || null;
+      : data.camera_view || data.metrics?.camera_view || null;
     setConfirming(true);
     try {
       await api(`/api/form-check/tasks/${id}/confirm`, {
@@ -301,8 +309,7 @@ export function FormCheckDetailPage() {
       ]);
       toast.ok(`已按「${targetName}」继续分析`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message.replace(/^\d+:\s*/, "") : "提交失败，请稍后重试";
-      toast.err(msg);
+      toast.err(formCheckErrorMessage(err, "提交失败，请稍后重试"));
     } finally {
       setConfirming(false);
     }
@@ -366,10 +373,13 @@ export function FormCheckDetailPage() {
               {title}
             </h1>
             <p className="text-[11px] text-muted">
-              {data.weight_kg != null ? <span className="num">{data.weight_kg}kg · </span> : null}
-              {metrics.camera_view && VIEW_LABEL[metrics.camera_view]
-                ? `${VIEW_LABEL[metrics.camera_view]} · `
-                : ""}
+              {data.weight_kg != null ? (
+                <span className="num">
+                  {formatDisplayWeight(data.weight_kg, weightUnit)}
+                  {unitLabel} ·{" "}
+                </span>
+              ) : null}
+              {headerViewText ? `${headerViewText} · ` : ""}
               {isRendering || (hasPartialReport && isActiveTask)
                 ? "指标与结论已就绪 · 视频渲染中"
                 : pending
@@ -732,12 +742,18 @@ export function FormCheckDetailPage() {
 
       {/* 已完成：指标 + 关键帧 + 教练诊断 */}
       <div className="px-4 pt-3">
-        {data.precheck_level === "yellow" && data.precheck_notes?.[0] && (
-          <div className="smoked-glass mb-3 flex items-start gap-2 rounded-2xl px-3.5 py-2.5 text-[12px] leading-relaxed text-muted">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-            <span>{data.precheck_notes[0]}</span>
-          </div>
-        )}
+        {hasPartialReport &&
+          data.precheck_notes?.length > 0 &&
+          (data.precheck_level === "yellow" || (!videoUrl && data.status === "done")) && (
+            <div className="smoked-glass mb-3 space-y-1.5 rounded-2xl px-3.5 py-2.5 text-[12px] leading-relaxed text-muted">
+              {data.precheck_notes.map((note, idx) => (
+                <div key={idx} className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
+                  <span>{note}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
         {hasPartialReport && (
           <>
@@ -775,7 +791,7 @@ export function FormCheckDetailPage() {
                     ))}
                     {diagnosis.cautions?.map((item, idx) => (
                       <div key={`c-${idx}`} className="flex items-start gap-2 text-ink">
-                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
                         <span>{item}</span>
                       </div>
                     ))}
@@ -837,7 +853,10 @@ export function FormCheckDetailPage() {
                   </p>
                 </div>
                 <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-[12px] font-bold text-accent-text">
-                  {BAND_LABEL[metrics.fatigue_band || ""] || "已完成"}
+                  {BAND_LABEL[metrics.fatigue_band || ""] ||
+                    (metrics.velocity_loss_pct == null || (metrics.rep_count ?? 0) < 3
+                      ? "样本不足"
+                      : "已完成")}
                 </span>
               </div>
             </motion.section>
@@ -952,10 +971,12 @@ export function FormCheckDetailPage() {
             {videoUrl && (
               <button
                 type="button"
+                disabled={savingVideo}
                 onClick={() => void saveVideo()}
-                className="cta-primary pressable mt-4 w-full rounded-full py-3 text-[15px] font-bold"
+                className="cta-primary pressable mt-4 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-60"
               >
-                保存分析视频
+                {savingVideo ? <Spinner size={16} /> : null}
+                {savingVideo ? "正在保存…" : "保存分析视频"}
               </button>
             )}
           </>
@@ -1013,13 +1034,4 @@ function Metric({ label, value }: { label: string; value: string | number }) {
       <p className="num mt-0.5 whitespace-nowrap text-[16px] font-extrabold text-ink">{value}</p>
     </div>
   );
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
 }

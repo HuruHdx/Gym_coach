@@ -41,30 +41,33 @@ def track_barbell_plate(
     """
     import cv2
 
-    frames_bgr: list[Any] = []
+    grays: list[Any] = []
     if source_frames:
         for frame in source_frames:
             h0, w0 = frame.shape[:2]
             scale = TRACK_WIDTH / float(w0)
             nh = max(2, int(round(h0 * scale)))
-            frames_bgr.append(cv2.resize(frame, (TRACK_WIDTH, nh), interpolation=cv2.INTER_AREA))
+            small = cv2.resize(frame, (TRACK_WIDTH, nh), interpolation=cv2.INTER_AREA)
+            grays.append(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
     else:
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
+            cap.release()
             return None
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            h0, w0 = frame.shape[:2]
-            scale = TRACK_WIDTH / float(w0)
-            nh = max(2, int(round(h0 * scale)))
-            frames_bgr.append(cv2.resize(frame, (TRACK_WIDTH, nh), interpolation=cv2.INTER_AREA))
-        cap.release()
-    if len(frames_bgr) < 30:
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                h0, w0 = frame.shape[:2]
+                scale = TRACK_WIDTH / float(w0)
+                nh = max(2, int(round(h0 * scale)))
+                small = cv2.resize(frame, (TRACK_WIDTH, nh), interpolation=cv2.INTER_AREA)
+                grays.append(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+        finally:
+            cap.release()
+    if len(grays) < 30:
         return None
-
-    grays = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames_bgr]
     h, w = grays[0].shape
     n = len(grays)
     motion_map = _motion_map(grays)

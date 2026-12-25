@@ -31,6 +31,13 @@ KP_NAMES = (
 INFER_FPS = 10.0
 
 
+def is_concentric_first(concentric: str, rep_signal: str) -> bool:
+    """True when start→peak is the concentric phase (deadlift: up/min_y; pulldown: down/max_y)."""
+    return (concentric == "up" and rep_signal == "min_y") or (
+        concentric == "down" and rep_signal == "max_y"
+    )
+
+
 def fatigue_band(vl_pct: float) -> str:
     if vl_pct < 15:
         return "reserve"
@@ -154,30 +161,36 @@ def analyze_track(
             end = min(end, bottom + int(round(fps * 3.5)))
             if end <= start:
                 continue
-        pause = _pause_sec(signal, bottom, fps)
-        if mode == "squat":
-            pause = min(float(pause), 1.0)
+        raw_pause = _pause_sec(signal, bottom, fps)
+        pause = min(float(raw_pause), 1.0) if mode == "squat" else raw_pause
         pause_frames = max(0, int(round(pause * fps)))
-        if spec["concentric"] == "up":
-            ecc_end = bottom
+        concentric_dir = str(spec["concentric"])
+        concentric_first = is_concentric_first(concentric_dir, str(spec["rep_signal"]))
+        if not concentric_first:
+            # Eccentric first (squat / bench): start→bottom eccentric, bottom→end concentric.
+            ecc_lo, ecc_hi = start, bottom
             con_start = min(len(signal) - 1, bottom + pause_frames)
             # Keep a usable concentric window even if pause ate the ascent.
             if end - con_start < max(3, int(round(fps * 0.25))):
                 con_start = min(end - 1, bottom + max(1, int(round(fps * 0.1))))
-            conc_end = _rom_arrival_idx(signal, con_start, end, direction="up")
-            eccentric_sec = max(0.0, (ecc_end - start) / fps)
-            concentric_sec = max(0.0, (conc_end - con_start) / fps)
-            conc_slice = signal[con_start : conc_end + 1]
-            ecc_lo, ecc_hi = start, ecc_end
+            conc_end = _rom_arrival_idx(signal, con_start, end, direction=concentric_dir)
             con_lo, con_hi = con_start, conc_end
+            eccentric_sec = max(0.0, (ecc_hi - ecc_lo) / fps)
+            concentric_sec = max(0.0, (con_hi - con_lo) / fps)
+            conc_slice = signal[con_lo : con_hi + 1]
         else:
-            con_end = bottom
+            # Concentric first (deadlift: floor→lockout up; pulldown: top→chest down).
+            con_lo = start
+            con_hi = _rom_arrival_idx(signal, start, bottom, direction=concentric_dir)
+            if bottom > start and con_hi <= con_lo:
+                con_hi = bottom
             ecc_start = min(len(signal) - 1, bottom + pause_frames)
-            concentric_sec = max(0.0, (con_end - start) / fps)
-            eccentric_sec = max(0.0, (end - ecc_start) / fps)
-            conc_slice = signal[start : con_end + 1]
-            con_lo, con_hi = start, con_end
+            if end - ecc_start < max(2, int(round(fps * 0.15))):
+                ecc_start = min(end, bottom)
             ecc_lo, ecc_hi = ecc_start, end
+            concentric_sec = max(0.0, (con_hi - con_lo) / fps)
+            eccentric_sec = max(0.0, (ecc_hi - ecc_lo) / fps)
+            conc_slice = signal[con_lo : con_hi + 1]
         speed = _mean_speed(conc_slice, fps)
         speeds.append(speed)
         reps.append(
@@ -187,9 +200,11 @@ def analyze_track(
                 "bottom_idx": bottom,
                 "end_idx": int(end),
                 "con_start_idx": int(con_lo),
+                "con_end_idx": int(con_hi),
                 "ecc_start_idx": int(ecc_lo),
                 "eccentric_sec": round(eccentric_sec, 3),
                 "pause_sec": round(pause, 3),
+                "_raw_pause_sec": round(float(raw_pause), 3),
                 "concentric_sec": round(concentric_sec, 3),
                 "concentric_speed": round(speed, 4),
                 "concentric_mps": None,
@@ -209,12 +224,17 @@ def analyze_track(
             work_lo = min(int(r["start_idx"]) for r in reps)
             work_hi = max(int(r["end_idx"]) for r in reps)
 
+    for r in reps:
+        r.pop("_raw_pause_sec", None)
+
+    concentric_first = is_concentric_first(str(spec["concentric"]), str(spec["rep_signal"]))
     track = track_name or spec["track"]
     kinematics = _attach_physical_kinematics(
         reps,
         ys_s=ys_s,
         fps=fps,
         concentric=str(spec["concentric"]),
+        concentric_first=concentric_first,
         track_name=track,
         plate_meta=plate_meta,
     )
@@ -236,6 +256,8 @@ def analyze_track(
             extra = mod.extra_metrics(frames, reps)
 
     metrics = {
+        "mode": mode,
+        "concentric_first": concentric_first,
         "rep_count": rep_n,
         "reps": reps,
         "mean_eccentric_sec": _mean([r["eccentric_sec"] for r in reps]),
@@ -553,7 +575,9 @@ def filter_squat_fake_reps(
     kept_reps: list[dict[str, Any]] = []
     kept_speeds: list[float] = []
     for r, spd, amp in zip(reps, speeds, amps):
-        if float(r.get("pause_sec") or 0) > 3.0:
+        raw_p = r.get("_raw_pause_sec")
+        pause_val = float(raw_p if raw_p is not None else (r.get("pause_sec") or 0))
+        if pause_val > 3.0:
             continue
         if med_amp > 1e-6 and amp < 0.60 * med_amp:
             continue
@@ -569,7 +593,23 @@ def filter_squat_fake_reps(
     return kept_reps, kept_speeds
 
 
-def _deadlift_teardown_frame(fr: dict[str, Any]) -> bool:
+def _median_shoulder_width(frames: list[dict[str, Any]]) -> float | None:
+    """Typical shoulder horizontal span across the set (small on side, wider on oblique)."""
+    widths: list[float] = []
+    for fr in frames:
+        ls, rs = fr.get("left_shoulder"), fr.get("right_shoulder")
+        if ls and rs and float(ls.get("c") or 0) >= 0.35 and float(rs.get("c") or 0) >= 0.35:
+            widths.append(abs(float(ls["x"]) - float(rs["x"])))
+    if len(widths) < 5:
+        return None
+    return float(np.median(np.asarray(widths, dtype=float)))
+
+
+def _deadlift_teardown_frame(
+    fr: dict[str, Any],
+    *,
+    baseline_sh_w: float | None = None,
+) -> bool:
     """True for strap-removal / turn-to-camera — not a normal standing lockout.
 
     At a real lockout the bar (wrists) sits near the hip crease. Teardown raises
@@ -577,6 +617,7 @@ def _deadlift_teardown_frame(fr: dict[str, Any]) -> bool:
     """
     wr = _mid(fr, "left_wrist", "right_wrist")
     hip = _mid(fr, "left_hip", "right_hip")
+    knee = _mid(fr, "left_knee", "right_knee")
     sh = _mid(fr, "left_shoulder", "right_shoulder")
     ls, rs = fr.get("left_shoulder"), fr.get("right_shoulder")
     # Hands clearly above the hip crease (belly / chest / straps).
@@ -591,16 +632,23 @@ def _deadlift_teardown_frame(fr: dict[str, Any]) -> bool:
         and float(wr[1]) < float(hip[1]) - 0.04
     ):
         return True
-    # Turned to camera: both shoulders wide and roughly level.
+    # Turned to camera: shoulders widened sharply vs set baseline (avoids firing on
+    # oblique 45° deadlifts where shoulder span is naturally >=0.18 throughout),
+    # and hands are not down in a pull position.
     if (
         ls
         and rs
         and float(ls.get("c") or 0) >= 0.35
         and float(rs.get("c") or 0) >= 0.35
-        and abs(float(ls["x"]) - float(rs["x"])) >= 0.18
         and abs(float(ls["y"]) - float(rs["y"])) <= 0.08
     ):
-        return True
+        sh_w = abs(float(ls["x"]) - float(rs["x"]))
+        hands_low = bool(
+            wr and hip and knee and float(wr[1]) >= 0.5 * (float(hip[1]) + float(knee[1]))
+        )
+        widened = baseline_sh_w is None or sh_w >= max(0.18, baseline_sh_w * 1.6)
+        if sh_w >= 0.18 and widened and not hands_low:
+            return True
     return False
 
 
@@ -615,13 +663,17 @@ def deadlift_working_window(
     if n < 12:
         return 0, max(0, n - 1)
     lo, hi = _working_window(xs[:n], ys[:n], fps)
+    baseline_sh_w = _median_shoulder_width(frames[lo : hi + 1])
     hold = max(3, int(round(fps * 0.35)))
     # Shrink the end while a sustained teardown signature is present.
     while hi - lo > max(8, int(fps)):
         chunk = frames[max(lo, hi - hold + 1) : hi + 1]
         if not chunk:
             break
-        teardown_frac = sum(1 for fr in chunk if _deadlift_teardown_frame(fr)) / float(len(chunk))
+        teardown_frac = (
+            sum(1 for fr in chunk if _deadlift_teardown_frame(fr, baseline_sh_w=baseline_sh_w))
+            / float(len(chunk))
+        )
         if teardown_frac < 0.55:
             break
         hi -= hold
@@ -641,6 +693,7 @@ def filter_deadlift_fake_reps(
     del fps
     if not reps:
         return [], []
+    baseline_sh_w = _median_shoulder_width(frames)
     amps: list[float] = []
     for r in reps:
         s, b, e = int(r["start_idx"]), int(r["bottom_idx"]), int(r["end_idx"])
@@ -674,7 +727,7 @@ def filter_deadlift_fake_reps(
         b_hip = _mid(bfr, "left_hip", "right_hip")
         if b_wr and b_hip and float(b_wr[1]) < float(b_hip[1]) - 0.08:
             continue
-        if _deadlift_teardown_frame(bfr):
+        if _deadlift_teardown_frame(bfr, baseline_sh_w=baseline_sh_w):
             continue
         kept_reps.append(r)
         kept_speeds.append(spd)
@@ -689,6 +742,7 @@ def _attach_physical_kinematics(
     ys_s: list[float],
     fps: float,
     concentric: str,
+    concentric_first: bool = False,
     track_name: str,
     plate_meta: dict[str, Any] | None,
 ) -> dict[str, Any]:
@@ -725,8 +779,16 @@ def _attach_physical_kinematics(
 
     conc_vals: list[float] = []
     for rep in reps:
-        con_lo = int(rep.get("con_start_idx") or rep["bottom_idx"])
-        con_hi = int(rep["end_idx"])
+        con_lo = int(
+            rep["con_start_idx"]
+            if rep.get("con_start_idx") is not None
+            else (rep["start_idx"] if concentric_first else rep["bottom_idx"])
+        )
+        con_hi = int(
+            rep["con_end_idx"]
+            if rep.get("con_end_idx") is not None
+            else (rep["bottom_idx"] if concentric_first else rep["end_idx"])
+        )
         if concentric == "up":
             # Concentric = ascending = negative v.
             con_speeds = [-float(x) for x in v[con_lo : con_hi + 1] if x < 0]
@@ -763,54 +825,54 @@ def sample_pose_uniform(
     n_frames = max(PRECHECK_SAMPLE_MIN, min(PRECHECK_SAMPLE_MAX, int(n_frames)))
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
+        cap.release()
         raise RuntimeError("无法解码视频")
-    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0) or 30.0
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    model = _load_pose_model()
     frames: list[dict[str, Any]] = []
     raw_frames: list[Any] = []
     width = 0
     height = 0
     prev_box: list[float] | None = None
-    if total <= 0:
-        # Fallback: sequential read, keep every Nth until we have n_frames-ish.
-        buf: list[Any] = []
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            buf.append(frame)
-        cap.release()
-        if not buf:
-            raise RuntimeError("视频没有可用画面")
-        total = len(buf)
-        idxs = _uniform_indices(total, n_frames)
-        for i in idxs:
-            frame = _downscale_frame(buf[i], short_side=720)
-            height, width = frame.shape[:2]
-            infer = _downscale_frame(frame, short_side=360) if min(height, width) > 360 else frame
-            pose, prev_box = _infer_frame(
-                model, infer, infer.shape[1], infer.shape[0], exercise_mode=exercise_mode, prev_box=prev_box
-            )
-            pose["frame_idx"] = int(i)
-            frames.append(pose)
-            raw_frames.append(frame)
-    else:
-        idxs = _uniform_indices(total, n_frames)
-        for i in idxs:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, float(i))
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                continue
-            frame = _downscale_frame(frame, short_side=720)
-            height, width = frame.shape[:2]
-            infer = _downscale_frame(frame, short_side=360) if min(height, width) > 360 else frame
-            pose, prev_box = _infer_frame(
-                model, infer, infer.shape[1], infer.shape[0], exercise_mode=exercise_mode, prev_box=prev_box
-            )
-            pose["frame_idx"] = int(i)
-            frames.append(pose)
-            raw_frames.append(frame)
+    try:
+        src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0) or 30.0
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        model = _load_pose_model()
+        if total <= 0:
+            # Fallback: sequential read, keep every Nth until we have n_frames-ish.
+            buf: list[Any] = []
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                buf.append(_downscale_frame(frame, short_side=360))
+            if not buf:
+                raise RuntimeError("视频没有可用画面")
+            total = len(buf)
+            idxs = _uniform_indices(total, n_frames)
+            for i in idxs:
+                frame = buf[i]
+                height, width = frame.shape[:2]
+                pose, prev_box = _infer_frame(
+                    model, frame, width, height, exercise_mode=exercise_mode, prev_box=prev_box
+                )
+                pose["frame_idx"] = int(i)
+                frames.append(pose)
+                raw_frames.append(frame)
+        else:
+            idxs = _uniform_indices(total, n_frames)
+            for i in idxs:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, float(i))
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                frame = _downscale_frame(frame, short_side=360)
+                height, width = frame.shape[:2]
+                pose, prev_box = _infer_frame(
+                    model, frame, width, height, exercise_mode=exercise_mode, prev_box=prev_box
+                )
+                pose["frame_idx"] = int(i)
+                frames.append(pose)
+                raw_frames.append(frame)
+    finally:
         cap.release()
     if not frames:
         raise RuntimeError("视频没有可用画面")
@@ -840,61 +902,88 @@ def extract_pose_series(
     infer_fps: float = INFER_FPS,
     exercise_mode: str = "squat",
     on_progress: Any = None,
+    keep_raw_frames: bool = True,
 ) -> dict[str, Any]:
     import cv2
 
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
+        cap.release()
         raise RuntimeError("无法解码视频")
-    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0) or 30.0
-    total_hint = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    step = max(1, int(round(src_fps / max(1.0, infer_fps))))
-    model = _load_pose_model()
     frames: list[dict[str, Any]] = []
     raw_frames: list[Any] = []
+    shake_frames: list[Any] = []
     idx = 0
-    sampled: list[tuple[int, dict[str, Any], Any]] = []
+    sampled: list[tuple[int, dict[str, Any]]] = []
     width = 0
     height = 0
     prev_box: list[float] | None = None
-    sampled_total = max(1, (total_hint + step - 1) // step) if total_hint > 0 else 1
-    sampled_done = 0
-    last_bucket = -1
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        frame = _downscale_frame(frame, short_side=720)
-        height, width = frame.shape[:2]
-        raw_frames.append(frame)
-        if idx % step == 0:
-            # YOLO 用长边 ≤640 的代理帧提速；归一化坐标与短边 720 成片一致。
-            infer = _downscale_frame(frame, short_side=360) if min(height, width) > 360 else frame
-            pose, prev_box = _infer_frame(
-                model,
-                infer,
-                infer.shape[1],
-                infer.shape[0],
-                exercise_mode=exercise_mode,
-                prev_box=prev_box,
-            )
-            sampled.append((idx, pose))
-            sampled_done += 1
-            if on_progress:
-                ratio = min(1.0, sampled_done / max(sampled_total, sampled_done))
-                bucket = int(ratio * 10)
-                if bucket != last_bucket or sampled_done == 1:
-                    last_bucket = bucket
-                    pct = 20 + int(ratio * 45)
-                    on_progress(pct, f"正在识别动作轨迹 · {pct}%")
-        idx += 1
-    cap.release()
-    if not raw_frames:
+    try:
+        src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0) or 30.0
+        total_hint = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        step = max(1, int(round(src_fps / max(1.0, infer_fps))))
+        shake_step = max(1, total_hint // 14) if total_hint > 0 else max(step * 4, 12)
+        model = _load_pose_model()
+        sampled_total = max(1, (total_hint + step - 1) // step) if total_hint > 0 else 1
+        sampled_done = 0
+        last_bucket = -1
+        while True:
+            if not keep_raw_frames and idx % step != 0 and idx % shake_step != 0:
+                if not cap.grab():
+                    break
+                idx += 1
+                continue
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if keep_raw_frames:
+                frame = _downscale_frame(frame, short_side=720)
+                height, width = frame.shape[:2]
+                raw_frames.append(frame)
+            else:
+                if width == 0 or height == 0:
+                    h0, w0 = frame.shape[:2]
+                    short = min(h0, w0)
+                    if short > 720:
+                        sc = 720.0 / float(short)
+                        width = max(2, int(round(w0 * sc)) // 2 * 2)
+                        height = max(2, int(round(h0 * sc)) // 2 * 2)
+                    else:
+                        width = w0 - (w0 % 2)
+                        height = h0 - (h0 % 2)
+                if idx % shake_step == 0 and len(shake_frames) < 16:
+                    shake_frames.append(_downscale_frame(frame, short_side=240))
+            if idx % step == 0:
+                # YOLO 用长边 ≤640 的代理帧提速；归一化坐标与短边 720 成片一致。
+                h_f, w_f = frame.shape[:2]
+                infer = _downscale_frame(frame, short_side=360) if min(h_f, w_f) > 360 else frame
+                pose, prev_box = _infer_frame(
+                    model,
+                    infer,
+                    infer.shape[1],
+                    infer.shape[0],
+                    exercise_mode=exercise_mode,
+                    prev_box=prev_box,
+                )
+                sampled.append((idx, pose))
+                sampled_done += 1
+                if on_progress:
+                    ratio = min(1.0, sampled_done / max(sampled_total, sampled_done))
+                    bucket = int(ratio * 10)
+                    if bucket != last_bucket or sampled_done == 1:
+                        last_bucket = bucket
+                        pct = 20 + int(ratio * 44)
+                        on_progress(pct, f"正在识别动作轨迹 · {pct}%")
+            idx += 1
+    finally:
+        cap.release()
+    frame_count = len(raw_frames) if keep_raw_frames else idx
+    if frame_count <= 0:
         raise RuntimeError("视频没有可用画面")
 
     sampled_idx = [s[0] for s in sampled]
     sampled_pose = [s[1] for s in sampled]
-    for i, frame in enumerate(raw_frames):
+    for i in range(frame_count):
         pose = _interp_pose(i, sampled_idx, sampled_pose)
         pose["frame_idx"] = i
         frames.append(pose)
@@ -902,9 +991,10 @@ def extract_pose_series(
         "fps": src_fps,
         "width": width,
         "height": height,
-        "frame_count": len(raw_frames),
+        "frame_count": frame_count,
         "frames": frames,
-        "raw_frames": raw_frames,
+        "raw_frames": raw_frames if keep_raw_frames else None,
+        "shake_frames": raw_frames if keep_raw_frames else shake_frames,
     }
 
 

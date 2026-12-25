@@ -43,17 +43,25 @@ def form_check_vlm_ready() -> bool:
 
 
 def observe_posture_keyframes(
-    raw_frames: list[Any],
+    raw_frames: list[Any] | None,
     reps: list[dict[str, Any]],
     *,
     exercise_name: str = "",
+    video_path: str | None = None,
 ) -> list[str]:
     """Return 0～2 Chinese posture facts, or [] on disable / any failure."""
-    if not form_check_vlm_ready() or not raw_frames:
+    if not form_check_vlm_ready():
         return []
     try:
-        indices = _pick_clean_indices(raw_frames, reps)
-        sheet = _stitch_horizontal([raw_frames[i] for i in indices], max_width=_SHEET_MAX_WIDTH)
+        picked_frames: list[Any] = []
+        if raw_frames:
+            indices = _pick_clean_indices(len(raw_frames), reps)
+            picked_frames = [raw_frames[i] for i in indices]
+        elif video_path:
+            picked_frames = _read_clean_frames_from_video(video_path, reps)
+        if not picked_frames:
+            return []
+        sheet = _stitch_horizontal(picked_frames, max_width=_SHEET_MAX_WIDTH)
         if sheet is None:
             return []
         encoded = base64.b64encode(sheet).decode("ascii")
@@ -63,8 +71,31 @@ def observe_posture_keyframes(
         return []
 
 
-def _pick_clean_indices(raw_frames: list[Any], reps: list[dict[str, Any]]) -> list[int]:
-    n = len(raw_frames)
+def _read_clean_frames_from_video(video_path: str, reps: list[dict[str, Any]]) -> list[Any]:
+    import cv2
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        return []
+    out: list[Any] = []
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total <= 0:
+            return []
+        indices = _pick_clean_indices(total, reps)
+        for idx in indices:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, float(idx))
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                out.append(frame)
+    finally:
+        cap.release()
+    return out
+
+
+def _pick_clean_indices(frame_count: int, reps: list[dict[str, Any]]) -> list[int]:
+    n = int(frame_count)
     picks: list[int] = []
     if reps:
         picks.append(int(reps[0]["bottom_idx"]))

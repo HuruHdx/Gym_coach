@@ -6,8 +6,6 @@ from typing import Any
 
 import numpy as np
 
-from app.form_check import joint_angles as ja
-
 SPEC = {
     "mode": "bench",
     "label": "卧推类",
@@ -23,16 +21,15 @@ def extra_metrics(
     *,
     camera_view: str | None = None,
 ) -> dict[str, Any]:
+    del camera_view
     skipped: list[str] = []
     out: dict[str, Any] = {}
     if not reps:
-        return {"metrics": out, "skipped": ["path_stability", "pause_sec", "sticking", "forearm_vref"]}
+        return {"metrics": out, "skipped": ["path_stability", "pause_sec", "sticking"]}
 
     drifts = []
     pauses = []
     sticks = 0
-    forearm_ok = 0
-    forearm_tried = 0
     for rep in reps:
         xs = [
             p["x"]
@@ -44,14 +41,6 @@ def extra_metrics(
         pauses.append(float(rep.get("pause_sec") or 0))
         if _mid_concentric_has_valley(frames, rep):
             sticks += 1
-        # Forearm vertical ref only when near-side elbow/wrist stay visible (plate often occludes).
-        if (camera_view or "side") in {"side", "oblique"}:
-            bottom = ja.sample_rep_frames(frames, rep, at="bottom")
-            if bottom is not None:
-                forearm_tried += 1
-                side = ja.near_side(bottom, joints=("elbow", "wrist", "shoulder"))
-                if ja.point(bottom, f"{side}_elbow") and ja.point(bottom, f"{side}_wrist"):
-                    forearm_ok += 1
 
     if drifts:
         out["path_stability"] = round(sum(drifts) / len(drifts), 4)
@@ -63,10 +52,6 @@ def extra_metrics(
     else:
         skipped.append("pause_sec")
     out["sticking_reps"] = sticks
-    if forearm_tried == 0 or forearm_ok < max(1, forearm_tried // 2):
-        skipped.append("forearm_vref")
-    else:
-        out["forearm_vref"] = True
     return {"metrics": out, "skipped": skipped}
 
 

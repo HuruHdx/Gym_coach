@@ -82,15 +82,18 @@ def probe_video(path: str | Path) -> dict[str, Any]:
 
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
+        cap.release()
         return {"ok": False, "duration_sec": 0.0, "fps": 0.0, "frames": 0, "width": 0, "height": 0}
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0) or 0.0
-    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    duration = frames / fps if fps > 0 and frames > 0 else 0.0
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0) or 0.0
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        duration = frames / fps if fps > 0 and frames > 0 else 0.0
+    finally:
+        cap.release()
     if duration <= 0:
         duration = _probe_duration_ffmpeg(path)
-    cap.release()
     return {
         "ok": duration > 0 and width > 0 and height > 0,
         "duration_sec": round(float(duration), 3),
@@ -102,8 +105,10 @@ def probe_video(path: str | Path) -> dict[str, Any]:
 
 
 VALID_CAMERA_VIEWS = frozenset({"side", "oblique", "front", "back"})
-# Seated upper-body patterns: ankles/knees/depth and whole-body box aspect are irrelevant.
+# Seated upper-body patterns: whole-body box aspect must not fire lying-bench mismatch.
 SEATED_UPPER_MODES = frozenset({"lat_pulldown"})
+# Upper-body patterns (seated pulldown & supine bench): standing ankle/knee/depth warnings do not apply.
+UPPER_BODY_MODES = frozenset({"lat_pulldown", "bench"})
 
 
 def uniform_sample_frames(frames: list[dict[str, Any]], *, n_min: int = PRECHECK_SAMPLE_MIN, n_max: int = PRECHECK_SAMPLE_MAX) -> list[dict[str, Any]]:
@@ -149,7 +154,7 @@ def visual_precheck(
         return _red(["肩和髋没有拍清楚，请退后半步侧身拍摄"])
 
     mode = (exercise_mode or "").strip()
-    seated_upper = mode in SEATED_UPPER_MODES
+    skip_lower_body_checks = mode in UPPER_BODY_MODES
     side_score = _side_view_score(sample)
     declared = (camera_view or "").strip()
     if declared in VALID_CAMERA_VIEWS:
@@ -178,7 +183,7 @@ def visual_precheck(
 
     level = "green"
     # Ankle / knee / squat-depth warnings only for standing lower-body patterns.
-    if not seated_upper:
+    if not skip_lower_body_checks:
         ankles = _visible_ratio(sample, "left_ankle", "right_ankle")
         knees = _visible_ratio(sample, "left_knee", "right_knee")
         if ankles < 0.45:

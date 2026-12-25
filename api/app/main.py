@@ -48,6 +48,16 @@ async def lifespan(_: FastAPI):
         import logging
 
         logging.getLogger("gym.eval").exception("reap orphan eval runs on startup failed")
+    try:
+        from app.form_check.pipeline import reap_orphan_form_check_tasks
+        from app.form_check.storage_ext import cleanup_stale_temp_files
+
+        cleanup_stale_temp_files(max_age_sec=3600)
+        reap_orphan_form_check_tasks(max_age_sec=300)
+    except Exception:
+        import logging
+
+        logging.getLogger("gym.form_check").exception("reap orphan form_check tasks on startup failed")
     yield
     from app.brain.llm import close_shared_async_client
     from app.brain.observability import shutdown_langfuse

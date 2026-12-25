@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Drawer } from "vaul";
@@ -10,11 +10,27 @@ import {
   type FormCheckViewId,
 } from "../components/formCheck/CameraAngleGuideDrawer";
 import { api, apiUrl, getToken } from "../lib/api";
+import {
+  MODE_LABEL,
+  formCheckErrorMessage,
+  formatFormCheckTime,
+  statusBadgeClass,
+  statusLabel,
+  type FormCheckTaskItem,
+} from "../lib/formCheck";
 import { hapticLight } from "../lib/native";
 import { Spinner, toast } from "../feedback";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+  type WeightUnit,
+} from "../store/preferences";
 import { useSkinStore } from "../store/skin";
 
 const GUIDE_KEY = "gym-form-check-guide-skip";
+const PENDING_UPLOAD_KEY = "gym-form-check-pending-upload";
+const MAX_WEIGHT_KG = 600;
 type ViewOption = {
   id: FormCheckViewId;
   label: string;
@@ -91,24 +107,7 @@ const MODES: readonly ModeConfig[] = [
 ];
 
 type ModeId = FormCheckModeId;
-
-type TaskItem = {
-  id: string;
-  status: string;
-  exercise_mode: string;
-  exercise_name: string | null;
-  weight_kg: number | null;
-  created_at: string | null;
-  precheck_level: string | null;
-  error_message: string | null;
-};
-
-const MODE_LABEL: Record<string, string> = {
-  squat: "深蹲",
-  deadlift: "硬拉",
-  bench: "卧推",
-  lat_pulldown: "高位下拉",
-};
+type TaskItem = FormCheckTaskItem;
 
 function readGuideSkip(): boolean {
   try {
@@ -116,6 +115,56 @@ function readGuideSkip(): boolean {
   } catch {
     return false;
   }
+}
+
+function readPendingUploadId(): string | null {
+  try {
+    const val = localStorage.getItem(PENDING_UPLOAD_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingUploadId(taskId: string): void {
+  try {
+    localStorage.setItem(PENDING_UPLOAD_KEY, taskId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearPendingUploadId(): void {
+  try {
+    localStorage.removeItem(PENDING_UPLOAD_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function isNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /^404\b/.test(msg.trim()) || msg.includes("404:");
+}
+
+function parseWeightKgInput(
+  rawText: string,
+  unit: WeightUnit,
+): { value: number | null; error?: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) return { value: null };
+  const parsed = Number(trimmed);
+  const kg = unit === "jin" ? parsed / 2 : parsed;
+  if (!Number.isFinite(parsed) || parsed <= 0 || kg > MAX_WEIGHT_KG) {
+    return {
+      value: null,
+      error:
+        unit === "jin"
+          ? "负重请填写 0～1200 斤之间的有效数字"
+          : "负重请填写 0～600 kg 之间的有效数字",
+    };
+  }
+  return { value: Math.round(kg * 100) / 100 };
 }
 
 const MAX_BYTES = 300 * 1024 * 1024;
@@ -252,60 +301,16 @@ function putFileWithProgress(
   });
 }
 
-function statusLabel(status: string): string {
-  return (
-    {
-      uploading: "未完成",
-      queued: "排队中",
-      running: "分析中",
-      rendering: "渲染中",
-      needs_confirm: "待确认",
-      done: "已完成",
-      rejected: "未通过",
-      failed: "失败",
-    }[status] || status
-  );
-}
-
-function statusBadgeClass(status: string): string {
-  if (status === "done") return "bg-done-bg text-ok";
-  if (status === "rejected" || status === "uploading" || status === "needs_confirm") {
-    return "bg-warn/15 text-warn";
-  }
-  if (status === "failed") return "bg-danger/15 text-danger";
-  return "bg-[var(--accent-soft)] text-accent-text";
-}
-
-function formatLocalTime(iso: string | null): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso.replace("T", " ").replace("Z", "");
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function apiErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const jsonStart = raw.indexOf("{");
-  if (jsonStart >= 0) {
-    try {
-      const parsed = JSON.parse(raw.slice(jsonStart)) as { detail?: string };
-      if (parsed.detail) return parsed.detail;
-    } catch {
-      /* ignore */
-    }
-  }
-  return raw.replace(/^\d+:\s*/, "") || "上传失败，请稍后重试";
-}
-
 export function FormCheckPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const skin = useSkinStore((s) => s.skin);
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
   const [mode, setMode] = useState<ModeId | null>(null);
   const [cameraView, setCameraView] = useState<FormCheckViewId | null>(null);
   const [weight, setWeight] = useState("");
@@ -319,6 +324,31 @@ export function FormCheckPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [angleGuideOpen, setAngleGuideOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TaskItem | null>(null);
+
+  async function cleanupAbandonedPendingUpload(): Promise<void> {
+    const staleId = readPendingUploadId();
+    if (!staleId || staleId === activeTaskIdRef.current) return;
+    try {
+      await api(`/api/form-check/tasks/${staleId}`, { method: "DELETE" });
+      clearPendingUploadId();
+      await qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
+    } catch (err) {
+      // 404 说明后端已无该条，清掉本地标记；若是断网失败则保留标记待下次重试清理
+      if (isNotFoundError(err)) {
+        clearPendingUploadId();
+      }
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void cleanupAbandonedPendingUpload();
+    return () => {
+      mountedRef.current = false;
+    };
+    // 仅在进入页面时回收上次划掉/断网残留的未完成上传任务
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const { data, isLoading } = useQuery({
     queryKey: ["form-check-tasks"],
@@ -379,6 +409,11 @@ export function FormCheckPage() {
       toast.info("请先选择视频视角");
       return;
     }
+    const parsedWeight = parseWeightKgInput(weight, weightUnit);
+    if (parsedWeight.error) {
+      reportFail(parsedWeight.error);
+      return;
+    }
     if (!readGuideSkip()) {
       setGuideOpen(true);
       return;
@@ -425,7 +460,7 @@ export function FormCheckPage() {
       toast.ok("已删除记录");
       setDeleteTarget(null);
     } catch (err) {
-      toast.err(apiErrorMessage(err));
+      toast.err(formCheckErrorMessage(err, "删除失败，请稍后重试"));
     } finally {
       setDeletingId(null);
     }
@@ -472,7 +507,14 @@ export function FormCheckPage() {
       const durationSec = probed != null ? Number(probed.toFixed(2)) : 15;
 
       setStage(`正在创建「${selected.label}」分析任务…`);
-      const weightKg = weight.trim() ? Number(weight) : null;
+      const parsedWeight = parseWeightKgInput(weight, weightUnit);
+      if (parsedWeight.error) {
+        reportFail(parsedWeight.error);
+        return;
+      }
+      // 弱网断传后恢复网络重传时，先清掉上次未清理掉的 uploading 僵尸记录并释放锁
+      await cleanupAbandonedPendingUpload();
+      if (ctrl.signal.aborted) return;
       const intent = await api<{
         task_id: string;
         upload_url: string;
@@ -484,7 +526,7 @@ export function FormCheckPage() {
           exercise_mode: selected.id,
           exercise_name: selected.label,
           camera_view: effectiveView,
-          weight_kg: Number.isFinite(weightKg) ? weightKg : null,
+          weight_kg: parsedWeight.value,
           theme: skin,
           filename: safeVideoFilename(file),
           file_size: file.size,
@@ -493,6 +535,7 @@ export function FormCheckPage() {
         }),
       });
       activeTaskIdRef.current = intent.task_id;
+      writePendingUploadId(intent.task_id);
 
       setStage(`正在上传「${selected.label}」视频…`);
       setUploadPct(0);
@@ -524,26 +567,35 @@ export function FormCheckPage() {
         signal: ctrl.signal,
       });
       activeTaskIdRef.current = null;
+      clearPendingUploadId();
       await qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
       toast.ok("已提交分析");
-      navigate(`/training/form-check/${intent.task_id}`);
+      // 仅当用户仍停留在当前页时跳转，避免切去打卡后被强行拉走
+      if (mountedRef.current) {
+        navigate(`/training/form-check/${intent.task_id}`);
+      }
     } catch (err) {
       const aborted =
         ctrl.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
       const orphanId = activeTaskIdRef.current;
       if (orphanId) {
         activeTaskIdRef.current = null;
-        // 清理上传中断留下的 uploading 僵尸任务，同时释放后端并发锁
+        // 清理上传中断留下的 uploading 僵尸任务；仅在成功/404 时才清本地标记，断网失败留待下次重传自清理
         void api(`/api/form-check/tasks/${orphanId}`, { method: "DELETE" })
-          .then(() => qc.invalidateQueries({ queryKey: ["form-check-tasks"] }))
-          .catch(() => {
-            /* ignore */
+          .then(() => {
+            clearPendingUploadId();
+            return qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
+          })
+          .catch((delErr) => {
+            if (isNotFoundError(delErr)) {
+              clearPendingUploadId();
+            }
           });
       }
       if (aborted) {
         toast.info("已取消上传");
       } else {
-        reportFail(apiErrorMessage(err));
+        reportFail(formCheckErrorMessage(err, "上传失败，请稍后重试"));
       }
     } finally {
       abortRef.current = null;
@@ -679,13 +731,16 @@ export function FormCheckPage() {
         )}
 
         <label className="mt-3 block text-[12px] font-semibold text-muted">
-          负重 kg（可选）
+          负重 {unitLabel}（可选）
           <input
             value={weight}
             disabled={busy}
-            onChange={(e) => setWeight(e.target.value)}
+            onChange={(e) => {
+              setWeight(e.target.value);
+              if (inlineError) setInlineError("");
+            }}
             inputMode="decimal"
-            placeholder="如 80"
+            placeholder={weightUnit === "jin" ? "如 160" : "如 80"}
             className="mt-1 w-full rounded-xl border border-line bg-[var(--bg-elevated)] px-3 py-2.5 text-[16px] text-ink outline-none disabled:opacity-60"
           />
         </label>
@@ -824,9 +879,12 @@ export function FormCheckPage() {
                 </div>
                 <p className="mt-1 text-[12px] text-muted">
                   {item.weight_kg != null ? (
-                    <span className="num">{item.weight_kg}kg · </span>
+                    <span className="num">
+                      {formatDisplayWeight(item.weight_kg, weightUnit)}
+                      {unitLabel} ·{" "}
+                    </span>
                   ) : null}
-                  {formatLocalTime(item.created_at)}
+                  {formatFormCheckTime(item.created_at)}
                 </p>
                 {item.error_message &&
                   (item.status === "rejected" || item.status === "failed") && (

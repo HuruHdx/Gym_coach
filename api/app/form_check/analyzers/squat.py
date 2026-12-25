@@ -42,9 +42,7 @@ def extra_metrics(
         fr = frames[int(rep["bottom_idx"])]
         hip_y = _mid_y(fr, "left_hip", "right_hip")
         knee_y = _mid_y(fr, "left_knee", "right_knee")
-        if hip_y is None or knee_y is None:
-            skipped.append("depth")
-        else:
+        if hip_y is not None and knee_y is not None:
             depths.append(round(hip_y - knee_y, 4))
 
         if skip_side:
@@ -84,6 +82,8 @@ def extra_metrics(
         # Side-view YOLO often places hip ~3–5% above knee even at true parallel;
         # treat ≥ -0.055 as depth-ok when knee angle also corroborates.
         out["depth_ok"] = out["depth_hip_minus_knee"] >= -0.055
+    else:
+        skipped.append("depth")
 
     if skip_side:
         skipped.extend(["horizontal_drift", "torso_lean_delta", "knee_angles"])

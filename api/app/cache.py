@@ -9,14 +9,18 @@ from __future__ import annotations
 import json
 import logging
 import random
+import time
 from typing import Any, Optional
 
 from app.config import settings
 
 log = logging.getLogger("gym.cache")
 
+_RETRY_COOLDOWN_SEC = 10.0
+
 _client: Any = None
 _client_checked = False
+_retry_after = 0.0
 _warned = False
 
 
@@ -28,35 +32,42 @@ def _warn_once(msg: str) -> None:
 
 
 def _get_client() -> Any | None:
-    global _client, _client_checked
+    global _client, _client_checked, _retry_after
     url = (getattr(settings, "redis_url", "") or "").strip()
     if not url:
         return None
-    if _client_checked:
+    if _client is not None:
         return _client
+    now = time.monotonic()
+    if _client_checked and now < _retry_after:
+        return None
     _client_checked = True
     try:
         import redis  # type: ignore[import-not-found]
 
-        _client = redis.Redis.from_url(
+        client = redis.Redis.from_url(
             url,
             decode_responses=True,
             socket_connect_timeout=0.3,
             socket_timeout=0.3,
         )
-        _client.ping()
+        client.ping()
+        _client = client
+        _retry_after = 0.0
         log.info("redis cache connected: %s", url)
     except Exception as exc:  # noqa: BLE001
         _warn_once(f"redis unavailable, degrading cleanly to DB-only: {exc}")
         _client = None
+        _retry_after = now + _RETRY_COOLDOWN_SEC
     return _client
 
 
 def reset_cache_client() -> None:
     """Reset cached Redis client (used by tests or after config reload)."""
-    global _client, _client_checked, _warned
+    global _client, _client_checked, _retry_after, _warned
     _client = None
     _client_checked = False
+    _retry_after = 0.0
     _warned = False
 
 

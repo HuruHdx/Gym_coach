@@ -178,3 +178,71 @@ export async function saveOrShareDataUrl(
     return "saved";
   }
 }
+
+/**
+ * 大体积媒体（如 FormCheck 回放 MP4）保存或分享：
+ * - App 端走 Filesystem.downloadFile 原生流式落盘到 Cache，再调系统 Share，彻底避开 JS Base64 内存峰值；
+ * - 手机浏览器优先尝试 Web Share API（iOS Safari 可直接「存储视频」进相册），其余回退 ObjectURL 下载。
+ */
+export async function saveOrShareMediaUrl(
+  url: string,
+  filename: string,
+  mimeType = "video/mp4",
+): Promise<"saved" | "shared" | "cancelled"> {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import("@capacitor/filesystem");
+    const { Share } = await import("@capacitor/share");
+    await Filesystem.downloadFile({
+      url,
+      path: filename,
+      directory: Directory.Cache,
+    });
+    const { uri } = await Filesystem.getUri({
+      path: filename,
+      directory: Directory.Cache,
+    });
+    try {
+      await Share.share({
+        title: filename,
+        files: [uri],
+      });
+      return "shared";
+    } catch {
+      return "cancelled";
+    }
+  }
+
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("download_failed");
+  const blob = await res.blob();
+
+  const isMobileUa =
+    typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  if (
+    isMobileUa &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.canShare === "function" &&
+    typeof navigator.share === "function"
+  ) {
+    try {
+      const file = new File([blob], filename, { type: blob.type || mimeType });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        return "shared";
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return "cancelled";
+      }
+      // 分享面板不支持或被拒绝时回落到常规下载
+    }
+  }
+
+  const objUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objUrl;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+  return "saved";
+}

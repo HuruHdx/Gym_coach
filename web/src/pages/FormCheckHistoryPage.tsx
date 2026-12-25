@@ -6,20 +6,23 @@ import { motion } from "framer-motion";
 import { Trash2 } from "lucide-react";
 import { BackButton } from "../components/BackButton";
 import { api } from "../lib/api";
+import {
+  MODE_LABEL,
+  formCheckErrorMessage,
+  formatFormCheckTime,
+  statusBadgeClass,
+  statusLabel,
+  type FormCheckTaskItem,
+} from "../lib/formCheck";
 import { hapticLight } from "../lib/native";
 import { toast } from "../feedback";
+import {
+  formatDisplayWeight,
+  usePreferencesStore,
+  weightUnitLabel,
+} from "../store/preferences";
 
-type TaskItem = {
-  id: string;
-  status: string;
-  exercise_mode: string;
-  exercise_name: string | null;
-  weight_kg: number | null;
-  created_at: string | null;
-  precheck_level: string | null;
-  error_message: string | null;
-};
-
+type TaskItem = FormCheckTaskItem;
 type TimeFilter = "all" | "7d" | "30d" | "older";
 
 const TIME_FILTERS: readonly { id: TimeFilter; label: string }[] = [
@@ -29,62 +32,8 @@ const TIME_FILTERS: readonly { id: TimeFilter; label: string }[] = [
   { id: "older", label: "更早" },
 ];
 
-const MODE_LABEL: Record<string, string> = {
-  squat: "深蹲",
-  deadlift: "硬拉",
-  bench: "卧推",
-  lat_pulldown: "高位下拉",
-};
-
 const PILL_SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function statusLabel(status: string): string {
-  return (
-    {
-      uploading: "未完成",
-      queued: "排队中",
-      running: "分析中",
-      rendering: "渲染中",
-      needs_confirm: "待确认",
-      done: "已完成",
-      rejected: "未通过",
-      failed: "失败",
-    }[status] || status
-  );
-}
-
-function statusBadgeClass(status: string): string {
-  if (status === "done") return "bg-done-bg text-ok";
-  if (status === "rejected" || status === "uploading" || status === "needs_confirm") {
-    return "bg-warn/15 text-warn";
-  }
-  if (status === "failed") return "bg-danger/15 text-danger";
-  return "bg-[var(--accent-soft)] text-accent-text";
-}
-
-function formatLocalTime(iso: string | null): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso.replace("T", " ").replace("Z", "");
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function apiErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const jsonStart = raw.indexOf("{");
-  if (jsonStart >= 0) {
-    try {
-      const parsed = JSON.parse(raw.slice(jsonStart)) as { detail?: string };
-      if (parsed.detail) return parsed.detail;
-    } catch {
-      /* ignore */
-    }
-  }
-  return raw.replace(/^\d+:\s*/, "") || "操作失败，请稍后重试";
-}
 
 function matchesTime(iso: string | null, filter: TimeFilter, nowMs: number): boolean {
   if (filter === "all") return true;
@@ -100,6 +49,8 @@ function matchesTime(iso: string | null, filter: TimeFilter, nowMs: number): boo
 export function FormCheckHistoryPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { weightUnit } = usePreferencesStore();
+  const unitLabel = weightUnitLabel(weightUnit);
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("all");
   const [modeFilter, setModeFilter] = useState<string>("all");
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -164,7 +115,7 @@ export function FormCheckHistoryPage() {
       toast.ok("已删除记录");
       setDeleteTarget(null);
     } catch (err) {
-      toast.err(apiErrorMessage(err));
+      toast.err(formCheckErrorMessage(err));
     } finally {
       setDeletingId(null);
     }
@@ -291,8 +242,10 @@ export function FormCheckHistoryPage() {
                 </span>
               </div>
               <p className="num mt-1 text-[12px] text-muted">
-                {item.weight_kg != null ? `${item.weight_kg}kg · ` : ""}
-                {formatLocalTime(item.created_at)}
+                {item.weight_kg != null
+                  ? `${formatDisplayWeight(item.weight_kg, weightUnit)}${unitLabel} · `
+                  : ""}
+                {formatFormCheckTime(item.created_at, true)}
               </p>
               {item.error_message &&
                 (item.status === "rejected" || item.status === "failed") && (

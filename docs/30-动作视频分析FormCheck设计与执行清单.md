@@ -1,7 +1,7 @@
 # 30 · 动作视频分析（FormCheck）设计与执行清单（跨机施工工单）
 
-> 日期：2026-12-23（更新：2026-12-25 晚）  
-> 状态：**Step 0 / 2 / 3 + v2.6 已落地 · 回家待做全量白盒 Code Review 与卧推/代理清理微调（见 §7） · Step 4 App 压片/OSS 待上线冲刺**  
+> 日期：2026-12-23（更新：2026-12-25 深夜）  
+> 状态：**Step 0 / 2 / 3 + v2.7 白盒收口已完成（81/81 单测 + H5 构建全绿，S3 闭环与流式低内存已落地） · 待真机 4 动作复测与 Step 4 App 压片/生产 OSS 上线**  
 > 关联文档：[`项目地图.md`](./项目地图.md)（唯一现状台账） · [`23-多端App化与API独立及视频分析演进方案.md`](./23-多端App化与API独立及视频分析演进方案.md)（App 化与对象存储底座） · [`../DESIGN_SYSTEM.md`](../DESIGN_SYSTEM.md)（v3.0 四皮肤设计体系）
 
 ---
@@ -91,7 +91,7 @@ flowchart LR
 | 维度 | 前端 / 端侧（友好拦截） | 后端 / Worker（硬性守门） |
 |---|---|---|
 | **视频时长** | **`5s ~ 60s`**（不足提示太短，超长引导相册裁剪做动作的 1 分钟） | OpenCV / `ffmpeg` 实测时长必须在 **`4s ~ 65s`**（留 5s 容差防四舍五入误杀） |
-| **文件体积** | App：硬件压至 **720p / 24~30fps / 8~18MB**；Web H5：硬限 **`≤ 150MB`**（适配手机 1080p60/4K30 实拍） | 签名 URL 限大小 + 本地/Worker 实测 **`≤ 155MB`**，超限直接拒收删除 |
+| **文件体积** | App：硬件压至 **720p / 24~30fps / 8~18MB**；Web H5：硬限 **`≤ 300MB`**（适配手机 1080p60/4K30 实拍） | 签名 URL 限大小 + 本地/Worker 流式实测 **`≤ 310MB`**，超限直接拒收删除 |
 | **视频格式** | 白名单 `.mp4 / .mov / .webm` | 校验真实可解码视频流；iPhone HEVC `.mov` 统一经 `ffmpeg` 转标准 H.264 `yuv420p` |
 | **拍前引导** | 选动作后弹 3 秒静态站位图（侧拍 45°~90°、全身入镜、手机放稳），支持「不再提示」，**绝不阻塞拍摄/选片** | 不做实时摄像头阻断；在上传后前 2 秒跑快速视觉预检 |
 | **存储清理** | 前端提示分析成品可随时保存相册 | 原片分析完 **7 天自动删**（线上配 OSS 生命周期），烧录成品保留 **30~90 天** |
@@ -213,7 +213,7 @@ Worker 解码后前 2 秒抽样跑预检，避免真实健身房复杂环境频�
   - `precheck.py`：OpenCV/`ffmpeg` 真实时长体积硬校验 + 2 秒红/黄/绿弹性预检；
   - `engine.py` + `analyzers/{squat,deadlift,bench,lat_pulldown}.py`：80% 公共追踪/切分/VL% 引擎 + 4 大动作插件；
   - `renderer.py`：4 皮肤主题配色表 + 高斯发光轨迹 + HUD 角标 + 2~3 张关键帧截帧；
-  - `diagnosis.py`：复用 `brain/llm.py`（`get_llm("chat")`）将客观 `metrics_json` + 用户重量/伤病史翻译成私教人话结论（**严守系统规则与数据分层**，不暴露内部黑话、不编造未测指标）。
+  - `diagnosis.py`：复用 `brain/llm.py`（`get_llm("default")`）将客观 `metrics_json` + 用户重量/伤病史翻译成私教人话结论（**严守系统规则与数据分层**，不暴露内部黑话、不编造未测指标）。
 - [ ] **2.2 接入 Redis 三件套与独立 Worker**
   - 复用 `api/app/cache.py` 实现单用户并发锁、每日额度计数（含失败退额）、全局队列背压熔断（>20 拒收）、实时进度写入；
   - 新增 `api/app/form_check/worker.py`（`arq` Worker 独立入口，启动命令：`arq app.form_check.worker.WorkerSettings`，配 `job_timeout=120`）；
@@ -262,23 +262,23 @@ Worker 解码后前 2 秒抽样跑预检，避免真实健身房复杂环境频�
 > **背景**：2026-12-25 在公司机上 `.py` 文件受透明加密影响，后端 `api/app/form_check/` 由 Cursor 连续推进了 **v2 → v2.6**（声明机位、声明式叠层、关节角、入口 720p 代理、均匀预检、`needs_confirm` 免重传确认、深蹲/硬拉假 Rep 与空间护栏、`status=rendering` 渐进出结果、配额白名单），前端（含全站二级页 TabBar 白名单、二级页吸顶顶栏、`/training/form-check/history` 独立历史页、首页 3 条收口与渐进式动效）已直接落完并跑通 `npm run build`。  
 > **回家在未加密环境拉代码后，按以下优先级逐项白盒审查与微调：**
 
-### P0 · 必查代码质量与隐患（白盒 Code Review）
-1. **逐行白盒总审 `api/app/form_check/` 全目录**（重点文件：`engine.py`、`barbell_tracker.py`、`precheck.py`、`overlay_policy.py`、`joint_angles.py`、`preprocess.py`、`renderer.py`、`diagnosis.py`、`pipeline.py`、`worker.py`、`limits.py`、`analyzers/*.py`、`routers/form_check.py`、`tests/test_form_check.py`）：
-   - 核查是否存在针对今日 4 段样片写死的**过拟合魔数/特判**，能否泛化到不同身高/光线/健身房场景；
-   - 核查 `AGENTS.md` 反硬编码与系统规则/上下文数据分层是否全部合规；
-   - 核查并发锁（`fc:lock`）、额度扣减/退还（含 `needs_confirm` / `rendering` / 取消 / 超时）在异常路径下是否严密无泄漏；
-   - 核查 `tests/test_form_check.py`（72 passed）是否为有效核心逻辑测试而非注水 mock，梳理并瘦身过长的函数或重复分支。
-2. **排查 720p 临时代理片泄漏到 `api/` 根目录的 Bug**：
-   - 公司机收工检查 `git status` 时发现 `api/` 下残留 9 个未删除的 `api/fc_proxy720_*.mp4`（以及旧 `api/gym-fc-uprke6a9.mov`），**本次提交已剔除未入仓**。
-   - 回家立即核查 `preprocess.py` 与 `pipeline.py`：确保代理文件必须落系统临时目录（`tempfile.gettempdir()`，而非当前工作目录 `api/`）且无论正常/异常/取消都在 `finally` 中彻底删除，防止生产磁盘被撑爆。
+### P0 · 必查代码质量与隐患（白盒 Code Review · ✅ 2026-12-25 深夜已全量完成）
+1. **逐行白盒总审 `api/app/form_check/` 全目录（✅ 已完成并收尾）**：
+   - 修复硬拉与高位下拉先向心相位反转（`engine.is_concentric_first` + `renderer._phase_at` / HUD / 物理 m/s 同步修正，相对速度统一按整组峰值）；
+   - 修复深蹲 `pause <= 1.0` 截断导致 `>3s` 假 Rep 过滤成死代码的问题、深蹲单帧缺髋膝误吞整组深度、卧推误报脚踝/膝盖黄灯、硬拉斜前 45° 宽肩误触发转身过滤；
+   - 修复删历史 `done` 任务无条件释锁误放活跃任务锁、`_reject`/`_fail`/入队失败退额漏清 `quota_consumed`、`upload-intent` 异常漏释锁、Worker 同步跑 CPU 堵死 ARQ 循环（改 `asyncio.to_thread` + 启动/API `reap_orphan_form_check_tasks` 孤儿收割）；
+   - 流式化 `local_upload`、`download_to_temp`、`extract_pose_series(keep_raw_frames=False)` 与 `renderer(video_path=)`（51s 视频内存从 ~4.2GB 降至单帧流式），并补通 S3 成品上传与关键帧清理闭环；
+   - H5 补全渲染失败多条提示、`Detail.camera_view`、`<3` 次「样本不足」、`text-warn` token、Web `ObjectURL` 下载与 `web/src/lib/formCheck.ts` 去重；单测扩至 **81 passed** + H5 `tsc -b && vite build` 全绿。
+2. **排查 720p 临时代理片泄漏到 `api/` 根目录的 Bug（✅ 已根治）**：
+   - 根因：`probe_video` / `sample_pose_uniform` / `extract_pose_series` 三处 `cv2.VideoCapture` 均缺 `try...finally: cap.release()`，中途取消在 Windows 锁死句柄导致 `unlink` 静默失败，且 `mkstemp` 无显式目录在受限环境下回落 cwd（`api/`）。
+   - 已统一收口至 `form_check_temp_dir()`（永不落 `api/` 根）、补全所有 `cap.release()` 与异常路径 `tmp_raw` 清理，并在 Worker / API 启动时清理陈旧临时文件。
 
 ### P1 · 实拍体验微调
-1. **卧推画面回退纯净斜 J 轨迹（刚发现的小瑕疵）**：
-   - 最新卧推实拍（任务 `33d1bb3f`，`bench` / `side` / `barbell_plate`）中，叠加的前臂角度直线导致画面里一直有一根直线跟着晃动，影响卧推纯净杠铃轨迹观感。
-   - **修法**：检查 `overlay_policy.py` / `renderer.py` 的 `bench + side/oblique` 策略，**默认关闭卧推逐帧前臂直线**，保持卧推成片 = 纯净斜 J 杠铃轨迹 + 极简 HUD。
-2. **性能与 4 动作回归复核**：
-   - 排查 51 秒深蹲片总耗时（当前 ~43–48s）的分阶段瓶颈（`preprocess / pose / render / diag`）；
-   - 在家复测 4 动作代表片（卧推 / 高位下拉背拍 / 深蹲侧拍 / 硬拉侧拍）与 `status=rendering` 渐进式前后端联调。
+1. **卧推画面回退纯净斜 J 轨迹（✅ 已完成）**：
+   - `overlay_policy.py` 已关闭 `bench + side/oblique` 逐帧前臂直线（并清理 `bench.py` 无用 `forearm_vref`），保持卧推成片 = 纯净斜 J 杠铃轨迹 + 极简 HUD。
+2. **性能与 4 动作回归复核（代码侧 ✅ 已优化，待真机 4 动作实测）**：
+   - `export_form_check_keyframes` 已改为仅解码并绘制 3 张关键帧（省 5～10s 且提前出结论）；`pipeline.py` 已独立记录 `precheck_ms / render_ms / diag_ms` 并保证进度单调递增；
+   - 待本机 Redis 就绪并装好 `torch`/`ultralytics` 后，复测 4 动作代表片与 `status=rendering` 渐进式联调。
 
 ### P2 · 数据库 / 本地环境同步备忘（回家拉代码后操作）
 - **【DB 结构变更】**：`form_check_tasks` 新增了幂等列（`camera_view`、`skip_mismatch_check`、`suggested_mode`、`suggested_reason` 等，走 `db.py` `init_db()` / `_ensure_columns` 自动补列）——回家拉完代码重启 API 即可自动生效，**无需手写 SQL**。

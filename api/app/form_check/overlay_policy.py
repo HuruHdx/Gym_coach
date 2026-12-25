@@ -151,20 +151,9 @@ _POLICY: dict[tuple[str, str], OverlayPolicy] = {
     ("deadlift", "front"): OverlayPolicy(show_path=False, path_style="none", joint_overlays=()),
     ("deadlift", "back"): OverlayPolicy(show_path=False, path_style="none", joint_overlays=()),
     # —— 卧推 ——
-    ("bench", "side"): OverlayPolicy(
-        show_path=True,
-        path_style="primary",
-        joint_overlays=(
-            JointOverlay("vref", ("elbow", "wrist"), label="forearm", near_side=True),
-        ),
-    ),
-    ("bench", "oblique"): OverlayPolicy(
-        show_path=True,
-        path_style="primary",
-        joint_overlays=(
-            JointOverlay("vref", ("elbow", "wrist"), label="forearm", near_side=True),
-        ),
-    ),
+    # 默认纯净斜 J 杠铃轨迹 + 极简 HUD，不叠逐帧前臂直线干扰观感。
+    ("bench", "side"): OverlayPolicy(show_path=True, path_style="primary", joint_overlays=()),
+    ("bench", "oblique"): OverlayPolicy(show_path=True, path_style="primary", joint_overlays=()),
     ("bench", "front"): OverlayPolicy(show_path=True, path_style="subtle", joint_overlays=()),
     ("bench", "back"): OverlayPolicy(show_path=True, path_style="subtle", joint_overlays=()),
 }

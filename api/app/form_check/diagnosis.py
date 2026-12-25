@@ -127,13 +127,13 @@ def velocity_trend_label(speeds: list[float]) -> str | None:
             return "两次向心速度接近"
         return "末次相对首次明显变慢" if drop >= 0.20 else "末次略慢于首次"
 
-    # Front/mid held: first→penultimate may drift mildly; last step crashes.
+    # Front/mid held: flat (<18%) + moderate last drop (≥12%), or mild drift (<35%) + hard last crash (≥25%).
     almost_drop = (arr[0] - arr[-2]) / max(arr[0], 1e-9)
     last_step = (arr[-2] - arr[-1]) / max(arr[-2], 1e-9)
-    if almost_drop < 0.35 and last_step >= 0.25:
-        return "前中段平稳，仅末次明显掉速"
     if almost_drop < 0.18 and last_step >= 0.12:
         return "前中段平稳，仅末次明显掉速"
+    if almost_drop < 0.35 and last_step >= 0.25:
+        return "前中段小幅回落，末次明显掉速"
 
     if n >= 4:
         head = arr[:-2]
@@ -342,7 +342,7 @@ def _posture_fact_lines(mode_m: dict[str, Any], skipped: set[str]) -> list[str]:
 def _tempo_trend_lines(metrics: dict[str, Any]) -> list[str]:
     reps = metrics.get("reps") if isinstance(metrics.get("reps"), list) else []
     speeds = metrics.get("concentric_speeds") if isinstance(metrics.get("concentric_speeds"), list) else []
-    first = float(speeds[0]) if speeds else 0.0
+    peak = max((float(s) for s in speeds if s is not None), default=0.0)
     calibrated = bool(metrics.get("physics_calibrated"))
     lines: list[str] = []
     for i, rep in enumerate(reps):
@@ -356,9 +356,9 @@ def _tempo_trend_lines(metrics: dict[str, Any]) -> list[str]:
         mps = rep.get("concentric_mps")
         if calibrated and mps is not None:
             piece += f"，向心均速 {float(mps):.2f} m/s"
-        elif first > 1e-9 and i < len(speeds):
-            pct = max(0.0, float(speeds[i]) / first * 100.0)
-            piece += f"，相对速度 {pct:.0f}%"
+        elif peak > 1e-9 and i < len(speeds):
+            pct = max(0.0, float(speeds[i]) / peak * 100.0)
+            piece += f"，相对峰值速度 {pct:.0f}%"
         lines.append(piece)
     return lines
 
@@ -374,8 +374,9 @@ def fallback_diagnosis(metrics: dict[str, Any], *, weight_kg: float | None, note
         vl = None
     mode_m = metrics.get("mode_metrics") if isinstance(metrics.get("mode_metrics"), dict) else {}
     bounced = bool(mode_m.get("bounced"))
+    mode = str(metrics.get("mode") or "")
     label = str(metrics.get("label") or "")
-    is_pulldown = label.startswith("高位")
+    is_pulldown = mode == "lat_pulldown" or label.startswith("高位")
     quality_block = _quality_blocks_load_bump(mode_m)
 
     if reps < 3:

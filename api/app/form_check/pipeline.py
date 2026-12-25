@@ -11,11 +11,13 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.config import settings
 from app.db import engine
@@ -26,7 +28,13 @@ from app.form_check.engine import (
     resolve_track_series,
     sample_pose_uniform,
 )
-from app.form_check.limits import clear_progress, refund_quota, release_user_lock, set_progress
+from app.form_check.limits import (
+    clear_progress,
+    get_progress,
+    refund_quota,
+    release_user_lock,
+    set_progress,
+)
 from app.form_check.models import FormCheckTask
 from app.form_check.precheck import (
     VALID_CAMERA_VIEWS,
@@ -38,7 +46,7 @@ from app.form_check.precheck import (
 )
 from app.form_check.preprocess import maybe_proxy_video
 from app.form_check.renderer import export_form_check_keyframes, render_form_check_video
-from app.form_check.storage_ext import download_to_temp, object_size
+from app.form_check.storage_ext import delete_object, download_to_temp, object_size
 from app.form_check.vlm_observer import observe_posture_keyframes
 from app.models import Profile, utcnow
 
@@ -56,6 +64,15 @@ def run_form_check_job(task_id: str) -> None:
     started = time.time()
     user_id = 0
     timing: dict[str, float] = {}
+    prog_lock = threading.Lock()
+    prog_state = {"pct": 0}
+
+    def _report_monotonic(pct: int, label: str) -> None:
+        with prog_lock:
+            clamped = max(prog_state["pct"], min(100, int(pct)))
+            prog_state["pct"] = clamped
+        _report_progress(task_id, clamped, label)
+
     with Session(engine) as session:
         task = session.get(FormCheckTask, task_id)
         if not task:
@@ -65,10 +82,12 @@ def run_form_check_job(task_id: str) -> None:
         session.add(task)
         session.commit()
     # Worker 接手后强制 queue_pos=0；进度从预处理 5% 起递进
-    _report_progress(task_id, 5, "正在预处理视频")
+    _report_monotonic(5, "正在预处理视频")
 
     tmp: Path | None = None
     proxy: Path | None = None
+    prefix: str | None = None
+    early_keyframes: list[dict[str, Any]] = []
     try:
         with Session(engine) as session:
             task = session.get(FormCheckTask, task_id)
@@ -104,7 +123,7 @@ def run_form_check_job(task_id: str) -> None:
             proxy = work_path
 
         # Early uniform 12～16-frame precheck (subject + strong cross-mode) before full CV.
-        _report_progress(task_id, 15, "正在预检画面")
+        _report_monotonic(15, "正在预检画面")
         mode = task_mode(task_id)
         t_pre = time.perf_counter()
         early = sample_pose_uniform(str(work_path), n_frames=14, exercise_mode=mode)
@@ -124,12 +143,13 @@ def run_form_check_job(task_id: str) -> None:
             _reject(task_id, user_id, visual, started=started)
             return
 
-        _report_progress(task_id, 20, "正在识别动作轨迹 · 20%")
+        _report_monotonic(20, "正在识别动作轨迹 · 20%")
         t_pose = time.perf_counter()
         pose = extract_pose_series(
             str(work_path),
             exercise_mode=mode,
-            on_progress=lambda pct, label: _report_progress(task_id, pct, label),
+            on_progress=lambda pct, label: _report_monotonic(pct, label),
+            keep_raw_frames=False,
         )
         timing["pose_ms"] = (time.perf_counter() - t_pose) * 1000.0
         frames = pose["frames"]
@@ -137,7 +157,7 @@ def run_form_check_job(task_id: str) -> None:
         visual_full = visual_precheck(
             frames,
             fps=float(pose["fps"]),
-            raw_frames=pose.get("raw_frames"),
+            raw_frames=pose.get("shake_frames"),
             exercise_mode=mode,
             camera_view=declared_view,
             skip_mismatch_check=True,
@@ -155,7 +175,7 @@ def run_form_check_job(task_id: str) -> None:
             str(work_path),
             frames,
             mode,
-            raw_frames=pose.get("raw_frames"),
+            raw_frames=None,
             fps=float(pose["fps"]),
         )
         visual = refine_precheck_for_plate_track(
@@ -166,7 +186,7 @@ def run_form_check_job(task_id: str) -> None:
             declared_camera_view=declared_view,
         )
         camera_view = str(visual.get("camera_view") or camera_view)
-        _report_progress(task_id, 65, "正在计算次数与速度")
+        _report_monotonic(65, "正在计算次数与速度")
         analyzed = analyze_track(
             ys,
             xs,
@@ -190,7 +210,7 @@ def run_form_check_job(task_id: str) -> None:
         metrics["camera_view"] = camera_view
         metrics["track"] = track_name
         _check_timeout(started)
-        _report_progress(task_id, 65, "正在导出关键帧 · 65%")
+        _report_monotonic(66, "正在导出关键帧 · 66%")
 
         with Session(engine) as session:
             task = session.get(FormCheckTask, task_id)
@@ -215,7 +235,7 @@ def run_form_check_job(task_id: str) -> None:
         # Keep frame_v for HUD burn-in during full render; strip only before final write.
         metrics_persist = {k: v for k, v in metrics.items() if k not in {"frame_v_mps", "frame_a_mps2"}}
         early_keyframes = export_form_check_keyframes(
-            raw_frames=pose["raw_frames"],
+            video_path=str(work_path),
             frames=frames,
             metrics=metrics,
             fps=float(pose["fps"]),
@@ -235,12 +255,13 @@ def run_form_check_job(task_id: str) -> None:
             diagnosis=None,
             started=started,
         )
-        _report_progress(task_id, 68, "结论已出，正在烧录回放 · 68%")
+        _report_monotonic(68, "结论已出，正在烧录回放 · 68%")
 
         def _do_render() -> dict[str, Any] | None:
+            t0 = time.perf_counter()
             try:
-                return render_form_check_video(
-                    raw_frames=pose["raw_frames"],
+                out = render_form_check_video(
+                    video_path=str(work_path),
                     frames=frames,
                     metrics=metrics,
                     fps=float(pose["fps"]),
@@ -248,20 +269,31 @@ def run_form_check_job(task_id: str) -> None:
                     exercise_name=exercise_name,
                     weight_kg=weight_kg,
                     object_prefix=prefix,
-                    on_progress=lambda pct, label: _report_progress(task_id, pct, label),
+                    on_progress=lambda pct, label: _report_monotonic(pct, label),
                 )
+                # 防止在 FFmpeg 编码末尾任务被 DELETE 后把 replay.mp4 重新写回磁盘/S3 留成孤儿
+                try:
+                    _ensure_task_alive(task_id)
+                except TaskCancelled:
+                    _cleanup_rendered_artifacts(prefix, (out or {}).get("keyframes") or [])
+                    raise
+                return out
             except TaskCancelled:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("form_check render failed task=%s", task_id)
                 return None
+            finally:
+                timing["render_ms"] = (time.perf_counter() - t0) * 1000.0
 
         def _do_diagnose() -> dict[str, Any]:
+            t0 = time.perf_counter()
             try:
                 vlm_observations = observe_posture_keyframes(
-                    pose["raw_frames"],
+                    None,
                     metrics.get("reps") or [],
                     exercise_name=exercise_name,
+                    video_path=str(work_path),
                 )
                 return _run_coro(
                     diagnose_form_check(
@@ -280,8 +312,9 @@ def run_form_check_job(task_id: str) -> None:
             except Exception:  # noqa: BLE001
                 log.exception("form_check diagnose failed task=%s", task_id)
                 return fallback_diagnosis(metrics_persist, weight_kg=weight_kg, notes=[])
+            finally:
+                timing["diag_ms"] = (time.perf_counter() - t0) * 1000.0
 
-        t_parallel = time.perf_counter()
         diagnosis: dict[str, Any] | None = None
         rendered: dict[str, Any] | None = None
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -297,12 +330,9 @@ def run_form_check_job(task_id: str) -> None:
                     if fut is fut_diag:
                         diagnosis = fut.result()
                         _patch_diagnosis(task_id, diagnosis)
-                        _report_progress(task_id, 72, "教练结论已就绪，继续烧录回放")
+                        _report_monotonic(72, "教练结论已就绪，继续烧录回放")
                     else:
                         rendered = fut.result()
-        parallel_ms = (time.perf_counter() - t_parallel) * 1000.0
-        timing["render_ms"] = parallel_ms
-        timing["diag_ms"] = parallel_ms
 
         if diagnosis is None:
             diagnosis = fallback_diagnosis(metrics_persist, weight_kg=weight_kg, notes=[])
@@ -311,9 +341,10 @@ def run_form_check_job(task_id: str) -> None:
         elapsed_ms = int((time.time() - started) * 1000)
         timing["total_ms"] = float(elapsed_ms)
         log.info(
-            "form_check timing task=%s preprocess_ms=%.0f pose_ms=%.0f render_ms=%.0f diag_ms=%.0f total_ms=%.0f view=%s mode=%s render_ok=%s",
+            "form_check timing task=%s preprocess_ms=%.0f precheck_ms=%.0f pose_ms=%.0f render_ms=%.0f diag_ms=%.0f total_ms=%.0f view=%s mode=%s render_ok=%s",
             task_id,
             timing.get("preprocess_ms", 0),
+            timing.get("precheck_ms", 0),
             timing.get("pose_ms", 0),
             timing.get("render_ms", 0),
             timing.get("diag_ms", 0),
@@ -346,8 +377,10 @@ def run_form_check_job(task_id: str) -> None:
             rendered_video_url=video_url,
             elapsed_ms=elapsed_ms,
         )
-        _report_progress(task_id, 100, "分析完成")
+        _report_monotonic(100, "分析完成")
     except TaskCancelled:
+        if prefix:
+            _cleanup_rendered_artifacts(prefix, early_keyframes)
         log.info("form check job cancelled mid-run: %s", task_id)
         return
     except TimeoutError:
@@ -396,10 +429,31 @@ def _ensure_task_alive(task_id: str) -> None:
             raise TaskCancelled(task_id)
 
 
+def _cleanup_rendered_artifacts(prefix: str, keyframes: list[dict[str, Any]] | None = None) -> None:
+    """Best-effort remove rendered replay/keyframes when a task was cancelled mid-run."""
+    delete_object(f"{prefix}/replay.mp4")
+    seen: set[str] = set()
+    for kf in keyframes or []:
+        label = str((kf or {}).get("label") or "").strip()
+        if label:
+            key = f"{prefix}/kf_{label}.jpg"
+            if key not in seen:
+                seen.add(key)
+                delete_object(key)
+
+
 def _report_progress(task_id: str, pct: int, label: str) -> None:
     _ensure_task_alive(task_id)
     # Running tasks always expose queue_pos=0 (never fall back via falsy `or`).
-    set_progress(task_id, {"pct": int(pct), "stage_label": label, "queue_pos": 0})
+    set_progress(
+        task_id,
+        {
+            "pct": int(pct),
+            "stage_label": label,
+            "queue_pos": 0,
+            "updated_at": int(time.time()),
+        },
+    )
 
 
 def _save_duration(task_id: str, duration_sec: float) -> None:
@@ -472,7 +526,9 @@ def _reject(task_id: str, user_id: int, visual: dict, *, started: float) -> None
         task.completed_at = utcnow()
         task.suggested_mode = None
         task.suggested_reason = None
-        consumed = task.quota_consumed
+        consumed = bool(task.quota_consumed)
+        if consumed:
+            task.quota_consumed = False
         session.add(task)
         session.commit()
     if consumed:
@@ -511,12 +567,91 @@ def _fail(task_id: str, user_id: int, code: str, message: str, *, refund: bool, 
         task.error_message = message
         task.elapsed_ms = int((time.time() - started) * 1000)
         task.completed_at = utcnow()
-        consumed = task.quota_consumed
+        consumed = bool(task.quota_consumed)
+        if refund and consumed:
+            task.quota_consumed = False
         session.add(task)
         session.commit()
     if refund and consumed:
         refund_quota(user_id)
     set_progress(task_id, {"pct": 100, "stage_label": message, "queue_pos": 0})
+
+
+def reap_orphan_form_check_tasks(*, max_age_sec: int = 300) -> int:
+    """Recover tasks stranded in running/rendering after a worker crash or restart.
+
+    Also garbage-collects abandoned ``uploading`` rows older than 10 minutes.
+    When ``max_age_sec > 0``, tasks with a fresh progress heartbeat (<120s) are
+    spared so long-queued tasks that just started running are never mis-reaped.
+    """
+    cutoff = utcnow() - timedelta(seconds=max(0, int(max_age_sec)))
+    uploading_cutoff = utcnow() - timedelta(seconds=max(600, int(max_age_sec)))
+    heartbeat_window = min(max(30, int(max_age_sec)), 120) if max_age_sec > 0 else 0
+    now_ts = time.time()
+    reaped = 0
+    cleaned_uploading = 0
+    refund_users: list[tuple[int, str]] = []
+    with Session(engine) as session:
+        stmt = select(FormCheckTask).where(col(FormCheckTask.status).in_(["running", "rendering"]))
+        if max_age_sec > 0:
+            stmt = stmt.where(FormCheckTask.created_at <= cutoff)
+        rows = session.exec(stmt).all()
+        for task in rows:
+            if heartbeat_window > 0:
+                prog = get_progress(task.id) or {}
+                updated_at = prog.get("updated_at")
+                if isinstance(updated_at, (int, float)) and (now_ts - float(updated_at)) < heartbeat_window:
+                    continue
+            reaped += 1
+            if task.status == "rendering" and task.metrics_json:
+                notes = list(task.precheck_notes or [])
+                if RENDER_FAIL_NOTE not in notes:
+                    notes.append(RENDER_FAIL_NOTE)
+                task.status = "done"
+                task.precheck_notes = notes
+                task.error_code = None
+                task.error_message = None
+                task.completed_at = utcnow()
+                if not task.ai_diagnosis_json:
+                    task.ai_diagnosis_json = fallback_diagnosis(
+                        dict(task.metrics_json or {}),
+                        weight_kg=task.weight_kg,
+                        notes=[],
+                    )
+                session.add(task)
+                refund_users.append((task.user_id, ""))
+                clear_progress(task.id)
+                continue
+            consumed = bool(task.quota_consumed)
+            if consumed:
+                task.quota_consumed = False
+            task.status = "failed"
+            task.error_code = "worker_interrupted"
+            task.error_message = "分析服务重启导致任务中断，本次额度已退还，请重新上传"
+            task.completed_at = utcnow()
+            session.add(task)
+            refund_users.append((task.user_id, "refund" if consumed else ""))
+            clear_progress(task.id)
+
+        stale_uploads = session.exec(
+            select(FormCheckTask).where(
+                FormCheckTask.status == "uploading",
+                FormCheckTask.created_at <= uploading_cutoff,
+            )
+        ).all()
+        for dead in stale_uploads:
+            cleaned_uploading += 1
+            delete_object(dead.source_object_key)
+            clear_progress(dead.id)
+            session.delete(dead)
+
+        if reaped or cleaned_uploading:
+            session.commit()
+    for uid, action in refund_users:
+        if action == "refund":
+            refund_quota(uid)
+        release_user_lock(uid)
+    return reaped
 
 
 def _persist_rendering(

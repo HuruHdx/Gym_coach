@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 import secrets
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -35,7 +37,7 @@ from app.form_check.storage_ext import (
     delete_object,
     object_exists,
     storage_backend,
-    write_object_stream,
+    write_object_async_stream,
 )
 from app.models import utcnow
 from app.time_utils import utc_iso
@@ -48,6 +50,10 @@ CAMERA_VIEWS = {"side", "oblique", "front", "back"}
 # rendering = 指标/诊断已可见、720p 仍在烧录（仍占并发锁，删除可退额度）。
 ACTIVE = {"uploading", "queued", "running", "rendering"}
 TERMINAL_PCT = {"done", "rejected", "failed", "needs_confirm"}
+MAX_WEIGHT_KG = 600.0
+# 上传超时 120s 后仍停留在 uploading 且无排队/运行任务的记录，可视作断传僵尸并自动清理重获锁
+STALE_UPLOADING_RECLAIM_SEC = 125
+STALE_UPLOADING_GC_SEC = 600
 
 
 class UploadIntentIn(BaseModel):
@@ -169,6 +175,51 @@ def _task_out(session: Session, task: FormCheckTask, *, detail: bool = False) ->
     return payload
 
 
+def _has_live_blocking_task(session: Session, user_id: int) -> bool:
+    """True when user has a queued/running/rendering task or a fresh (<125s) uploading task."""
+    live_running = session.exec(
+        select(func.count())
+        .select_from(FormCheckTask)
+        .where(
+            FormCheckTask.user_id == user_id,
+            col(FormCheckTask.status).in_(["queued", "running", "rendering"]),
+        )
+    ).one()
+    if int(live_running or 0) > 0:
+        return True
+    fresh_cutoff = utcnow() - timedelta(seconds=STALE_UPLOADING_RECLAIM_SEC)
+    fresh_uploading = session.exec(
+        select(func.count())
+        .select_from(FormCheckTask)
+        .where(
+            FormCheckTask.user_id == user_id,
+            FormCheckTask.status == "uploading",
+            FormCheckTask.created_at > fresh_cutoff,
+        )
+    ).one()
+    return int(fresh_uploading or 0) > 0
+
+
+def _cleanup_stale_uploading(session: Session, user_id: int, *, older_than_sec: int) -> int:
+    """Remove abandoned uploading rows older than ``older_than_sec`` for this user."""
+    cutoff = utcnow() - timedelta(seconds=max(1, int(older_than_sec)))
+    rows = session.exec(
+        select(FormCheckTask).where(
+            FormCheckTask.user_id == user_id,
+            FormCheckTask.status == "uploading",
+            FormCheckTask.created_at <= cutoff,
+        )
+    ).all()
+    if not rows:
+        return 0
+    for row in rows:
+        delete_object(row.source_object_key)
+        clear_progress(row.id)
+        session.delete(row)
+    session.commit()
+    return len(rows)
+
+
 @router.post("/upload-intent")
 def upload_intent(
     body: UploadIntentIn,
@@ -180,6 +231,11 @@ def upload_intent(
     declared_view = (body.camera_view or "").strip() or None
     if declared_view is not None and declared_view not in CAMERA_VIEWS:
         raise HTTPException(status_code=400, detail="请选择侧面、斜侧、正面或背面视角")
+    weight_kg: float | None = None
+    if body.weight_kg is not None:
+        if not math.isfinite(body.weight_kg) or body.weight_kg <= 0 or body.weight_kg > MAX_WEIGHT_KG:
+            raise HTTPException(status_code=400, detail="负重请填写 0～600kg 之间的有效数字")
+        weight_kg = round(float(body.weight_kg), 2)
     if body.duration_sec < CLIENT_MIN_DURATION_SEC:
         raise HTTPException(status_code=400, detail="视频太短，请拍完整的一组动作")
     if body.duration_sec > CLIENT_MAX_DURATION_SEC:
@@ -196,33 +252,47 @@ def upload_intent(
         raise HTTPException(status_code=429, detail="当前分析高峰，请 2 分钟后再试")
     if quota_left(user.id) <= 0:
         raise HTTPException(status_code=429, detail="今天的分析次数已用完，明天再来")
+    # 顺手清理该用户超过 10 分钟的废弃 uploading 记录，防历史列表残留僵尸条
+    _cleanup_stale_uploading(session, user.id, older_than_sec=STALE_UPLOADING_GC_SEC)
     if not acquire_user_lock(user.id):
-        raise HTTPException(status_code=429, detail="你有一条分析还在进行，请等它完成")
+        # 仅在无排队/运行中任务且确实存在已超时的陈旧 uploading 断传记录时，自动清理并重获锁
+        if not _has_live_blocking_task(session, user.id) and _cleanup_stale_uploading(
+            session, user.id, older_than_sec=STALE_UPLOADING_RECLAIM_SEC
+        ):
+            release_user_lock(user.id)
+            if not acquire_user_lock(user.id):
+                raise HTTPException(status_code=429, detail="你有一条分析还在进行，请等它完成")
+        else:
+            raise HTTPException(status_code=429, detail="你有一条分析还在进行，请等它完成")
 
     suffix = Path(body.filename).suffix.lower() or ".mp4"
-    task = FormCheckTask(
-        user_id=user.id,
-        status="uploading",
-        exercise_mode=body.exercise_mode,
-        exercise_name=(body.exercise_name or "").strip() or None,
-        exercise_id=(body.exercise_id or "").strip() or None,
-        weight_kg=body.weight_kg,
-        theme=normalize_theme(body.theme),
-        camera_view=declared_view,
-        upload_token=secrets.token_urlsafe(24),
-    )
-    session.add(task)
-    session.commit()
-    session.refresh(task)
-    task.source_object_key = f"form-check/{user.id}/{task.id}/source{suffix}"
-    session.add(task)
-    session.commit()
+    try:
+        task = FormCheckTask(
+            user_id=user.id,
+            status="uploading",
+            exercise_mode=body.exercise_mode,
+            exercise_name=(body.exercise_name or "").strip() or None,
+            exercise_id=(body.exercise_id or "").strip() or None,
+            weight_kg=weight_kg,
+            theme=normalize_theme(body.theme),
+            camera_view=declared_view,
+            upload_token=secrets.token_urlsafe(24),
+        )
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        task.source_object_key = f"form-check/{user.id}/{task.id}/source{suffix}"
+        session.add(task)
+        session.commit()
 
-    signed = create_presigned_put_url(
-        task.source_object_key,
-        content_type=body.content_type or "video/mp4",
-        upload_token=task.upload_token,
-    )
+        signed = create_presigned_put_url(
+            task.source_object_key,
+            content_type=body.content_type or "video/mp4",
+            upload_token=task.upload_token,
+        )
+    except Exception:
+        release_user_lock(user.id)
+        raise
     return {
         "task_id": task.id,
         "upload_url": signed["upload_url"],
@@ -240,20 +310,15 @@ async def local_upload(token: str, request: Request, session: Session = Depends(
         raise HTTPException(status_code=404, detail="上传凭证无效或已过期")
 
     max_bytes = int(settings.form_check_max_bytes)
-    written = 0
-    dest_chunks: list[bytes] = []
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        written += len(chunk)
-        if written > max_bytes:
-            delete_object(task.source_object_key)
-            raise HTTPException(status_code=400, detail="视频超过 310MB，请先压缩或裁短后再传")
-        dest_chunks.append(chunk)
     try:
-        write_object_stream(task.source_object_key, dest_chunks, max_bytes=max_bytes)
+        written = await write_object_async_stream(
+            task.source_object_key,
+            request.stream(),
+            max_bytes=max_bytes,
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        delete_object(task.source_object_key)
+        raise HTTPException(status_code=400, detail="视频超过 310MB，请先压缩或裁短后再传") from exc
     return {"ok": True, "bytes": written}
 
 
@@ -283,6 +348,7 @@ def submit_task(
         enqueue_form_check(task.id)
     except Exception as exc:  # noqa: BLE001
         task.status = "failed"
+        task.quota_consumed = False
         task.error_code = "queue_unavailable"
         task.error_message = "分析队列暂时不可用，请稍后重试"
         task.completed_at = utcnow()
@@ -352,6 +418,7 @@ def confirm_task(
         enqueue_form_check(task.id)
     except Exception as exc:  # noqa: BLE001
         task.status = "failed"
+        task.quota_consumed = False
         task.error_code = "queue_unavailable"
         task.error_message = "分析队列暂时不可用，请稍后重试"
         task.completed_at = utcnow()
@@ -396,27 +463,53 @@ def get_task(
     return _task_out(session, task, detail=True)
 
 
+def _keyframe_object_key(kf: dict[str, Any], prefix: str) -> str | None:
+    url = str((kf or {}).get("url") or "").strip()
+    if url.startswith("/static/"):
+        return url[len("/static/") :]
+    s3_base = (settings.s3_public_base_url or "").rstrip("/")
+    if s3_base and url.startswith(s3_base + "/"):
+        return url[len(s3_base) + 1 :]
+    label = str((kf or {}).get("label") or "").strip()
+    if label:
+        return f"{prefix}/kf_{label}.jpg"
+    return None
+
+
 @router.delete("/tasks/{task_id}")
 def delete_task(
     task_id: str,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
-    """随时取消/删除本人任务：任意状态均可，并释放锁、清进度；进行中已扣额度则退还。"""
+    """随时取消/删除本人任务：任意状态均可；仅在无其它活跃任务或自身活跃时释放锁，防删历史记录误放运行中任务的锁。"""
     task = _owned(session, task_id, user.id)
     status = task.status
     consumed = bool(task.quota_consumed)
     prefix = f"form-check/{task.user_id}/{task.id}"
     delete_object(task.source_object_key)
     delete_object(f"{prefix}/replay.mp4")
+    deleted_kf_keys: set[str] = set()
     for kf in task.keyframes_json or []:
-        url = str((kf or {}).get("url") or "")
-        if url.startswith("/static/"):
-            delete_object(url[len("/static/") :])
+        key = _keyframe_object_key(kf or {}, prefix)
+        if key and key not in deleted_kf_keys:
+            deleted_kf_keys.add(key)
+            delete_object(key)
     session.delete(task)
     session.commit()
-    # 任意状态都释放锁并清进度，避免取消后仍占并发位或界面卡在旧进度
-    release_user_lock(user.id)
+
+    has_other_active = bool(
+        session.exec(
+            select(func.count())
+            .select_from(FormCheckTask)
+            .where(
+                FormCheckTask.user_id == user.id,
+                col(FormCheckTask.status).in_(list(ACTIVE)),
+            )
+        ).one()
+    )
+    if status in ACTIVE or not has_other_active:
+        release_user_lock(user.id)
     clear_progress(task_id)
     # needs_confirm 暂停时已退还额度（quota_consumed=False），此处不重复退还
     if status in ACTIVE and consumed:

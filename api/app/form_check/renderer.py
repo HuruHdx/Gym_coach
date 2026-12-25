@@ -6,7 +6,9 @@ and alpha-blitted with NumPy; glow blur runs on a half-res trail ROI only.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,14 @@ from app.form_check.overlay_policy import (
     resolve_joint_names,
     resolve_overlay_policy,
 )
-from app.form_check.storage_ext import local_path_for, public_url_for, save_public_asset
+from app.form_check.storage_ext import (
+    form_check_temp_dir,
+    local_path_for,
+    public_url_for,
+    save_public_asset,
+    save_public_file,
+    storage_backend,
+)
 from app.services.media_clip import resolve_ffmpeg
 
 THEMES: dict[str, dict[str, str]] = {
@@ -111,7 +120,8 @@ def normalize_theme(theme: str | None) -> str:
 
 def export_form_check_keyframes(
     *,
-    raw_frames: list[Any],
+    raw_frames: list[Any] | None = None,
+    video_path: str | None = None,
     frames: list[dict[str, Any]],
     metrics: dict[str, Any],
     fps: float,
@@ -120,9 +130,10 @@ def export_form_check_keyframes(
     weight_kg: float | None,
     object_prefix: str,
 ) -> list[dict[str, Any]]:
-    """Burn overlay on keyframe indices only (full trail walk, no video encode)."""
+    """Burn overlay on keyframe indices only (fast path: skips drawing non-keyframes)."""
     out = render_form_check_video(
         raw_frames=raw_frames,
+        video_path=video_path,
         frames=frames,
         metrics=metrics,
         fps=fps,
@@ -135,9 +146,40 @@ def export_form_check_keyframes(
     return list(out.get("keyframes") or [])
 
 
+def _advance_joint_smoother(
+    frame: dict[str, Any],
+    policy: OverlayPolicy,
+    *,
+    src_w: int,
+    src_h: int,
+    scale_x: float,
+    scale_y: float,
+    smoother: _JointHoldSmoother,
+) -> None:
+    """Keep joint EMA / occlusion hold state warm on non-rendered frames."""
+    if not policy.joint_overlays or not frame:
+        return
+    side = ja.near_side(frame)
+    seen: set[str] = set()
+    for ov in policy.joint_overlays:
+        for name in resolve_joint_names(ov, side):
+            if name in seen:
+                continue
+            seen.add(name)
+            smoother.resolve_px(
+                frame,
+                name,
+                src_w=src_w,
+                src_h=src_h,
+                scale_x=scale_x,
+                scale_y=scale_y,
+            )
+
+
 def render_form_check_video(
     *,
-    raw_frames: list[Any],
+    raw_frames: list[Any] | None = None,
+    video_path: str | None = None,
     frames: list[dict[str, Any]],
     metrics: dict[str, Any],
     fps: float,
@@ -156,10 +198,32 @@ def render_form_check_video(
     hi2 = _bgr(palette["hi2"])
     ecc = _bgr(palette["ecc"])
     fps = max(1.0, float(fps))
-    if not raw_frames:
-        raise RuntimeError("没有可渲染画面")
+    use_stream = not raw_frames
+    cap = None
+    if use_stream:
+        if not video_path:
+            raise RuntimeError("没有可渲染画面")
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            cap.release()
+            raise RuntimeError("没有可渲染画面")
+        src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        cap_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        frame_total = len(frames) if frames else cap_count
+        if src_w <= 0 or src_h <= 0 or frame_total <= 0:
+            ok0, probe_frame = cap.read()
+            if not ok0 or probe_frame is None:
+                cap.release()
+                raise RuntimeError("没有可渲染画面")
+            src_h, src_w = probe_frame.shape[:2]
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0.0)
+            frame_total = max(1, len(frames) or cap_count or 1)
+    else:
+        assert raw_frames is not None
+        src_h, src_w = raw_frames[0].shape[:2]
+        frame_total = len(raw_frames)
 
-    src_h, src_w = raw_frames[0].shape[:2]
     out_w, out_h = _short_side_size(src_w, src_h, OUTPUT_SHORT_SIDE)
     scale_x = out_w / float(src_w)
     scale_y = out_h / float(src_h)
@@ -175,12 +239,15 @@ def render_form_check_video(
     # Only draw path inside the formal working set (no walk-in white streak).
     ww = metrics.get("work_window") if isinstance(metrics.get("work_window"), list) else None
     trail_lo = int(ww[0]) if ww and len(ww) >= 2 else 0
-    trail_hi = int(ww[1]) if ww and len(ww) >= 2 else (len(raw_frames) - 1)
-    concentric = "up"
-    if (metrics.get("label") or "").startswith("高位"):
-        concentric = "down"
+    trail_hi = int(ww[1]) if ww and len(ww) >= 2 else (frame_total - 1)
 
     mode = _mode_from_metrics(metrics)
+    concentric = "down" if mode == "lat_pulldown" else "up"
+    concentric_first = (
+        bool(metrics["concentric_first"])
+        if "concentric_first" in metrics
+        else mode in {"deadlift", "lat_pulldown"}
+    )
     policy = resolve_overlay_policy(
         mode,
         str(metrics.get("camera_view") or "side"),
@@ -221,15 +288,25 @@ def render_form_check_video(
     hud_cache_key: tuple[Any, ...] | None = None
     hud_rgba: np.ndarray | None = None
 
-    kf_wanted = _keyframe_indices(reps, len(raw_frames))
+    kf_wanted = _keyframe_indices(reps, frame_total)
+    kf_set = set(kf_wanted)
     keyframe_bufs: dict[int, Any] = {}
-    last_kf = max(kf_wanted) if kf_wanted else (len(raw_frames) - 1)
+    last_kf = max(kf_wanted) if kf_wanted else (frame_total - 1)
 
     writer = None
     tmp_raw: Path | None = None
+    tmp_s3_out: Path | None = None
     if not keyframes_only:
-        tmp_raw = Path(local_path_for(f"{object_prefix}/_raw.mp4"))
-        tmp_raw.parent.mkdir(parents=True, exist_ok=True)
+        fd, raw_name = tempfile.mkstemp(
+            prefix="fc_raw_",
+            suffix=".mp4",
+            dir=str(form_check_temp_dir()),
+        )
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        tmp_raw = Path(raw_name)
         writer = cv2.VideoWriter(
             str(tmp_raw),
             cv2.VideoWriter_fourcc(*"mp4v"),
@@ -237,32 +314,61 @@ def render_form_check_video(
             (out_w, out_h),
         )
         if not writer.isOpened():
+            if cap is not None:
+                cap.release()
+            tmp_raw.unlink(missing_ok=True)
             raise RuntimeError("无法创建视频写入器")
 
-    total = max(1, len(raw_frames))
+    total = max(1, frame_total)
     last_bucket = -1
     # ~0.35–0.5s hold at typical render fps; EMA keeps bilateral chains from blinking.
     joint_hold = _JointHoldSmoother(hold_frames=max(4, int(round(fps * 0.4))), alpha=0.42)
     hud_safe_bottom = margin + box_h + int(12 * scale)
-    loop_start = int(trail_lo) if keyframes_only else 0
-    loop_end = min(len(raw_frames) - 1, int(last_kf)) if keyframes_only else (len(raw_frames) - 1)
+    loop_start = min(trail_lo, min(kf_wanted)) if (keyframes_only and kf_wanted) else 0
+    loop_end = min(frame_total - 1, int(last_kf)) if keyframes_only else (frame_total - 1)
+    loop_ok = False
     try:
         for i in range(loop_start, loop_end + 1):
-            src = raw_frames[i]
-            # Single working buffer per frame (resize OR copy — never both + full-frame blend).
-            if need_resize:
-                canvas = cv2.resize(src, (out_w, out_h), interpolation=cv2.INTER_AREA)
-            else:
-                canvas = src.copy()
-
             fr = frames[i] if i < len(frames) else {}
             x = fr.get("x")
             y = fr.get("y")
-            phase = _phase_at(i, reps)
+            phase = _phase_at(i, reps, concentric_first=concentric_first, fps=fps)
             if policy.show_path and x is not None and y is not None and trail_lo <= i <= trail_hi:
                 px = int(float(x) * src_w * scale_x)
                 py = int(float(y) * src_h * scale_y)
                 trail.append((px, py, phase))
+
+            if keyframes_only and i not in kf_set:
+                _advance_joint_smoother(
+                    fr,
+                    policy,
+                    src_w=src_w,
+                    src_h=src_h,
+                    scale_x=scale_x,
+                    scale_y=scale_y,
+                    smoother=joint_hold,
+                )
+                continue
+
+            if use_stream:
+                assert cap is not None
+                if keyframes_only:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, float(i))
+                ok, src = cap.read()
+                if not ok or src is None:
+                    if keyframes_only:
+                        continue
+                    break
+            else:
+                assert raw_frames is not None
+                src = raw_frames[i]
+
+            # Single working buffer per frame (resize OR copy — never both + full-frame blend).
+            if need_resize or src.shape[1] != out_w or src.shape[0] != out_h:
+                canvas = cv2.resize(src, (out_w, out_h), interpolation=cv2.INTER_AREA)
+            else:
+                canvas = src.copy()
+
             if policy.show_path and policy.path_style != "none" and trail:
                 path_hi, path_hi2 = (hi, hi2) if policy.path_style == "primary" else (ecc, ecc)
                 _draw_trail(canvas, trail, path_hi, path_hi2, ecc)
@@ -285,7 +391,9 @@ def render_form_check_video(
             rep_n = _rep_at(i, reps)
             live_v = float(frame_v[i]) if i < len(frame_v) else None
             show_mps = calibrated and phase == "concentric" and live_v is not None
-            phase_sec = _phase_elapsed_sec(i, reps, phase, fps)
+            phase_sec = _phase_elapsed_sec(
+                i, reps, phase, fps, concentric_first=concentric_first
+            )
             live_mps = _signed_speed_for_hud(live_v, phase, concentric) if show_mps else None
             rel_pct = _relative_speed_pct(reps, rep_n, metrics.get("concentric_speeds") or [])
 
@@ -298,6 +406,7 @@ def render_form_check_video(
                 live_mps=live_mps,
                 rel_pct=rel_pct,
                 use_zh=use_zh,
+                mode=mode,
             )
             key = (line1, line2, line3, bool(line3_warn))
             if key != hud_cache_key or hud_rgba is None:
@@ -317,7 +426,7 @@ def render_form_check_video(
             _alpha_blit(canvas, hud_rgba, hud_xy)
             _alpha_blit(canvas, wm_patch, wm_xy)
 
-            if i in kf_wanted:
+            if i in kf_set:
                 _annotate_keyframe_angles(
                     canvas,
                     mode_m,
@@ -335,13 +444,18 @@ def render_form_check_video(
                 bucket = int(ratio * 10)
                 if bucket != last_bucket:
                     last_bucket = bucket
-                    pct = 65 + int(ratio * 23)
+                    pct = 68 + int(ratio * 28)
                     on_progress(pct, f"正在烧录轨迹回放 · {pct}%")
+        loop_ok = True
     finally:
+        if cap is not None:
+            cap.release()
         if writer is not None:
             writer.release()
+        if not loop_ok and tmp_raw is not None:
+            tmp_raw.unlink(missing_ok=True)
 
-    keyframes = _save_keyframes_from_bufs(keyframe_bufs, kf_wanted, object_prefix)
+    keyframes = _save_keyframes_from_bufs(keyframe_bufs, kf_wanted, object_prefix, mode=mode)
     if keyframes_only:
         return {
             "rendered_video_url": None,
@@ -353,12 +467,30 @@ def render_form_check_video(
 
     assert tmp_raw is not None
     out_key = f"{object_prefix}/replay.mp4"
-    out_path = local_path_for(out_key)
-    _encode_h264(tmp_raw, out_path)
-    tmp_raw.unlink(missing_ok=True)
-    url = public_url_for(out_key)
-    if public_url_for(out_key).startswith("/static/"):
-        url = f"/static/{out_key}"
+    try:
+        if storage_backend() == "s3":
+            fd_out, out_name = tempfile.mkstemp(
+                prefix="fc_h264_",
+                suffix=".mp4",
+                dir=str(form_check_temp_dir()),
+            )
+            try:
+                os.close(fd_out)
+            except OSError:
+                pass
+            tmp_s3_out = Path(out_name)
+            _encode_h264(tmp_raw, tmp_s3_out)
+            url = save_public_file(tmp_s3_out, out_key, "video/mp4")
+        else:
+            out_path = local_path_for(out_key)
+            _encode_h264(tmp_raw, out_path)
+            url = public_url_for(out_key)
+            if url.startswith("/static/"):
+                url = f"/static/{out_key}"
+    finally:
+        tmp_raw.unlink(missing_ok=True)
+        if tmp_s3_out is not None:
+            tmp_s3_out.unlink(missing_ok=True)
     return {
         "rendered_video_url": url,
         "keyframes": keyframes,
@@ -378,21 +510,39 @@ def _short_side_size(width: int, height: int, short_side: int = OUTPUT_SHORT_SID
     return out_w, out_h
 
 
-def _phase_at(idx: int, reps: list[dict[str, Any]]) -> str:
+def _phase_at(
+    idx: int,
+    reps: list[dict[str, Any]],
+    *,
+    concentric_first: bool = False,
+    fps: float = 30.0,
+) -> str:
     if not reps:
         return "idle"
     if idx > int(reps[-1]["end_idx"]):
         return "done"
     if idx < int(reps[0]["start_idx"]):
         return "idle"
+    fps = max(1.0, float(fps))
     for rep in reps:
         if int(rep["start_idx"]) <= idx <= int(rep["end_idx"]):
             bottom = int(rep["bottom_idx"])
             pause_sec = float(rep.get("pause_sec") or 0)
-            band = max(1, int(round(pause_sec * 15 / 2)) if pause_sec > 0 else 1)
+            band = max(1, int(round(pause_sec * fps / 2.0)) if pause_sec > 0 else 1)
             if abs(idx - bottom) <= band:
                 return "pause"
-            con_start = int(rep.get("con_start_idx") or bottom)
+            if concentric_first:
+                if idx < bottom:
+                    return "concentric"
+                ecc_start = int(
+                    rep["ecc_start_idx"] if rep.get("ecc_start_idx") is not None else bottom
+                )
+                if idx >= ecc_start:
+                    return "eccentric"
+                return "pause"
+            con_start = int(
+                rep["con_start_idx"] if rep.get("con_start_idx") is not None else bottom
+            )
             if idx < bottom:
                 return "eccentric"
             if idx >= con_start:
@@ -409,7 +559,14 @@ def _rep_at(idx: int, reps: list[dict[str, Any]]) -> int:
     return n
 
 
-def _phase_elapsed_sec(idx: int, reps: list[dict[str, Any]], phase: str, fps: float) -> float:
+def _phase_elapsed_sec(
+    idx: int,
+    reps: list[dict[str, Any]],
+    phase: str,
+    fps: float,
+    *,
+    concentric_first: bool = False,
+) -> float:
     fps = max(1.0, float(fps))
     if phase in {"idle", "done"} or not reps:
         return 0.0
@@ -417,13 +574,24 @@ def _phase_elapsed_sec(idx: int, reps: list[dict[str, Any]], phase: str, fps: fl
         if int(rep["start_idx"]) <= idx <= int(rep["end_idx"]):
             start = int(rep["start_idx"])
             bottom = int(rep["bottom_idx"])
-            con_start = int(rep.get("con_start_idx") or bottom)
-            if phase == "eccentric":
-                return max(0.0, (idx - start) / fps)
             if phase == "pause":
                 return max(0.0, abs(idx - bottom) / fps)
-            if phase == "concentric":
-                return max(0.0, (idx - con_start) / fps)
+            if concentric_first:
+                ecc_start = int(
+                    rep["ecc_start_idx"] if rep.get("ecc_start_idx") is not None else bottom
+                )
+                if phase == "concentric":
+                    return max(0.0, (idx - start) / fps)
+                if phase == "eccentric":
+                    return max(0.0, (idx - ecc_start) / fps)
+            else:
+                con_start = int(
+                    rep["con_start_idx"] if rep.get("con_start_idx") is not None else bottom
+                )
+                if phase == "eccentric":
+                    return max(0.0, (idx - start) / fps)
+                if phase == "concentric":
+                    return max(0.0, (idx - con_start) / fps)
     return 0.0
 
 
@@ -438,10 +606,11 @@ def _signed_speed_for_hud(v: float | None, phase: str, concentric: str) -> float
 
 
 def _relative_speed_pct(reps: list[dict[str, Any]], rep_n: int, speeds: list[float]) -> float | None:
+    del reps
     if not speeds or rep_n <= 0 or rep_n > len(speeds):
         return None
-    first = float(speeds[0]) or 1e-9
-    return max(0.0, min(100.0, float(speeds[rep_n - 1]) / first * 100.0))
+    peak = max((float(s) for s in speeds if s is not None), default=0.0) or 1e-9
+    return max(0.0, min(100.0, float(speeds[rep_n - 1]) / peak * 100.0))
 
 
 def _hud_speed_line(
@@ -451,14 +620,23 @@ def _hud_speed_line(
     live_mps: float | None,
     rel_pct: float | None,
     use_zh: bool,
+    mode: str = "",
 ) -> tuple[str, bool]:
     """Humanized speed HUD line + warn flag when concentric hold < 65%."""
     if phase == "eccentric":
+        if mode == "lat_pulldown":
+            return ("控制回放" if use_zh else "Control return", False)
         return ("控制下放" if use_zh else "Control down", False)
     if phase == "pause":
+        if mode == "deadlift":
+            return ("顶峰锁定" if use_zh else "Lockout", False)
+        if mode == "lat_pulldown":
+            return ("底部挤压" if use_zh else "Peak squeeze", False)
         return ("底部停顿" if use_zh else "Bottom pause", False)
     if phase != "concentric":
-        tip = "出杠准备" if use_zh else "Ready"
+        tip = "准备" if mode in {"deadlift", "lat_pulldown"} else "出杠准备"
+        if not use_zh:
+            tip = "Ready"
         if phase == "done":
             tip = "完成" if use_zh else "Done"
         return tip, False
@@ -475,6 +653,9 @@ def _hud_speed_line(
 
 
 def _mode_from_metrics(metrics: dict[str, Any]) -> str:
+    explicit = str(metrics.get("mode") or "").strip()
+    if explicit in {"squat", "deadlift", "bench", "lat_pulldown"}:
+        return explicit
     label = str(metrics.get("label") or "")
     if label.startswith("高位"):
         return "lat_pulldown"
@@ -961,10 +1142,12 @@ def _save_keyframes_from_bufs(
     bufs: dict[int, Any],
     order: list[int],
     prefix: str,
+    *,
+    mode: str = "",
 ) -> list[dict[str, Any]]:
     import cv2
 
-    labels = ("bottom", "lockout", "last", "mid")
+    labels = ("top", "bottom", "last", "mid") if mode == "deadlift" else ("bottom", "lockout", "last", "mid")
     out = []
     for i, idx in enumerate(order):
         frame = bufs.get(idx)
@@ -984,8 +1167,7 @@ def _encode_h264(src: Path, dest: Path) -> None:
     ffmpeg = resolve_ffmpeg()
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not ffmpeg:
-        dest.write_bytes(src.read_bytes())
-        return
+        raise RuntimeError("ffmpeg 不可用，无法生成 H.264 回放视频")
     cmd = [
         ffmpeg,
         "-y",
@@ -1005,8 +1187,9 @@ def _encode_h264(src: Path, dest: Path) -> None:
         str(dest),
     ]
     proc = subprocess.run(cmd, capture_output=True, timeout=90)
-    if proc.returncode != 0 or not dest.is_file():
-        dest.write_bytes(src.read_bytes())
+    if proc.returncode != 0 or not dest.is_file() or dest.stat().st_size < 1024:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"H.264 编码失败 rc={proc.returncode}")
 
 
 def _bgr(hex_color: str) -> tuple[int, int, int]:

@@ -45,6 +45,7 @@ def maybe_proxy_video(
     and delete any partial proxy.
     """
     from app.form_check.precheck import probe_video
+    from app.form_check.storage_ext import form_check_temp_dir
     from app.services.media_clip import resolve_ffmpeg
 
     started = time.perf_counter()
@@ -56,7 +57,11 @@ def maybe_proxy_video(
         log.warning("form_check preprocess skipped: ffmpeg unavailable")
         return src, probe, (time.perf_counter() - started) * 1000.0
 
-    fd, dest_name = tempfile.mkstemp(prefix="fc_proxy720_", suffix=".mp4")
+    fd, dest_name = tempfile.mkstemp(
+        prefix="fc_proxy720_",
+        suffix=".mp4",
+        dir=str(form_check_temp_dir()),
+    )
     dest = Path(dest_name)
     try:
         import os
