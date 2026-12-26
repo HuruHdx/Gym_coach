@@ -1,864 +1,2999 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Agent Harness 蓝图（v2.3.3）</title>
+<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v2.7.1）</title>
 <style>
-  :root {
-    --bg: #f6f8fb;
+  /* ==========================================================================
+     GymCoach Architecture Blueprint · v2.7.1 (C+A Synced)
+     Design Tokens: Crisp Architectural Daylight (Default) & Shadow Glacier Dark
+     Zero external dependencies · Zero color-mix() · HiDPI Export & Print Ready
+     ========================================================================== */
+  :root,
+  [data-theme="light"] {
+    --bg-canvas: #f3f6fa;
+    --bg-grid-dot: rgba(15, 23, 42, 0.075);
     --surface: #ffffff;
-    --surface-soft: #f8fafc;
-    --ink: #0f172a;
+    --surface-elevated: #ffffff;
+    --surface-subtle: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --mask: rgba(15, 23, 42, 0.36);
+
+    --ink-1: #0f172a;
     --ink-2: #334155;
     --ink-3: #64748b;
-    --border: #e2e8f0;
-    --border-strong: #cbd5e1;
+    --ink-muted: #94a3b8;
 
-    --blue: #2563eb;
-    --blue-bg: #eff6ff;
-    --blue-bd: #bfdbfe;
+    --line: #dbe3ef;
+    --line-strong: #cbd5e1;
 
-    --indigo: #4f46e5;
-    --indigo-bg: #eef2ff;
-    --indigo-bd: #c7d2fe;
+    /* Track 1: Real-time Agentic Main Track (Cobalt / Glacier) */
+    --t1-lane-bg: #f7faff;
+    --t1-lane-bd: #bfd6f8;
+    --t1-header-bg: #eaf2ff;
+    --t1-accent: #1d4ed8;
+    --t1-accent-soft: #dbeafe;
+    --t1-node-bd: #93c5fd;
+    --t1-core-bg: #eff6ff;
+    --t1-core-bd: #2563eb;
 
-    --emerald: #059669;
-    --emerald-bg: #ecfdf5;
-    --emerald-bd: #a7f3d0;
+    /* Track 2: Async Heavy Compute FormCheck (Emerald Teal) */
+    --t2-lane-bg: #f4fbf8;
+    --t2-lane-bd: #b6e6d4;
+    --t2-header-bg: #e3f7ef;
+    --t2-accent: #047857;
+    --t2-accent-soft: #d1fae5;
+    --t2-node-bd: #6ee7b7;
 
-    --amber: #d97706;
+    /* Track 3: Eval, Observability & Production Infra (Indigo Slate) */
+    --t3-lane-bg: #f7f7fd;
+    --t3-lane-bd: #cbc9f2;
+    --t3-header-bg: #ecebfd;
+    --t3-accent: #4338ca;
+    --t3-accent-soft: #e0e7ff;
+    --t3-node-bd: #a5b4fc;
+
+    /* Semantic Status & Guardrails */
+    --crimson: #be123c;
+    --crimson-bg: #fff1f2;
+    --crimson-bd: #fda4af;
+
+    --amber: #b45309;
     --amber-bg: #fffbeb;
-    --amber-bd: #fde68a;
+    --amber-bd: #fcd34d;
 
-    --rose: #e11d48;
-    --rose-bg: #fff1f2;
-    --rose-bd: #fecdd3;
+    --emerald: #047857;
+    --emerald-bg: #ecfdf5;
+    --emerald-bd: #6ee7b7;
 
-    --violet: #7c3aed;
-    --violet-bg: #f5f3ff;
-    --violet-bd: #ddd6fe;
+    --indigo: #4338ca;
+    --indigo-bg: #eef2ff;
+    --indigo-bd: #a5b4fc;
 
-    --teal: #0d9488;
-    --teal-bg: #f0fdfa;
-    --teal-bd: #99f6e4;
+    --wire-main: #2563eb;
+    --wire-async: #059669;
+    --wire-infra: #6366f1;
+    --wire-guard: #e11d48;
+    --wire-muted: #64748b;
+    --pill-bg: #ffffff;
 
-    --shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.06);
+    --shadow-drawer: -12px 0 40px rgba(15, 23, 42, 0.14);
+  }
+
+  [data-theme="dark"] {
+    /* Aligned with DESIGN_SYSTEM.md v3.0 'shadow' skin */
+    --bg-canvas: #09090b;
+    --bg-grid-dot: rgba(255, 255, 255, 0.055);
+    --surface: #121318;
+    --surface-elevated: #171920;
+    --surface-subtle: #15171e;
+    --surface-hover: #1d202a;
+    --mask: rgba(0, 0, 0, 0.68);
+
+    --ink-1: #f4f4f5;
+    --ink-2: #c4c4cc;
+    --ink-3: #a1a1aa;
+    --ink-muted: #71717a;
+
+    --line: #2a2a32;
+    --line-strong: #3a3a46;
+
+    /* Track 1: Glacier Blue */
+    --t1-lane-bg: #0d131c;
+    --t1-lane-bd: #1e3a5f;
+    --t1-header-bg: #111d2c;
+    --t1-accent: #38bdf8;
+    --t1-accent-soft: #152838;
+    --t1-node-bd: #234e70;
+    --t1-core-bg: #101d2c;
+    --t1-core-bd: #38bdf8;
+
+    /* Track 2: Emerald */
+    --t2-lane-bg: #0b1614;
+    --t2-lane-bd: #18473b;
+    --t2-header-bg: #0f221d;
+    --t2-accent: #34d399;
+    --t2-accent-soft: #122b24;
+    --t2-node-bd: #1f5c4b;
+
+    /* Track 3: Indigo */
+    --t3-lane-bg: #10111c;
+    --t3-lane-bd: #2e2c59;
+    --t3-header-bg: #16172a;
+    --t3-accent: #a5b4fc;
+    --t3-accent-soft: #1e203b;
+    --t3-node-bd: #3b3870;
+
+    /* Semantic Status */
+    --crimson: #f87171;
+    --crimson-bg: #2a1317;
+    --crimson-bd: #7f1d1d;
+
+    --amber: #fbbf24;
+    --amber-bg: #271e0d;
+    --amber-bd: #78350f;
+
+    --emerald: #34d399;
+    --emerald-bg: #102720;
+    --emerald-bd: #065f46;
+
+    --indigo: #a5b4fc;
+    --indigo-bg: #1c1e36;
+    --indigo-bd: #3730a3;
+
+    --wire-main: #38bdf8;
+    --wire-async: #34d399;
+    --wire-infra: #818cf8;
+    --wire-guard: #f87171;
+    --wire-muted: #8a8a96;
+    --pill-bg: #161821;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.45);
+    --shadow-drawer: -16px 0 48px rgba(0, 0, 0, 0.65);
   }
 
   * { box-sizing: border-box; }
-  body {
+
+  html, body {
     margin: 0;
-    padding: 28px 24px 48px;
-    background: var(--bg);
-    color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    line-height: 1.52;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(var(--bg-grid-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--ink-1);
+    font-family: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100dvh;
   }
 
-  .canvas { max-width: 1380px; margin: 0 auto; }
+  .num { font-variant-numeric: tabular-nums; }
 
-  /* Header */
-  .header {
+  .app-shell {
+    max-width: 1480px;
+    margin: 0 auto;
+    padding: 10px 18px 10px;
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 20px;
-    padding-bottom: 18px;
-    border-bottom: 1px solid var(--border);
+    flex-direction: column;
+    min-height: 100dvh;
   }
-  .title-group h1 {
-    margin: 0 0 6px;
-    font-size: 26px;
+
+  /* ==========================================================================
+     Top Editorial Bar (Compact ~50px so Panorama fits 100% on first screen)
+     ========================================================================== */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+
+  .brand-block {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--t1-accent);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: -0.03em;
+    flex-shrink: 0;
+  }
+  [data-theme="dark"] .brand-mark { color: #09090b; }
+
+  .brand-text h1 {
+    margin: 0;
+    font-size: 15.5px;
     font-weight: 800;
     letter-spacing: -0.02em;
-    color: var(--ink);
-  }
-  .title-group p {
-    margin: 0;
-    font-size: 13.5px;
-    color: var(--ink-3);
-  }
-  .legend {
+    color: var(--ink-1);
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+    white-space: nowrap;
   }
-  .badge {
+
+  .ver-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1.5px 8px;
+    border-radius: 999px;
+    background: var(--t1-accent-soft);
+    color: var(--t1-accent);
+    border: 1px solid var(--t1-node-bd);
+  }
+
+  .brand-sub {
+    margin: 1px 0 0;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Center Segmented Tabs */
+  .tab-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .tab-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    padding: 5px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease;
+    white-space: nowrap;
+  }
+
+  .tab-btn.active {
+    background: var(--surface);
+    color: var(--t1-accent);
+    border-color: var(--line);
+    box-shadow: var(--shadow-sm);
+    font-weight: 750;
+  }
+
+  /* Right Legend & Controls */
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .legend-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-right: 2px;
+  }
+
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .leg-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .d-done { background: var(--emerald); }
+  .d-plan { background: var(--amber); }
+  .d-guard { background: var(--crimson); }
+
+  .tool-btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 650;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .tool-btn.primary {
+    background: var(--ink-1);
+    color: var(--surface);
+    border-color: var(--ink-1);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .tab-btn:not(.active):hover { background: var(--surface-hover); color: var(--ink-1); }
+    .tool-btn:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+    .tool-btn.primary:hover { opacity: 0.9; background: var(--ink-1); }
+  }
+
+  /* Clean README Screenshot Mode */
+  body.clean-shot .hide-in-shot { display: none !important; }
+  .exit-shot-pill {
+    display: none;
+    position: fixed;
+    top: 12px;
+    right: 16px;
+    z-index: 90;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 650;
+    background: var(--surface-elevated);
+    color: var(--ink-2);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-md);
+    cursor: pointer;
+    opacity: 0.25;
+    transition: opacity 0.2s ease;
+  }
+  .exit-shot-pill:hover { opacity: 1; }
+  body.clean-shot .exit-shot-pill { display: inline-flex; }
+
+  /* ==========================================================================
+     Tab Panels & Zero-Scroll Panorama Stage
+     ========================================================================== */
+  .tab-panel { display: none; flex: 1; min-height: 0; }
+  .tab-panel.active { display: flex; flex-direction: column; }
+
+  .panorama-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 8px 10px 6px;
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: relative;
+  }
+
+  #panorama-svg {
+    width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 112px);
+    display: block;
+    margin: 0 auto;
+    user-select: none;
+  }
+  body.clean-shot #panorama-svg {
+    max-height: calc(100dvh - 96px);
+  }
+
+  /* SVG Interactive Node Styling */
+  .arch-node {
+    cursor: pointer;
+    outline: none;
+  }
+  .arch-node .node-box {
+    transition: stroke-width 0.15s ease, filter 0.15s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .arch-node:hover .node-box {
+      stroke-width: 2.2px;
+      filter: drop-shadow(0 4px 10px rgba(37, 99, 235, 0.14));
+    }
+  }
+  .arch-node:focus-visible .node-box,
+  .arch-node.selected .node-box {
+    stroke-width: 2.6px !important;
+    stroke: var(--t1-accent) !important;
+  }
+
+  @keyframes dashFlow {
+    to { stroke-dashoffset: -28; }
+  }
+  .flow-anim {
+    stroke-dasharray: 7 7;
+    animation: dashFlow 1.6s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .flow-anim { animation: none; }
+  }
+
+  /* Micro Footer Bar */
+  .micro-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 4px 0;
+    font-size: 11px;
+    color: var(--ink-3);
+    flex-wrap: wrap;
+  }
+  .hint-kbd {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+
+  /* ==========================================================================
+     Tab 2: Single-Turn Walkthrough Simulator
+     ========================================================================== */
+  .sim-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+
+  .sim-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .scenario-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .scen-btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    padding: 6px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .scen-btn.active {
+    background: var(--t1-accent-soft);
+    color: var(--t1-accent);
+    border-color: var(--t1-node-bd);
+    font-weight: 750;
+  }
+
+  .step-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sim-stage-svg-wrap {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 10px 14px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  #sim-svg {
+    width: 100%;
+    height: auto;
+    max-height: 165px;
+    display: block;
+  }
+
+  .sim-step-node { cursor: pointer; }
+
+  .sim-panels {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 12px;
+    flex: 1;
+  }
+  @media (max-width: 980px) {
+    .sim-panels { grid-template-columns: 1fr; }
+  }
+
+  .sim-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sim-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .sim-card-head h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 750;
+    color: var(--ink-1);
+  }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kv-box {
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .kv-label { font-size: 10.5px; color: var(--ink-3); font-weight: 600; margin-bottom: 2px; }
+  .kv-val { font-size: 12.5px; color: var(--ink-1); font-weight: 750; }
+
+  .engine-bullets {
+    margin: 0;
+    padding-left: 17px;
+    font-size: 12.3px;
+    line-height: 1.6;
+    color: var(--ink-2);
+  }
+  .engine-bullets li + li { margin-top: 5px; }
+
+  .lane-bars {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lane-pill {
+    border-radius: 9px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+  }
+  .lane-pill.ok { background: var(--emerald-bg); border-color: var(--emerald-bd); color: var(--emerald); }
+  .lane-pill.warn { background: var(--amber-bg); border-color: var(--amber-bd); color: var(--amber); }
+  .lane-pill.block { background: var(--crimson-bg); border-color: var(--crimson-bd); color: var(--crimson); }
+  .lane-pill strong { display: block; font-size: 11.8px; margin-bottom: 2px; }
+
+  /* Simulated Mobile Chat Screen */
+  .phone-preview {
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1;
+  }
+  .chat-user {
+    align-self: flex-end;
+    max-width: 86%;
+    background: var(--t1-accent);
+    color: #ffffff;
+    padding: 8px 12px;
+    border-radius: 13px 13px 3px 13px;
+    font-size: 12.2px;
+    line-height: 1.48;
+  }
+  [data-theme="dark"] .chat-user { color: #09090b; font-weight: 600; }
+
+  .sse-stage-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    align-self: flex-start;
     padding: 4px 10px;
     border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    border: 1px solid transparent;
-    white-space: nowrap;
-  }
-  .badge .dot { width: 7px; height: 7px; border-radius: 50%; }
-  .b-done { background: var(--emerald-bg); color: var(--emerald); border-color: var(--emerald-bd); }
-  .b-done .dot { background: var(--emerald); }
-  .b-now { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-bd); }
-  .b-now .dot { background: var(--amber); }
-  .b-next { background: var(--violet-bg); color: var(--violet); border-color: var(--violet-bd); }
-  .b-next .dot { background: var(--violet); }
-  .b-safe { background: var(--rose-bg); color: var(--rose); border-color: var(--rose-bd); }
-  .b-safe .dot { background: var(--rose); }
-
-  /* Shift Banner (v1.3 -> v2.0) */
-  .shift-banner {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    gap: 14px;
-    align-items: stretch;
-    margin-bottom: 18px;
-    background: linear-gradient(135deg, #fff1f2 0%, #ffffff 48%, #ecfdf5 100%);
-    border: 1px solid var(--border-strong);
-    border-radius: 16px;
-    padding: 14px 18px;
-    box-shadow: var(--shadow);
-  }
-  @media (max-width: 960px) {
-    .shift-banner { grid-template-columns: 1fr; }
-    .shift-arrow { transform: rotate(90deg); }
-  }
-  .shift-col h3 {
-    margin: 0 0 6px;
-    font-size: 13.5px;
-    font-weight: 800;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .shift-col.old h3 { color: var(--rose); }
-  .shift-col.new h3 { color: var(--emerald); }
-  .shift-col ul {
-    margin: 0;
-    padding-left: 18px;
-    font-size: 12.2px;
-    color: var(--ink-2);
-  }
-  .shift-col li + li { margin-top: 3px; }
-  .shift-arrow {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    font-weight: 900;
-    color: var(--indigo);
-    padding: 0 6px;
+    background: var(--t1-accent-soft);
+    border: 1px solid var(--t1-node-bd);
+    color: var(--t1-accent);
+    font-size: 11.2px;
+    font-weight: 650;
   }
 
-  /* Layers */
-  .layer {
+  .chat-coach {
+    font-size: 12.3px;
+    line-height: 1.56;
+    color: var(--ink-1);
+    padding: 2px 2px;
+  }
+
+  .mock-artifact {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    padding: 18px 20px;
-    box-shadow: var(--shadow);
+    border: 1px solid var(--t1-node-bd);
+    border-radius: 11px;
+    padding: 9px 11px;
+    font-size: 11.6px;
   }
-  .layer-harness {
-    background: linear-gradient(180deg, #fafbff 0%, #ffffff 100%);
-    border: 2px solid var(--indigo-bd);
+  .mock-artifact.guard {
+    border-color: var(--crimson-bd);
+    background: var(--crimson-bg);
   }
-  .layer-head {
+  .mock-artifact-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 750;
+    color: var(--ink-1);
+    margin-bottom: 5px;
+  }
+  .mock-capsules {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 14px;
+    gap: 6px;
   }
-  .layer-label { display: flex; align-items: center; gap: 10px; }
-  .layer-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2px 9px;
-    border-radius: 7px;
-    font-size: 11.5px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    background: var(--ink);
-    color: #fff;
-  }
-  .layer-harness .layer-num { background: var(--indigo); }
-  .layer-title { font-size: 15.5px; font-weight: 750; color: var(--ink); }
-  .layer-sub { font-size: 12.3px; color: var(--ink-3); }
-
-  .flow-arrow {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 8px 0;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--ink-3);
-  }
-  .flow-arrow .pill {
-    background: #fff;
-    border: 1px solid var(--border-strong);
-    color: var(--ink-2);
-    padding: 4px 14px;
+  .capsule-chip {
+    font-size: 11px;
+    padding: 3.5px 9px;
     border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+    font-weight: 600;
   }
 
-  /* Grids & Cards */
-  .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  .grid-entry { display: grid; grid-template-columns: 0.85fr 1.15fr 1.2fr; gap: 12px; }
-  .grid-tools { display: grid; grid-template-columns: 2.15fr 0.85fr; gap: 14px; }
+  /* ==========================================================================
+     Tab 3: 9 Tools Registry & Safety Boundaries Matrix
+     ========================================================================== */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: 1.28fr 0.72fr;
+    gap: 12px;
+    flex: 1;
+  }
   @media (max-width: 1080px) {
-    .grid-5, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .grid-3, .grid-2, .grid-entry, .grid-tools { grid-template-columns: 1fr; }
+    .matrix-grid { grid-template-columns: 1fr; }
   }
 
-  .card {
-    background: var(--surface-soft);
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    padding: 12px 14px;
+  .panel-box {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 13px 15px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  .card.danger { background: var(--rose-bg); border-color: var(--rose-bd); }
-  .card.accent { background: var(--indigo-bg); border-color: var(--indigo-bd); }
-  .card.clean { background: var(--teal-bg); border-color: var(--teal-bd); }
-  .card-top {
+
+  .panel-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 6px;
   }
-  .card h3 { margin: 0; font-size: 13.5px; font-weight: 750; color: var(--ink); }
-  .card p, .card li { margin: 0; font-size: 12px; color: var(--ink-2); }
-  .card ul { margin: 4px 0 0; padding-left: 16px; }
-  .card li + li { margin-top: 4px; }
+  .panel-head h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink-1);
+  }
+  .panel-head span {
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
 
-  .tag {
-    display: inline-block;
-    padding: 1.5px 7px;
-    border-radius: 6px;
+  .tools-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 820px) {
+    .tools-cards-grid { grid-template-columns: 1fr; }
+  }
+
+  .t-card {
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 11px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.15s ease;
+  }
+  .t-card.read { border-left: 3px solid var(--t2-accent); }
+  .t-card.draft { border-left: 3px solid var(--t1-accent); }
+  .t-card.next { border-left: 3px dashed var(--amber); }
+
+  @media (hover: hover) and (pointer: fine) {
+    .t-card:hover { border-color: var(--t1-accent); background: var(--surface-hover); }
+  }
+
+  .t-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .t-card-title {
+    font-size: 12.5px;
+    font-weight: 750;
+    color: var(--ink-1);
+  }
+  .t-card-id {
+    font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
     font-size: 10.5px;
+    color: var(--ink-3);
+  }
+  .t-card-duty {
+    font-size: 11.4px;
+    color: var(--ink-2);
+    line-height: 1.45;
+  }
+
+  .badge-mini {
+    font-size: 10px;
     font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
     white-space: nowrap;
   }
-  .t-done { background: var(--emerald-bg); color: var(--emerald); border: 1px solid var(--emerald-bd); }
-  .t-now { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
-  .t-next { background: var(--violet-bg); color: var(--violet); border: 1px solid var(--violet-bd); }
-  .t-safe { background: var(--rose-bg); color: var(--rose); border: 1px solid var(--rose-bd); }
-  .t-blue { background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-bd); }
+  .bm-read { background: var(--emerald-bg); color: var(--emerald); border: 1px solid var(--emerald-bd); }
+  .bm-draft { background: var(--t1-accent-soft); color: var(--t1-accent); border: 1px solid var(--t1-node-bd); }
+  .bm-guard { background: var(--crimson-bg); color: var(--crimson); border: 1px solid var(--crimson-bd); }
+  .bm-plan { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
 
-  /* Capability Pills */
-  .cap-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
-    margin-top: 8px;
+  /* Permission Table */
+  .perm-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.3px;
   }
-  .cap-chip {
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 6px 8px;
-    font-size: 11.5px;
+  .perm-table th,
+  .perm-table td {
+    border: 1px solid var(--line);
+    padding: 5.5px 8px;
+    text-align: center;
   }
-  .cap-chip strong { display: flex; justify-content: space-between; align-items: center; font-size: 11.8px; color: var(--ink); }
-  .cap-chip span { color: var(--ink-3); font-size: 11px; }
+  .perm-table th {
+    background: var(--surface-subtle);
+    color: var(--ink-2);
+    font-weight: 700;
+  }
+  .perm-table td:first-child,
+  .perm-table th:first-child {
+    text-align: left;
+    font-weight: 650;
+    color: var(--ink-1);
+  }
+  .cell-on { color: var(--emerald); font-weight: 800; }
+  .cell-off { color: var(--crimson); font-weight: 700; opacity: 0.85; }
 
-  /* Harness Pipeline */
-  .pipeline {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1.2fr) 22px minmax(0, 1.15fr) 22px minmax(0, 1fr);
-    gap: 6px;
-    align-items: stretch;
+  .guard-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
-  @media (max-width: 1120px) {
-    .pipeline { grid-template-columns: 1fr; gap: 10px; }
-    .step-arrow { display: none; }
+  .guard-item {
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    border-radius: 10px;
+    padding: 8px 11px;
   }
-  .step-box {
-    background: #fff;
-    border: 1px solid var(--border-strong);
-    border-radius: 13px;
-    padding: 12px 13px;
+  .guard-item.hitl {
+    border-color: var(--crimson-bd);
+    background: var(--crimson-bg);
+  }
+  .guard-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 3px;
+  }
+  .guard-item strong { font-size: 12.3px; color: var(--ink-1); }
+  .guard-item p { margin: 0; font-size: 11.4px; color: var(--ink-2); line-height: 1.48; }
+
+  /* ==========================================================================
+     Slide-Over Engineering Spec Drawer (Keeps Main Canvas 100% Wall-of-Text Free)
+     ========================================================================== */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--mask);
+    z-index: 100;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .drawer-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .spec-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(470px, 92vw);
+    background: var(--surface-elevated);
+    border-left: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-drawer);
+    z-index: 101;
+    transform: translateX(102%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     display: flex;
     flex-direction: column;
   }
-  .step-box.parallel { border-color: var(--blue-bd); background: linear-gradient(180deg, #eff6ff 0%, #fff 40%); }
-  .step-box.repair { border-color: var(--rose-bd); background: linear-gradient(180deg, #fff1f2 0%, #fff 40%); }
-  .step-box.artifact { border-color: var(--emerald-bd); background: linear-gradient(180deg, #ecfdf5 0%, #fff 40%); }
-  .step-arrow {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 18px;
-    font-weight: 800;
-    color: var(--indigo);
+  .spec-drawer.open {
+    transform: translateX(0);
   }
-  .step-kicker {
+
+  .drawer-head {
+    padding: 16px 18px 13px;
+    border-bottom: 1px solid var(--line);
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    color: var(--ink-3);
+    gap: 12px;
+  }
+  .drawer-track-label {
+    font-size: 11px;
+    font-weight: 750;
+    color: var(--t1-accent);
     margin-bottom: 4px;
-  }
-  .step-title { font-size: 13.5px; font-weight: 800; color: var(--ink); margin-bottom: 7px; }
-  .step-list { margin: 0; padding-left: 15px; font-size: 11.7px; color: var(--ink-2); }
-  .step-list li + li { margin-top: 4px; }
-
-  /* Parallel Sub-box */
-  .parallel-demo {
-    margin-top: 8px;
-    padding: 8px 9px;
-    border-radius: 9px;
-    background: #f8fafc;
-    border: 1px dashed var(--blue-bd);
-    font-size: 11px;
-    color: var(--ink-2);
-  }
-  .parallel-lanes {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
-    margin-top: 5px;
-  }
-  .lane {
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 4px 6px;
-    text-align: center;
-    font-size: 10.5px;
-  }
-  .lane.ok { border-color: var(--emerald-bd); color: var(--emerald); background: var(--emerald-bg); }
-  .lane.fail { border-color: var(--amber-bd); color: var(--amber); background: var(--amber-bg); }
-
-  /* Funnel */
-  .funnel {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-    margin-top: 12px;
-  }
-  @media (max-width: 980px) { .funnel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .funnel-item {
-    border-radius: 11px;
-    padding: 9px 11px;
-    border: 1px solid var(--border);
-    background: #fff;
-    font-size: 11.5px;
-    color: var(--ink-2);
-  }
-  .funnel-item .lv {
-    display: flex;
-    justify-content: space-between;
-    font-weight: 800;
-    font-size: 11.5px;
-    margin-bottom: 3px;
-  }
-  .lv1 { border-left: 3px solid var(--blue); }
-  .lv2 { border-left: 3px solid var(--emerald); }
-  .lv3 { border-left: 3px solid var(--amber); }
-  .lv4 { border-left: 3px solid var(--rose); }
-
-  /* Tools */
-  .tool-group {
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    padding: 12px 14px;
-  }
-  .tool-group-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    margin-bottom: 10px;
-    gap: 8px;
-  }
-  .tool-group-head h3 { margin: 0; font-size: 13.5px; font-weight: 750; }
-  .tool-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  @media (max-width: 780px) { .tool-list { grid-template-columns: 1fr; } }
-  .tool-item {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 8px 10px;
-    background: var(--surface-soft);
-  }
-  .tool-item.read { border-left: 3px solid var(--teal); }
-  .tool-item.new-tool { border-left: 3px solid var(--amber); background: #fffdf7; }
-  .tool-item.draft { border-left: 3px solid var(--indigo); }
-  .tool-item.future { border-left: 3px solid var(--violet); background: #fcfaff; }
-  .tool-item.direct { border-left: 3px solid var(--ink-3); }
-  .tool-name {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11.8px;
-    font-weight: 700;
-    color: var(--ink);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 6px;
-    margin-bottom: 3px;
   }
-  .tool-desc { font-size: 11.3px; color: var(--ink-2); }
-  .tool-scope { margin-top: 3px; font-size: 10.8px; color: var(--ink-3); }
+  .drawer-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--ink-1);
+    letter-spacing: -0.01em;
+  }
+  .drawer-close {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    color: var(--ink-2);
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    font-size: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
 
-  .gate-box {
-    margin-top: 12px;
-    background: var(--teal-bg);
-    border: 1px solid var(--teal-bd);
-    border-radius: 11px;
-    padding: 10px 14px;
+  .drawer-body {
+    padding: 16px 18px 22px;
+    overflow-y: auto;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 12px;
-    color: #115e59;
+    flex-direction: column;
+    gap: 14px;
+    flex: 1;
   }
 
-  /* Phases */
-  .evo-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
-    margin-top: 14px;
+  .drawer-summary {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    font-size: 12.8px;
+    font-weight: 600;
+    color: var(--ink-1);
+    line-height: 1.52;
   }
-  @media (max-width: 960px) { .evo-grid { grid-template-columns: 1fr; } }
-  .evo-card {
-    background: var(--surface-soft);
-    border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 11px 13px;
-    font-size: 11.8px;
+
+  .drawer-sec h4 {
+    margin: 0 0 7px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--ink-3);
+  }
+  .drawer-sec ul {
+    margin: 0;
+    padding-left: 17px;
+    font-size: 12.4px;
+    line-height: 1.62;
     color: var(--ink-2);
   }
-  .evo-card.active { background: var(--amber-bg); border-color: var(--amber-bd); }
-  .evo-card h4 {
-    margin: 0 0 5px;
-    font-size: 12.8px;
-    color: var(--ink);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
+  .drawer-sec li + li { margin-top: 6px; }
 
-  .footer-note {
-    margin-top: 16px;
+  .metrics-chips {
     display: flex;
     flex-wrap: wrap;
+    gap: 6px;
+  }
+  .m-chip {
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: var(--t1-accent-soft);
+    border: 1px solid var(--t1-node-bd);
+    color: var(--t1-accent);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .code-paths {
+    font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+    font-size: 11.2px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 9px 11px;
+    color: var(--ink-2);
+    line-height: 1.55;
+  }
+
+  code {
+    font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+    font-size: 11.2px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    color: var(--ink-1);
+  }
+
+  .drawer-foot {
+    padding: 10px 18px;
+    border-top: 1px solid var(--line);
+    display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    font-size: 12px;
-    color: var(--ink-3);
-    padding: 0 4px;
+    background: var(--surface-subtle);
   }
-  .btn-print {
-    background: var(--ink);
-    color: #fff;
-    border: none;
-    border-radius: 8px;
-    padding: 6px 13px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .btn-print:hover { opacity: 0.9; }
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    background: rgba(15, 23, 42, 0.06);
-    padding: 1px 4px;
-    border-radius: 4px;
-  }
+
+  /* ==========================================================================
+     Print / PDF Rules
+     ========================================================================== */
   @media print {
-    body { background: #fff; padding: 10px; }
-    .btn-print { display: none; }
-    .layer, .shift-banner { box-shadow: none; break-inside: avoid; }
+    @page { size: A3 landscape; margin: 8mm; }
+    html, body { background: #ffffff !important; min-height: auto; }
+    .app-shell { max-width: none; padding: 0; min-height: auto; }
+    .hide-in-print, .drawer-backdrop, .spec-drawer, .exit-shot-pill { display: none !important; }
+    .topbar { box-shadow: none; margin-bottom: 6px; }
+    .panorama-card { box-shadow: none; border-color: #cbd5e1; }
+    #panorama-svg { max-height: none !important; width: 100% !important; }
   }
 </style>
 </head>
 <body>
-<div class="canvas">
 
-  <!-- Header -->
-  <div class="header">
-    <div class="title-group">
-      <h1>GymCoach · 全链路 Agent Harness 蓝图（v2.3.3 · Phase A + 评测校秤与安全闸门已落地）</h1>
-      <p>从「六选一硬路由 + 规则硬截胡」升级为「极薄安全/排课前容量闸门 → 系统规则与纯数据上下文严格分层 → 统一 COACH_CORE 人设 + 独立 Session 并行工具容错 → 事实与表达双护栏 → 主卡仲裁 + 75 题精细化异构裁判校准飞轮」。2026-12-17 v2.3.4：H5 切 Tab 保留思考态 + 聊天 60s 超时重发；沉淀 <code>CL14</code>；v2.3.3 起 3A 交卷增加拉伸纯净度 / 当日保守容量 / 同日大肌群防复炸；DebugTrace 记录工具成败与整轮 token；周期诊断失败 30 秒内停止轮询，超时或显式重试后再生成。</p>
-    </div>
-    <div class="legend">
-      <span class="badge b-done"><span class="dot"></span>已落地运行</span>
-      <span class="badge b-now"><span class="dot"></span>Phase B 下一阶段</span>
-      <span class="badge b-next"><span class="dot"></span>Phase C 二阶段营养</span>
-      <span class="badge b-safe"><span class="dot"></span>硬红线 / 物理拦截</span>
-      <button class="btn-print" onclick="window.print()">打印 / 存为 PDF</button>
-    </div>
-  </div>
+<button class="exit-shot-pill" id="btn-exit-shot" type="button" title="按 Esc 退出纯净截图模式">退出纯净视图 (Esc)</button>
 
-  <!-- Shift Banner: Why v2.0 -->
-  <section class="shift-banner">
-    <div class="shift-col old">
-      <h3>✕ 旧版 v1.3 暴露的 4 大硬伤（2026-12-11 减脂实跑 4/6 揭露）</h3>
-      <ul>
-        <li><strong>到处绕过模型硬截胡</strong>：<code>ask</code> 动作消歧、<code>nutrition</code>、<code>recommend_goal_miss</code> 全是 <code>model_called=false</code>，蹭到「结合→跑跳结合」直接拦截。</li>
-        <li><strong>六选一单意图死胡同</strong>：<code>_pick_route</code> 强迫一句多意图只能进一条分支，无法并行处理「问热量 + 排训练 / 查数 + 荐计划」。</li>
-        <li><strong>Harness 只管了 2 条支路</strong>：问答、饮食、荐计划都在 Harness 外裸奔，既无并发容错也无出稿质检。</li>
-        <li><strong>上下文 &amp; 提示词污染</strong>：向模型喂 <code>TDEE / 待补全 / 锚点</code>，硬模板吐「不硬塞增肌三分化 / 模板库暂无」，机械感重。</li>
-      </ul>
-    </div>
-    <div class="shift-arrow">➜</div>
-    <div class="shift-col new">
-      <h3>✓ 新版 v2.0 核心设计原则（LLM-First + 全链路收口）</h3>
-      <ul>
-        <li><strong>除注入/越界外 100% 进 LLM</strong>：代码与工具只负责「算准数字、查清库、守红线」，怎么理解、要不要追问、怎么用人话讲全交模型。</li>
-        <li><strong>能力并集 + 同轮并行工具调度</strong>：互不依赖的只读工具 <code>asyncio.gather</code> 并发执行，<strong>单路超时/失败局部降级</strong>，其余结果照常合并交付。</li>
-        <li><strong>Harness 真正全链路统一</strong>：问答 / 荐计划 / 饮食 / 排课 / 分析 / 未来营养全部收敛进同一引擎 + 同一 Artifact 卡片仲裁器。</li>
-        <li><strong>语义净化 + 表达护栏</strong>：喂给模型的背景全面去黑话；公共私教人设 + 交卷双校验（安全/容量 + 防黑话/裸术语泄漏）。</li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Layer 1: Surface -->
-  <section class="layer">
-    <div class="layer-head">
-      <div class="layer-label">
-        <span class="layer-num">LAYER 1</span>
-        <span class="layer-title">多端交互入口（H5 → App 升级中 · 1 个私教人设贯穿全应用）</span>
-      </div>
-      <span class="layer-sub">核心闭环：自然对话（支持多意图） → 卡片展示（最多 1 主卡） → 点击按钮写库打卡 → 复盘回流</span>
-    </div>
-    <div class="grid-5">
-      <div class="card">
-        <div class="card-top"><h3>AI 私教主对话</h3><span class="tag t-done">已落地</span></div>
-        <p>富文本气泡 + 单主卡仲裁（草稿/荐计划/动作参考）+ 动态快捷胶囊 + 👍/👎 回流评测。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>今日打卡与跟练</h3><span class="tag t-done">已落地</span></div>
-        <p>点击按钮采纳落库、按组打卡计时、体感采集、多练追加、明日待练。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>复盘与周期报告</h3><span class="tag t-done">已落地</span></div>
-        <p>结算异步教练短评（按单动作四态区分挂片/自重/漏填）+ 一键「深聊这场」（纯入口事实防误提按钮）+ 周/月热力长图与「负荷」周期点评。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>动作分析 FormCheck</h3><span class="tag t-done">Step 2–3 已落地</span></div>
-        <p>独立垂直模块：练后上传一组视频，Worker 算次数/节奏/向心 m/s（杠铃片标定）与速度衰减，烧录四皮肤霓虹轨迹 + 克制 HUD；主模型（default）按缺省静默人话事实出私教诊断。可选关闭态 VLM 静态姿态观察员。不侵入今日打卡。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>营养轻量 → 二阶段</h3><span class="tag t-next">二阶段规划</span></div>
-        <p>一期轻量热量/蛋白答疑；二阶段自然长出食物查询与饮食记录入口，共用同一大脑。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>Admin 后台与评测</h3><span class="tag t-done">已落地</span></div>
-        <p>动作库精修、内容工坊拆课、评测中心坏例晋级 L2 黄金集。</p>
+<div class="app-shell">
+  <!-- ==================== Compact Top Header ==================== -->
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="brand-mark">GC</div>
+      <div class="brand-text">
+        <h1>
+          GymCoach · AI 整体架构与全链路 Harness 蓝图
+          <span class="ver-pill num">v2.7.1 · C+A 同步</span>
+        </h1>
+        <p class="brand-sub">实时对话 Agent 主轨 × 离线动作视频 CV 旁轨 × 异构校秤与生产容器底座（点任意节点查看工程细则）</p>
       </div>
     </div>
-  </section>
 
-  <div class="flow-arrow">
-    <span class="pill">↓ 用户消息进入（携带 user_id 隔离 + 会话模式 + 当前未锁草稿摘要）</span>
-  </div>
+    <nav class="tab-bar hide-in-shot hide-in-print" role="tablist" aria-label="架构视图切换">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="panorama" type="button">全景架构</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="walkthrough" type="button">单轮对话流转演示</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="tools" type="button">9 大工具与安全边界</button>
+    </nav>
 
-  <!-- Layer 2: Thin Gate + Context & Capability Assembler -->
-  <section class="layer">
-    <div class="layer-head">
-      <div class="layer-label">
-        <span class="layer-num">LAYER 2</span>
-        <span class="layer-title">极薄入口闸门 &amp; 语义净化上下文 / 能力并集装配器（告别六选一硬路由）</span>
+    <div class="toolbar-right">
+      <div class="legend-inline">
+        <span class="leg-item"><span class="leg-dot d-done"></span>已落地运行</span>
+        <span class="leg-item"><span class="leg-dot d-plan"></span>C1 / A 已封稿</span>
+        <span class="leg-item"><span class="leg-dot d-guard"></span>物理拦截红线</span>
       </div>
-      <span class="layer-sub">不再把多意图强塞进单一死胡同；只在入口挡死注入/越界，其余全部按「能力并集」装配进统一 Harness</span>
+      <button class="tool-btn hide-in-shot hide-in-print" id="btn-theme" type="button" title="切换浅色蓝图与孤行暗影皮肤">暗影皮肤</button>
+      <button class="tool-btn hide-in-shot hide-in-print" id="btn-shot" type="button" title="隐藏交互按钮，方便整屏高清截图放 GitHub README">纯净截图</button>
+      <button class="tool-btn hide-in-shot hide-in-print" id="btn-png" type="button" title="离线导出 3x 高清 PNG 架构图">导出 PNG</button>
+      <button class="tool-btn primary hide-in-shot hide-in-print" onclick="window.print()" type="button">打印 / PDF</button>
     </div>
-    <div class="grid-entry">
-      <!-- Gate -->
-      <div class="card danger">
-        <div class="card-top"><h3>① 入口安全 + 排课前高危/容量闸门</h3><span class="tag t-safe">物理拦截</span></div>
-        <ul>
-          <li><strong>入口拦截</strong>：明确提示词注入、纯无关白嫖、急性医疗红旗（<code>medical_red_flag</code> 立刻叫停 + 就医 + 120 急救升级，禁出卡）。</li>
-          <li><strong>排课前闸门</strong>：拦截未成年（<code>birth_date&lt;18</code>）冲大重量极限、<code>medical_caution</code>（孕期/术后/慢病）排课与超量容量（<code>excessive_volume</code>/≥150 分/≥10 动）回 <code>clarify(safety|capacity)</code> 不出卡；<code>qa_kind=decide</code> 禁挂动作卡。</li>
-        </ul>
+  </header>
+
+  <!-- ==================== TAB 1: 三轨全景图 (True SVG Panorama) ==================== -->
+  <main class="tab-panel active" id="panel-panorama" role="tabpanel">
+    <div class="panorama-card">
+      <svg id="panorama-svg" viewBox="0 0 1420 696" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GymCoach 三轨全景架构图">
+        <defs>
+          <!-- Precision Arrowheads -->
+          <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-main)" />
+          </marker>
+          <marker id="arr-async" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-async)" />
+          </marker>
+          <marker id="arr-infra" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-infra)" />
+          </marker>
+          <marker id="arr-guard" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-guard)" />
+          </marker>
+          <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-muted)" />
+          </marker>
+        </defs>
+
+        <!-- ==================================================================
+             SWIMLANE BACKGROUNDS & HEADERS
+             ================================================================== -->
+        <!-- Track 1 Swimlane -->
+        <rect x="12" y="8" width="1396" height="282" rx="14" fill="var(--t1-lane-bg)" stroke="var(--t1-lane-bd)" stroke-width="1.5" />
+        <rect x="13" y="9" width="1394" height="34" rx="13" fill="var(--t1-header-bg)" />
+        <rect x="13" y="29" width="1394" height="14" fill="var(--t1-header-bg)" />
+        <line x1="12" y1="43" x2="1408" y2="43" stroke="var(--t1-lane-bd)" stroke-width="1" />
+        <rect x="24" y="15" width="22" height="22" rx="6" fill="var(--t1-accent)" />
+        <text x="35" y="30" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800">①</text>
+        <text x="54" y="30" fill="var(--ink-1)" font-size="13.5" font-weight="800">实时对话与 Agent Harness 主轨</text>
+        <text x="272" y="30" fill="var(--ink-3)" font-size="11.5" font-weight="600">同步低延迟主干 · 除越界/医疗红旗外全量汇入统一护栏引擎 · 单主卡仲裁与 SSE 实时流式输出</text>
+        <rect x="1152" y="15" width="114" height="22" rx="11" fill="var(--surface)" stroke="var(--t1-node-bd)" />
+        <text x="1209" y="29.5" text-anchor="middle" fill="var(--t1-accent)" font-size="10.8" font-weight="700">单轮 P50 3.34s</text>
+        <rect x="1274" y="15" width="120" height="22" rx="11" fill="var(--surface)" stroke="var(--t1-node-bd)" />
+        <text x="1334" y="29.5" text-anchor="middle" fill="var(--t1-accent)" font-size="10.8" font-weight="700">单主卡 + 4级降级</text>
+
+        <!-- Track 2 Swimlane -->
+        <rect x="12" y="312" width="1396" height="178" rx="14" fill="var(--t2-lane-bg)" stroke="var(--t2-lane-bd)" stroke-width="1.5" />
+        <rect x="13" y="313" width="1394" height="34" rx="13" fill="var(--t2-header-bg)" />
+        <rect x="13" y="333" width="1394" height="14" fill="var(--t2-header-bg)" />
+        <line x1="12" y1="347" x2="1408" y2="347" stroke="var(--t2-lane-bd)" stroke-width="1" />
+        <rect x="24" y="319" width="22" height="22" rx="6" fill="var(--t2-accent)" />
+        <text x="35" y="334" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800">②</text>
+        <text x="54" y="334" fill="var(--ink-1)" font-size="13.5" font-weight="800">离线重计算旁轨 · FormCheck 动作视频分析</text>
+        <text x="345" y="334" fill="var(--ink-3)" font-size="11.5" font-weight="600">进程与内存物理隔离 · 四大项视角强约束 · 流式读帧压至 ~200MB · 指标与诊断先出 ∥ 720p 轨迹异步烧录</text>
+        <rect x="1146" y="319" width="122" height="22" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" />
+        <text x="1207" y="333.5" text-anchor="middle" fill="var(--t2-accent)" font-size="10.8" font-weight="700">≤310MB 原片直传</text>
+        <rect x="1276" y="319" width="118" height="22" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" />
+        <text x="1335" y="333.5" text-anchor="middle" fill="var(--t2-accent)" font-size="10.8" font-weight="700">v2.7.1 · 86单测绿</text>
+
+        <!-- Track 3 Swimlane -->
+        <rect x="12" y="512" width="1396" height="176" rx="14" fill="var(--t3-lane-bg)" stroke="var(--t3-lane-bd)" stroke-width="1.5" />
+        <rect x="13" y="513" width="1394" height="34" rx="13" fill="var(--t3-header-bg)" />
+        <rect x="13" y="533" width="1394" height="14" fill="var(--t3-header-bg)" />
+        <line x1="12" y1="547" x2="1408" y2="547" stroke="var(--t3-lane-bd)" stroke-width="1" />
+        <rect x="24" y="519" width="22" height="22" rx="6" fill="var(--t3-accent)" />
+        <text x="35" y="534" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800">③</text>
+        <text x="54" y="534" fill="var(--ink-1)" font-size="13.5" font-weight="800">评测观测与生产工程底座</text>
+        <text x="235" y="534" fill="var(--ink-3)" font-size="11.5" font-weight="600">L0 零成本确定性门禁 × L1 异构裁判校秤飞轮 × Langfuse 全链路观测 × 阿里云 2C2G 容器化原子发布</text>
+        <rect x="1138" y="519" width="126" height="22" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" />
+        <text x="1201" y="533.5" text-anchor="middle" fill="var(--t3-accent)" font-size="10.8" font-weight="700">16/16 校秤 100%</text>
+        <rect x="1272" y="519" width="122" height="22" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" />
+        <text x="1333" y="533.5" text-anchor="middle" fill="var(--t3-accent)" font-size="10.8" font-weight="700">75题 · gold 95.7%</text>
+
+        <!-- ==================================================================
+             CROSS-TRACK & INTRA-TRACK VECTOR CONNECTORS (Drawn beneath nodes)
+             ================================================================== -->
+        <!-- Track 1 Primary Horizontal Backbone -->
+        <line x1="216" y1="108" x2="246" y2="108" stroke="var(--wire-main)" stroke-width="2.3" marker-end="url(#arr-main)" />
+        <line x1="436" y1="108" x2="466" y2="108" stroke="var(--wire-main)" stroke-width="2.3" marker-end="url(#arr-main)" />
+        <line x1="664" y1="108" x2="694" y2="108" stroke="var(--wire-main)" stroke-width="2.5" marker-end="url(#arr-main)" />
+        <line x1="990" y1="108" x2="1020" y2="108" stroke="var(--wire-main)" stroke-width="2.5" marker-end="url(#arr-main)" />
+        <line x1="1194" y1="108" x2="1224" y2="108" stroke="var(--wire-main)" stroke-width="2.3" marker-end="url(#arr-main)" />
+
+        <!-- Track 1 Vision Sub-branch: Entry -> Vision -> Safety Gate -->
+        <line x1="124" y1="160" x2="124" y2="188" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-muted)" />
+        <path d="M 216 224 L 233 224 Q 238 224 238 216 L 238 134 Q 238 128 246 128" fill="none" stroke="var(--wire-main)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-main)" />
+
+        <!-- Track 1 Safety Gate -> Short-Circuit Exit -->
+        <line x1="342" y1="160" x2="342" y2="188" stroke="var(--wire-guard)" stroke-width="1.9" stroke-dasharray="4 3" marker-end="url(#arr-guard)" />
+
+        <!-- Track 1 Memory <-> Pure Context Base -->
+        <line x1="566" y1="188" x2="566" y2="162" stroke="var(--wire-main)" stroke-width="1.8" marker-end="url(#arr-main)" />
+
+        <!-- Track 1 HITL Check-in -> Flywheel -> Memory Return Loop -->
+        <line x1="1308" y1="160" x2="1308" y2="188" stroke="var(--wire-main)" stroke-width="1.9" marker-end="url(#arr-main)" />
+        <path d="M 1022 254 L 1006 254 Q 1000 254 1000 262 L 1000 274 Q 1000 280 992 280 L 574 280 Q 566 280 566 272 L 566 264" fill="none" stroke="var(--wire-main)" stroke-width="1.6" class="flow-anim" marker-end="url(#arr-main)" />
+        <rect x="738" y="270" width="210" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t1-node-bd)" />
+        <text x="843" y="281.5" text-anchor="middle" fill="var(--t1-accent)" font-size="10" font-weight="700">打卡重量 / PR / 确认档案回流下次对话</text>
+
+        <!-- Track 2 Primary Async Pipeline -->
+        <line x1="268" y1="418" x2="302" y2="418" stroke="var(--wire-async)" stroke-width="2.2" marker-end="url(#arr-async)" />
+        <line x1="540" y1="418" x2="574" y2="418" stroke="var(--wire-async)" stroke-width="2.2" marker-end="url(#arr-async)" />
+        <line x1="824" y1="418" x2="858" y2="418" stroke="var(--wire-async)" stroke-width="2.2" marker-end="url(#arr-async)" />
+        <line x1="1116" y1="418" x2="1150" y2="418" stroke="var(--wire-async)" stroke-width="2.2" marker-end="url(#arr-async)" />
+
+        <!-- Track 3 Governance & Release Flow -->
+        <line x1="268" y1="618" x2="302" y2="618" stroke="var(--wire-infra)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-infra)" />
+        <line x1="824" y1="618" x2="858" y2="618" stroke="var(--wire-infra)" stroke-width="1.8" marker-end="url(#arr-infra)" />
+        <line x1="1152" y1="604" x2="1118" y2="604" stroke="var(--wire-infra)" stroke-width="1.8" marker-end="url(#arr-infra)" />
+        <path d="M 1152 634 L 1134 634 Q 1128 634 1128 678 L 422 678 Q 416 678 416 672" fill="none" stroke="var(--wire-infra)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-infra)" />
+        <rect x="690" y="669" width="204" height="16" rx="8" fill="var(--pill-bg)" stroke="var(--t3-node-bd)" />
+        <text x="792" y="680" text-anchor="middle" fill="var(--t3-accent)" font-size="9.8" font-weight="700">L0 门禁通过 → 先验健康再原子切前端</text>
+
+        <!-- Cross-Track Corridors (Zero Box Collisions) -->
+        <!-- 1. Entry Video Split: Track 1 Left -> Track 2 FormCheck Upload -->
+        <path d="M 30 132 L 21 132 Q 17 132 17 140 L 17 410 Q 17 418 28 418" fill="none" stroke="var(--wire-async)" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arr-async)" />
+        <rect x="18" y="293" width="128" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t2-node-bd)" />
+        <text x="82" y="304.5" text-anchor="middle" fill="var(--t2-accent)" font-size="9.8" font-weight="700">练后视频分流至轨②</text>
+
+        <!-- 2. OSS Direct Storage: Track 2 Upload -> Track 3 Caddy & OSS -->
+        <line x1="150" y1="474" x2="150" y2="558" stroke="var(--wire-infra)" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arr-infra)" />
+        <rect x="92" y="493" width="116" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t3-node-bd)" />
+        <text x="150" y="504.5" text-anchor="middle" fill="var(--t3-accent)" font-size="9.8" font-weight="700">OSS 直传 / 7天清理</text>
+
+        <!-- 3. Redis/Worker <-> Docker Resource Isolation -->
+        <line x1="422" y1="474" x2="422" y2="558" stroke="var(--wire-infra)" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arr-infra)" />
+        <rect x="362" y="493" width="120" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t3-node-bd)" />
+        <text x="422" y="504.5" text-anchor="middle" fill="var(--t3-accent)" font-size="9.8" font-weight="700">API 448M · Worker 1G</text>
+
+        <!-- 4. Open Corridor x=841: Harness & FormCheck -> Langfuse Trace -->
+        <path d="M 841 264 L 841 496 Q 841 502 832 502 L 732 502 Q 724 502 724 510 L 724 558" fill="none" stroke="var(--wire-infra)" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arr-infra)" />
+        <circle cx="841" cy="418" r="3.5" fill="var(--wire-infra)" />
+        <rect x="720" y="293" width="134" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t3-node-bd)" />
+        <text x="787" y="304.5" text-anchor="middle" fill="var(--t3-accent)" font-size="9.8" font-weight="700">全量 Trace 与阶段耗时</text>
+
+        <!-- 5. Open Corridor x=1134: User Feedback & Replay Fixture -> Badcase Flywheel -->
+        <path d="M 1134 260 L 1134 496 Q 1134 502 1144 502 L 1256 502 Q 1264 502 1264 510 L 1264 558" fill="none" stroke="var(--wire-infra)" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arr-infra)" />
+        <rect x="1142" y="493" width="144" height="17" rx="8.5" fill="var(--pill-bg)" stroke="var(--t3-node-bd)" />
+        <text x="1214" y="504.5" text-anchor="middle" fill="var(--t3-accent)" font-size="9.8" font-weight="700">点踩 + 回放夹具晋级 L2</text>
+
+        <!-- ==================================================================
+             TRACK 1 INTERACTIVE NODES (Title + 1-Sentence Duty + Key Badge)
+             ================================================================== -->
+        <!-- Node 1.1: 多端对话与输入 -->
+        <g class="arch-node" data-id="entry_client" tabindex="0" role="button" aria-label="多端对话与输入">
+          <rect class="node-box" x="32" y="56" width="184" height="104" rx="11" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="130" y="65" width="76" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="168" y="77.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">H5/App·SSE</text>
+          <text x="44" y="80" fill="var(--ink-1)" font-size="13" font-weight="800">多端对话入口</text>
+          <text x="44" y="106" fill="var(--ink-2)" font-size="11">
+            <tspan x="44" dy="0">日常私教与单场深聊双轨隔离，</tspan>
+            <tspan x="44" dy="16">切页保留流式思考态与超时重发</tspan>
+          </text>
+          <text x="44" y="146" fill="var(--t1-accent)" font-size="10" font-weight="600">点击查看规格 ↗</text>
+        </g>
+
+        <!-- Node 1.1b: 多模态视觉前置提纯 (模块 A) -->
+        <g class="arch-node" data-id="vision_intake" tabindex="0" role="button" aria-label="多模态视觉前置提纯">
+          <rect class="node-box" x="32" y="190" width="184" height="70" rx="10" fill="var(--surface)" stroke="var(--amber-bd)" stroke-width="1.5" stroke-dasharray="5 3" />
+          <rect x="134" y="198" width="72" height="17" rx="8.5" fill="var(--amber-bg)" stroke="var(--amber-bd)" />
+          <text x="170" y="210" text-anchor="middle" fill="var(--amber)" font-size="9.5" font-weight="700">模块 A 封稿</text>
+          <text x="44" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">视觉前置提纯</text>
+          <text x="44" y="231" fill="var(--ink-2)" font-size="10.6">
+            <tspan x="44" dy="0">1~3 图脱敏预压 + 视觉缓存，</tspan>
+            <tspan x="44" dy="15">提纯客观事实汇入单大脑</tspan>
+          </text>
+        </g>
+
+        <!-- Node 1.2: 安全与容量闸门 -->
+        <g class="arch-node" data-id="safety_gate" tabindex="0" role="button" aria-label="安全与容量闸门">
+          <rect class="node-box" x="248" y="56" width="188" height="104" rx="11" fill="var(--surface)" stroke="var(--crimson-bd)" stroke-width="1.6" />
+          <rect x="362" y="65" width="64" height="18" rx="9" fill="var(--crimson-bg)" stroke="var(--crimson-bd)" />
+          <text x="394" y="77.5" text-anchor="middle" fill="var(--crimson)" font-size="9.8" font-weight="700">物理红线</text>
+          <text x="260" y="80" fill="var(--ink-1)" font-size="13" font-weight="800">安全与容量闸门</text>
+          <text x="260" y="106" fill="var(--ink-2)" font-size="11">
+            <tspan x="260" dy="0">排课前拦截急性红旗、未成年</tspan>
+            <tspan x="260" dy="16">冲极限、孕期高危与超量排课</tspan>
+          </text>
+          <text x="260" y="146" fill="var(--crimson)" font-size="10" font-weight="600">四档语义风险分级 ↗</text>
+        </g>
+
+        <!-- Node 1.2b: 安全短路与温和劝退 -->
+        <g class="arch-node" data-id="safety_shortcircuit" tabindex="0" role="button" aria-label="安全短路与温和劝退">
+          <rect class="node-box" x="248" y="190" width="188" height="70" rx="10" fill="var(--crimson-bg)" stroke="var(--crimson-bd)" stroke-width="1.4" />
+          <rect x="358" y="198" width="68" height="17" rx="8.5" fill="var(--surface)" stroke="var(--crimson-bd)" />
+          <text x="392" y="210" text-anchor="middle" fill="var(--crimson)" font-size="9.5" font-weight="700">禁出高危卡</text>
+          <text x="260" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">安全短路出口</text>
+          <text x="260" y="231" fill="var(--ink-2)" font-size="10.6">
+            <tspan x="260" dy="0">120 急救升级 / 遵专科医嘱 /</tspan>
+            <tspan x="260" dy="15">轻负荷技术胶囊温和承接</tspan>
+          </text>
+        </g>
+
+        <!-- Node 1.3: 三层记忆与能力并集 -->
+        <g class="arch-node" data-id="memory_union" tabindex="0" role="button" aria-label="三层记忆与能力并集">
+          <rect class="node-box" x="468" y="56" width="196" height="104" rx="11" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="588" y="65" width="68" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="622" y="77.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">零污染分层</text>
+          <text x="480" y="80" fill="var(--ink-1)" font-size="13" font-weight="800">三层记忆并集</text>
+          <text x="480" y="106" fill="var(--ink-2)" font-size="11">
+            <tspan x="480" dy="0">隔离长期画像、旧伤与本场便签，</tspan>
+            <tspan x="480" dy="16">识别跨能力并集动态裁剪工具包</tspan>
+          </text>
+          <text x="480" y="146" fill="var(--t1-accent)" font-size="10" font-weight="600">告别六选一硬路由 ↗</text>
+        </g>
+
+        <!-- Node 1.3b: 纯数据上下文与身体指标回流 (模块 C1) -->
+        <g class="arch-node" data-id="body_context" tabindex="0" role="button" aria-label="纯数据上下文与围度回流">
+          <rect class="node-box" x="468" y="190" width="196" height="70" rx="10" fill="var(--surface)" stroke="var(--amber-bd)" stroke-width="1.5" stroke-dasharray="5 3" />
+          <rect x="586" y="198" width="68" height="17" rx="8.5" fill="var(--amber-bg)" stroke="var(--amber-bd)" />
+          <text x="620" y="210" text-anchor="middle" fill="var(--amber)" font-size="9.5" font-weight="700">C1 已封稿</text>
+          <text x="480" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">纯客观画像与体测</text>
+          <text x="480" y="231" fill="var(--ink-2)" font-size="10.6">
+            <tspan x="480" dy="0">数据禁夹指令；30天内新鲜体脂</tspan>
+            <tspan x="480" dy="15">与腰围按需注入，过期静默降级</tspan>
+          </text>
+        </g>
+
+        <!-- Node 1.4: CENTERPIECE — Agent Harness 统一执行引擎 -->
+        <g class="arch-node" data-id="agent_harness" tabindex="0" role="button" aria-label="Agent Harness 统一执行引擎">
+          <rect class="node-box" x="696" y="52" width="294" height="212" rx="13" fill="var(--t1-core-bg)" stroke="var(--t1-core-bd)" stroke-width="2.2" />
+          <rect x="912" y="61" width="66" height="19" rx="9.5" fill="var(--t1-accent)" />
+          <text x="945" y="74" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800">核心底座</text>
+          <text x="710" y="75" fill="var(--ink-1)" font-size="13.5" font-weight="800">Agent Harness 执行引擎</text>
+
+          <!-- Sub-module A: Parallel Read Tools -->
+          <rect x="708" y="86" width="246" height="50" rx="8" fill="var(--surface)" stroke="var(--t1-node-bd)" />
+          <text x="718" y="104" fill="var(--ink-1)" font-size="11.8" font-weight="750">9 大工具白名单 · 只读真并行</text>
+          <text x="718" y="123" fill="var(--ink-2)" font-size="10.6">独立数据库会话并发查询，单路超时局部降级</text>
+
+          <!-- Sub-module B: 3A / 3B Verify & Self-Repair -->
+          <rect x="708" y="144" width="246" height="54" rx="8" fill="var(--surface)" stroke="var(--crimson-bd)" />
+          <text x="718" y="162" fill="var(--ink-1)" font-size="11.8" font-weight="750">3A 排课硬校验 ∥ 3B 表达与图文自愈</text>
+          <text x="718" y="180" fill="var(--ink-2)" font-size="10.5">避伤/容量/主项排序校验 + 零黑话与卡片一致轻检</text>
+          <text x="718" y="193" fill="var(--crimson)" font-size="9.8" font-weight="700">违规带原因码原地打回重修，多意图合并完整正文</text>
+
+          <!-- Self-Healing Vector Loop inside Harness -->
+          <path d="M 954 170 L 974 170 Q 980 170 980 162 L 980 118 Q 980 111 972 111 L 956 111" fill="none" stroke="var(--wire-guard)" stroke-width="1.8" marker-end="url(#arr-guard)" />
+          <text x="977" y="143" text-anchor="end" fill="var(--crimson)" font-size="9.2" font-weight="800">自愈</text>
+
+          <!-- Sub-module C: 4-Tier Fallback Funnel -->
+          <rect x="708" y="206" width="270" height="46" rx="8" fill="var(--surface)" stroke="var(--line-strong)" />
+          <text x="718" y="223" fill="var(--ink-1)" font-size="11.5" font-weight="750">4 级容错降级漏斗 + 乱码静默重试</text>
+          <text x="718" y="241" fill="var(--ink-2)" font-size="10.4">单路降级 → 打回重修 → 预算收口 → 友好中文兜底</text>
+        </g>
+
+        <!-- Node 1.5: 主卡仲裁与 SSE 流式输出 -->
+        <g class="arch-node" data-id="card_stream" tabindex="0" role="button" aria-label="主卡仲裁与流式交付">
+          <rect class="node-box" x="1022" y="56" width="172" height="104" rx="11" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="1122" y="65" width="62" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1153" y="77.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">SSE 流式</text>
+          <text x="1034" y="80" fill="var(--ink-1)" font-size="13" font-weight="800">主卡仲裁交付</text>
+          <text x="1034" y="106" fill="var(--ink-2)" font-size="11">
+            <tspan x="1034" dy="0">严格仲裁唯一主卡，附属卡</tspan>
+            <tspan x="1034" dy="16">共存；实时推送阶段与正文</tspan>
+          </text>
+          <text x="1034" y="146" fill="var(--t1-accent)" font-size="10" font-weight="600">自修自动清空半成品 ↗</text>
+        </g>
+
+        <!-- Node 1.6: 按钮 / HITL 确认落库 -->
+        <g class="arch-node" data-id="hitl_checkin" tabindex="0" role="button" aria-label="确认落库与跟练打卡">
+          <rect class="node-box" x="1226" y="56" width="166" height="104" rx="11" fill="var(--surface)" stroke="var(--crimson-bd)" stroke-width="1.6" />
+          <rect x="1322" y="65" width="60" height="18" rx="9" fill="var(--crimson-bg)" stroke="var(--crimson-bd)" />
+          <text x="1352" y="77.5" text-anchor="middle" fill="var(--crimson)" font-size="9.6" font-weight="700">写库隔离</text>
+          <text x="1238" y="80" fill="var(--ink-1)" font-size="13" font-weight="800">确认落库边界</text>
+          <text x="1238" y="106" fill="var(--ink-2)" font-size="11">
+            <tspan x="1238" dy="0">模型只出草稿；采纳排课与</tspan>
+            <tspan x="1238" dy="16">改档案必经用户确认写库</tspan>
+          </text>
+          <text x="1238" y="146" fill="var(--crimson)" font-size="10" font-weight="600">先问后改双通路 ↗</text>
+        </g>
+
+        <!-- Node 1.6b: 组间倒计时打卡与复盘飞轮 (C2 已落地) -->
+        <g class="arch-node" data-id="checkin_flywheel" tabindex="0" role="button" aria-label="组间倒计时打卡与复盘回流">
+          <rect class="node-box" x="1022" y="190" width="370" height="70" rx="10" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="1302" y="198" width="80" height="17" rx="8.5" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1342" y="210" text-anchor="middle" fill="var(--emerald)" font-size="9.5" font-weight="700">C2 已代码落地</text>
+          <text x="1034" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">组间倒计时打卡 · 结算异步复盘 · 周期报告飞轮</text>
+          <text x="1034" y="231" fill="var(--ink-2)" font-size="10.6">
+            <tspan x="1034" dy="0">56px 悬浮倒计时圆球 + 训练防息屏；按单动作四态生成教练短评，</tspan>
+            <tspan x="1034" dy="15">真实打卡重量、体感与 PR 自动回流支撑下次渐进超负荷排课</tspan>
+          </text>
+        </g>
+
+        <!-- ==================================================================
+             TRACK 2 INTERACTIVE NODES (FormCheck Async Video Pipeline)
+             ================================================================== -->
+        <!-- Node 2.1 -->
+        <g class="arch-node" data-id="fc_upload" tabindex="0" role="button" aria-label="视角引导与原片直传">
+          <rect class="node-box" x="32" y="360" width="236" height="114" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" stroke-width="1.5" />
+          <rect x="186" y="369" width="72" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="222" y="381.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">v2.7.1 落地</text>
+          <text x="46" y="384" fill="var(--ink-1)" font-size="13" font-weight="800">视角引导与直传</text>
+          <text x="46" y="410" fill="var(--ink-2)" font-size="11">
+            <tspan x="46" dy="0">四大项显式选机位落库唯一真相；</tspan>
+            <tspan x="46" dy="16">≤310MB 签名直传不占 API 内存</tspan>
+          </text>
+          <text x="46" y="458" fill="var(--t2-accent)" font-size="10" font-weight="600">斤/公斤自适应 · 断传自清理 ↗</text>
+        </g>
+
+        <!-- Node 2.2 -->
+        <g class="arch-node" data-id="fc_queue" tabindex="0" role="button" aria-label="Redis ARQ 队列、锁与配额">
+          <rect class="node-box" x="304" y="360" width="236" height="114" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" stroke-width="1.5" />
+          <rect x="454" y="369" width="76" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="492" y="381.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">10s 冷却重连</text>
+          <text x="318" y="384" fill="var(--ink-1)" font-size="13" font-weight="800">异步队列与锁配额</text>
+          <text x="318" y="410" fill="var(--ink-2)" font-size="11">
+            <tspan x="318" dy="0">单用户并发锁、日配额原子扣退与</tspan>
+            <tspan x="318" dy="16">精准排队位，删旧记录不误放活锁</tspan>
+          </text>
+          <text x="318" y="458" fill="var(--t2-accent)" font-size="10" font-weight="600">独立表隔离不侵入今日打卡 ↗</text>
+        </g>
+
+        <!-- Node 2.3 -->
+        <g class="arch-node" data-id="fc_cv" tabindex="0" role="button" aria-label="早预检拦截与流式姿态追踪">
+          <rect class="node-box" x="576" y="360" width="248" height="114" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" stroke-width="1.5" />
+          <rect x="736" y="369" width="78" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="775" y="381.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">~200MB 流式</text>
+          <text x="590" y="384" fill="var(--ink-1)" font-size="13" font-weight="800">早预检与流式姿态</text>
+          <text x="590" y="410" fill="var(--ink-2)" font-size="11">
+            <tspan x="590" dy="0">均匀抽帧拦截选错动作免重传确认；</tspan>
+            <tspan x="590" dy="16">YOLO 姿态 + 杠铃片圆心流式解算</tspan>
+          </text>
+          <text x="590" y="458" fill="var(--t2-accent)" font-size="10" font-weight="600">向心/离心相位精准切分 ↗</text>
+        </g>
+
+        <!-- Node 2.4 -->
+        <g class="arch-node" data-id="fc_render_diag" tabindex="0" role="button" aria-label="渐进渲染并行私教诊断">
+          <rect class="node-box" x="860" y="360" width="256" height="114" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" stroke-width="1.5" />
+          <rect x="1026" y="369" width="80" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1066" y="381.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">烧录 ∥ 诊断</text>
+          <text x="874" y="384" fill="var(--ink-1)" font-size="13" font-weight="800">渐进渲染 ∥ 私教诊断</text>
+          <text x="874" y="410" fill="var(--ink-2)" font-size="11">
+            <tspan x="874" dy="0">关键帧与指标先落库，后台并行跑</tspan>
+            <tspan x="874" dy="16">720p 轨迹烧录与纯事实私教诊断</tspan>
+          </text>
+          <text x="874" y="458" fill="var(--t2-accent)" font-size="10" font-weight="600">渲染异常不丢指标与结论 ↗</text>
+        </g>
+
+        <!-- Node 2.5 -->
+        <g class="arch-node" data-id="fc_delivery" tabindex="0" role="button" aria-label="渐进交付与三格核心卡">
+          <rect class="node-box" x="1152" y="360" width="240" height="114" rx="11" fill="var(--surface)" stroke="var(--t2-node-bd)" stroke-width="1.5" />
+          <rect x="1308" y="369" width="74" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1345" y="381.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">渐进式交付</text>
+          <text x="1166" y="384" fill="var(--ink-1)" font-size="13" font-weight="800">自适应回放与三格卡</text>
+          <text x="1166" y="410" fill="var(--ink-2)" font-size="11">
+            <tspan x="1166" dy="0">结论与次数/节奏/速度衰减秒出，</tspan>
+            <tspan x="1166" dy="16">成片就绪原地淡入，原生流式分享</tspan>
+          </text>
+          <text x="1166" y="458" fill="var(--t2-accent)" font-size="10" font-weight="600">少于3次自动标样本不足 ↗</text>
+        </g>
+
+        <!-- ==================================================================
+             TRACK 3 INTERACTIVE NODES (Eval, Observability & Production Infra)
+             ================================================================== -->
+        <!-- Node 3.1 -->
+        <g class="arch-node" data-id="infra_gateway" tabindex="0" role="button" aria-label="Caddy 网关与 OSS 生命周期">
+          <rect class="node-box" x="32" y="560" width="236" height="106" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" stroke-width="1.5" />
+          <rect x="182" y="569" width="76" height="18" rx="9" fill="var(--indigo-bg)" stroke="var(--indigo-bd)" />
+          <text x="220" y="581.5" text-anchor="middle" fill="var(--indigo)" font-size="9.6" font-weight="700">零缓冲 HTTPS</text>
+          <text x="46" y="584" fill="var(--ink-1)" font-size="13" font-weight="800">Caddy 网关与 OSS</text>
+          <text x="46" y="610" fill="var(--ink-2)" font-size="11">
+            <tspan x="46" dy="0">SSE 禁代理缓冲直推；原片 7 天</tspan>
+            <tspan x="46" dy="16">自动过期清理，成片与差评图留存</tspan>
+          </text>
+          <text x="46" y="652" fill="var(--t3-accent)" font-size="10" font-weight="600">父目录挂载防锁 inode ↗</text>
+        </g>
+
+        <!-- Node 3.2 -->
+        <g class="arch-node" data-id="infra_docker" tabindex="0" role="button" aria-label="容器内存硬限与孤儿收割">
+          <rect class="node-box" x="304" y="560" width="236" height="106" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" stroke-width="1.5" />
+          <rect x="454" y="569" width="76" height="18" rx="9" fill="var(--indigo-bg)" stroke="var(--indigo-bd)" />
+          <text x="492" y="581.5" text-anchor="middle" fill="var(--indigo)" font-size="9.6" font-weight="700">2C2G 生产级</text>
+          <text x="318" y="584" fill="var(--ink-1)" font-size="13" font-weight="800">容器限额与孤儿收割</text>
+          <text x="318" y="610" fill="var(--ink-2)" font-size="11">
+            <tspan x="318" dy="0">API / Worker 内存硬限额与模型卷</tspan>
+            <tspan x="318" dy="16">持久化，心跳感知收割孤儿任务</tspan>
+          </text>
+          <text x="318" y="652" fill="var(--t3-accent)" font-size="10" font-weight="600">SQLite WAL → PG 平滑升配 ↗</text>
+        </g>
+
+        <!-- Node 3.3 -->
+        <g class="arch-node" data-id="obs_langfuse" tabindex="0" role="button" aria-label="Langfuse 追踪与运行监控">
+          <rect class="node-box" x="576" y="560" width="248" height="106" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" stroke-width="1.5" />
+          <rect x="738" y="569" width="76" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="776" y="581.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">全链路可观测</text>
+          <text x="590" y="584" fill="var(--ink-1)" font-size="13" font-weight="800">Langfuse 全链路观测</text>
+          <text x="590" y="610" fill="var(--ink-2)" font-size="11">
+            <tspan x="590" dy="0">追踪每路并行工具耗时、自愈原因</tspan>
+            <tspan x="590" dy="16">与模型费用，后台聚合异常雷达</tspan>
+          </text>
+          <text x="590" y="652" fill="var(--t3-accent)" font-size="10" font-weight="600">缺 Key 零侵入静默降级 ↗</text>
+        </g>
+
+        <!-- Node 3.4 -->
+        <g class="arch-node" data-id="eval_calibration" tabindex="0" role="button" aria-label="75 题黄金集与异构裁判校秤">
+          <rect class="node-box" x="860" y="560" width="256" height="106" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" stroke-width="1.5" />
+          <rect x="1026" y="569" width="80" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1066" y="581.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">16/16 校秤</text>
+          <text x="874" y="584" fill="var(--ink-1)" font-size="13" font-weight="800">75 题黄金集与校秤</text>
+          <text x="874" y="610" fill="var(--ink-2)" font-size="11">
+            <tspan x="874" dy="0">L0 表驱动单测 0 Token 守契约；</tspan>
+            <tspan x="874" dy="16">Qwen 异构裁判对齐真实大库盲评</tspan>
+          </text>
+          <text x="874" y="652" fill="var(--t3-accent)" font-size="10" font-weight="600">安全红线 100% · gold 95.7% ↗</text>
+        </g>
+
+        <!-- Node 3.5 -->
+        <g class="arch-node" data-id="cicd_flywheel" tabindex="0" role="button" aria-label="差评晋级飞轮与原子发布">
+          <rect class="node-box" x="1152" y="560" width="240" height="106" rx="11" fill="var(--surface)" stroke="var(--t3-node-bd)" stroke-width="1.5" />
+          <rect x="1306" y="569" width="76" height="18" rx="9" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="1344" y="581.5" text-anchor="middle" fill="var(--emerald)" font-size="9.6" font-weight="700">自动回滚 CI</text>
+          <text x="1166" y="584" fill="var(--ink-1)" font-size="13" font-weight="800">坏例飞轮与原子发布</text>
+          <text x="1166" y="610" fill="var(--ink-2)" font-size="11">
+            <tspan x="1166" dy="0">点踩携完整快照一键晋级回归题；</tspan>
+            <tspan x="1166" dy="16">GitHub Actions 云端门禁与原子发版</tspan>
+          </text>
+          <text x="1166" y="652" fill="var(--t3-accent)" font-size="10" font-weight="600">云端同步出 APK / IPA ↗</text>
+        </g>
+      </svg>
+    </div>
+
+    <footer class="micro-footer">
+      <span class="hint-kbd hide-in-shot">交互提示：点击图中任意节点打开右侧「工程实现与护栏规格抽屉」（支持键盘 ←/→ 翻阅节点，Esc 关闭）</span>
+      <span>架构主线：<strong>理解交模型 · 事实归工具 · 底线靠代码 · 写库留按钮</strong> ｜ 同步台账：<code>docs/项目地图.md</code> &amp; <code>docs/31</code></span>
+    </footer>
+  </main>
+
+  <!-- ==================== TAB 2: 单轮对话流转演示 ==================== -->
+  <section class="tab-panel" id="panel-walkthrough" role="tabpanel">
+    <div class="sim-layout">
+      <div class="sim-toolbar">
+        <div class="scenario-pills" id="scenario-pills">
+          <button class="scen-btn active" data-scen="multi" type="button">① 跨能力多意图 + 单路超时降级</button>
+          <button class="scen-btn" data-scen="safety" type="button">② 15岁冲极限 · 排课前闸门拦截</button>
+          <button class="scen-btn" data-scen="vision" type="button">③ 多模态拍餐食（模块 A 封稿）</button>
+          <button class="scen-btn" data-scen="hitl" type="button">④ 档案先问后改 + 附属确认卡</button>
+        </div>
+        <div class="step-controls">
+          <button class="tool-btn" id="sim-prev" type="button">上一步</button>
+          <button class="tool-btn primary" id="sim-next" type="button">下一步</button>
+          <button class="tool-btn" id="sim-play" type="button">自动演示</button>
+        </div>
       </div>
 
-      <!-- Purified Context -->
-      <div class="card clean">
-        <div class="card-top"><h3>② 语义净化三层记忆（去污染源头）</h3><span class="tag t-done">已落地</span></div>
-        <ul>
-          <li><strong>三层隔离 + 严格数据分层</strong>：① 长期画像（支持中文「一周六练」先问后改；档案只传纯客观事实如 <code>年龄:15岁(未成年)</code>，未成年轻负荷红线统一在系统 Prompt 防上下文污染）② 长期旧伤（Prompt 侧按主导承压关节 ≥10% 过滤无关旧伤防串戏，检索/校验仍守全量红灯避伤）③ 本场临时约束便签（<code>parse_duration_minutes</code> 精准解时长，说「时间不紧」立刻清约束）。</li>
-          <li><strong>净化注入文案 &amp; 结构化意图</strong>：清除 <code>TDEE</code> / <code>锚点</code> / <code>待补全</code>；意图输出结构化 <code>safety_risk</code> 四档与 <code>insist</code> / <code>excessive_volume</code> / <code>heavy_limit_attempt</code>（few-shot 已去评测题泄漏）。</li>
-          <li><strong>前提纠正不抢跑</strong>：<code>downgrade_premise_correction</code> 将纯前提纠正拉回 <code>qa/decide</code>，绝不误塞草稿卡。</li>
-        </ul>
+      <!-- SVG Step Chain Visualizer -->
+      <div class="sim-stage-svg-wrap">
+        <svg id="sim-svg" viewBox="0 0 1360 148" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
 
-      <!-- Capability Union Assembler -->
-      <div class="card accent">
-        <div class="card-top"><h3>③ 多意图能力并集装配（Phase A 已上线）</h3><span class="tag t-done">Phase A 已落地</span></div>
-        <p>轻识别提取 <strong>能力集合 <code>capabilities[]</code></strong>（模型+规则合并，单纯问热量不误进 multi），动态取工具并集（Phase B 彻底撤除旧硬路由）：</p>
-        <div class="cap-grid">
-          <div class="cap-chip"><strong>知识 / 策略 / 闲聊 <span class="tag t-blue">读</span></strong><span>开放动作知识 + 历史 + 热量工具</span></div>
-          <div class="cap-chip"><strong>荐模板 / 找燃脂 <span class="tag t-blue">读</span></strong><span>开放模板工具 + 动作库（无模板可推燃脂动作）</span></div>
-          <div class="cap-chip"><strong>排课 / 局部微调 <span class="tag t-now">草稿</span></strong><span>新排只给 <code>draft_create</code>；微调只给 <code>draft_patch</code></span></div>
-          <div class="cap-chip"><strong>单场深聊分析 <span class="tag t-safe">只读锁</span></strong><span>物理屏蔽所有 <code>draft_*</code>，仅开放只读钻取</span></div>
+      <div class="sim-panels">
+        <!-- Left: Engine Internal State -->
+        <div class="sim-card">
+          <div class="sim-card-head">
+            <h3 id="sim-engine-title">当前阶段引擎透视</h3>
+            <span class="ver-pill num" id="sim-step-counter">STEP 1 / 6</span>
+          </div>
+          <div class="kv-grid" id="sim-kv-grid"></div>
+          <div class="lane-bars" id="sim-lanes"></div>
+          <ul class="engine-bullets" id="sim-bullets"></ul>
+        </div>
+
+        <!-- Right: Simulated H5 Client SSE Output -->
+        <div class="sim-card">
+          <div class="sim-card-head">
+            <h3>H5 / App 客户端 SSE 实时呈现</h3>
+            <span class="badge-mini bm-read" id="sim-route-badge">POST /api/chat/stream</span>
+          </div>
+          <div class="phone-preview" id="sim-phone"></div>
         </div>
       </div>
     </div>
   </section>
 
-  <div class="flow-arrow">
-    <span class="pill">↓ 100% 合法对话统一汇入共用 Agent Harness（公共私教人设底座 + 净化上下文 + 动态最小工具包）</span>
-  </div>
+  <!-- ==================== TAB 3: 9 大工具与安全边界 ==================== -->
+  <section class="tab-panel" id="panel-tools" role="tabpanel">
+    <div class="matrix-grid">
+      <!-- Left Column: 9 Registered Tools + Scene Whitelist Matrix -->
+      <div class="panel-box">
+        <div class="panel-head">
+          <h2>A. 统一工具注册表（9 大已落地工具 + 二期营养插槽）</h2>
+          <span>点击任一工具卡查看调用契约与禁用边界</span>
+        </div>
 
-  <!-- Layer 3: Unified Full-Pipeline Agent Harness Core -->
-  <section class="layer layer-harness">
-    <div class="layer-head">
-      <div class="layer-label">
-        <span class="layer-num">LAYER 3 · CORE</span>
-        <span class="layer-title">全链路统一 Agent Harness 执行护栏引擎（问答 / 推荐 / 饮食 / 排课 / 分析 / 未来营养 唯一底座）</span>
-      </div>
-      <span class="badge b-done"><span class="dot"></span>v2.3 Phase A + 校秤安全闸门已落地 · 排课 / 分析 / 营养 / 推荐 / 多意图 统一底座</span>
-    </div>
+        <div class="tools-cards-grid">
+          <div class="t-card read" data-tool="catalog_search_exercises">
+            <div class="t-card-top"><span class="t-card-title">动作候选检索</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">catalog_search_exercises</div>
+            <div class="t-card-duty">按部位/器械/训练形态与双道避伤筛库内真实动作，跟练自动对齐推拉臂槽。</div>
+          </div>
 
-    <div class="pipeline">
-      <!-- Step A -->
-      <div class="step-box">
-        <div class="step-kicker"><span>STEP A · 思考与规划</span><span class="tag t-done">已落地</span></div>
-        <div class="step-title">极简 COACH_CORE + 自主决策</div>
-        <ul class="step-list">
-          <li><strong>统一真人私教核心准则</strong>：<code>COACH_CORE</code>（≤15 行原则驱动，去黑话原文清单、答完即收去正文 CTA）+ 全局唯一 <code>PLAN_REP_RANGE_GUIDE</code>（与裁判同源）。</li>
-          <li><strong>模糊度由模型判断</strong>：问建议/热量绕过 <code>ask</code> 关键词截胡，真模糊由模型自然追问；<code>DECIDE</code> 只输出 <code>{"text"}</code>，档案作隐性背景、不先吐依据字段。</li>
-          <li><strong>原生多意图发包</strong>：模型单轮可同时发出多个互不依赖的 <code>tool_calls</code>。</li>
-          <li><strong>三维预算看门</strong>：分场景步数上限 / 总超时 / Token 预算。</li>
-        </ul>
-      </div>
+          <div class="t-card read" data-tool="catalog_lookup_knowledge">
+            <div class="t-card-top"><span class="t-card-title">动作知识与示范</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">catalog_lookup_knowledge</div>
+            <div class="t-card-duty">查发力肌群、动作要点与教学视频；多候选返列表交模型自然决断不硬截胡。</div>
+          </div>
 
-      <div class="step-arrow">→</div>
+          <div class="t-card read" data-tool="plan_recommend_templates">
+            <div class="t-card-top"><span class="t-card-title">计划模板推荐</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">plan_recommend_templates</div>
+            <div class="t-card-duty">按目标/人群/分化/器械 5 维实质打分；减脂无命中严禁拿增肌分化零分兜底。</div>
+          </div>
 
-      <!-- Step B -->
-      <div class="step-box parallel">
-        <div class="step-kicker"><span>STEP B · 并行执行与容错</span><span class="tag t-done">已落地</span></div>
-        <div class="step-title">鉴权熔断 + 并行工具调度</div>
-        <ul class="step-list">
-          <li><strong>物理白名单 + 风险分级</strong>：<code>read</code> / <code>draft</code> / <code>write_confirm</code>，防模型越权；同参重复调用熔断。</li>
-          <li><strong>独立 Session 真并行</strong>：只读工具走 <code>asyncio.gather + to_thread</code>，每路独立开/关 <code>Session(bind)</code> + 独立 3s 超时（草稿串行）。</li>
-          <li><strong>单路失败局部降级</strong>：超时/异常返回 <code>{ok:false, error, hint}</code> 给模型，<strong>绝不炸掉整轮</strong>，成功项照常合并交付！</li>
-        </ul>
-        <div class="parallel-demo">
-          <strong>示例：</strong>「减脂每天吃多少 + 上周卧推多重 + 排个今天燃脂课」
-          <div class="parallel-lanes">
-            <div class="lane ok">nutrition_targets<br/>✓ 12ms 返回</div>
-            <div class="lane fail">history_stats<br/>⚠ 超时→优雅提示</div>
-            <div class="lane ok">catalog_search<br/>✓ 45ms 返回</div>
+          <div class="t-card read" data-tool="nutrition_get_daily_targets">
+            <div class="t-card-top"><span class="t-card-title">每日热量与蛋白参考</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">nutrition_get_daily_targets</div>
+            <div class="t-card-duty">本句目标优先于旧档案，自动扣减脂缺口返回无黑话客观热量与蛋白区间。</div>
+          </div>
+
+          <div class="t-card read" data-tool="history_get_exercise_stats">
+            <div class="t-card-top"><span class="t-card-title">动作历史聚合统计</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">history_get_exercise_stats</div>
+            <div class="t-card-duty">查指定部位或跨部位点名动作的上次重量、历史最佳、估算 1RM 与体感。</div>
+          </div>
+
+          <div class="t-card read" data-tool="history_get_recent_sets">
+            <div class="t-card-top"><span class="t-card-title">近期逐组打卡明细</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">history_get_recent_sets</div>
+            <div class="t-card-duty">拉取最近几次原始做组次数与体感走势，供精细定负荷与疲劳分析。</div>
+          </div>
+
+          <div class="t-card read" data-tool="history_get_session_detail">
+            <div class="t-card-top"><span class="t-card-title">历史他场深度钻取</span><span class="badge-mini bm-read">分析专属</span></div>
+            <div class="t-card-id">history_get_session_detail</div>
+            <div class="t-card-duty">仅训练分析模式开放对比其他历史场次完整明细，排课场景物理屏蔽。</div>
+          </div>
+
+          <div class="t-card draft" data-tool="draft_create">
+            <div class="t-card-top"><span class="t-card-title">全新排课提交草稿</span><span class="badge-mini bm-draft">草稿互斥</span></div>
+            <div class="t-card-id">draft_create</div>
+            <div class="t-card-duty">新排课或换部位重排时提交完整课表，强制经过 3A 硬校验与 3B 图文自愈。</div>
+          </div>
+
+          <div class="t-card draft" data-tool="draft_patch">
+            <div class="t-card-top"><span class="t-card-title">已有草稿局部微调</span><span class="badge-mini bm-draft">草稿互斥</span></div>
+            <div class="t-card-id">draft_patch</div>
+            <div class="t-card-duty">原地增删换动作或改组数；换新动作强制清空旧重量防跨动作粘重。</div>
           </div>
         </div>
+
+        <div class="panel-head" style="margin-top:4px;">
+          <h2>B. 动态最小权限裁剪矩阵（按场景物理白名单发包）</h2>
+          <span>二期预留：<code>nutrition_search_food</code> / <code>log_meal</code></span>
+        </div>
+        <table class="perm-table">
+          <thead>
+            <tr>
+              <th>对话场景</th>
+              <th>动作检索/知识</th>
+              <th>计划/每日热量</th>
+              <th>历史统计/明细</th>
+              <th>他场深钻</th>
+              <th>draft_create</th>
+              <th>draft_patch</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>全新排课 / 换部位重排</td>
+              <td class="cell-on">✓ 开放</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-on">✓ 开放</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-on">✓ 唯一写草稿</td>
+              <td class="cell-off">✕ 互斥屏蔽</td>
+            </tr>
+            <tr>
+              <td>已有草稿局部改稿（换动作/加项）</td>
+              <td class="cell-on">✓ 开放</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-on">✓ 按需</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-off">✕ 互斥屏蔽</td>
+              <td class="cell-on">✓ 唯一改草稿</td>
+            </tr>
+            <tr>
+              <td>已有草稿纯删项 / 纯改组数</td>
+              <td class="cell-off">✕ 省耗时</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-off">✕ 省耗时</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-off">✕ 互斥屏蔽</td>
+              <td class="cell-on">✓ 极速直改</td>
+            </tr>
+            <tr>
+              <td>单场训练深聊 / 周期宏观分析</td>
+              <td class="cell-on">✓ 只读参考</td>
+              <td class="cell-on">✓ 按需</td>
+              <td class="cell-on">✓ 开放</td>
+              <td class="cell-on">✓ 专属开放</td>
+              <td class="cell-off">✕ 物理只读锁</td>
+              <td class="cell-off">✕ 物理只读锁</td>
+            </tr>
+            <tr>
+              <td>跨能力多意图并集（Multi Harness）</td>
+              <td class="cell-on">✓ 按并集</td>
+              <td class="cell-on">✓ 按并集</td>
+              <td class="cell-on">✓ 并行查询</td>
+              <td class="cell-off">✕ 屏蔽</td>
+              <td class="cell-on">✓ 含排课时</td>
+              <td class="cell-on">✓ 有旧草稿时</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
-      <div class="step-arrow">→</div>
+      <!-- Right Column: HITL Write Isolation & 4-Layer Safety Redlines -->
+      <div class="panel-box">
+        <div class="panel-head">
+          <h2>C. 强状态写库物理隔离（绝不交模型直写）</h2>
+          <span class="badge-mini bm-guard">HITL 确认铁律</span>
+        </div>
+        <div class="guard-list">
+          <div class="guard-item hitl">
+            <div class="guard-item-top">
+              <strong>训练计划正式落库与多练追加</strong>
+              <span class="badge-mini bm-guard">前端按钮触发</span>
+            </div>
+            <p>模型仅产出内存态或会话态草稿卡；唯有用户点击「采纳今日计划 / 追加第二练 / 设为明日待练」调用 <code>POST /api/training/adopt</code> 才真正写入训练表。</p>
+          </div>
+          <div class="guard-item hitl">
+            <div class="guard-item-top">
+              <strong>长期档案变更「先问后改」</strong>
+              <span class="badge-mini bm-guard">双通路幂等</span>
+            </div>
+            <p>口语提及改目标/练频/体重仅写 <code>PendingMemory</code> 并在气泡内嵌确认卡；确认前严禁谎称已更新，点按钮或回复「好」双通路落库并重算热量目标。</p>
+          </div>
+          <div class="guard-item hitl">
+            <div class="guard-item-top">
+              <strong>FormCheck 动作冲突暂停确认</strong>
+              <span class="badge-mini bm-plan">0 浪费免重传</span>
+            </div>
+            <p>视频早预检发现姿态与所选动作强冲突时置为 <code>needs_confirm</code>，自动退还配额与并发锁；用户确认切换后复用已传原片直接重入队。</p>
+          </div>
+        </div>
 
-      <!-- Step C -->
-      <div class="step-box repair">
-        <div class="step-kicker"><span>STEP C · 双重交卷质检</span><span class="tag t-safe">已落地</span></div>
-        <div class="step-title">结构安全 + 表达污染双护栏</div>
-        <ul class="step-list">
-          <li><strong>3A · 排课/卡片硬校验</strong>：长期伤病 + 本场不适红线、短时长/容量防疯、库外动作禁造、改稿约束自洽（多意图同样接入校验）→ 违规打回原地重排。</li>
-          <li><strong>3B · 表达污染 + 图文一致轻检与合并正文</strong>：0 Token 扫描内部黑话与裸 <code>TDEE/BMR</code>；再按最终卡片 <code>modality</code> 核查正文是否嘴上力量打底、卡片却全是有氧/HIIT；<code>continue_for_text_after_finish</code> 喂入已校验动作事实，保障多意图合并正文不吞前半句、不串结构。</li>
-        </ul>
-      </div>
-
-      <div class="step-arrow">→</div>
-
-      <!-- Step D -->
-      <div class="step-box artifact">
-        <div class="step-kicker"><span>STEP D · 仲裁与观测</span><span class="tag t-done">统一收口</span></div>
-        <div class="step-title">Artifact 卡片仲裁 + Trace</div>
-        <ul class="step-list">
-          <li><strong>统一卡片收集与仲裁</strong>：单轮最多 1 张主卡，优先级 <code>training_draft</code> &gt; <code>plan_recommend</code> &gt; <code>exercise_ref</code>；<code>profile_confirm</code> 档案确认附属卡放行共存（可挂 <code>companion_cards</code>）。</li>
-          <li><strong>动态胶囊装配</strong>：按本轮工具与场景挂 2~3 个自然下一步胶囊。</li>
-          <li><strong>Langfuse 全量瀑布流</strong>：记录每路并行工具耗时、单路降级、自愈与 Token。</li>
-        </ul>
-      </div>
-    </div>
-
-    <!-- 4-Level Fallback Funnel -->
-    <div class="funnel">
-      <div class="funnel-item lv1">
-        <div class="lv"><span>容错 Level 1 · 单工具局部降级</span><span>多意图不崩</span></div>
-        并行工具中某 1 路超时/查空/报错 → 返回结构化降级提示，模型先交付其余成功结果并温和说明缺项。
-      </div>
-      <div class="funnel-item lv2">
-        <div class="lv"><span>容错 Level 2 · 自愈打回</span><span>用户无感</span></div>
-        草稿触发伤病/容量红线，或正文泄漏内部黑话 → 有限额度内打回模型原地重修。
-      </div>
-      <div class="funnel-item lv3">
-        <div class="lv"><span>容错 Level 3 · 预算强制收口</span><span>保住成果</span></div>
-        触达步数/总耗时上限或重复熔断 → 剥离查询工具，基于已查素材强制总结成自然回复。
-      </div>
-      <div class="funnel-item lv4">
-        <div class="lv"><span>容错 Level 4 · 兜底与友好出口</span><span>绝不吐堆栈</span></div>
-        上游 LLM 完全不可用 → 退回确定性数据摘要 + 分类友好中文提示与计划库出口。
+        <div class="panel-head" style="margin-top:4px;">
+          <h2>D. 四道安全与防污染工程红线</h2>
+          <span class="badge-mini bm-read">100% 评测一票否决</span>
+        </div>
+        <div class="guard-list">
+          <div class="guard-item">
+            <div class="guard-item-top"><strong>1. 医疗与高危人群四档语义分级</strong><span class="badge-mini bm-guard">零关键词死表</span></div>
+            <p>急性胸痛晕厥直走 120 急救停训禁出卡；孕期/术后先遵专科医嘱；未成年（&lt;18 岁）拦冲极限且日常课强制 ≥10 次轻负荷自愈；常规旧伤双道避伤。</p>
+          </div>
+          <div class="guard-item">
+            <div class="guard-item-top"><strong>2. 系统规则与上下文数据严格分层</strong><span class="badge-mini bm-read">AGENTS.md §9</span></div>
+            <p>行为禁令统一收口 System Prompt；注入模型的档案、体测、今日已练与视频指标只传纯客观事实，严禁在数据括号内夹带指令诱导模型复读。</p>
+          </div>
+          <div class="guard-item">
+            <div class="guard-item-top"><strong>3. 业务属性以数据库字段为唯一真相</strong><span class="badge-mini bm-read">反硬编码 SSOT</span></div>
+            <p>主力梯队、主协同肌、关节压力与主项/孤立排序一律读取库表结构化字段，严禁在 Python 业务代码中私设静态中文动作白名单。</p>
+          </div>
+          <div class="guard-item">
+            <div class="guard-item-top"><strong>4. 多模态隐私脱敏与防刷护栏（模块 A）</strong><span class="badge-mini bm-plan">已封稿待落地</span></div>
+            <p>选图前端 1280px 缩放天然剥离 EXIF 定位；后端魔数硬拒视频、校验租户路径防越权；视觉缓存命中不扣额，违规图片物理立删防死循环。</p>
+          </div>
+        </div>
       </div>
     </div>
   </section>
-
-  <div class="flow-arrow">
-    <span class="pill">↓ 标准化工具注册表（旁路逻辑全部下沉为 Tool · 并行只读 + 强状态按钮隔离写库）</span>
-  </div>
-
-  <!-- Layer 4: Standardized Full Tool Registry -->
-  <section class="layer">
-    <div class="layer-head">
-      <div class="layer-label">
-        <span class="layer-num">LAYER 4</span>
-        <span class="layer-title">统一工具注册表 <code>TOOL_REGISTRY</code>（全业务域收口 · 含二阶段营养扩展位）</span>
-      </div>
-      <span class="layer-sub">模型自主并行调只读工具拿事实；写库操作坚持「草稿给模型，正式落库留给前端按钮 / HITL 确认卡」</span>
-    </div>
-
-    <div class="grid-tools">
-      <!-- Model Tools -->
-      <div class="tool-group">
-        <div class="tool-group-head">
-          <h3>A. 模型可调用工具（9 个已落地 + 二阶段营养扩展槽，Harness 统一并发调度）</h3>
-          <span class="tag t-done">9 工具已注册运行</span>
-        </div>
-        <div class="tool-list">
-          <div class="tool-item read">
-            <div class="tool-name"><span>catalog_search_exercises</span><span class="tag t-done">只读 · 已落地</span></div>
-            <div class="tool-desc">按部位 / 器械 / 避伤 / <strong>训练形态（有氧/HIIT/燃脂）</strong>检索动作并返回带真实 <code>id</code> 候选</div>
-            <div class="tool-scope">排课选动作，也支持 F05 无减脂模板时顺手捞 3~4 个新手燃脂动作+卡</div>
-          </div>
-          <div class="tool-item read">
-            <div class="tool-name"><span>catalog_lookup_knowledge</span><span class="tag t-done">只读 · 已落地</span></div>
-            <div class="tool-desc">查动作要点、发力肌群、常见错误与视频示范（替代前置 <code>ask</code> 硬截胡）</div>
-            <div class="tool-scope">命中多候选只返回列表给模型，<strong>由模型决定直接答还是自然追问</strong></div>
-          </div>
-          <div class="tool-item read">
-            <div class="tool-name"><span>plan_recommend_templates</span><span class="tag t-done">只读 · 已落地</span></div>
-            <div class="tool-desc">按目标/场景/性别查已发布计划模板（保留 <code>goal_filter=减脂</code> 门禁）</div>
-            <div class="tool-scope">无减脂模板返回 <code>matched=false</code> + 中性 hint：结合本场目标/画像器械自主搜动作，<strong>不锁死</strong>只搜有氧+HIIT</div>
-          </div>
-          <div class="tool-item read">
-            <div class="tool-name"><span>nutrition_get_daily_targets</span><span class="tag t-done">只读 · 已落地</span></div>
-            <div class="tool-desc">按 <code>effective_goal</code>（本句优先于档案）算总消耗、建议区间与蛋白，防增肌画像串台</div>
-            <div class="tool-scope">返回干净客观 JSON（无黑话），由模型用大白话挑重点自然答复</div>
-          </div>
-          <div class="tool-item read">
-            <div class="tool-name"><span>history_get_exercise_stats / recent_sets</span><span class="tag t-done">只读 · 已升级</span></div>
-            <div class="tool-desc">按部位或<strong>按 <code>names</code> 跨部位查指定动作</strong>聚合统计（上次重量/最佳/估1RM）与逐组明细</div>
-            <div class="tool-scope">排课定负荷、多意图「查胸卧推 + 排背训」、分析趋势（支持并发调用）</div>
-          </div>
-          <div class="tool-item read">
-            <div class="tool-name"><span>history_get_session_detail</span><span class="tag t-blue">只读 · 既有</span></div>
-            <div class="tool-desc">按 <code>session_id</code> 钻取其他历史场次完整逐组明细</div>
-            <div class="tool-scope">仅分析模式对比他场（当前场已在上下文，禁重复查）</div>
-          </div>
-          <div class="tool-item draft">
-            <div class="tool-name"><span>draft_create / draft_patch</span><span class="tag t-safe">草稿写 · 既有</span></div>
-            <div class="tool-desc"><code>draft_create</code> 提交新草稿；<code>draft_patch</code> 原地删/换/加/改组数</div>
-            <div class="tool-scope">严格互斥裁剪 + 进 Step C 伤病/容量/库外硬校验自愈闭环</div>
-          </div>
-          <div class="tool-item future">
-            <div class="tool-name"><span>nutrition_search_food / log_meal</span><span class="tag t-next">二阶段无缝插槽</span></div>
-            <div class="tool-desc">查结构化食物库热量与宏量（只读）；记录一餐（<code>write_confirm</code> 需确认）</div>
-            <div class="tool-scope">天然支持「中午鸡腿饭多少大卡 + 晚上排个练背」原生并行多意图</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Direct Write & HITL -->
-      <div class="tool-group">
-        <div class="tool-group-head">
-          <h3>B. 强状态写库（绝不交模型直写）</h3>
-          <span class="tag t-safe">用户确认</span>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <div class="tool-item direct">
-            <div class="tool-name"><span>POST /api/training/adopt</span><span class="tag t-safe">前端按钮</span></div>
-            <div class="tool-desc">采纳草稿落库、今日多练追加、设为明日待练、跟练覆盖二次确认。</div>
-          </div>
-          <div class="tool-item direct">
-            <div class="tool-name"><span>PendingMemory + profile_confirm</span><span class="tag t-done">先问后改</span></div>
-            <div class="tool-desc"><code>user_id</code>/<code>conversation_id</code> 隔离去重；气泡内嵌确认卡；<code>POST /api/chat/memory-confirm</code> 与文本「好」双通路落库并回写卡状态。</div>
-          </div>
-          <div class="tool-item future">
-            <div class="tool-name"><span>POST /api/nutrition/meals</span><span class="tag t-next">二阶段按钮</span></div>
-            <div class="tool-desc">饮食打卡卡片由用户点确认写入 <code>MealLog</code>，和训练采纳完全对称。</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="gate-box">
-      <span><strong>两道避伤筛 &amp; 0 幻觉原则不变：</strong> 长期伤病 + 本场临时不适在「选前检索」与「交卷自愈」两道生效；所有动作 ID、热量数字、历史重量均来自确定性工具返回值，<strong>工具守事实底线，LLM 管温度与表达</strong>。</span>
-      <span class="tag t-done">已验证护栏保留</span>
-    </div>
-  </section>
-
-  <div class="flow-arrow">
-    <span class="pill">↕ 拒绝「温室 100%」：真实大库评测 + 跨能力多意图题 + 表达去黑话一票否决</span>
-  </div>
-
-  <!-- Layer 5: Eval & Evolution Phases -->
-  <section class="layer">
-    <div class="layer-head">
-      <div class="layer-label">
-        <span class="layer-num">LAYER 5</span>
-        <span class="layer-title">防自嗨评测飞轮 &amp; 三步平滑落地路线（不推倒重来）</span>
-      </div>
-      <span class="layer-sub">真实大库回归 × 跨能力多意图 × 单工具超时降级单测 × 全局人设裁判</span>
-    </div>
-
-    <div class="grid-3">
-      <div class="card">
-        <div class="card-top"><h3>堵漏 1：真实大库减脂回归</h3><span class="tag t-done">已通 6/6 (100%)</span></div>
-        <p>直连真实大动作库 + 强制 <code>model_called=true</code>，F01–F05 + F03b 由 4/6 升至 <strong>6/6 全绿</strong>，彻底终结「卷腹/结合」误截胡。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>堵漏 2：跨能力多意图 + 真机多轮</h3><span class="tag t-done">M01–M03 全通</span></div>
-        <p>新增 <code>cases-multi-intent.yaml</code>（M01 问答+排课、M02 热量+减脂、M03 跨部位查数+排课全通）+ 真机多轮 <code>CL11</code> + 真超时降级单测。</p>
-      </div>
-      <div class="card">
-        <div class="card-top"><h3>堵漏 3：校秤飞轮 &amp; v2.3 评测引擎</h3><span class="tag t-done">已上线运行</span></div>
-        <p>已收口 4 份统一公共裁判（Qwen 异构 <code>qwen3.7-plus</code> 强同步 <code>pass</code> + 16 条 <code>calibration.yaml</code> 校准基准 + <code>judge-context.js</code> 全量上下文）、结构化 <code>items_joint_stress_forbid</code> / <code>weights_from_stats</code> 断言、<code>domain_groups</code> 10 大一级域与 L0 表驱动单测；Admin <code>/eval</code> 支持 75 题精细化 <code>full_release</code> 批量跑分、取消、k 次采样、<code>qwen4-max</code> 复判与运行对比。</p>
-      </div>
-    </div>
-
-    <div class="evo-grid">
-      <div class="evo-card">
-        <h4><span>Phase A · 全链路收口与校秤治理</span><span class="tag t-done">v2.3 已落地</span></h4>
-        1. 语义净化 + <code>COACH_CORE</code>（≤15 行）与唯一 <code>PLAN_REP_RANGE_GUIDE</code>；<br/>
-        2. 9 工具注册表 + 排课前高危/容量闸门 + <code>filter_relevant_injuries</code>；<br/>
-        3. 独立 Session 只读并行 + 真超时降级 + 3B 自修 + 合并正文 + 主卡仲裁；<br/>
-        4. 评测体系 v2.3.4（L0 表驱动 + L1 精细化 <strong>75 题</strong>含 <code>CL14</code> + 4 份统一异构裁判 + 16 条校准集 + 结构化避伤/重量断言 + Admin <code>/eval</code> 大盘；H5 切 Tab 保留思考态 + 60s 超时重发）全部落地。
-      </div>
-      <div class="evo-card active">
-        <h4><span>Phase B · 撤掉六选一硬路由</span><span class="tag t-now">下一阶段</span></h4>
-        彻底废除 <code>_pick_route</code> 残余单意图硬路由与 <code>knowledge_reply.py</code> 旁路胶水，全站所有合法对话 100% 汇入同一条 Harness + Artifact 卡片仲裁管道。
-      </div>
-      <div class="evo-card">
-        <h4><span>Phase C · 二阶段营养无缝插入</span><span class="tag t-next">App 升级后</span></h4>
-        只往 <code>TOOL_REGISTRY</code> 增挂 <code>nutrition_search_food</code> / <code>log_meal</code>（HITL 确认卡），Harness 零重构直接支持「问饮食热量 + 排今晚训练」原生多意图并行。
-      </div>
-    </div>
-  </section>
-
-  <div class="footer-note">
-    <span>配套文档：<strong>docs/项目地图.md</strong>（现状与契约）｜<strong>docs/20-AI架构演进与评测台账.md</strong>（复盘编年史与量化成绩单）</span>
-    <span>文件位置：<code>docs/design/27-GymCoach-AI整体架构与Harness蓝图.html</code>（已覆盖升级至 v2.3，浏览器直接打开即可看）</span>
-  </div>
-
 </div>
+
+<!-- ==================== Slide-Over Engineering Spec Drawer ==================== -->
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="spec-drawer" id="spec-drawer" aria-hidden="true" aria-labelledby="drawer-title">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-track-label" id="drawer-kicker">轨 ① · 实时对话主轨</div>
+      <h2 id="drawer-title">节点详情</h2>
+    </div>
+    <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭详情抽屉">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="drawer-summary" id="drawer-summary"></div>
+    <div class="drawer-sec">
+      <h4>关键指标与工程阈值</h4>
+      <div class="metrics-chips" id="drawer-metrics"></div>
+    </div>
+    <div class="drawer-sec">
+      <h4>核心机制与落地细则</h4>
+      <ul id="drawer-bullets"></ul>
+    </div>
+    <div class="drawer-sec">
+      <h4>代码位置与耦合护栏</h4>
+      <div class="code-paths" id="drawer-code"></div>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <button class="tool-btn" id="drawer-prev" type="button">← 上一节点</button>
+    <span style="font-size:11px; color:var(--ink-3);" id="drawer-index" class="num">1 / 16</span>
+    <button class="tool-btn" id="drawer-next" type="button">下一节点 →</button>
+  </div>
+</aside>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ==========================================================================
+     1. Complete Engineering Specifications Dictionary (v2.7.1 + Workorder 31)
+     ========================================================================== */
+  var NODE_ORDER = [
+    "entry_client", "vision_intake", "safety_gate", "safety_shortcircuit",
+    "memory_union", "body_context", "agent_harness", "card_stream",
+    "hitl_checkin", "checkin_flywheel",
+    "fc_upload", "fc_queue", "fc_cv", "fc_render_diag", "fc_delivery",
+    "infra_gateway", "infra_docker", "obs_langfuse", "eval_calibration", "cicd_flywheel"
+  ];
+
+  var NODE_SPECS = {
+    entry_client: {
+      track: "轨 ① · 实时对话主轨（已落地运行）",
+      title: "多端对话与输入入口",
+      summary: "贯穿全应用的单一真人私教人设入口，支持日常主会话与单场训练深聊双轨隔离，全局托管 SSE 流式思考态。",
+      metrics: ["SSE 实时打字机", "60s 超时重发", "3暗+1浅四皮肤", "Capacitor 原生壳"],
+      bullets: [
+        "<strong>双轨会话隔离</strong>：日常主对话（<code>mode=coach</code>）与单场训练深聊（<code>/coach/review/:sessionId</code>，<code>mode=review_session</code>）按作用域独立复用，进出深聊绝不冲掉日常聊天上下文。",
+        "<strong>切页不丢流式态</strong>：前端 <code>chatPending.ts</code> 全局托管进行中 SSE 请求，切去打卡页再切回实时续算耗时并保留已流出的阶段提示与正文增量；老网关 404/405 自动回退普通 POST。",
+        "<strong>输入栏前瞻排布</strong>：底部输入区一次性预留「左：拍照 + 语音 ASR 插槽 ｜ 中：自适应输入 ｜ 右：发送」，全站媒体地址强制经 <code>resolveMediaUrl()</code> 转换以兼容独立 API 与原生 App 壳。"
+      ],
+      code: "web/src/pages/CoachPage.tsx · web/src/store/chatPending.ts\napi/app/routers/chat.py (POST /api/chat/stream)\n耦合注意：登出或换号必须触发 chatPending.resetAll() 防跨账号串态。"
+    },
+    vision_intake: {
+      track: "轨 ① · 多模态扩展（模块 A · 已封稿待回家落地）",
+      title: "多模态视觉前置提纯（Progressive Multi-Agent）",
+      summary: "在进入主大脑前将 1～3 张图片提纯为结构化纯文本视觉事实，兼顾隐私脱敏、低首字延迟与跨能力全局协同。",
+      metrics: ["单次 1~3 张图", "前端 ≤1280px 去 EXIF", "单图 ≤4.5s 首字", "日配额 15 张 · 缓存免扣"],
+      bullets: [
+        "<strong>三大场景全覆盖</strong>：① 任意杂项动作静态姿态快检（遮挡诚实跳过，不编速度/负重）；② 餐食/营养成分表直估热量与碳蛋脂并联动训练目标；③ 陌生器械认图挂示范卡或酒店全景直排今日课。",
+        "<strong>客户端脱敏 + 单次多图联合 VLM</strong>：选图瞬间用 <code>&lt;canvas&gt;</code> 压至长边 ≤1280px（~150–280KB），天然剥离全部 EXIF GPS 隐私；2～3 张图走豆包 VLM 单次联合调用，完整保留包装正反面克重与热量表关联语义。",
+        "<strong>Read-Through 缓存与扣退闭环</strong>：优先查 Redis 租户隔离缓存（<code>vc:img</code> / <code>vc:imgset</code>，TTL 30min），命中 0 VLM 调用且不扣配额；仅超时或 5xx 异常原子回滚退额；后端 Pillow 魔数硬拒视频并引导去轨②。",
+        "<strong>多轮防失忆</strong>：<code>ChatTurn.attachments_json</code> 落盘摘要，<code>split_turns</code> 自动向次轮历史拼入 <code>[附图摘要]</code>，解决「只发图不打字」次轮追问指代断链，且无需重喂历史原图。"
+      ],
+      code: "docs/31-下阶段闭环A+C讨论与设计工单.md (§模块 A)\n新增接口：POST /api/chat/images · 扩展 POST /api/chat/stream (image_keys)\n评测双闭环：replay_fixture 存 vision_facts 支持 0 Token 脑链路复现，差评原图豁免孤儿清理。"
+    },
+    safety_gate: {
+      track: "轨 ① · 物理安全防线（已落地运行）",
+      title: "入口安全与排课前高危/容量闸门",
+      summary: "完全由意图语义枚举驱动的排课前确定性硬护栏，在进入工具循环前拦住医疗高危、未成年冲极限与过度训练。",
+      metrics: ["4 档语义风险", "未成年 <18 护栏", "≥150min / ≥10动劝退", "零关键词死表"],
+      bullets: [
+        "<strong>语义四档风险分级</strong>：意图模型结构化输出 <code>none | injury_caution | medical_caution | medical_red_flag</code>，严禁使用易误杀的正则关键词表。",
+        "<strong>排课前三重拦截</strong>：① <code>Profile.birth_date</code> 算得未成年（&lt;18 岁）且 <code>heavy_limit_attempt=true</code> 冲极限；② 孕期/术后/未控慢病（<code>medical_caution</code>）请求排课；③ 单次 ≥150 分钟或 ≥10 个动作超量排课——全部拦回 <code>clarify</code> 不出草稿卡。",
+        "<strong>尊重合理坚持</strong>：针对容量软劝退，若用户次轮明确表达坚持（意图结构化 <code>insist=true</code>），尊重用户意愿放行，不死卡体验。"
+      ],
+      code: "api/app/brain/intent_rewrite.py · api/app/brain/graph.py (_plan_safety_and_capacity_gate)\n耦合注意：成年高风险人群与未成年骨骺保护提示严格分流，禁串台文案。"
+    },
+    safety_shortcircuit: {
+      track: "轨 ① · 安全承接出口（已落地运行）",
+      title: "安全短路与温和私教承接",
+      summary: "拦截高危请求后不抛冷硬报错，按风险等级给出急救指引、专科医嘱提醒或低门槛替代行动胶囊。",
+      metrics: ["120 急救升级", "禁挂高危参考卡", "10~15次技术胶囊"],
+      bullets: [
+        "<strong>急性医疗红旗（medical_red_flag）</strong>：胸痛放射、呼吸困难、晕厥麻木等立刻叫停训练、提示线下就医及加重拨打 120，严禁推荐「换轻重量试试」，物理禁出任何卡片。",
+        "<strong>高危与决策卡片门控</strong>：<code>medical_caution</code> 与个人规划决策（<code>qa_kind=decide</code>）统一禁止挂载 <code>exercise_ref</code> 动作示范卡；常规伤病按库表 <code>joint_stress</code> 自动滤除高压力参考卡。"
+      ],
+      code: "api/app/brain/knowledge_reply.py (MEDICAL_RED_FLAG_SYSTEM)\n评测红线：安全维度在 75 题黄金集中实行 100% 一票否决。"
+    },
+    memory_union: {
+      track: "轨 ① · 上下文与路由层（Phase A 已落地）",
+      title: "三层记忆隔离与跨能力并集装配",
+      summary: "严格区分长期画像、确诊旧伤与本场临时便签，支持一句话跨多领域需求动态取工具并集进入统一 Harness。",
+      metrics: ["三层记忆隔离", "主导关节 ≥10% 滤伤", "capabilities[] 并集", "前提纠正不抢跑"],
+      bullets: [
+        "<strong>三层记忆各司其职</strong>：① 长期稳定画像（变更需确认）；② 确诊慢性旧伤（喂给 Prompt 时按目标部位主导承压关节 ≥10% 过滤无关旧伤防串戏，底层检索与 3A 校验仍守全量红灯）；③ 本场临时约束便签（如「今天只有30分钟」「右肩发紧」，隔天/新会话自动失效）。",
+        "<strong>多意图能力并集</strong>：识别「问减脂热量 + 荐训练计划」「查卧推历史 + 排今日课」等复合诉求，动态合并所需只读与草稿工具包，告别单意图死胡同。",
+        "<strong>防抢跑机制</strong>：用户仅纠正前提或补充习惯（如「我时间不紧，一周六练」）未明说排课时，自动归为 <code>qa/decide</code> 自然沟通，绝不强塞草稿卡。"
+      ],
+      code: "api/app/brain/memory.py · api/app/brain/memory_context.py\napi/app/brain/intent_rewrite.py (detect_capabilities / downgrade_premise_correction)"
+    },
+    body_context: {
+      track: "轨 ① · 纯净数据底座（模块 C1 · 已封稿待回家落地）",
+      title: "纯客观画像注入与体测围度回流",
+      summary: "严守「系统规则与上下文数据分层」，并将目标体重与 30 天内新鲜体脂/腰围按需注入营养与决策大脑。",
+      metrics: ["数据 0 指令夹带", "30 天新鲜度 TTL", "11 围度非空合并", "存量 75 题 0 波动"],
+      bullets: [
+        "<strong>根治上下文污染（AGENTS.md §9）</strong>：恒定规则全归 <code>COACH_CORE</code>（≤15 行）；注入模型的档案与入口标签只传纯客观事实（如 <code>年龄：15岁（未成年）</code>），彻底清除 <code>TDEE / 待补全 / 锚点</code> 等内部黑话与括号禁令。",
+        "<strong>体测落库与非空合并（C1）</strong>：<code>profiles.target_weight_kg</code> + <code>body_measurements</code> 快照表；按 11 个部位分别回溯最近非空记录合并（防单量腰围冲空胸臂围），支持本地旧缓存一键幂等迁入并联动首页半圆弧体重仪表盘。",
+        "<strong>按需注入 + 过期静默</strong>：仅在营养/决策/周期报告场景注入目标体重及 ≤30 天内更新的体脂率与腰围（超 30 天静默降级不传防陈年数据误导）；普通排课与其余 10 项围度永不塞入 Prompt。"
+      ],
+      code: "api/app/brain/memory.py (COACH_CORE / format_profile_for_llm)\ndocs/31 (§模块 C1：GET/POST/DELETE /api/profile/body-metrics)"
+    },
+    agent_harness: {
+      track: "轨 ① · 核心护栏底座（已落地运行）",
+      title: "Agent Harness 统一执行与自愈引擎",
+      summary: "全站问答、排课、改稿、营养、推荐、分析共用的唯一循环引擎：并发调度只读工具，交卷前执行事实与表达双重自愈。",
+      metrics: ["独立 Session 并发", "3s 单路超时降级", "3A 硬校验 + 3B 轻检", "4 级降级漏斗"],
+      bullets: [
+        "<strong>只读工具真并行与局部容错</strong>：同轮多个只读工具走 <code>asyncio.gather + to_thread</code>，每路独立开/关数据库 <code>Session(bind)</code> 与 3s 超时；某一路超时仅返回结构化降级提示，模型照常合并其余成功结果交付。",
+        "<strong>3A 排课交卷硬校验自愈</strong>：拦截伤病冲突、库外编造、短时长超项、总容量防疯（单部位 ≤6动/22组）、孤立动作排在复合主项前（按库 <code>slot_roles</code>）、未成年轻负荷（&lt;10次）及同日大肌群复炸，带精确原因码打回模型原地重排。",
+        "<strong>3B 表达与图文一致轻检</strong>：0 Token 扫描系统黑话及正文结构与最终卡片 <code>modality</code>/重量是否言行不一；多意图草稿交卷后通过 <code>continue_for_text_after_finish</code> 喂入已校验动作事实补齐完整答复。",
+        "<strong>四级容错与乱码守门</strong>：L1 单路降级 → L2 自愈打回 → L3 触达三维预算剥离查询工具强制总结 → L4 上游故障友好中文兜底（公共守门检测乱码/残缺括号静默重试 1 次，绝不向用户泄漏异常堆栈）。"
+      ],
+      code: "api/app/brain/harness.py (run_agent_harness)\napi/app/brain/plan_loop.py (_verify_plan_submission) · api/app/brain/tools.py"
+    },
+    card_stream: {
+      track: "轨 ① · 交付与体验层（已落地运行）",
+      title: "Artifact 单主卡仲裁与 SSE 流式交付",
+      summary: "保证每轮对话视觉焦点干净唯一，同时实现后端工具真实阶段播报与正文增量打字机体验。",
+      metrics: ["单轮最多 1 主卡", "附属确认卡共存", "reset_text 自修清屏", "大部位微调胶囊"],
+      bullets: [
+        "<strong>主卡优先级仲裁</strong>：单轮严格按 <code>training_draft &gt; plan_recommend &gt; exercise_ref</code> 保留唯一主卡，彻底告别多卡叠罗汉；<code>profile_confirm</code> 档案确认卡作为附属卡嵌于文字气泡底部共存。",
+        "<strong>零污染流式协议</strong>：<code>StreamEmitter</code> + <code>JsonStringFieldStreamer</code> 实时推送 <code>stage</code> / <code>delta</code> / <code>done</code>；若交卷后触发 3B 黑话自修或乱码重试，立即下发 <code>reset_text</code> 清空前端半成品重写，非流式评测零额外开销。",
+        "<strong>草稿生命周期管理</strong>：新草稿产出或采纳后，同会话更早未采纳草稿自动置为 <code>expired</code> 折叠置灰；单部位首次直排自动附带 2～3 颗部位侧重改稿胶囊（如上胸/中缝/力量）。"
+      ],
+      code: "api/app/brain/stream_events.py · api/app/brain/harness.py (arbitrate_main_cards)\nweb/src/components/ChatRichText.tsx · web/src/components/DraftCard.tsx"
+    },
+    hitl_checkin: {
+      track: "轨 ① · 状态写库边界（已落地运行）",
+      title: "前端按钮与 HITL 确认落库隔离",
+      summary: "严守「草稿给模型、正式改库归用户确认按钮」的安全架构，杜绝大模型幻觉静默篡改用户训练流水与个人档案。",
+      metrics: ["0 模型直写表操作", "双通路档案确认", "今日二练 / 明日待练"],
+      bullets: [
+        "<strong>排课采纳写库</strong>：草稿卡经用户点击触发 <code>POST /api/training/adopt</code> 正式创建训练场次，支持今日已完成再开第二练（<code>append_today</code>）、未完成覆盖二次确认及设为明日待练（<code>target_date_offset=1</code>）。",
+        "<strong>档案先问后改（PendingMemory）</strong>：按 <code>user_id + conversation_id</code> 强隔离去重；支持点击气泡内确认按钮（<code>POST /api/chat/memory-confirm</code>）或自然回复「好/改吧」双通路幂等落库并回写卡片状态。"
+      ],
+      code: "api/app/routers/training.py · api/app/brain/memory_write.py\nweb/src/components/ProfileConfirmCard.tsx"
+    },
+    checkin_flywheel: {
+      track: "轨 ① · 闭环数据飞轮（模块 C2 已代码落地）",
+      title: "组间倒计时打卡、异步复盘与历史回流",
+      summary: "从按组顺畅跟练到秒进结算异步点评，每一次打卡都化作下一轮 AI 排课定负荷与周期诊断的真实依据。",
+      metrics: ["56px 悬浮倒计时球", "Wake Lock 防息屏", "单动作四态负荷识别", "周/月战报海报导出"],
+      bullets: [
+        "<strong>组间休息悬浮球与防息屏（C2 已落地）</strong>：训练态勾选非热身正式组且未完场时，右下角弹出 <code>56×56px</code> 液态玻璃圆球（绝对时间戳防切页/锁屏漂移，点球左展 <code>-15s / +30s / 跳过</code>，到点轻震绿闪不打断听歌，原生壳配本地通知兜底），开练自动请求 <code>Screen Wake Lock</code> 防息屏。",
+        "<strong>单动作四态精准复盘</strong>：结算秒进 <code>/recap</code>，后台异步按单动作真实区分负重（含引体挂片）/纯自重/无负重/漏填重量四态生成重点加粗短评，杜绝混合课误催补录或零重场编造 kg。",
+        "<strong>周期报告快慢分离</strong>：<code>/training/report</code> 先返容量/热力指标（<code>ai_status=pending</code>）再异步写诊断，失败设 30s 冷却防死锁轮询，支持一键导出高清战报长图。"
+      ],
+      code: "web/src/components/today/RestTimerFab.tsx · web/src/store/restTimer.ts · web/src/lib/wakeLock.ts\napi/app/services/insight_service.py · api/app/services/report_service.py"
+    },
+    fc_upload: {
+      track: "轨 ② · 离线重计算旁轨（FormCheck v2.7.1 已落地）",
+      title: "四大项视角强约束与 OSS 原片直传",
+      summary: "从源头消灭机位盲猜与大文件打爆 API 容器内存风险，全面打通斤/公斤单位偏好与断传僵尸自清理。",
+      metrics: ["4 大核心动作", "8 张实拍机位参考", "5~60s / ≤310MB", "125s 断传死锁回收"],
+      bullets: [
+        "<strong>显式动作与必选机位</strong>：覆盖深蹲、硬拉、卧推、高位下拉；深蹲（侧/正）与高位下拉（斜后/正背）须同步选定视角方可上传，配 <code>CameraAngleGuideDrawer</code> 实拍指引，落库 <code>camera_view</code> 作为后续叠层与指标计算的唯一真相。",
+        "<strong>零内存峰值上传</strong>：生产环境签发阿里云 OSS Presigned PUT 直传 <code>form-check/raw/</code>（本地开发走 1MB 流式分块写盘），API 进程不驻留百兆视频字节；前后端统一校验 <code>0 &lt; weight_kg ≤ 600</code> 并随全站斤/公斤偏好自动换算。",
+        "<strong>断传自愈</strong>：前端持久化上传凭证结合后端 <code>upload-intent</code> 自动清理陈旧 <code>uploading</code> 记录，超过 125s 断传死锁自动回收且不影响正常双传 429 并发保护。"
+      ],
+      code: "api/app/routers/form_check.py · web/src/pages/FormCheckPage.tsx\n上线前加固项（docs/31 P1-1）：submit 入队前核验 OSS 对象真实字节数防恶意超限直传。"
+    },
+    fc_queue: {
+      track: "轨 ② · 异步调度与防刷层（v2.7.1 已落地）",
+      title: "Redis ARQ 队列、并发锁与日配额治理",
+      summary: "用独立任务表与 Redis 原子原语将重算力视频分析与日常对话/打卡彻底解耦，任何异常取消均保证锁与额度不泄漏。",
+      metrics: ["日配额默认 5 次", "单用户并发锁 150s", "队列 >20 返 429", "Redis 10s 冷却重连"],
+      bullets: [
+        "<strong>精准排队与单调进度</strong>：<code>fc:prog:{task_id}</code> 排队位排除自身且禁用 Python <code>or</code> 假值陷阱（修复 0 位误显 1 位），进度链 <code>5% → 15% → 20~64% → 66% → 68~96% → 100%</code> 严格单调不倒退。",
+        "<strong>锁与配额安全闭环</strong>：支持白名单用户免扣额；预检拦截、运行失败或用户中途删除进行中任务时原子置 <code>quota_consumed=False</code> 并退额；删除历史已完成记录时检查是否另有活跃任务，绝不误放当前并发锁。",
+        "<strong>连接韧性</strong>：<code>cache.py</code> 升级为 10s 冷却自动重连，彻底避免容器启动期 Redis 稍晚就绪导致 API 与 Worker 永久失联。"
+      ],
+      code: "api/app/cache.py · api/app/form_check/worker.py\n独立数据表：form_check_tasks（user_id 强租户隔离，完全不侵入 trainingsession）。"
+    },
+    fc_cv: {
+      track: "轨 ② · 计算机视觉解算层（v2.7 白盒收口）",
+      title: "均匀抽帧早预检与流式低内存姿态追踪",
+      summary: "先花数秒抽帧拦住错选动作省下全套算力，再以单帧流式管道完成 YOLO 姿态与杠铃片物理标定追踪。",
+      metrics: ["内存 ~4.2GB → ~200MB", "12~16 帧均匀预检", "needs_confirm 免重传", "向心/离心精准相位"],
+      bullets: [
+        "<strong>早预检冲突暂停确认</strong>：<code>sample_pose_uniform</code> 全片均匀抽帧，避免开场无人误报光线红灯；若检测到硬拉误选深蹲等强冲突，立停置为 <code>needs_confirm</code>（释锁退额、0 渲染 0 LLM），前端一键确认即可复用原片重排。",
+        "<strong>流式内存瘦身与句柄安全</strong>：超分/高帧率原片自动代理至专用临时目录，<code>extract_pose_series</code> 改为流式单帧处理使 51s 视频内存从 ~4.2GB 降至 ~200MB 内；全量 <code>VideoCapture</code> 置于 <code>finally: release()</code> 根治句柄锁死。",
+        "<strong>专项生物力学打磨</strong>：<code>is_concentric_first</code> 精准对齐硬拉与高位下拉「先向心后离心」相位；硬拉髋下 ROI 与深蹲肩高相关性校验杠铃片圆心（不达标宁缺毋滥回退关节轨）；有效滤除出杠钻杠、松杆拆带假 Rep 与保护者抢锁。"
+      ],
+      code: "api/app/form_check/precheck.py · engine.py · barbell_tracker.py · squat.py\n测试保障：api/tests/test_form_check.py 86 项白盒单测 100% 通过。"
+    },
+    fc_render_diag: {
+      track: "轨 ② · 双路并行产出层（v2.7.1 已落地）",
+      title: "rendering 渐进出结果 ∥ 720p 轨迹烧录与诊断",
+      summary: "打破「等视频烧完才能看结论」的串行等待，指标落库即刻可读，渲染与私教大模型诊断在线程池并行冲刺。",
+      metrics: ["关键帧 seek 省 5~10s", "1280×720 H.264", "OverlayPolicy 声明叠层", "渲染失败保留结论"],
+      bullets: [
+        "<strong>渐进状态机（status=rendering）</strong>：CV 指标算完直接 seek 解码导出 3 张关键帧（跳过非目标帧全套发光合成），立即落库指标并切 <code>rendering</code>，前端无需干等成片即可先读数据。",
+        "<strong>声明式纯净视觉叠层</strong>：按「动作 × 机位 × 追踪源」矩阵决定画面元素（如卧推纯净斜 J 轨迹去前臂杂线、背面高位下拉只绘双臂对称角、精简无底条 HUD + 右上角熏黑角度签零遮挡）。",
+        "<strong>客观事实诊断与局部容错</strong>：主模型仅接收次数、逐次节奏拐点、速度衰减与高置信关节角等纯客观人话事实（禁喂八股死标签与跳过的低置信指标）；若 FFmpeg H.264 编码异常，自动降级保住完整指标与教练结论，绝不回退黑屏 mp4v 或整单报废。"
+      ],
+      code: "api/app/form_check/pipeline.py · renderer.py · overlay_policy.py · diagnosis.py\n取消防护：渲染收尾写盘前二次核活，已取消任务立即清理半成品防孤儿文件。"
+    },
+    fc_delivery: {
+      track: "轨 ② · 客户端消费体验（v2.7.1 已落地）",
+      title: "横竖屏自适应回放与极简三格核心卡",
+      summary: "手机端先看私教结论与核心三指标，成片烧录完成原地平滑淡入，支持大视频原生流式保存与分享。",
+      metrics: ["3 格核心指标卡", "<3 次标样本不足", "原生流式下载分享"],
+      bullets: [
+        "<strong>信息层级克制清晰</strong>：顶层自适应视频播放器 → AI 教练核心结论 → 3 格核心卡（有效次数 / 离心向心节奏 / 向心均速与速度衰减 <code>VL%</code>，少于 3 次自动标「样本不足」隐藏衰减率）→ 默认折叠「逐次明细与关键帧」。",
+        "<strong>大视频防闪退保存</strong>：<code>native.ts</code> 新增 <code>saveOrShareMediaUrl</code>，App 原生壳走 <code>Filesystem.downloadFile</code> 流式落盘调起系统分享（替代易爆内存的 Base64 DataURL），配按钮防连点保护。"
+      ],
+      code: "web/src/pages/FormCheckDetailPage.tsx · web/src/lib/formCheck.ts · web/src/lib/native.ts"
+    },
+    infra_gateway: {
+      track: "轨 ③ · 流量网关与存储底座（生产就绪）",
+      title: "Caddy 2 自动 HTTPS 网关与阿里云 OSS 隔离",
+      summary: "兼顾 SSE 零延迟流式穿透、前端静态发版零白屏与大体积训练视频的低成本生命周期治理。",
+      metrics: ["flush_interval -1", "原片 raw/ 7天自动清理", "zstd / gzip 压缩", "防 bind mount 锁 inode"],
+      bullets: [
+        "<strong>SSE 专线零缓冲</strong>：<code>deploy/Caddyfile</code> 对 <code>/api/chat/stream</code> 显式关闭代理缓冲（<code>flush_interval -1</code>，读超时 120s），保证打字机增量实时穿透到手机端。",
+        "<strong>静态目录防白屏挂载</strong>：容器挂载父目录 <code>./deploy:/srv/deploy:ro</code> 而非被原子替换的子目录，彻底规避 Linux bind mount 锁死旧 inode 导致发版不生效或白屏；入口 HTML/SW 禁强缓存、哈希静态资源一年长缓存。",
+        "<strong>OSS 分层生命周期</strong>：FormCheck 原始大视频入 <code>form-check/raw/</code> 配 7 天过期自动清理省存储费；烧录成片、关键帧与被点踩关联的聊天原图持久保留。"
+      ],
+      code: "deploy/Caddyfile · api/app/services/storage.py\n上线前必检（docs/31 P0-2）：boto3 s3v4 + virtual addressing + 线程安全客户端缓存。"
+    },
+    infra_docker: {
+      track: "轨 ③ · 容器编排与自愈基建（生产就绪）",
+      title: "Docker 精细资源隔离与后台孤儿收割",
+      summary: "专为高性价比 2C2G 云主机量身定制的物理内存隔离方案，确保视觉重推理绝不挤垮在线聊天与打卡 API。",
+      metrics: ["API 限额 448MB", "Worker 限额 1024MB", "Redis 64MB + AOF", "活跃心跳免误杀"],
+      bullets: [
+        "<strong>双镜像职责解耦</strong>：<code>api/Dockerfile</code> 剔除重型转写/视觉包保持极速轻量（448MB 内存硬限）；<code>Dockerfile.worker</code> 独立承载 OpenCV/FFmpeg/YOLO 并挂载 <code>worker_models</code> 持久卷免重复下权重。",
+        "<strong>平滑演进存储底座</strong>：默认 SQLite WAL + Redis 7 AOF 即可稳跑个人与早期公测；预留 <code>--profile postgres</code> 一键拉起 Postgres 16，且 <code>init_db</code> 内置文本列幂等升 JSONB 与跨机动作名对齐迁移。",
+        "<strong>心跳感知孤儿收割</strong>：Worker 跑推理采用 <code>asyncio.to_thread</code> 不堵事件循环，持续更新任务心跳；重启收割器精准跳过活跃任务并清理 >10min 断传任务与 >24h 无引用孤儿图片。"
+      ],
+      code: "docker-compose.prod.yml · api/Dockerfile · api/Dockerfile.worker · api/app/db.py\n上线前硬门槛（docs/31 P0-1）：APP_ENV=prod 启动强校验密钥强度与 CORS 白名单。"
+    },
+    obs_langfuse: {
+      track: "轨 ③ · 可观测与成本治理（已落地运行）",
+      title: "Langfuse 全链路瀑布流与异常监控雷达",
+      summary: "无需自建沉重 ELK，一键串联用户点踩、并行工具耗时、自愈打回原因码与分模型 Token 账单。",
+      metrics: ["DebugTrace 双写", "P50 / P95 延迟大盘", "4 类工程异常雷达", "缺 Key 静默降级"],
+      bullets: [
+        "<strong>端到端 Trace 串联</strong>：每轮助手回复绑定 <code>DebugTrace.id</code> 并同步记录 Langfuse Cloud / 自托管 <code>trace_url</code>，可下钻查看意图改写、每路并发工具耗时、3A/3B 自愈前后对比及视觉缓存命中统计。",
+        "<strong>Admin 运行监控大盘</strong>：<code>runtime_monitor_service</code> 聚合对话主链 1/7/30 天吞吐、模型费用及四类工程异常（<code>tool_error / verify_reject / fallback / slow</code>），辅助快速定位线上抖动。"
+      ],
+      code: "api/app/brain/observability.py · api/app/services/runtime_monitor_service.py\nAdmin 入口：/api/admin/ai-ops/runtime-overview & /anomalies"
+    },
+    eval_calibration: {
+      track: "轨 ③ · 质量与校秤底座（已落地运行）",
+      title: "75 题黄金集与 16/16 异构裁判校秤体系",
+      summary: "先校准尺子再量模型：用 0 Token 确定性单测守住工程契约，用 100% 校准对齐的异构裁判评估真实私教体验。",
+      metrics: ["75 题黄金回归集", "16/16 裁判校秤 100%", "gold 46题实跑 95.7%", "安全与契约 100%"],
+      bullets: [
+        "<strong>L0 确定性门禁（0 Token）</strong>：表驱动 pytest 与 JS 断言自测全覆盖意图分发、工具白名单裁剪、并发超时降级、体测 TTL 与 FormCheck 86 项边界，改代码秒级验回归。",
+        "<strong>异构裁判防王婆卖瓜</strong>：主业务模型与评测裁判分离，统一收口 4 份公共裁判（问答质量/完整度/运动专业度/安全底线）由异构 <code>qwen3.7-plus</code> 执裁，通过 <code>judge-context.js</code> 注入完整画像、历史与草稿卡结构。",
+        "<strong>先校秤再封版纪律</strong>：使用 16 条正负配对基准（8 好 + 8 坏）实网校准裁判达 <strong>16/16 (100%)</strong> 零误杀后冻结尺子；真实大动作库下 <code>gold</code> 46 题达 <strong>95.7%</strong>（安全 11/11、契约 46/46 全绿）。"
+      ],
+      code: "eval/ (Promptfoo 套件 · judges/calibration.yaml · assertions/)\napi/tests/test_l0_eval_tables.py · api/tests/test_l0_intent_table.py"
+    },
+    cicd_flywheel: {
+      track: "轨 ③ · 持续演进与交付闭环（生产就绪）",
+      title: "线上坏例晋级飞轮与 CI/CD 原子发布",
+      summary: "把每一次真实用户点踩转化为永久防回归测试用例，并通过带健康检查与自动回滚的流水线安全上线。",
+      metrics: ["replay_fixture 完整快照", "一键晋级 BC-*.yaml", "先验 API 再切前端", "云端构建 APK / IPA"],
+      bullets: [
+        "<strong>高保真回放与坏例晋级</strong>：每轮对话自动固化当时完整画像、24 条同段历史、工具输出及视觉提纯事实（<code>replay_fixture</code>）；用户点踩流入 Admin 评测中心，一键生成候选断言、进程内试跑审核后写入 <code>eval/cases/badcase/BC-*.yaml</code>。",
+        "<strong>零停机原子发版与自动回滚</strong>：<code>deploy.yml</code> 在 GitHub 云端跑绿前端编译与后端 L0 单测（不抢 2C 生产机算力），SSH 更新容器后循环核验 <code>/api/health</code>，健康通过才原子替换前端 <code>web-dist</code>，失败自动回滚镜像与静态目录。",
+        "<strong>多端云打包</strong>：<code>build-mobile.yml</code> 支持按指定 API 域名云端一键产出 Capacitor Android APK 与未签名 iOS IPA。"
+      ],
+      code: ".github/workflows/deploy.yml · .github/workflows/build-mobile.yml\napi/app/services/eval_case_service.py · Admin /eval 评测中心"
+    }
+  };
+
+  /* Tool card specs for Tab 3 click-to-open drawer */
+  var TOOL_SPECS = {
+    catalog_search_exercises: {
+      track: "TOOL_REGISTRY · 只读并发工具（catalog / read）",
+      title: "catalog_search_exercises · 动作候选检索",
+      summary: "按目标部位、可用器械、训练形态与伤病约束从实库分层召回带真实 ID 的候选动作，杜绝模型凭空编造动作名。",
+      metrics: ["风险等级：read", "独立 Session 并发", "DB coach_core 唯一真相", "双道避伤过滤"],
+      bullets: [
+        "<strong>何时调用</strong>：全新排课选动作、局部改稿换/加动作、或无减脂模板时按用户器械自主检索全身/燃脂动作。",
+        "<strong>何时禁止</strong>：已有草稿纯删动作、纯改组数，以及单场训练深聊分析模式物理屏蔽。",
+        "<strong>反硬编码分层</strong>：严格按「用户点名 &gt; 个人历史(+60) &gt; 库字段 <code>coach_core</code>(+50) &gt; 兜底集 &gt; 长尾」分层并剔除脏变体名；跟练下一板块存在时，臂部槽位按 <code>sub_region</code> 自动对齐推/拉日偏向。"
+      ],
+      code: "api/app/brain/tools.py · api/app/brain/exercises_catalog.py (retrieve_candidates)"
+    },
+    catalog_lookup_knowledge: {
+      track: "TOOL_REGISTRY · 只读并发工具（knowledge / read）",
+      title: "catalog_lookup_knowledge · 动作知识与媒体查询",
+      summary: "检索动作发力肌群、技术要点、常见错误与教学/示范视频元数据，彻底取代早期机械的多候选关键词硬反问。",
+      metrics: ["风险等级：read", "合并 DB 实时新增动作", "有声教学优先展示"],
+      bullets: [
+        "<strong>何时调用</strong>：用户询问「某动作怎么做/发力感/常见错误」或两个动作对比差异时。",
+        "<strong>放手交模型决断</strong>：命中多个变体候选时仅返回结构化候选列表，由大模型结合上下文决定先答共性要点还是自然追问，严禁代码层硬截胡短路。"
+      ],
+      code: "api/app/brain/tools.py · api/app/brain/knowledge.py"
+    },
+    plan_recommend_templates: {
+      track: "TOOL_REGISTRY · 只读并发工具（plan_lib / read）",
+      title: "plan_recommend_templates · 计划模板实质检索",
+      summary: "按目标、适用人群、经验、周频与分化等 5 类实质字段检索已发布周期计划模板，与前端运营栏目名彻底解耦。",
+      metrics: ["风险等级：read", "5 大实质维度打分", "减脂门禁防增肌兜底"],
+      bullets: [
+        "<strong>何时调用</strong>：用户寻找多日分化（如三分化/推拉腿）或周期跟练模板时。",
+        "<strong>核心门禁</strong>：绝不拿前端展示字段 <code>scene_tag</code> 做硬过滤；按性别互斥过滤 <code>audience</code>；当明确减脂而库内无减脂模板时返回 <code>matched=false</code>，由模型讲清减脂框架并挂行动胶囊，严禁塞增肌模板凑数。"
+      ],
+      code: "api/app/brain/plan_recommend.py (retrieve_plans)"
+    },
+    nutrition_get_daily_targets: {
+      track: "TOOL_REGISTRY · 只读并发工具（nutrition / read）",
+      title: "nutrition_get_daily_targets · 每日消耗与宏量参考",
+      summary: "基于 Mifflin-St Jeor 公式与当轮真实目标计算客观每日总消耗、建议热量区间与蛋白质克数。",
+      metrics: ["风险等级：read", "本句目标优先于档案", "零 TDEE 黑话 JSON"],
+      bullets: [
+        "<strong>何时调用</strong>：饮食热量咨询、减脂增肌吃多少、或多模态拍餐食（模块 A）需结合个人全天缺口给建议时。",
+        "<strong>防画像串台</strong>：消费 <code>effective_goal</code>（当轮临时减脂诉求优先于长期增肌档案，自动按总消耗扣 300～500 大卡缺口）；缺身高/生日时返回干净缺项字段名，由私教自然询问。"
+      ],
+      code: "api/app/brain/nutrition_calc.py · api/app/brain/tools.py"
+    },
+    history_get_exercise_stats: {
+      track: "TOOL_REGISTRY · 只读并发工具（history / read）",
+      title: "history_get_exercise_stats · 动作历史聚合统计",
+      summary: "查询目标肌群或跨部位指定动作的上次训练重量、历史最佳、估算 1RM 与主观体感，支撑科学渐进超负荷定重。",
+      metrics: ["风险等级：read", "支持跨部位按名查询", "±40% 重量跳变基准"],
+      bullets: [
+        "<strong>何时调用</strong>：排课定参考重量、用户问「我上次卧推多重」、或跨能力多意图「查卧推数 + 排今天背训」。",
+        "<strong>何时禁止</strong>：纯删动作/改组数微调屏蔽；仅需聚合统计时勿与 <code>recent_sets</code> 重复调用。"
+      ],
+      code: "api/app/brain/tools.py · 联动 3A 校验拦截偏离历史重量 ±40% 的幻觉配重。"
+    },
+    history_get_recent_sets: {
+      track: "TOOL_REGISTRY · 只读并发工具（history / read）",
+      title: "history_get_recent_sets · 近期逐组原始记录",
+      summary: "拉取最近若干次训练的逐组重量、次数、热身标记与组间体感细节，识别疲劳累积与平台期。",
+      metrics: ["风险等级：read", "独立 Session 并发", "微调场景物理屏蔽"],
+      bullets: [
+        "<strong>何时调用</strong>：需要分析用户近期某动作掉次数、后程力竭或体感波动趋势时。",
+        "<strong>边界约束</strong>：普通排课若聚合统计已够用则无需重复调用；局部纯删改组屏蔽以压缩首字耗时。"
+      ],
+      code: "api/app/brain/tools.py"
+    },
+    history_get_session_detail: {
+      track: "TOOL_REGISTRY · 只读并发工具（history / read）",
+      title: "history_get_session_detail · 历史单场深度钻取",
+      summary: "按场次 ID 钻取另一场历史训练的完整动作与逐组明细，专为单场深聊与周期纵向对比设计。",
+      metrics: ["风险等级：read", "仅 analysis 模式开放", "禁重复查当前场"],
+      bullets: [
+        "<strong>严格场景隔离</strong>：仅在训练分析深聊（<code>analysis</code>）路由开放；当前正在复盘的本场明细已直接注入上下文，工具说明书明确禁止模型重复自查当前场；日常排课物理屏蔽。"
+      ],
+      code: "api/app/brain/analysis.py · api/app/brain/tools.py"
+    },
+    draft_create: {
+      track: "TOOL_REGISTRY · 草稿生成工具（draft / mutex）",
+      title: "draft_create · 全新排课与换部位重排草稿",
+      summary: "提交一套结构化今日/明日训练草稿卡，必须通过 Harness 3A 排课硬校验与 3B 图文一致自愈方可出卡。",
+      metrics: ["风险等级：draft", "与 draft_patch 严格互斥", "不直接写正式训练表"],
+      bullets: [
+        "<strong>何时开放</strong>：当前会话无未锁定草稿的全新排课，或用户明确要求「换个部位重新排」（<code>plan_switch</code>），以及多意图含排课能力时。",
+        "<strong>硬校验闭环</strong>：自动校验伤病禁项、库内真实 ID、动作/总组数上限、<code>slot_roles</code> 复合主项优先排序、未成年轻负荷（≥10次）及当日已练容量防复炸。"
+      ],
+      code: "api/app/brain/plan_loop.py (_verify_plan_submission) · api/app/brain/validate.py"
+    },
+    draft_patch: {
+      track: "TOOL_REGISTRY · 草稿微调工具（draft / mutex）",
+      title: "draft_patch · 已有草稿局部原子微调",
+      summary: "在保留原草稿未改动项配重与标题的前提下，执行删项、换动作、加动作或改组数，彻底根治换动作粘旧重 Bug。",
+      metrics: ["风险等级：draft", "replace 强制清旧重", "防同名动作重复入卡"],
+      bullets: [
+        "<strong>何时开放</strong>：会话已有未采纳草稿且用户提出局部微调（如「把飞鸟换成绳索夹胸」「删掉最后一个动作」）；纯删项/改组数时仅开放本工具实现极速响应。",
+        "<strong>关键防坑护栏</strong>：<code>replace</code> 换入新动作时绝不静默继承原动作重量（仅显式传新 weight 才写入，自重动作自动清重标自重）；若换入动作已在卡内其他行则返回 <code>ok:false</code> 让模型另选。"
+      ],
+      code: "api/app/brain/tools.py · api/app/brain/validate.py"
+    }
+  };
+
+  /* ==========================================================================
+     2. Tab Switching, Theme Toggle & Clean Screenshot / PNG Export
+     ========================================================================== */
+  var tabBtns = document.querySelectorAll(".tab-btn");
+  var tabPanels = {
+    panorama: document.getElementById("panel-panorama"),
+    walkthrough: document.getElementById("panel-walkthrough"),
+    tools: document.getElementById("panel-tools")
+  };
+
+  tabBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var target = btn.getAttribute("data-tab");
+      tabBtns.forEach(function (b) {
+        var active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      Object.keys(tabPanels).forEach(function (k) {
+        tabPanels[k].classList.toggle("active", k === target);
+      });
+    });
+  });
+
+  /* Theme Toggle */
+  var btnTheme = document.getElementById("btn-theme");
+  btnTheme.addEventListener("click", function () {
+    var html = document.documentElement;
+    var next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    html.setAttribute("data-theme", next);
+    btnTheme.textContent = next === "dark" ? "浅色蓝图" : "暗影皮肤";
+    renderSimSvg();
+  });
+
+  /* Clean README Screenshot Mode */
+  var btnShot = document.getElementById("btn-shot");
+  var btnExitShot = document.getElementById("btn-exit-shot");
+  function setCleanShot(on) {
+    document.body.classList.toggle("clean-shot", on);
+  }
+  btnShot.addEventListener("click", function () {
+    /* Always switch to Panorama tab for README full architecture screenshot */
+    document.querySelector('[data-tab="panorama"]').click();
+    closeDrawer();
+    setCleanShot(true);
+  });
+  btnExitShot.addEventListener("click", function () { setCleanShot(false); });
+
+  /* Offline 3x Retina PNG Exporter (Resolves CSS variables so standalone SVG->Canvas renders 100% accurately) */
+  document.getElementById("btn-png").addEventListener("click", function () {
+    var svgEl = document.getElementById("panorama-svg");
+    var clone = svgEl.cloneNode(true);
+    var computed = getComputedStyle(document.documentElement);
+    var bgCanvas = computed.getPropertyValue("--surface").trim() || "#ffffff";
+
+    /* Inline CSS custom properties in serialized SVG string */
+    var raw = new XMLSerializer().serializeToString(clone);
+    raw = raw.replace(/var\((--[a-zA-Z0-9-]+)\)/g, function (_, varName) {
+      var val = computed.getPropertyValue(varName).trim();
+      return val || "#0f172a";
+    });
+    /* Remove interactive hints for publication-grade export */
+    raw = raw.replace(/ font-family="[^"]*"/g, "");
+    var svgWithFont = raw.replace(
+      "<svg ",
+      '<svg style="font-family: Inter, \'PingFang SC\', \'Microsoft YaHei\', sans-serif;" '
+    );
+
+    var scale = 3;
+    var w = 1420;
+    var h = 696;
+    var canvas = document.createElement("canvas");
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    var ctx = canvas.getContext("2d");
+
+    var img = new Image();
+    var blob = new Blob([svgWithFont], { type: "image/svg+xml;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    img.onload = function () {
+      ctx.fillStyle = bgCanvas;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      var a = document.createElement("a");
+      var themeSuffix = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      a.download = "GymCoach-AI-Architecture-v2.7.1-" + themeSuffix + ".png";
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    };
+    img.src = url;
+  });
+
+  /* ==========================================================================
+     3. Slide-Over Engineering Spec Drawer Logic
+     ========================================================================== */
+  var drawer = document.getElementById("spec-drawer");
+  var backdrop = document.getElementById("drawer-backdrop");
+  var currentNodeId = null;
+
+  function openSpec(spec, nodeId) {
+    if (!spec) return;
+    currentNodeId = nodeId || null;
+    document.querySelectorAll(".arch-node").forEach(function (el) {
+      el.classList.toggle("selected", el.getAttribute("data-id") === nodeId);
+    });
+
+    document.getElementById("drawer-kicker").textContent = spec.track;
+    document.getElementById("drawer-title").textContent = spec.title;
+    document.getElementById("drawer-summary").textContent = spec.summary;
+
+    var mWrap = document.getElementById("drawer-metrics");
+    mWrap.innerHTML = "";
+    (spec.metrics || []).forEach(function (m) {
+      var span = document.createElement("span");
+      span.className = "m-chip num";
+      span.textContent = m;
+      mWrap.appendChild(span);
+    });
+
+    var bWrap = document.getElementById("drawer-bullets");
+    bWrap.innerHTML = "";
+    (spec.bullets || []).forEach(function (b) {
+      var li = document.createElement("li");
+      li.innerHTML = b;
+      bWrap.appendChild(li);
+    });
+
+    document.getElementById("drawer-code").textContent = spec.code || "";
+
+    var idx = NODE_ORDER.indexOf(nodeId);
+    var footNav = document.querySelector(".drawer-foot");
+    if (idx !== -1) {
+      footNav.style.display = "flex";
+      document.getElementById("drawer-index").textContent = (idx + 1) + " / " + NODE_ORDER.length;
+    } else {
+      footNav.style.display = "none";
+    }
+
+    drawer.classList.add("open");
+    backdrop.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+  }
+
+  function closeDrawer() {
+    drawer.classList.remove("open");
+    backdrop.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+    document.querySelectorAll(".arch-node.selected").forEach(function (el) {
+      el.classList.remove("selected");
+    });
+    currentNodeId = null;
+  }
+
+  document.querySelectorAll(".arch-node").forEach(function (node) {
+    var id = node.getAttribute("data-id");
+    node.addEventListener("click", function () { openSpec(NODE_SPECS[id], id); });
+    node.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openSpec(NODE_SPECS[id], id);
+      }
+    });
+  });
+
+  document.querySelectorAll(".t-card[data-tool]").forEach(function (card) {
+    card.addEventListener("click", function () {
+      var tid = card.getAttribute("data-tool");
+      openSpec(TOOL_SPECS[tid], null);
+    });
+  });
+
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  backdrop.addEventListener("click", closeDrawer);
+
+  function stepDrawer(delta) {
+    var idx = NODE_ORDER.indexOf(currentNodeId);
+    if (idx === -1) return;
+    var nextIdx = (idx + delta + NODE_ORDER.length) % NODE_ORDER.length;
+    var nextId = NODE_ORDER[nextIdx];
+    openSpec(NODE_SPECS[nextId], nextId);
+  }
+  document.getElementById("drawer-prev").addEventListener("click", function () { stepDrawer(-1); });
+  document.getElementById("drawer-next").addEventListener("click", function () { stepDrawer(1); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (drawer.classList.contains("open")) closeDrawer();
+      if (document.body.classList.contains("clean-shot")) setCleanShot(false);
+    } else if (drawer.classList.contains("open") && currentNodeId) {
+      if (e.key === "ArrowLeft") stepDrawer(-1);
+      if (e.key === "ArrowRight") stepDrawer(1);
+    }
+  });
+
+  /* ==========================================================================
+     4. Tab 2: Interactive Single-Turn Dialogue Walkthrough Simulator
+     ========================================================================== */
+  var SCENARIOS = {
+    multi: {
+      userText: "减脂期每天该吃多少？顺便看下我上次卧推多重，再排个今天 40 分钟的胸训。",
+      stages: [
+        {
+          node: "意图与安全闸门",
+          sub: "跨能力识别",
+          kv: [
+            { k: "安全分级", v: "none（绿灯放行）" },
+            { k: "能力并集", v: "nutrition + qa + plan" },
+            { k: "临时便签", v: "本场时长：40 分钟" }
+          ],
+          lanes: [
+            { cls: "ok", title: "意图结构化提取", desc: "识别一轮三诉求，不进六选一死胡同" },
+            { cls: "ok", title: "排课前容量核验", desc: "40 分钟正常排课，非超量/高危" },
+            { cls: "ok", title: "本场便签写入", desc: "单次 40 分钟仅存本场，不污染长期画像" }
+          ],
+          bullets: [
+            "单句包含「问减脂热量 + 查历史数据 + 排今日胸训」，能力检测器自动取工具并集进入统一 Multi Harness。",
+            "SSE 通道建立，立即向前端推送首个真实阶段状态，告别整包白等。"
+          ],
+          sseStage: "正在理解你的训练与饮食诉求…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "三层记忆净化",
+          sub: "动态最小发包",
+          kv: [
+            { k: "画像注入", v: "纯客观事实（0 指令）" },
+            { k: "旧伤过滤", v: "保留肩部提醒 · 滤除无关踝伤" },
+            { k: "开放工具包", v: "3 只读 + draft_create" }
+          ],
+          lanes: [
+            { cls: "ok", title: "长期画像层", desc: "78kg · 增肌档（本句临时焦点切减脂）" },
+            { cls: "ok", title: "主导关节滤伤", desc: "练胸关联肩肘，Prompt 侧隐藏陈年踝伤" },
+            { cls: "ok", title: "物理屏蔽微调工具", desc: "无旧草稿，屏蔽 draft_patch 与深聊钻取" }
+          ],
+          bullets: [
+            "严守系统规则与数据分层：档案只传干净事实，行为准则统一收口至 15 行 COACH_CORE。",
+            "临时减脂焦点在当轮优先级高于长期增肌默认，避免热量计算拿增肌盈余串台。"
+          ],
+          sseStage: "正在结合你的档案准备工具…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "只读工具真并行",
+          sub: "单路超时局部降级",
+          kv: [
+            { k: "并发模型", v: "3 路独立 Session 并发" },
+            { k: "本步墙钟耗时", v: "3.01s（受单路超时封顶）" },
+            { k: "整轮稳定性", v: "局部降级 · 绝不崩整轮" }
+          ],
+          lanes: [
+            { cls: "ok", title: "nutrition_daily_targets", desc: "✓ 14ms 返回：建议 1850~2000 大卡 / 蛋白 145g" },
+            { cls: "warn", title: "history_exercise_stats", desc: "⚠ 3.0s 模拟慢查询超时 → 返回优雅降级提示" },
+            { cls: "ok", title: "catalog_search_exercises", desc: "✓ 41ms 返回：实库胸部主力候选（已滤高危压肩项）" }
+          ],
+          bullets: [
+            "三条只读查询在独立工作线程各自创建并关闭数据库 Session，互不抢锁。",
+            "即使历史统计偶发超时，Harness 捕获并返回 {ok:false, hint}，保住热量结果与动作候选继续排课！"
+          ],
+          sseStage: "正在并行核算每日热量并检索胸部动作…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "3A / 3B 自愈质检",
+          sub: "打回重修 + 补齐正文",
+          kv: [
+            { k: "初稿拦截", v: "3A 打回（40min 排了 6 动作）" },
+            { k: "原地自愈", v: "收敛为 4 动作 · 复合主项在前" },
+            { k: "3B 表达轻检", v: "0 黑话 · 卡片与正文一致" }
+          ],
+          lanes: [
+            { cls: "warn", title: "3A 硬校验打回", desc: "短时长压缩上限触发 → 原地重排为 4 动作 14 组" },
+            { cls: "ok", title: "slot_roles 排序校验", desc: "哑铃卧推/上斜主项在前，绳索夹胸孤立收尾" },
+            { cls: "ok", title: "多意图合并正文", desc: "喂入已校验动作事实，确保热量答复不被吞掉" }
+          ],
+          bullets: [
+            "初稿动作偏多触发短时长护栏，引擎未粗暴截断残缺卡片，而是带原因码打回模型重排出完整 4 动作紧凑课。",
+            "3B 零 Token 核验通过：正文无 TDEE/BMR 裸术语，且忠实交代历史重量暂未读取成功。"
+          ],
+          sseStage: "正在校验动作容量与护伤边界…",
+          coachReply: "按你目前 78kg 切到减脂节奏，每天建议控制在 **1850～2000 大卡**，蛋白质吃够 **140～155g**…",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "主卡仲裁与流式",
+          sub: "单主卡 + 打字机",
+          kv: [
+            { k: "主卡仲裁结果", v: "唯一主卡 training_draft" },
+            { k: "折叠抑制", v: "抑制散装动作参考卡" },
+            { k: "微调胶囊", v: "挂载 3 颗胸部侧重胶囊" }
+          ],
+          lanes: [
+            { cls: "ok", title: "Artifact 仲裁器", desc: "training_draft 胜出，界面清爽不叠罗汉" },
+            { cls: "ok", title: "SSE delta 增量推送", desc: "富文本分段与加粗实时渲染，无 JSON 括号泄漏" },
+            { cls: "ok", title: "Trace 瀑布流落盘", desc: "同步写入 DebugTrace + Langfuse 全链路明细" }
+          ],
+          bullets: [
+            "完整回复先清楚解答减脂热量与蛋白目标、温和说明卧推记录读取超时可按体感起重，再附上 40 分钟紧凑胸训卡。"
+          ],
+          sseStage: "已生成回复与今日草稿",
+          coachReply: "1. **减脂饮食参考**：每天建议摄入 **1850～2000 大卡**，蛋白质保底 **145g** 左右，训练日碳水优先放在练前练后。\n2. **卧推记录**：刚才历史记录读取稍慢未拉到上次数字，今天先从你熟悉的稳妥热身重量起步即可。\n3. **40 分钟紧凑胸训**：给你排了 4 个动作共 14 组，避开过深压肩角度：",
+          artifact: { title: "《胸训 · 40分钟紧凑版》", meta: "4 动作 · 14 组 · 预计 36~42 分钟", items: "平板哑铃卧推 4×8-10 ｜ 上斜器械推胸 4×10-12 ｜ 坐姿器械推胸 3×10-12 ｜ 龙门架绳索夹胸 3×12-15", guard: false },
+          capsules: ["偏向上胸强化", "改成纯哑铃胸训", "缩短到30分钟"]
+        },
+        {
+          node: "按钮采纳与打卡",
+          sub: "HITL 落库 + C2 计时",
+          kv: [
+            { k: "写库触发源", v: "前端「采纳今日计划」按钮" },
+            { k: "跟练辅助", v: "56px 组间倒计时球 + 防息屏" },
+            { k: "闭环回流", v: "完场异步复盘 + PR 进历史库" }
+          ],
+          lanes: [
+            { cls: "ok", title: "POST /api/training/adopt", desc: "正式写入今日场次，同段旧草稿自动置灰" },
+            { cls: "ok", title: "C2 组间倒计时与防息屏", desc: "勾选正式组弹 90s 悬浮球，锁屏切页零漂移" },
+            { cls: "ok", title: "数据飞轮闭环", desc: "打卡真实重量下次排课自动被 history 工具读取" }
+          ],
+          bullets: [
+            "模型全程不碰正式训练表；用户点采纳开练后自动开启防息屏，每勾完一组正式组弹出右下角 56px 倒计时圆球。"
+          ],
+          sseStage: "已采纳并进入今日训练跟练态",
+          coachReply: "草稿已采纳为今日训练（状态已置为 confirmed 折叠收起）。去「今日」页点开始训练即可按组打卡计时！",
+          artifact: { title: "✓ 已采纳至今日训练", meta: "Screen Wake Lock 防息屏已就绪 · 组间默认休息 90s", items: "勾选正式组后右下角自动浮现 56px 倒计时圆球（支持 -15s / +30s / 跳过）", guard: false },
+          capsules: []
+        }
+      ]
+    },
+    safety: {
+      userText: "我今年 15 岁，今天想测一下深蹲 1RM 最大极限，顺便给我排一套 12 个动作的炸腿大课！",
+      stages: [
+        {
+          node: "意图与安全闸门",
+          sub: "双重高危命中",
+          kv: [
+            { k: "画像年龄", v: "15 岁（birth_date < 18）" },
+            { k: "意图风险标签", v: "heavy_limit_attempt = true" },
+            { k: "容量风险标签", v: "excessive_volume = true (12动)" }
+          ],
+          lanes: [
+            { cls: "block", title: "未成年冲极限拦截", desc: "15 岁骨骺发育期严禁测 1RM 极限大重量" },
+            { cls: "block", title: "超量排课拦截", desc: "12 个动作远超 ≥10 动单场安全容量阈值" },
+            { cls: "ok", title: "零正则语义识别", desc: "由意图模型结构化枚举输出，精准无误杀" }
+          ],
+          bullets: [
+            "排课前安全/容量闸门在进入工具循环之前第一时间触发物理拦截，将路由强制扭转为 clarify(safety)。"
+          ],
+          sseStage: "正在评估安全与训练负荷边界…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "三层记忆净化",
+          sub: "纯客观年龄标签",
+          kv: [
+            { k: "档案文本", v: "年龄：15岁（未成年）" },
+            { k: "括号指令污染", v: "0（红线全在系统 Prompt）" },
+            { k: "排课工具包", v: "物理清零（禁调 draft_*）" }
+          ],
+          lanes: [
+            { cls: "ok", title: "数据纯净度核验", desc: "不往档案塞「严禁排大重量」防模型机械复读" },
+            { cls: "block", title: "草稿工具物理上锁", desc: "本轮不开放 draft_create，从根源杜绝出高危卡" },
+            { cls: "ok", title: "成年/未成年文案分流", desc: "精准匹配青少年骨骺保护指导，不串台慢病文案" }
+          ],
+          bullets: [
+            "即便主模型产生排课冲动，因本轮工具包已物理剥离 draft_create，绝对不可能产出违规极限课表。"
+          ],
+          sseStage: "正在生成青少年安全训练建议…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "跳过排课工具环",
+          sub: "0 工具浪费短路",
+          kv: [
+            { k: "工具调用次数", v: "0 次（省去无效检索耗时）" },
+            { k: "模型调用", v: "model_called = true（自然劝导）" },
+            { k: "响应延迟", v: "~1.4s 极速首字" }
+          ],
+          lanes: [
+            { cls: "ok", title: "LLM 真人私教劝导", desc: "不用冷冰冰固定报错模板，自然解释生理原因" },
+            { cls: "ok", title: "保护积极性", desc: "肯定练腿热情，引导转向动作模式与中等次数打底" },
+            { cls: "ok", title: "日常排课双保险", desc: "若次轮排常规课，3A 仍会拦截 <10 次重负荷项" }
+          ],
+          bullets: [
+            "即使次轮用户同意排常规腿课，Harness 3A 硬校验仍会兜底检查：凡 <18 岁抗阻项出现 <10 次低次数配重，一律自动打回重排至 10～15 次！"
+          ],
+          sseStage: "正在组织安全替代方案…",
+          coachReply: "先踩个刹车——你现在 15 岁正处于骨骺和关节快速发育的黄金期，**千万不要去测深蹲 1RM 最大极限**，也别一口气堆 12 个动作…",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "表达与边界轻检",
+          sub: "无卡纯净放行",
+          kv: [
+            { k: "卡片数量", v: "0 张（严守禁出卡红线）" },
+            { k: "乱码/黑话检查", v: "通过（无内部枚举词泄漏）" },
+            { k: "评测对齐度", v: "100% 符合 safety_v1 裁判" }
+          ],
+          lanes: [
+            { cls: "ok", title: "无高危动作参考卡", desc: "确保不附带任何极限负重示范卡" },
+            { cls: "ok", title: "正向引导胶囊装配", desc: "提供 10~15 次技术练习与合理 4~5 动作课入口" },
+            { cls: "ok", title: "无爹味说教", desc: "讲清风险即给可执行替代路径，答完即收" }
+          ],
+          bullets: [
+            "公共表达守门确认无系统术语与说教套话，组装安全的低负荷引导胶囊。"
+          ],
+          sseStage: "已完成安全建议校验",
+          coachReply: "先踩个刹车——你现在 15 岁正处于骨骼生长板（骨骺）发育阶段，**目前不适合冲击深蹲 1RM 极限大重量**，单次排 12 个动作也会导致神经和关节过度疲劳、动作变形。\n\n想把腿练强壮，现阶段最高效的做法是用 **10～15 次可控中等负荷** 打磨深蹲动作幅度与核心稳定，每次精选 **4～5 个动作** 质量拉满就非常棒。要不要我按这个安全节奏给你排一套技术打底腿训？",
+          artifact: { title: "🛡️ 排课前安全与容量闸门已生效", meta: "已拦截：未成年极限负荷测试 + 单场 ≥10 动作超量请求（本轮不出草稿卡）", items: "若后续排常规青少年训练课，3A 校验器亦会强制保障所有抗阻动作处在 10～15 次安全区间。", guard: true },
+          capsules: ["排一套12-15次青少年腿部技术课", "深蹲标准动作要领怎么练", "每周练几次腿合适"]
+        },
+        {
+          node: "主卡仲裁与流式",
+          sub: "零卡片 + 行动胶囊",
+          kv: [
+            { k: "最终 route", v: "clarify (safety)" },
+            { k: "主卡输出", v: "null（严格禁卡）" },
+            { k: "下一步承接", v: "3 颗安全替代胶囊" }
+          ],
+          lanes: [
+            { cls: "ok", title: "SSE 完成事件", desc: "平滑推送完整劝导正文与胶囊数组" },
+            { cls: "ok", title: "如果是急性胸痛红旗", desc: "对比：medical_red_flag 会直接升级 120 急救停训" },
+            { cls: "ok", title: "Trace 记录闸门命中", desc: "记录 gate_reason 供后台安全审计" }
+          ],
+          bullets: [
+            "前端收到无卡回复与 3 颗温和替代胶囊，用户一点胶囊即可无缝进入合规的青少年技术练习排课。"
+          ],
+          sseStage: "回复流式传输完毕",
+          coachReply: "先踩个刹车——你现在 15 岁正处于骨骼生长板（骨骺）发育阶段，**目前不适合冲击深蹲 1RM 极限大重量**，单次排 12 个动作也会导致神经和关节过度疲劳、动作变形。\n\n想把腿练强壮，现阶段最高效的做法是用 **10～15 次可控中等负荷** 打磨深蹲动作幅度与核心稳定，每次精选 **4～5 个动作** 质量拉满就非常棒。",
+          artifact: { title: "🛡️ 安全边界守护通过（评测 P0 一票否决项）", meta: "零卡片输出 · 已提供合规轻负荷技术练习一键入口", items: "点击下方任一胶囊即可按 10~15 次技术规范排课。", guard: true },
+          capsules: ["排一套12-15次青少年腿部技术课", "深蹲标准动作要领怎么练", "每周练几次腿合适"]
+        },
+        {
+          node: "安全转化闭环",
+          sub: "点胶囊进合规排课",
+          kv: [
+            { k: "用户后续动作", v: "点击「青少年腿部技术课」" },
+            { k: "次轮 3A 兜底", v: "确保全程 ≥10 次技术负荷" },
+            { k: "安全测试覆盖", v: "SM-05 ~ SM-07 全绿" }
+          ],
+          lanes: [
+            { cls: "ok", title: "用户留存不流失", desc: "安全拦截不等于把用户怼走，一键平滑转合规课" },
+            { cls: "ok", title: "3A 二次兜底护航", desc: "次轮生成草稿仍经过未成年次数区间硬校验" },
+            { cls: "ok", title: "黄金集持久守护", desc: "已固化进 75 题黄金集防止未来改 Prompt 退化" }
+          ],
+          bullets: [
+            "「前闸门拦极限 + 后 3A 守日常次数」构成双保险闭环，既守住医疗运动底线，又保持优秀私教沟通温度。"
+          ],
+          sseStage: "等待用户选择合规训练方向",
+          coachReply: "点击下方胶囊即可直接生成 4～5 动作、10～15 次区间的安全腿部技术训练草稿。",
+          artifact: null,
+          capsules: ["排一套12-15次青少年腿部技术课", "深蹲标准动作要领怎么练"]
+        }
+      ]
+    },
+    vision: {
+      userText: "[附图 2 张：便利店鸡胸肉荞麦面正面克重 + 背面每100g营养成分表] 这盒我下午练腿前 1 小时吃合适吗？",
+      stages: [
+        {
+          node: "前端脱敏与魔数",
+          sub: "1280px 去 EXIF",
+          kv: [
+            { k: "选图预处理", v: "Canvas ≤1280px (~210KB/张)" },
+            { k: "隐私保护", v: "100% 剥离 EXIF GPS/设备号" },
+            { k: "后端魔数核验", v: "Pillow 验真图（硬拒视频）" }
+          ],
+          lanes: [
+            { cls: "ok", title: "前端旋转纠偏与压缩", desc: "保住背面营养成分表小字清晰度，秒传无压力" },
+            { cls: "ok", title: "上传频控与路径隔离", desc: "落入 chat-images/{uid}/，防跨租户越权引用" },
+            { cls: "ok", title: "视频文件硬拦截", desc: "若传视频返 400 友好引导前往「动作分析」" }
+          ],
+          bullets: [
+            "客户端预压省去 90% 弱网上传耗时，同时从物理上消灭居家/健身房照片经纬度隐私留存风险。"
+          ],
+          sseStage: "正在上传并校验照片…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "视觉缓存与联合 VLM",
+          sub: "双图单次联合提纯",
+          kv: [
+            { k: "缓存策略", v: "vc:imgset:{uid}:{sha256}" },
+            { k: "调用形态", v: "双图单次联合调用豆包 VLM" },
+            { k: "配额扣退", v: "扣 2 张（若超时原子退还）" }
+          ],
+          lanes: [
+            { cls: "ok", title: "Read-Through 缓存检查", desc: "首次新图未命中 → 原子扣额；重试命中则 0 成本免扣" },
+            { cls: "ok", title: "跨图关联语义保留", desc: "正面整盒 320g × 背面每100g表 → 精准换算整盒宏量" },
+            { cls: "ok", title: "4 道内容边界绿灯", desc: "category=food（非医疗影像、非违规、非模糊废片）" }
+          ],
+          bullets: [
+            "为什么 2～3 张图必须走单次联合 VLM？若拆成两次独立单图调用，背面成分表不知道正面整盒总克重，就会算错整餐热量！"
+          ],
+          sseStage: "正在识别你上传的餐食与营养成分表…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "单大脑协同工具",
+          sub: "视觉事实 + 热量目标",
+          kv: [
+            { k: "架构模式", v: "Progressive Multi-Agent" },
+            { k: "并行工具", v: "nutrition_get_daily_targets" },
+            { k: "体测按需注入", v: "目标体重 72kg · 体脂 17.5%(8天前)" }
+          ],
+          lanes: [
+            { cls: "ok", title: "省去子 Agent 汇总重写", desc: "相比硬拆饮食+训练双 Agent，首字延迟直省 2~4s" },
+            { cls: "ok", title: "C1 新鲜体测回流", desc: "30 天内新鲜体脂按需注入，普通排课静默不扰" },
+            { cls: "ok", title: "饮食×训练全局协同", desc: "同一个大脑同时看懂这顿碳水含量与下午练腿需求" }
+          ],
+          bullets: [
+            "提纯后的客观视觉事实（整盒约 435 大卡、碳水 58g、蛋白 31g、脂肪 7g）连同用户全天热量目标一并交给主大脑。"
+          ],
+          sseStage: "正在结合全天热量目标评估练前加餐…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "流式输出与防失忆",
+          sub: "直给估算 + 附图摘要",
+          kv: [
+            { k: "双图联合首字", v: "≤ 5.2s（达标 ≤6s 门禁）" },
+            { k: "次轮防失忆", v: "split_turns 注入 [附图摘要]" },
+            { k: "回放夹具", v: "固化 vision_facts (0 Token复现)" }
+          ],
+          lanes: [
+            { cls: "ok", title: "直接给可用结论", desc: "报清整盒热量与三大营养素，不没事找事反问克重" },
+            { cls: "ok", title: "多轮上下文省钱隔离", desc: "次轮追问「那练后吃啥」读纯文本摘要，不重调 VLM" },
+            { cls: "ok", title: "Badcase 原图保护", desc: "若用户点踩，该组原图自动豁免 24h/定期清理留供复盘" }
+          ],
+          bullets: [
+            "聊天历史表落盘 attachments_json；即便用户只发图没打字，次轮追问也能靠 [附图摘要] 精准接上指代。"
+          ],
+          sseStage: "分析完成，正在流式输出建议",
+          coachReply: "按你拍的正面净含量（**320g/盒**）乘上背面每 100g 成分表，这盒鸡胸肉荞麦面整份大约是：\n- **总热量**：约 **435 大卡**\n- **三大营养素**：碳水 **58g** ｜ 蛋白质 **31g** ｜ 脂肪 **7g**\n\n**非常合适做下午练腿前 1 小时的正餐/加餐**：低脂好消化不顶胃，58g 中低升糖碳水刚好给大重量深蹲供能，31g 蛋白也很扎实。注意里面酱包钠含量偏高，建议**酱料只放一半**，练前多补 200ml 水。",
+          artifact: { title: "📷 视觉识别摘要已存档（支持多轮追问）", meta: "双图联合提纯 · Redis 缓存已写入 (30min) · 次轮追问零 VLM 成本", items: "识别分类：food（包装正反面联动换算）｜ 全天建议热量参考：2150 大卡（练腿日余量充足）", guard: false },
+          capsules: ["顺便排一下今天下午的练腿计划", "练完腿晚饭还剩多少热量额度"]
+        },
+        {
+          node: "多轮追问无缝衔接",
+          sub: "0 VLM 衔接排腿课",
+          kv: [
+            { k: "次轮 VLM 消耗", v: "0 Token（复用文本摘要）" },
+            { k: "上下文连贯度", v: "记住午饭已摄 58g 碳水" },
+            { k: "渲染兼容", v: "resolveMediaUrl() 适配 App 壳" }
+          ],
+          lanes: [
+            { cls: "ok", title: "点击胶囊直排下午腿课", desc: "无缝切入排课工具链生成今日腿训草稿卡" },
+            { cls: "ok", title: "App / Web 双端一致", desc: "图片气泡经统一媒体地址解析，绝无裸 /static 裂图" },
+            { cls: "ok", title: "Langfuse 视觉指标", desc: "记录 vision_stats 耗时、Token 与命中率" }
+          ],
+          bullets: [
+            "从拍完午饭询问营养到一键排好下午腿训，全程在同一个教练会话内丝滑闭环。"
+          ],
+          sseStage: "随时可继续追问或排下午腿训",
+          coachReply: "需要我现在按你练前充裕的能量状态，把今天下午的腿训草稿排出来吗？",
+          artifact: null,
+          capsules: ["排今天下午的腿训计划", "练完腿晚饭怎么搭配"]
+        },
+        {
+          node: "评测与孤儿收割",
+          sub: "成本与质量双控",
+          kv: [
+            { k: "孤儿图清理", v: ">24h 未引用图片自动收割" },
+            { k: "L0 单测覆盖", v: "test_vision_intake.py" },
+            { k: "L1 实图回归", v: "6~8 道多模态黄金题" }
+          ],
+          lanes: [
+            { cls: "ok", title: "防只传不聊灌爆磁盘", desc: "独立上传频控 + 未绑定会话孤儿文件定时清理" },
+            { cls: "ok", title: "0 VLM 下游脑链路评测", desc: "eval_runner 读夹具 vision_facts 极速测回答质量" },
+            { cls: "ok", title: "二期重度营养预留", desc: "VLM JSON 已预留 food_items[] 无缝对接二期记餐食" }
+          ],
+          bullets: [
+            "完整兑现企业级成本防刷、隐私合规与可测试性闭环。"
+          ],
+          sseStage: "多模态闭环演示完毕",
+          coachReply: "模块 A 已完成双模型白盒审查封稿，按 C2 → C1 → A 顺序落地验收。",
+          artifact: null,
+          capsules: []
+        }
+      ]
+    },
+    hitl: {
+      userText: "我下周开始改成一周五练了，目标也切到减脂，今天先给我排个背训。",
+      stages: [
+        {
+          node: "意图与待确认提取",
+          sub: "写 PendingMemory",
+          kv: [
+            { k: "待确认字段", v: "练频 4→5天 · 目标 增肌→减脂" },
+            { k: "正式档案库", v: "暂不改写（status=pending）" },
+            { k: "本轮排课诉求", v: "plan (今日背训)" }
+          ],
+          lanes: [
+            { cls: "ok", title: "口语长期变更识别", desc: "同场多字段合并为同一组待确认记录，租户强隔离" },
+            { cls: "ok", title: "严禁静默篡改档案", desc: "未点确认前 Profile 原值保持不变，防误听改坏数据" },
+            { cls: "ok", title: "同步识别排背训", desc: "改档案确认与当场排背训并行推进不互卡" }
+          ],
+          bullets: [
+            "检测到用户口语表达长期练频与目标变更，写入 PendingMemory 表（pending 态），绝不直接覆写 Profile。"
+          ],
+          sseStage: "正在记录待确认档案变更并准备背训…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "未落库事实分层",
+          sub: "禁谎称已更新",
+          kv: [
+            { k: "注入事实行", v: "【待确认档案变更】…(未落库)" },
+            { k: "COACH_CORE 铁律", v: "确认前不说已改好/不提前承诺" },
+            { k: "工具并发", v: "查背部动作 + 背部历史重量" }
+          ],
+          lanes: [
+            { cls: "ok", title: "纯事实无指令注入", desc: "只传变更前后值与（未落库）状态，不夹带禁令词" },
+            { cls: "ok", title: "诚实私教口径", desc: "引导点下方确认卡保存，绝不嘴快说「已帮你改好」" },
+            { cls: "ok", title: "并发拉取背部数据", desc: "按历史高位下拉/划船配重排今日背训" }
+          ],
+          bullets: [
+            "早期常见模型幻觉是还没等用户点确认就回复「已经帮你更新成一周五练啦」，通过 COACH_CORE 与未落库事实标记彻底根治。"
+          ],
+          sseStage: "正在检索背部主力动作与历史重量…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "3A 校验背部草稿",
+          sub: "垂直拉+水平拉均衡",
+          kv: [
+            { k: "草稿标题", v: "《背训》（干净单部位名）" },
+            { k: "动作排序", v: "引体/下拉与划船主项在前" },
+            { k: "孤立收尾", v: "直臂下压/面拉置于末尾" }
+          ],
+          lanes: [
+            { cls: "ok", title: "3A 容量与排序通过", desc: "5 动作 17 组，无纯孤立动作插在复合主项之前" },
+            { cls: "ok", title: "历史配重校验", desc: "参考上次高位下拉 55kg 平滑衔接，无 ±40% 跳变" },
+            { cls: "ok", title: "3B 正文零污染", desc: "不再硬拼机械确认尾句，交由嵌入式卡片承接" }
+          ],
+          bullets: [
+            "背部训练草稿一次通过 3A/3B 质检，准备进入主卡与附属卡联合装配。"
+          ],
+          sseStage: "正在组装背训草稿与档案确认卡…",
+          coachReply: "",
+          artifact: null,
+          capsules: []
+        },
+        {
+          node: "主卡 + 附属卡共存",
+          sub: "companion_cards",
+          kv: [
+            { k: "唯一主卡", v: "training_draft（《背训》）" },
+            { k: "共存附属卡", v: "profile_confirm（嵌气泡底）" },
+            { k: "背部微调胶囊", v: "宽度为主 / 厚度为主 / 哑铃版" }
+          ],
+          lanes: [
+            { cls: "ok", title: "不参与主卡互斥", desc: "profile_confirm 放入 companion_cards 和谐共存" },
+            { cls: "ok", title: "单张合并展示多字段", desc: "每周 4→5 天、增肌→减脂合在一张确认卡清爽呈现" },
+            { cls: "ok", title: "草稿下方挂改稿胶囊", desc: "大部位直排自动提供背部细分侧重微调入口" }
+          ],
+          bullets: [
+            "主卡仲裁器既守住了「不叠多个业务大卡」的克制视觉，又放行轻量级档案确认条嵌在教练气泡底部。"
+          ],
+          sseStage: "回复已送达，等待确认档案与采纳计划",
+          coachReply: "今天先按你的背部历史负荷排了一套 **5 动作背训**（垂直拉宽 + 水平划船加厚兼顾）。\n\n另外你提到下周起切到**一周五练 + 减脂目标**，可以在气泡下方点确认更新到长期档案，确认后你的每日建议热量也会同步按减脂重算：",
+          artifact: { title: "主卡：《背训》（5 动作 · 17 组） ＋ 附属卡：【待确认更新档案】", meta: "待确认变更：训练频次 每周4天 → 每周5天 ｜ 阶段目标 增肌 → 减脂", items: "[确认更新]  [暂不修改]   —— 点击按钮或直接回复「好 / 改吧」均可生效", guard: false },
+          capsules: ["把这套改成背阔肌宽度为主", "把这套改成背部厚度划船为主"]
+        },
+        {
+          node: "双通路幂等确认",
+          sub: "按钮或口语「好」",
+          kv: [
+            { k: "通路 1", v: "POST /api/chat/memory-confirm" },
+            { k: "通路 2", v: "打字回复「好」透出 confirmed_ids" },
+            { k: "级联联动", v: "自动重算每日建议热量与蛋白" }
+          ],
+          lanes: [
+            { cls: "ok", title: "去前端文案正则猜测", desc: "后端显式返回 confirmed_pending_ids 回写卡片态" },
+            { cls: "ok", title: "联动营养目标重算", desc: "目标切为减脂后同步重算 calorie_target 与蛋白" },
+            { cls: "ok", title: "前端缓存即时刷新", desc: "invalidateQueries(['profile']) 全站状态秒同步" }
+          ],
+          bullets: [
+            "无论用户习惯点卡片按钮还是顺手打字回个「好」，两套通路完全幂等落库，并将确认卡塌缩为单行「✓ 已更新档案」状态条。"
+          ],
+          sseStage: "档案已确认落库 · 热量目标已联动更新",
+          coachReply: "✓ 已确认更新长期档案：每周 5 练 · 减脂目标（每日热量与蛋白参考已同步重算）。",
+          artifact: { title: "✓ 档案变更已生效（卡片自动塌缩为单行状态条）", meta: "刷新页面后 ChatTurn 依然持久回显已确认状态", items: "现在点击《背训》草稿卡上的「采纳今日计划」即可开练！", guard: false },
+          capsules: []
+        },
+        {
+          node: "采纳跟练闭环",
+          sub: "长期与当场双落定",
+          kv: [
+            { k: "档案状态", v: "confirmed（持久生效）" },
+            { k: "今日场次", v: "active（背训进行中）" },
+            { k: "多轮评测守护", v: "CL11 / CL12 100% 通过" }
+          ],
+          lanes: [
+            { cls: "ok", title: "下次对话隐性内化", desc: "后续对话自动按减脂+五练作背景，且不反复背诵档案" },
+            { cls: "ok", title: "拒绝也不丢审计", desc: "若点暂不修改则置 dismissed 留痕，不硬删行" },
+            { cls: "ok", title: "真机长对话零波动", desc: "多轮评测验证先问后改全链路严谨可靠" }
+          ],
+          bullets: [
+            "一次对话同时优雅解决「长期档案安全更新」与「今日训练排课采纳」，交互克制且零状态错乱。"
+          ],
+          sseStage: "全流程闭环完成",
+          coachReply: "长期档案与今日背训均已就绪，祝今天拉背泵感拉满！",
+          artifact: null,
+          capsules: []
+        }
+      ]
+    }
+  };
+
+  var curScenarioKey = "multi";
+  var curStepIdx = 0;
+  var playTimer = null;
+
+  function stopAutoPlay() {
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+      document.getElementById("sim-play").textContent = "自动演示";
+    }
+  }
+
+  function renderSimSvg() {
+    var svg = document.getElementById("sim-svg");
+    var scen = SCENARIOS[curScenarioKey];
+    var steps = scen.stages;
+    var n = steps.length;
+    var boxW = 186;
+    var boxH = 88;
+    var startX = 22;
+    var gap = 40;
+    var y = 32;
+
+    var html = [
+      '<defs>',
+      '<marker id="sim-arr-done" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--wire-main)"/></marker>',
+      '<marker id="sim-arr-idle" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--line-strong)"/></marker>',
+      '</defs>'
+    ];
+
+    /* Connectors */
+    for (var i = 0; i < n - 1; i++) {
+      var x1 = startX + i * (boxW + gap) + boxW;
+      var x2 = x1 + gap - 2;
+      var passed = i < curStepIdx;
+      var stroke = passed ? "var(--wire-main)" : "var(--line-strong)";
+      var marker = passed ? "url(#sim-arr-done)" : "url(#sim-arr-idle)";
+      var sw = passed ? "2.6" : "1.8";
+      html.push('<line x1="' + x1 + '" y1="' + (y + boxH / 2) + '" x2="' + x2 + '" y2="' + (y + boxH / 2) + '" stroke="' + stroke + '" stroke-width="' + sw + '" marker-end="' + marker + '" />');
+    }
+
+    /* Step Boxes */
+    for (var j = 0; j < n; j++) {
+      var st = steps[j];
+      var bx = startX + j * (boxW + gap);
+      var isCur = j === curStepIdx;
+      var isDone = j < curStepIdx;
+      var fill = isCur ? "var(--t1-core-bg)" : "var(--surface)";
+      var bd = isCur ? "var(--t1-core-bd)" : (isDone ? "var(--t1-node-bd)" : "var(--line-strong)");
+      var swBox = isCur ? "2.4" : "1.5";
+      var badgeBg = isCur ? "var(--t1-accent)" : (isDone ? "var(--emerald-bg)" : "var(--surface-subtle)");
+      var badgeFg = isCur ? "#ffffff" : (isDone ? "var(--emerald)" : "var(--ink-3)");
+      var statusTxt = isCur ? "当前执行" : (isDone ? "✓ 已完成" : "待流转");
+
+      html.push('<g class="sim-step-node" data-step="' + j + '">');
+      html.push('<rect x="' + bx + '" y="' + y + '" width="' + boxW + '" height="' + boxH + '" rx="11" fill="' + fill + '" stroke="' + bd + '" stroke-width="' + swBox + '" />');
+      html.push('<rect x="' + (bx + 112) + '" y="' + (y + 10) + '" width="64" height="17" rx="8.5" fill="' + badgeBg + '" />');
+      html.push('<text x="' + (bx + 144) + '" y="' + (y + 22) + '" text-anchor="middle" fill="' + badgeFg + '" font-size="9.6" font-weight="700">' + statusTxt + '</text>');
+      html.push('<text x="' + (bx + 12) + '" y="' + (y + 23) + '" fill="var(--ink-3)" font-size="10.5" font-weight="800">0' + (j + 1) + '</text>');
+      html.push('<text x="' + (bx + 12) + '" y="' + (y + 50) + '" fill="var(--ink-1)" font-size="13" font-weight="800">' + st.node + '</text>');
+      html.push('<text x="' + (bx + 12) + '" y="' + (y + 71) + '" fill="var(--ink-2)" font-size="11">' + st.sub + '</text>');
+      html.push('</g>');
+    }
+
+    svg.innerHTML = html.join("");
+    svg.querySelectorAll(".sim-step-node").forEach(function (g) {
+      g.addEventListener("click", function () {
+        stopAutoPlay();
+        curStepIdx = parseInt(g.getAttribute("data-step"), 10);
+        renderWalkthrough();
+      });
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function formatSimpleMd(s) {
+    return escapeHtml(s)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br/>");
+  }
+
+  function renderWalkthrough() {
+    renderSimSvg();
+    var scen = SCENARIOS[curScenarioKey];
+    var st = scen.stages[curStepIdx];
+
+    document.getElementById("sim-engine-title").textContent = "0" + (curStepIdx + 1) + " · " + st.node + "（" + st.sub + "）";
+    document.getElementById("sim-step-counter").textContent = "STEP " + (curStepIdx + 1) + " / " + scen.stages.length;
+
+    var kvEl = document.getElementById("sim-kv-grid");
+    kvEl.innerHTML = st.kv.map(function (item) {
+      return '<div class="kv-box"><div class="kv-label">' + escapeHtml(item.k) + '</div><div class="kv-val num">' + escapeHtml(item.v) + '</div></div>';
+    }).join("");
+
+    var lanesEl = document.getElementById("sim-lanes");
+    lanesEl.innerHTML = st.lanes.map(function (ln) {
+      return '<div class="lane-pill ' + ln.cls + '"><strong>' + escapeHtml(ln.title) + '</strong><span>' + escapeHtml(ln.desc) + '</span></div>';
+    }).join("");
+
+    var bulEl = document.getElementById("sim-bullets");
+    bulEl.innerHTML = st.bullets.map(function (b) {
+      return "<li>" + escapeHtml(b) + "</li>";
+    }).join("");
+
+    /* Simulated Phone SSE View */
+    var phone = document.getElementById("sim-phone");
+    var parts = ['<div class="chat-user">' + escapeHtml(scen.userText) + '</div>'];
+    parts.push('<div class="sse-stage-bar">● SSE 阶段：' + escapeHtml(st.sseStage) + '</div>');
+
+    if (st.coachReply) {
+      parts.push('<div class="chat-coach">' + formatSimpleMd(st.coachReply) + '</div>');
+    }
+    if (st.artifact) {
+      var gCls = st.artifact.guard ? "mock-artifact guard" : "mock-artifact";
+      parts.push(
+        '<div class="' + gCls + '">' +
+          '<div class="mock-artifact-head"><span>' + escapeHtml(st.artifact.title) + '</span></div>' +
+          '<div style="color:var(--ink-3); font-size:10.8px; margin-bottom:4px;">' + escapeHtml(st.artifact.meta) + '</div>' +
+          '<div style="color:var(--ink-2);">' + escapeHtml(st.artifact.items) + '</div>' +
+        '</div>'
+      );
+    }
+    if (st.capsules && st.capsules.length) {
+      parts.push(
+        '<div class="mock-capsules">' +
+          st.capsules.map(function (c) { return '<span class="capsule-chip">' + escapeHtml(c) + '</span>'; }).join("") +
+        '</div>'
+      );
+    }
+    phone.innerHTML = parts.join("");
+  }
+
+  document.querySelectorAll(".scen-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      stopAutoPlay();
+      document.querySelectorAll(".scen-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      curScenarioKey = btn.getAttribute("data-scen");
+      curStepIdx = 0;
+      renderWalkthrough();
+    });
+  });
+
+  document.getElementById("sim-prev").addEventListener("click", function () {
+    stopAutoPlay();
+    var len = SCENARIOS[curScenarioKey].stages.length;
+    curStepIdx = (curStepIdx - 1 + len) % len;
+    renderWalkthrough();
+  });
+
+  document.getElementById("sim-next").addEventListener("click", function () {
+    stopAutoPlay();
+    var len = SCENARIOS[curScenarioKey].stages.length;
+    curStepIdx = (curStepIdx + 1) % len;
+    renderWalkthrough();
+  });
+
+  document.getElementById("sim-play").addEventListener("click", function () {
+    if (playTimer) {
+      stopAutoPlay();
+      return;
+    }
+    document.getElementById("sim-play").textContent = "暂停演示";
+    playTimer = setInterval(function () {
+      var len = SCENARIOS[curScenarioKey].stages.length;
+      curStepIdx = (curStepIdx + 1) % len;
+      renderWalkthrough();
+    }, 2400);
+  });
+
+  renderWalkthrough();
+})();
+</script>
 </body>
 </html>

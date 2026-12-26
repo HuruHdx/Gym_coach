@@ -9,6 +9,9 @@ import { toast } from "../feedback";
 import { hapticSuccess } from "../lib/native";
 import { elapsedSeconds } from "../lib/todayClock";
 import { toDateKey } from "../lib/trainingAnalytics";
+import { useScreenWakeLock } from "../lib/wakeLock";
+import { usePreferencesStore } from "../store/preferences";
+import { useRestTimerStore } from "../store/restTimer";
 import type {
   CardBlock,
   PlanBlockDetail,
@@ -27,6 +30,7 @@ import {
   LiveElapsedMinutes,
 } from "../components/today/TodayLiveClock";
 import { ExerciseCheckCard } from "../components/today/ExerciseCheckCard";
+import { RestTimerFab } from "../components/today/RestTimerFab";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
 import {
   buildBlockRecoveryHint,
@@ -34,6 +38,29 @@ import {
   buildRestHints,
   estimateSessionKcal,
 } from "../lib/todayHints";
+
+/** 记住同一场次在离开今日页（如误点进动作详情）前展开的动作，返回首帧即还原不闪烁 */
+let savedTodayOpen: { sessionId: number; name: string | null } | null = null;
+
+function resolveInitialOpenName(session: TrainingSession | null | undefined): string | null {
+  if (!session || session.status === "done") return null;
+  const sRunning = Boolean(session.timer_started_at) && session.status === "active";
+  const sAllDone =
+    session.progress.total > 0 && session.progress.done >= session.progress.total;
+  if ((!sRunning && session.progress.done <= 0) || sAllDone) return null;
+  const initGroups = groupByExercise(session.sets || []);
+  if (
+    savedTodayOpen &&
+    savedTodayOpen.sessionId === session.id &&
+    (savedTodayOpen.name == null || initGroups.some((g) => g.name === savedTodayOpen!.name))
+  ) {
+    return savedTodayOpen.name;
+  }
+  const cur =
+    initGroups.find((g) => g.sets.some((s) => !s.completed)) ??
+    initGroups[initGroups.length - 1];
+  return cur?.name ?? null;
+}
 
 export function TodayPage() {
   const navigate = useNavigate();
@@ -43,22 +70,32 @@ export function TodayPage() {
     queryFn: () => api<TrainingSession | null>("/api/training/today"),
   });
 
-  const [local, setLocal] = useState<TrainingSession | null>(null);
+  // 首帧直接从 React Query 缓存同步初始化，避免从动作详情/教练页返回时闪一下未开练首页
+  const [local, setLocal] = useState<TrainingSession | null>(() => session ?? null);
   const [timerBusy, setTimerBusy] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [needMinutes, setNeedMinutes] = useState(false);
   const [minuteDraft, setMinuteDraft] = useState("45");
-  const [openName, setOpenName] = useState<string | null>(null);
+  const [openName, setOpenName] = useState<string | null>(() => resolveInitialOpenName(session));
   const [doneExercisesOpen, setDoneExercisesOpen] = useState(false);
   const [timerMenuOpen, setTimerMenuOpen] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const orderRef = useRef<string[]>([]);
   orderRef.current = order;
-  const autoOpenedSessionRef = useRef<number | null>(null);
+  const autoOpenedSessionRef = useRef<number | null>(
+    session && resolveInitialOpenName(session) != null ? session.id : null,
+  );
   const [blockPickerOpen, setBlockPickerOpen] = useState(false);
   useEffect(() => {
-    setLocal(session ?? null);
+    if (session !== undefined) {
+      setLocal(session ?? null);
+    }
   }, [session]);
+  useEffect(() => {
+    if (local?.id != null && local.status === "active") {
+      savedTodayOpen = { sessionId: local.id, name: openName };
+    }
+  }, [local?.id, local?.status, openName]);
   useEffect(() => {
     setOrder([]);
   }, [session?.id]);
@@ -188,6 +225,18 @@ export function TodayPage() {
     (running || sessionAllSetsDone || (local?.progress.done ?? 0) > 0) &&
     local?.status !== "done";
 
+  useScreenWakeLock(Boolean(running && !sessionAllSetsDone));
+
+  useEffect(() => {
+    if (isLoading) return;
+    const rt = useRestTimerStore.getState();
+    if (rt.phase === "idle") return;
+    const sessionReplaced = rt.sessionId != null && rt.sessionId !== local?.id;
+    if (!local || sessionReplaced || !running || sessionAllSetsDone) {
+      rt.dismiss();
+    }
+  }, [isLoading, running, sessionAllSetsDone, local]);
+
   useEffect(() => {
     if (!local || !workoutLive || sessionAllSetsDone) return;
     if (autoOpenedSessionRef.current === local.id) return;
@@ -256,6 +305,35 @@ export function TodayPage() {
         }
       }
       const affectedIds = new Set([setId, ...extraSetIds]);
+
+      // 训练中勾完正式组且本场未全部打完 → 自动启动组间倒计时；
+      // 取消勾选刚触发当前倒计时的那一组（或清回 0 组 / 打完最后一组）→ 立刻关闭倒计时
+      if (local && Object.prototype.hasOwnProperty.call(body, "completed")) {
+        const targetRow = local.sets.find((s) => s.id === setId);
+        const nextDoneCount = local.sets.filter((s) =>
+          s.id === setId ? Boolean(body.completed) : s.completed,
+        ).length;
+        const allWillBeDone = local.sets.length > 0 && nextDoneCount >= local.sets.length;
+        if (allWillBeDone) {
+          useRestTimerStore.getState().dismiss();
+        } else if (body.completed === false) {
+          const rt = useRestTimerStore.getState();
+          if (rt.phase !== "idle" && (rt.triggerSetId === setId || nextDoneCount === 0)) {
+            rt.dismiss();
+          }
+        } else if (
+          running &&
+          body.completed === true &&
+          targetRow &&
+          !targetRow.completed &&
+          !targetRow.is_warmup
+        ) {
+          const prefs = usePreferencesStore.getState();
+          if (prefs.autoRestTimer) {
+            useRestTimerStore.getState().start(prefs.defaultRestSec, local.id, setId);
+          }
+        }
+      }
 
       // 乐观更新：立刻反映在 UI，改重量顺延后续未完成正式组
       setLocal((prev) => {
@@ -329,11 +407,14 @@ export function TodayPage() {
         });
         void qc.invalidateQueries({ queryKey: ["training-sessions"] });
       } catch (e) {
+        if (body.completed === true && useRestTimerStore.getState().triggerSetId === setId) {
+          useRestTimerStore.getState().dismiss();
+        }
         void refetch();
         throw e;
       }
     },
-    [local, qc, refetch],
+    [local, qc, refetch, running],
   );
 
   const patchExerciseFeedback = useCallback(
@@ -409,6 +490,7 @@ export function TodayPage() {
       void qc.invalidateQueries({ queryKey: ["plans-following"] });
       void qc.invalidateQueries({ queryKey: ["training-report"] });
       void qc.invalidateQueries({ queryKey: ["exercise-history"] });
+      useRestTimerStore.getState().dismiss();
       void hapticSuccess();
       navigate("/recap");
     } catch (e) {
@@ -477,7 +559,7 @@ export function TodayPage() {
     <div
       className={[
         "flex min-h-full flex-col px-5 pt-4",
-        showFinishBar
+        showFinishBar || workoutLive
           ? "pb-[calc(108px+env(safe-area-inset-bottom))]"
           : "pb-2",
       ].join(" ")}
@@ -930,9 +1012,8 @@ export function TodayPage() {
           )
         : null}
 
-      {/* 组间休息倒计时预留位：未来右下角 56×56px 纯圆 smoked-glass-float 球
-          + 细 SVG 进度环 + num 时间，定位 right-4 bottom-[calc(86px+env(safe-area-inset-bottom))]。
-          本轮不写倒计时状态、定时器或占位按钮。 */}
+      {/* 组间休息倒计时：右下角 56×56px 纯圆液态玻璃球 + SVG 进度环 */}
+      {workoutLive && !allSetsDone ? <RestTimerFab /> : null}
     </div>
   );
 }

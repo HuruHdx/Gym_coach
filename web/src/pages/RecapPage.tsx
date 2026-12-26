@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BackButton } from "../components/BackButton";
+import { BackButton, goBackOr } from "../components/BackButton";
 import { toPng } from "html-to-image";
 import { TrainingPoster, buildPosterModel } from "../components/TrainingPoster";
 import { SessionInsightCard } from "../components/training/SessionInsightCard";
@@ -55,11 +55,7 @@ export function RecapPage() {
   });
 
   function goBack() {
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      navigate(-1);
-      return;
-    }
-    navigate("/");
+    goBackOr(navigate, "/");
   }
   const { data: history } = useQuery({
     queryKey: ["training-sessions", "recap-30"],

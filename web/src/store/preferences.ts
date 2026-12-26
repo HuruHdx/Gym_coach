@@ -7,8 +7,10 @@ export type RestPresetSec = 60 | 90 | 120 | 180;
 type PreferencesState = {
   weightUnit: WeightUnit;
   defaultRestSec: RestPresetSec;
+  autoRestTimer: boolean;
   setWeightUnit: (unit: WeightUnit) => void;
   setDefaultRestSec: (sec: RestPresetSec) => void;
+  setAutoRestTimer: (enabled: boolean) => void;
 };
 
 export const REST_PRESETS: { value: RestPresetSec; label: string }[] = [
@@ -23,8 +25,10 @@ export const usePreferencesStore = create<PreferencesState>()(
     (set) => ({
       weightUnit: "kg",
       defaultRestSec: 90,
+      autoRestTimer: true,
       setWeightUnit: (weightUnit) => set({ weightUnit }),
       setDefaultRestSec: (defaultRestSec) => set({ defaultRestSec }),
+      setAutoRestTimer: (autoRestTimer) => set({ autoRestTimer }),
     }),
     {
       name: "gym-preferences",

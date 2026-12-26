@@ -4,18 +4,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Apple,
   ArrowUp,
-  BarChart3,
   ClipboardList,
   Dumbbell,
   PersonStanding,
   RefreshCw,
   Scale,
   StretchHorizontal,
+  Video,
   Zap,
 } from "lucide-react";
 import { api, resetCoachChat } from "../lib/api";
 import { toDateKey } from "../lib/trainingAnalytics";
 import { COACH_NAME } from "../lib/brand";
+import { BackButton, goBackOr } from "../components/BackButton";
 import { ChatRichText } from "../components/ChatRichText";
 import { CoachMark } from "../components/CoachMark";
 import { DraftCard } from "../components/DraftCard";
@@ -250,10 +251,10 @@ function buildActions(injuries: string[]): CoachAction[] {
     {
       id: "weight",
       title: "记体重",
-      sub: "跳到「我的」记一笔趋势",
+      sub: "跳到身体数据记体重与围度",
       icon: <Scale className={iconCls} strokeWidth={1.75} />,
       kind: "nav",
-      to: "/me",
+      to: "/me/body",
     },
     {
       id: "food",
@@ -263,11 +264,12 @@ function buildActions(injuries: string[]): CoachAction[] {
       kind: "soon",
     },
     {
-      id: "analyze",
-      title: "分析数据",
-      sub: "即将上线",
-      icon: <BarChart3 className={iconCls} strokeWidth={1.75} />,
-      kind: "soon",
+      id: "form-check",
+      title: "动作分析",
+      sub: "上传视频看轨迹与力竭诊断",
+      icon: <Video className={iconCls} strokeWidth={1.75} />,
+      kind: "nav",
+      to: "/training/form-check",
     },
   ];
 }
@@ -520,9 +522,9 @@ export function CoachPage({ profile }: Props) {
 
   async function handleSend(textToSend?: string) {
     const text = (textToSend ?? inputVal).trim();
-    const reviewCid = reviewSessionId ? convIdRef.current || conversation?.conversation_id : undefined;
+    const activeCid = convIdRef.current || conversation?.conversation_id || undefined;
     if (!text || busy || !me?.id || !scopeKey) return;
-    if (reviewSessionId && !reviewCid) return;
+    if (reviewSessionId && !activeCid) return;
     if (pending?.status === "error") {
       clearScope(scopeKey);
     }
@@ -533,7 +535,7 @@ export function CoachPage({ profile }: Props) {
       userId: me.id,
       userText: text,
       draft: pickLatestDraft(),
-      conversationId: reviewCid,
+      conversationId: activeCid,
       reviewSessionId: reviewSessionId,
     });
   }
@@ -632,14 +634,13 @@ export function CoachPage({ profile }: Props) {
 
   function leaveReview() {
     const from = (location.state as { from?: string } | null)?.from;
-    if (from) navigate(from);
-    else navigate(-1);
+    goBackOr(navigate, from || "/training");
   }
 
   async function startNewChat() {
     if (busy) return;
-    if (scopeKey && pending?.status === "error") {
-      clearError(scopeKey);
+    if (scopeKey) {
+      clearScope(scopeKey);
     }
     try {
       const next = await resetCoachChat();
@@ -688,13 +689,12 @@ export function CoachPage({ profile }: Props) {
     <div className="flex h-full min-h-0 flex-col px-page pb-2 pt-3">
       <header className="flex shrink-0 items-center justify-between pb-2">
         {reviewSessionId ? (
-          <button
-            type="button"
-            onClick={leaveReview}
-            className="pressable -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1 text-[13px] font-bold text-[var(--text-primary)]"
-          >
-            ‹ 返回
-          </button>
+          <div className="flex items-center gap-2">
+            <BackButton variant="glass" onClick={leaveReview} />
+            <h1 className="font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
+              复盘深聊
+            </h1>
+          </div>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
             <CoachMark />

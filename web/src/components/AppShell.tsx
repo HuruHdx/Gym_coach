@@ -3,7 +3,15 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { CalendarCheck, Dumbbell, Sparkles, User } from "lucide-react";
 import { toast } from "../feedback";
-import { getPlatform, hapticLight, initNativeShell, isNative } from "../lib/native";
+import {
+  flushRestNotification,
+  getPlatform,
+  hapticLight,
+  initNativeShell,
+  isNative,
+} from "../lib/native";
+import { useRestTimerStore } from "../store/restTimer";
+import { goBackOr } from "./BackButton";
 import { ThemeSwitcherDrawer } from "./ThemeSwitcherDrawer";
 import { NutritionSheetHost } from "./today/NutritionDetailSheet";
 
@@ -30,10 +38,59 @@ export function AppShell() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
+  const restPhase = useRestTimerStore((s) => s.phase);
+  const syncRestTick = useRestTimerStore((s) => s.syncTick);
+
+  // 切去教练/动作库等非今日页时继续监听倒计时归零，前台到点照常震动并轻提示；切后台暂停轮询并冲刷挂起通知
+  useEffect(() => {
+    if (restPhase === "idle" || pathname === "/") return;
+    let id: number | null = null;
+
+    const stopPolling = () => {
+      if (id != null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+
+    const check = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      const justFinished = syncRestTick(Date.now(), true);
+      if (justFinished) {
+        toast.ok("组间休息结束，准备下一组");
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      check();
+      id = window.setInterval(check, 500);
+    };
+
+    if (typeof document === "undefined" || document.visibilityState === "visible") {
+      startPolling();
+    }
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        startPolling();
+      } else {
+        stopPolling();
+        flushRestNotification();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [restPhase, pathname, syncRestTick]);
+
   useEffect(() => {
     return initNativeShell({
       canGoBack: () => !PRIMARY_TABS.has(pathnameRef.current),
-      goBack: () => navigate(-1),
+      goBack: () => goBackOr(navigate, "/"),
       onExitHint: () => toast.info("再按一次退出"),
     });
   }, [navigate]);

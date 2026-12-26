@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, Play, Sparkles, Video } from "lucide-react";
-import { BackButton } from "../components/BackButton";
+import { BackButton, goBackOr } from "../components/BackButton";
 import { LoopClip } from "../components/LoopClip";
 import { MuscleFocusDiagram } from "../components/MuscleFocusDiagram";
 import { WeightTrendChart } from "../components/dashboard/WeightTrendChart";
@@ -276,8 +276,7 @@ export function ExerciseDetailPage() {
   const pageReady = planOnly ? Boolean(planExercise) : Boolean(data);
 
   function goBack() {
-    if (window.history.length > 1) navigate(-1);
-    else navigate("/exercises");
+    goBackOr(navigate, "/exercises");
   }
 
   function switchMedia(next: "demo" | "highlight") {

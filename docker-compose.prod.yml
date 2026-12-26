@@ -1,0 +1,132 @@
+# Gym Coach 生产环境一键编排（默认适配阿里云 ¥99/年 2C2G + 4G Swap + SQLite WAL）
+# 若升配 2C4G+ 想切 Postgres，启动时加 --profile postgres 并把 api/.env 的 DATABASE_URL 指向 postgres 即可
+#
+# 常用命令：
+#   首次全量启动：  docker compose -f docker-compose.prod.yml up -d --build
+#   日常仅更新 API： docker compose -f docker-compose.prod.yml up -d --build api
+#   看实时日志：    docker compose -f docker-compose.prod.yml logs -f --tail=100 api worker
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--maxmemory", "64mb",
+        "--maxmemory-policy", "volatile-lru",
+        "--appendonly", "yes",
+        "--appendfsync", "everysec",
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 96m
+    logging: *default-logging
+
+  # 可选：2C4G+ 机型启用 --profile postgres 时拉起；¥99 2C2G 默认不启动以节省 ~300MB 内存
+  # 注意：启用前必须在顶层 .env 显式设置强密码 POSTGRES_PASSWORD（留空时 Postgres 容器会拒绝启动，防弱口令兜底）
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gym_coach}
+      POSTGRES_USER: ${POSTGRES_USER:-gym}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gym} -d ${POSTGRES_DB:-gym_coach}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - ./api/.env
+    environment:
+      APP_ENV: prod
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./api/data:/app/data
+      - ./api/static:/app/static
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 448m
+    memswap_limit: 1g
+    logging: *default-logging
+
+  worker:
+    build:
+      context: ./api
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - ./api/.env
+    environment:
+      APP_ENV: prod
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./api/data:/app/data
+      - ./api/static:/app/static
+      # 持久化 YOLO 配置与权重文件（与 Dockerfile.worker YOLO_CONFIG_DIR=/root/.cache/Ultralytics 对齐）
+      - worker_models:/root/.cache
+    depends_on:
+      redis:
+        condition: service_healthy
+    # 2C2G 机器配合 4GB Swap，压低物理内存上限防与 API/Redis 争抢导致整机抖动
+    mem_limit: 1024m
+    memswap_limit: 3g
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # 挂载父目录 ./deploy 而非单文件/被 mv 替换的子目录，彻底规避 Linux bind mount 锁 inode 导致更新不生效或白屏
+    command: ["caddy", "run", "--config", "/srv/deploy/Caddyfile", "--adapter", "caddyfile"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-:80}
+    volumes:
+      - ./deploy:/srv/deploy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *default-logging
+
+volumes:
+  redis_data:
+  pg_data:
+  worker_models:
+  caddy_data:
+  caddy_config:

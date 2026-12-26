@@ -217,12 +217,7 @@ export function TrainingRecordsPage() {
       {/* 吸顶极简顶栏（月历本体保持可滚动，避免挤压下方记录） */}
       <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-2 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
         <div className="flex items-center gap-2">
-          <BackButton
-            variant="glass"
-            onClick={() =>
-              window.history.length > 1 ? navigate(-1) : navigate("/training")
-            }
-          />
+          <BackButton variant="glass" to="/training" />
           <h1 className="font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
             训练日历
           </h1>

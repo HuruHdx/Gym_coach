@@ -212,7 +212,7 @@ export function ExerciseTrendPage() {
     <div className="flex min-h-full flex-col px-4 pb-8 pt-3 rise-in">
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">
-        <BackButton variant="glass" onClick={() => navigate(-1)} />
+        <BackButton variant="glass" to="/training/lifts" />
         <Link
           to={guideTo}
           className="smoked-glass pressable inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11.5px] font-bold text-ink"

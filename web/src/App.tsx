@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiUrl, clearAuth, getToken, isAuthed, subscribeAuthInvalidated } from "./lib/api";
 import { useChatPendingStore } from "./store/chatPending";
+import { useRestTimerStore } from "./store/restTimer";
 import type { Profile } from "./types";
 import { AppShell } from "./components/AppShell";
 import { LoginPage } from "./pages/LoginPage";
@@ -92,6 +93,7 @@ export default function App() {
   useEffect(() => {
     return subscribeAuthInvalidated(() => {
       useChatPendingStore.getState().resetAll();
+      useRestTimerStore.getState().dismiss();
       void qc.clear();
       setAuthed(false);
     });
@@ -107,6 +109,7 @@ export default function App() {
     }
     clearExercisesSavedState();
     useChatPendingStore.getState().resetAll();
+    useRestTimerStore.getState().dismiss();
     void qc.clear();
     setAuthed(true);
   }
@@ -123,6 +126,7 @@ export default function App() {
     clearAuth();
     clearExercisesSavedState();
     useChatPendingStore.getState().resetAll();
+    useRestTimerStore.getState().dismiss();
     void qc.clear();
     setAuthed(false);
   }

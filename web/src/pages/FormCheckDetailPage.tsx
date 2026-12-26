@@ -14,7 +14,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { BackButton } from "../components/BackButton";
+import { BackButton, goBackOr } from "../components/BackButton";
 import { api, resolveMediaUrl } from "../lib/api";
 import { MODE_LABEL, formCheckErrorMessage, viewLabel } from "../lib/formCheck";
 import { hapticLight, saveOrShareMediaUrl } from "../lib/native";
@@ -325,7 +325,7 @@ export function FormCheckDetailPage() {
       );
       await qc.invalidateQueries({ queryKey: ["form-check-tasks"] });
       toast.ok(isActiveTask ? "已取消并删除" : "已删除记录");
-      navigate(backTo, { replace: true });
+      goBackOr(navigate, backTo);
     } catch (err) {
       const msg = err instanceof Error ? err.message.replace(/^\d+:\s*/, "") : "操作失败，请稍后重试";
       toast.err(msg);

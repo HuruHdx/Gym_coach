@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, apiUrl, clearAuth, getToken } from "../lib/api";
 import { queryClient } from "../lib/queryClient";
-import type { AgentReply } from "../types";
+import type { AgentReply, CardBlock, ConversationState } from "../types";
 
 export type ChatPendingStatus = "pending" | "error";
 
@@ -67,12 +67,40 @@ function newRequestId() {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+const activeControllers = new Map<string, AbortController>();
+
+function abortRequest(requestId: string | undefined) {
+  if (!requestId) return;
+  const ctrl = activeControllers.get(requestId);
+  if (ctrl) {
+    activeControllers.delete(requestId);
+    try {
+      ctrl.abort("cancelled");
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function abortAllRequests() {
+  for (const [id, ctrl] of activeControllers.entries()) {
+    activeControllers.delete(id);
+    try {
+      ctrl.abort("cancelled");
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 async function postChatStream(
   entry: ChatPendingEntry,
   scopeKey: string,
 ): Promise<AgentReply> {
   const controller = new AbortController();
+  activeControllers.set(entry.requestId, controller);
   const timeoutMs = 60_000;
+  const deadline = Date.now() + timeoutMs;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -99,42 +127,50 @@ async function postChatStream(
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
     }
+    const reqBody = JSON.stringify({
+      text: entry.userText,
+      draft_title: entry.draft.title,
+      draft_items: entry.draft.items,
+      conversation_id: entry.conversationId ?? undefined,
+    });
     const res = await fetch(apiUrl("/api/chat/stream"), {
       method: "POST",
       headers,
       signal: controller.signal,
-      body: JSON.stringify({
-        text: entry.userText,
-        draft_title: entry.draft.title,
-        draft_items: entry.draft.items,
-        conversation_id: entry.conversationId ?? undefined,
-      }),
+      body: reqBody,
     });
 
     if (res.status === 401) {
-      clearAuth();
+      if (token ? getToken() === token : true) {
+        clearAuth();
+      }
       throw new Error("401: 登录已过期，请重新登录");
     }
 
-    const contentType = res.headers.get("content-type") || "";
-    if (res.status === 404 || res.status === 405 || !contentType.includes("text/event-stream") || !res.body) {
-      // 兼容未部署流式接口的旧后端：自动回退普通 POST /api/chat
+    // 仅 404/405 视为老后端未部署流式接口才回退 /api/chat；5xx/429/422 严禁自动重发双烧 Token
+    if (res.status === 404 || res.status === 405) {
+      const remainingMs = Math.max(5_000, deadline - Date.now());
       return await api<AgentReply>("/api/chat", {
         method: "POST",
-        timeoutMs: 60_000,
+        signal: controller.signal,
+        timeoutMs: remainingMs,
         timeoutMessage: "教练响应超时，请检查网络后重试",
-        body: JSON.stringify({
-          text: entry.userText,
-          draft_title: entry.draft.title,
-          draft_items: entry.draft.items,
-          conversation_id: entry.conversationId ?? undefined,
-        }),
+        body: reqBody,
       });
     }
 
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(`${res.status}: ${errText}`);
+    }
+
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      // 某些代理若把 200 响应直接以 JSON 返回，直接解析，避免再发第二遍请求
+      if (contentType.includes("application/json")) {
+        return (await res.json()) as AgentReply;
+      }
+      throw new Error("服务端未返回有效流式响应，请稍后重试");
     }
 
     const reader = res.body.getReader();
@@ -185,19 +221,29 @@ async function postChatStream(
       }
     };
 
+    const frameSepRe = /\r?\n\r?\n/;
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        buffer += decoder.decode();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
-      let sepIdx = buffer.indexOf("\n\n");
-      while (sepIdx >= 0) {
-        const block = buffer.slice(0, sepIdx);
-        buffer = buffer.slice(sepIdx + 2);
+      let match = frameSepRe.exec(buffer);
+      while (match) {
+        const block = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
         handleBlock(block);
-        sepIdx = buffer.indexOf("\n\n");
+        if (doneReply || streamError) break;
+        match = frameSepRe.exec(buffer);
+      }
+      if (doneReply || streamError) {
+        // 收到终态事件后立刻退出并取消底层读流，避免尾包/EOF 抖动把已成功回复覆盖成 error
+        void reader.cancel().catch(() => undefined);
+        break;
       }
     }
-    if (buffer.trim()) {
+    if (!doneReply && !streamError && buffer.trim()) {
       handleBlock(buffer);
     }
     if (streamError) {
@@ -214,7 +260,21 @@ async function postChatStream(
     throw e;
   } finally {
     clearTimeout(timer);
+    activeControllers.delete(entry.requestId);
   }
+}
+
+function extractReplyParts(reply: AgentReply): { text: string; card: CardBlock | null } {
+  const texts: string[] = [];
+  let card: CardBlock | null = null;
+  for (const b of reply.blocks ?? []) {
+    if (b.kind === "text") {
+      if (b.text) texts.push(b.text);
+    } else if (!card) {
+      card = b;
+    }
+  }
+  return { text: texts.join("\n\n"), card };
 }
 
 async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
@@ -225,14 +285,71 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
     // 已被新请求或 clear/reset 顶替则不再改状态
     if (!current || current.requestId !== entry.requestId) return;
 
+    const { text: finalText, card: finalCard } = extractReplyParts(reply);
+
+    // 收到终态 reply 后立刻把最终文本同步进 pending 气泡（修补 reset_text 或后处理改写导致的过渡空白）
+    useChatPendingStore.setState((s) => {
+      const latest = s.byScope[scopeKey];
+      if (!latest || latest.requestId !== entry.requestId) return s;
+      return {
+        byScope: {
+          ...s.byScope,
+          [scopeKey]: {
+            ...latest,
+            streamStage: undefined,
+            streamText: finalText || latest.streamText,
+          },
+        },
+      };
+    });
+
     if ((reply.confirmed_pending_ids ?? []).length > 0) {
       void queryClient.invalidateQueries({ queryKey: ["profile"] });
     }
-    try {
-      // 先等活跃查询把最新落库消息拉回缓存，再清 pending，避免过渡闪烁或丢新消息
-      await queryClient.invalidateQueries({ queryKey: [...convQueryKey(entry)] });
-    } catch {
-      /* ignore */
+
+    const qk = [...convQueryKey(entry)];
+    let refetched = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await queryClient.invalidateQueries({ queryKey: qk }, { throwOnError: true });
+        refetched = true;
+        break;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+    }
+
+    if (!refetched) {
+      // 列表重拉连续失败时把已收到的回复乐观写入缓存，防止清掉 pending 后新消息在界面凭空消失
+      queryClient.setQueryData<ConversationState>(qk, (prev) => {
+        if (!prev) return prev;
+        const nowIso = new Date().toISOString();
+        const prevMsgs = prev.messages || [];
+        return {
+          ...prev,
+          messages: [
+            ...prevMsgs,
+            {
+              id: `opt-u-${entry.requestId}`,
+              role: "user",
+              text: entry.userText,
+              created_at: nowIso,
+            },
+            {
+              id: `opt-a-${entry.requestId}`,
+              role: "assistant",
+              text: finalText,
+              card: finalCard,
+              suggestions: reply.suggestions ?? [],
+              trace_id: reply.trace_id ?? null,
+              turn_id: reply.turn_id ?? null,
+              created_at: nowIso,
+            },
+          ],
+        };
+      });
     }
 
     const afterRefetch = useChatPendingStore.getState().byScope[scopeKey];
@@ -308,6 +425,8 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
   },
 
   clearScope: (scopeKey) => {
+    const prev = get().byScope[scopeKey];
+    abortRequest(prev?.requestId);
     set((s) => {
       if (!(scopeKey in s.byScope)) return s;
       const next = { ...s.byScope };
@@ -322,5 +441,8 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
     get().clearScope(scopeKey);
   },
 
-  resetAll: () => set({ byScope: {} }),
+  resetAll: () => {
+    abortAllRequests();
+    set({ byScope: {} });
+  },
 }));

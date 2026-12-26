@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronRight, Clock, Dumbbell, Layers, Play, Sparkles } from "lucide-react";
-import { BackButton } from "./BackButton";
+import { BackButton, canGoBackInApp } from "./BackButton";
 import { DraftCard } from "./DraftCard";
 import { toast } from "../feedback";
 import { LoopClip } from "./LoopClip";
@@ -60,16 +60,16 @@ export function PlanDetailView({ planId, previewPlan, onClose }: PlanDetailViewP
       return;
     }
     // 从教练荐卡 / 计划库 / 我的 进来都应回到上一页，不要写死计划库
-    if (typeof window !== "undefined" && window.history.length > 1) {
+    if (canGoBackInApp()) {
       navigate(-1);
       return;
     }
     const from = (location.state as { from?: string } | null)?.from;
     if (from === "coach") {
-      navigate("/coach");
+      navigate("/coach", { replace: true });
       return;
     }
-    navigate("/plans");
+    navigate("/plans", { replace: true });
   }
 
   const detailQuery = useQuery({

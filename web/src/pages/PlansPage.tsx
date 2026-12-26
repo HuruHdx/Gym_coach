@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { Search } from "lucide-react";
@@ -20,7 +19,6 @@ const STACK_SPRING = { type: "spring" as const, stiffness: 320, damping: 32, mas
 const OVERLAY_STATE_KEY = "gymPlanOverlay";
 
 export function PlansPage() {
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const [tab, setTab] = useState<"train" | "nutrition">("train");
   const [scene, setScene] = useState("全部");
@@ -126,7 +124,7 @@ export function PlansPage() {
         {/* 吸顶顶栏 + 搜索 + 栏目筛选 */}
         <div className="sticky top-0 z-20 -mx-4 border-b border-line/40 bg-[var(--bg-canvas)] px-4 pb-2.5 pt-3">
           <div className="flex items-center gap-1">
-            <BackButton variant="glass" onClick={() => navigate(-1)} />
+            <BackButton variant="glass" to="/training" />
             <div className="flex min-w-0 flex-1 justify-center">
               <div className="smoked-glass inline-flex max-w-full rounded-full p-0.5">
                 <SegTab

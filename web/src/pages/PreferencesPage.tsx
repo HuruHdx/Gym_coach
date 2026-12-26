@@ -37,8 +37,14 @@ type Props = {
 
 export function PreferencesPage({ onResetOnboarding }: Props) {
   const { skin, setSkin } = useSkinStore();
-  const { weightUnit, setWeightUnit, defaultRestSec, setDefaultRestSec } =
-    usePreferencesStore();
+  const {
+    weightUnit,
+    setWeightUnit,
+    defaultRestSec,
+    setDefaultRestSec,
+    autoRestTimer,
+    setAutoRestTimer,
+  } = usePreferencesStore();
   const [resetAsk, setResetAsk] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -125,11 +131,35 @@ export function PreferencesPage({ onResetOnboarding }: Props) {
           </div>
         </motion.section>
 
-        {/* 默认组间休息时长 */}
+        {/* 默认组间休息时长与自动倒计时 */}
         <motion.section variants={ITEM} className="smoked-glass mt-3.5 rounded-2xl p-3.5">
-          <p className="text-[11px] font-bold text-muted">默认组间休息时长</p>
-          <p className="mt-1 text-[11px] text-muted">将在 App 版组间倒计时上线后自动生效</p>
-          <div className="mt-2.5 grid grid-cols-4 gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold text-muted">组间休息倒计时</p>
+              <p className="mt-1 text-[11px] text-muted">
+                训练中勾选正式组后，右下角自动弹出悬浮倒计时
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRestTimer}
+              aria-label="自动开启组间倒计时"
+              onClick={() => setAutoRestTimer(!autoRestTimer)}
+              className={`pressable relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                autoRestTimer
+                  ? "border-accent/60 bg-[var(--accent-primary)]"
+                  : "border-line bg-[var(--surface-control)]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow transition-transform ${
+                  autoRestTimer ? "translate-x-5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+          <div className={`mt-3 grid grid-cols-4 gap-2 ${autoRestTimer ? "" : "opacity-50"}`}>
             {REST_PRESETS.map((item) => {
               const active = defaultRestSec === item.value;
               return (

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -179,7 +179,6 @@ function ExerciseCard({ item }: { item: CatalogItem }) {
 }
 
 export function ExercisesPage() {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const muscleFromUrl = searchParams.get("muscle");
   const qFromUrl = searchParams.get("q")?.trim() || "";
@@ -359,10 +358,7 @@ export function ExercisesPage() {
       {/* 紧凑单行顶栏：纯图标返回 + 搜索框 */}
       <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5">
         <div className="flex items-center gap-1.5">
-          <BackButton
-            variant="glass"
-            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-          />
+          <BackButton variant="glass" to="/training" />
 
           <label className="smoked-glass flex flex-1 items-center gap-2 rounded-full px-3.5 py-2">
             <Search size={16} className="shrink-0 text-[var(--text-secondary)]" />

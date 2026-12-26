@@ -1,0 +1,40 @@
+# Gym Coach FormCheck 独立视觉 Worker 镜像（纯 CPU PyTorch，物理隔离 API 主进程）
+# 仅在 FormCheck 代码或视觉依赖变更时重建；日常 API/前端发版无需重打此镜像
+FROM python:3.11-slim
+
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ARG TORCH_CPU_INDEX=https://mirrors.aliyun.com/pytorch-wheels/cpu/
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    YOLO_CONFIG_DIR=/root/.cache/Ultralytics
+
+# OpenCV headless 与 PyTorch CPU 最小运行库
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libglib2.0-0 \
+        libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml ./
+
+# 1. 先从阿里云 PyTorch CPU 镜像装纯 CPU PyTorch（国内加速 + 避开 2.5GB CUDA 大包）
+# 2. 再装主依赖 + [form_check] 视觉依赖，并强制清理 ultralytics 附带的非 headless opencv-python（防 slim 镜像缺 libGL.so.1 报错）
+RUN pip install --upgrade pip -i "${PIP_INDEX_URL}" \
+    && pip install torch torchvision -i "${PIP_INDEX_URL}" -f "${TORCH_CPU_INDEX}" \
+    && python -c "import os, tomllib, subprocess, sys; p=tomllib.load(open('pyproject.toml','rb'))['project']; deps=p['dependencies']+p['optional-dependencies']['form_check']; subprocess.check_call([sys.executable,'-m','pip','install','-i',os.environ['PIP_INDEX_URL'],*deps])" \
+    && (pip uninstall -y opencv-python opencv-contrib-python || true) \
+    && pip install --force-reinstall -i "${PIP_INDEX_URL}" opencv-python-headless
+
+COPY app ./app
+COPY assets ./assets
+
+RUN mkdir -p data static/exercises static/plans static/studio static/form-check
+
+CMD ["arq", "app.form_check.worker.WorkerSettings"]

@@ -1,4 +1,6 @@
 .DS_Store
+.env
+deploy/web-dist*
 api/.venv/
 api/data/
 api/.env

@@ -84,10 +84,7 @@ export function TrainingLiftsPage() {
       <div className="sticky top-0 z-20 -mx-4 border-b border-line/40 bg-[var(--bg-canvas)] px-4 pb-3 pt-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <BackButton
-              variant="glass"
-              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/training"))}
-            />
+            <BackButton variant="glass" to="/training" />
             <h1 className="font-display text-lg font-bold tracking-tight">全部动作走势</h1>
           </div>
 

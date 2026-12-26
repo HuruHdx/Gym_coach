@@ -106,6 +106,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onUserAbort: (() => void) | undefined;
   let timedOut = false;
   let signal = userSignal;
 
@@ -115,11 +116,8 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
       if (userSignal.aborted) {
         controller.abort(userSignal.reason);
       } else {
-        userSignal.addEventListener(
-          "abort",
-          () => controller?.abort(userSignal.reason),
-          { once: true },
-        );
+        onUserAbort = () => controller?.abort(userSignal.reason);
+        userSignal.addEventListener("abort", onUserAbort, { once: true });
       }
     }
     timer = setTimeout(() => {
@@ -132,8 +130,11 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   try {
     const res = await fetch(apiUrl(path), { ...rest, headers, signal });
     if (res.status === 401) {
-      clearAuth();
-      notifyAuthInvalidated();
+      // 仅当本地凭证仍与本次请求一致时才清态，避免并发 401 重复广播或旧请求误清刚登录的新 Token
+      if (token ? getToken() === token : isAuthed()) {
+        clearAuth();
+        notifyAuthInvalidated();
+      }
       const text = await res.text();
       throw new Error(`401: ${text || "unauthorized"}`);
     }
@@ -153,6 +154,9 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     throw e;
   } finally {
     if (timer != null) clearTimeout(timer);
+    if (userSignal && onUserAbort) {
+      userSignal.removeEventListener("abort", onUserAbort);
+    }
   }
 }
 
