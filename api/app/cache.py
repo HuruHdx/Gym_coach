@@ -17,18 +17,39 @@ from app.config import settings
 log = logging.getLogger("gym.cache")
 
 _RETRY_COOLDOWN_SEC = 10.0
+_WARN_INTERVAL_SEC = 60.0
 
 _client: Any = None
 _client_checked = False
 _retry_after = 0.0
-_warned = False
+_last_warn_at = 0.0
+
+_DECR_FLOOR_LUA = """
+local fl = tonumber(ARGV[1])
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return fl
+end
+local val = tonumber(redis.call('DECR', KEYS[1]))
+if val < fl then
+    local ttl = redis.call('TTL', KEYS[1])
+    if ttl > 0 then
+        redis.call('SET', KEYS[1], tostring(fl), 'EX', ttl)
+    else
+        redis.call('SET', KEYS[1], tostring(fl))
+    end
+    return fl
+end
+return val
+"""
 
 
 def _warn_once(msg: str) -> None:
-    global _warned
-    if not _warned:
+    """60s 节流告警：既不刷屏日志，也不会挂一次后永久静默。"""
+    global _last_warn_at
+    now = time.monotonic()
+    if _last_warn_at == 0.0 or (now - _last_warn_at) >= _WARN_INTERVAL_SEC:
         log.warning(msg)
-        _warned = True
+        _last_warn_at = now
 
 
 def _get_client() -> Any | None:
@@ -64,11 +85,11 @@ def _get_client() -> Any | None:
 
 def reset_cache_client() -> None:
     """Reset cached Redis client (used by tests or after config reload)."""
-    global _client, _client_checked, _retry_after, _warned
+    global _client, _client_checked, _retry_after, _last_warn_at
     _client = None
     _client_checked = False
     _retry_after = 0.0
-    _warned = False
+    _last_warn_at = 0.0
 
 
 def cache_status() -> str:
@@ -152,11 +173,14 @@ def incr(key: str, *, ttl_sec: int | None = None) -> Optional[int]:
 
 
 def decr_floor(key: str, *, floor: int = 0) -> Optional[int]:
-    """DECR a counter and clamp at `floor`. Returns None when Redis is absent."""
+    """DECR a counter and clamp at `floor` atomically via Lua. Returns None when Redis is absent."""
     client = _get_client()
     if client is None:
         return None
     try:
+        if hasattr(client, "eval"):
+            res = client.eval(_DECR_FLOOR_LUA, 1, key, int(floor))
+            return int(res)
         count = int(client.decr(key))
         if count < floor:
             client.set(key, str(floor))

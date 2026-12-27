@@ -38,6 +38,7 @@ def _eval_profile(raw: EvalProfileIn | dict[str, Any] | None) -> Profile:
         goal=_GOALS.get(profile.goal, Goal.BULK),
         experience=_LEVELS.get(profile.experience, Experience.NOVICE),
         weight_kg=profile.weight_kg,
+        target_weight_kg=profile.target_weight_kg,
         days_per_week=profile.days_per_week,
         injuries=list(profile.injuries or []),
         avoid_exercises=list(profile.avoid_exercises or []),
@@ -629,9 +630,13 @@ async def run_eval_qa_inprocess(
                     if trace_tags is not None
                     else ["gym-coach", "eval", "eval-qa", chat_mode or "coach"]
                 )
+                eval_user_text = body.question
+                vf = (getattr(body, "vision_facts", None) or payload.get("vision_facts") or "").strip()
+                if vf:
+                    eval_user_text = f"{eval_user_text}\n\n{vf}"
                 state = await invoke_chat_graph(
                     session,
-                    user_text=body.question,
+                    user_text=eval_user_text,
                     draft_title=body.draft_title,
                     draft_items=body.draft_items,
                     history=body.history,

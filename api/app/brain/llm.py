@@ -689,15 +689,22 @@ class OpenAICompatibleLLM(LLMClient):
         }
 
         async def _consume(req_payload: dict[str, Any]) -> tuple[int, dict[str, Any] | None]:
+            from app.brain.stream_events import current_stream_emitter
+
+            emitter = current_stream_emitter()
             content_parts: list[str] = []
             tool_calls_acc: dict[int, dict[str, Any]] = {}
             usage: dict[str, Any] | None = None
             resolved_model = str(self._model or "")
+            if emitter is not None and emitter.is_cancelled():
+                raise asyncio.CancelledError("stream cancelled before upstream request")
             async with client.stream("POST", url, headers=self._headers(), json=req_payload) as resp:
                 if resp.status_code != 200:
                     await resp.aread()
                     return resp.status_code, None
                 async for raw_line in resp.aiter_lines():
+                    if emitter is not None and emitter.is_cancelled():
+                        raise asyncio.CancelledError("stream cancelled by client disconnect")
                     line = raw_line.strip()
                     if not line or not line.startswith("data:"):
                         continue

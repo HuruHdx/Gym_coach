@@ -24,10 +24,18 @@ def current_user_id() -> int | None:
 
 
 def get_current_profile(session: Session) -> Profile | None:
-    """JWT 用户只读自己的画像；APP_TOKEN 仍读第一条（评测兼容）。"""
+    """JWT 用户只读自己的画像；APP_TOKEN 仅在非 prod 下回退第一条（prod 下绝不跨租户读/改真实用户）。"""
+    from app.config import settings
     from app.models import Profile
 
     uid = current_user_id()
     if uid is not None:
         return session.exec(select(Profile).where(Profile.user_id == uid)).first()
+    if (settings.app_env or "dev").strip().lower() == "prod":
+        return session.exec(
+            select(Profile)
+            .where(Profile.user_id == None)  # noqa: E711
+            .order_by(col(Profile.id))
+            .limit(1)
+        ).first()
     return session.exec(select(Profile).order_by(col(Profile.id)).limit(1)).first()

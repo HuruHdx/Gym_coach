@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
 import { api } from "../../lib/api";
-import { loadBodyMetrics } from "../../lib/bodyMetricsStore";
+import { isBodyMetricsMigrated, loadBodyMetrics } from "../../lib/bodyMetricsStore";
 import { formatDisplayWeight, usePreferencesStore, weightUnitLabel } from "../../store/preferences";
 import { useNutritionSheetStore } from "../../store/nutritionSheet";
 import type { KeyLift, Profile, WeekDayCell } from "../../types";
@@ -48,7 +48,11 @@ export function TodayBentoGrid({
     queryKey: ["me"],
     queryFn: () => api<{ id: number }>("/api/auth/me"),
   });
-  const targetWeightKg = me?.id != null ? loadBodyMetrics(me.id).targetWeightKg : null;
+  const targetWeightKg =
+    profile?.target_weight_kg ??
+    (me?.id != null && !isBodyMetricsMigrated(me.id)
+      ? loadBodyMetrics(me.id).targetWeightKg
+      : null);
   const nutrition = profile?.nutrition ?? null;
   const hasSessionKcal =
     sessionKcalMin != null && sessionKcalMax != null && sessionKcalMin > 0;

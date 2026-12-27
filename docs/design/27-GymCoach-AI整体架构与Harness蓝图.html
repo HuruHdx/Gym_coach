@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v2.7.1）</title>
+<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v2.8）</title>
 <style>
   /* ==========================================================================
-     GymCoach Architecture Blueprint · v2.7.1 (C+A Synced)
+     GymCoach Architecture Blueprint · v2.8 (C+A & Prod Hardening Landed)
      Design Tokens: Crisp Architectural Daylight (Default) & Shadow Glacier Dark
      Zero external dependencies · Zero color-mix() · HiDPI Export & Print Ready
      ========================================================================== */
@@ -321,6 +321,7 @@
     border-radius: 50%;
   }
   .d-done { background: var(--emerald); }
+  .d-infra { background: var(--indigo); }
   .d-plan { background: var(--amber); }
   .d-guard { background: var(--crimson); }
 
@@ -1014,7 +1015,7 @@
       <div class="brand-text">
         <h1>
           GymCoach · AI 整体架构与全链路 Harness 蓝图
-          <span class="ver-pill num">v2.7.1 · C+A 同步</span>
+          <span class="ver-pill num">v2.8 · C+A 全栈落地</span>
         </h1>
         <p class="brand-sub">实时对话 Agent 主轨 × 离线动作视频 CV 旁轨 × 异构校秤与生产容器底座（点任意节点查看工程细则）</p>
       </div>
@@ -1029,7 +1030,7 @@
     <div class="toolbar-right">
       <div class="legend-inline">
         <span class="leg-item"><span class="leg-dot d-done"></span>已落地运行</span>
-        <span class="leg-item"><span class="leg-dot d-plan"></span>C1 / A 已封稿</span>
+        <span class="leg-item"><span class="leg-dot d-infra"></span>生产加固底座</span>
         <span class="leg-item"><span class="leg-dot d-guard"></span>物理拦截红线</span>
       </div>
       <button class="tool-btn hide-in-shot hide-in-print" id="btn-theme" type="button" title="切换浅色蓝图与孤行暗影皮肤">暗影皮肤</button>
@@ -1118,7 +1119,7 @@
         <line x1="1194" y1="108" x2="1224" y2="108" stroke="var(--wire-main)" stroke-width="2.3" marker-end="url(#arr-main)" />
 
         <!-- Track 1 Vision Sub-branch: Entry -> Vision -> Safety Gate -->
-        <line x1="124" y1="160" x2="124" y2="188" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-muted)" />
+        <line x1="124" y1="160" x2="124" y2="188" stroke="var(--wire-main)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-main)" />
         <path d="M 216 224 L 233 224 Q 238 224 238 216 L 238 134 Q 238 128 246 128" fill="none" stroke="var(--wire-main)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-main)" />
 
         <!-- Track 1 Safety Gate -> Short-Circuit Exit -->
@@ -1192,9 +1193,9 @@
 
         <!-- Node 1.1b: 多模态视觉前置提纯 (模块 A) -->
         <g class="arch-node" data-id="vision_intake" tabindex="0" role="button" aria-label="多模态视觉前置提纯">
-          <rect class="node-box" x="32" y="190" width="184" height="70" rx="10" fill="var(--surface)" stroke="var(--amber-bd)" stroke-width="1.5" stroke-dasharray="5 3" />
-          <rect x="134" y="198" width="72" height="17" rx="8.5" fill="var(--amber-bg)" stroke="var(--amber-bd)" />
-          <text x="170" y="210" text-anchor="middle" fill="var(--amber)" font-size="9.5" font-weight="700">模块 A 封稿</text>
+          <rect class="node-box" x="32" y="190" width="184" height="70" rx="10" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="128" y="198" width="78" height="17" rx="8.5" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="167" y="210" text-anchor="middle" fill="var(--emerald)" font-size="9.5" font-weight="700">模块 A 已落地</text>
           <text x="44" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">视觉前置提纯</text>
           <text x="44" y="231" fill="var(--ink-2)" font-size="10.6">
             <tspan x="44" dy="0">1~3 图脱敏预压 + 视觉缓存，</tspan>
@@ -1242,9 +1243,9 @@
 
         <!-- Node 1.3b: 纯数据上下文与身体指标回流 (模块 C1) -->
         <g class="arch-node" data-id="body_context" tabindex="0" role="button" aria-label="纯数据上下文与围度回流">
-          <rect class="node-box" x="468" y="190" width="196" height="70" rx="10" fill="var(--surface)" stroke="var(--amber-bd)" stroke-width="1.5" stroke-dasharray="5 3" />
-          <rect x="586" y="198" width="68" height="17" rx="8.5" fill="var(--amber-bg)" stroke="var(--amber-bd)" />
-          <text x="620" y="210" text-anchor="middle" fill="var(--amber)" font-size="9.5" font-weight="700">C1 已封稿</text>
+          <rect class="node-box" x="468" y="190" width="196" height="70" rx="10" fill="var(--surface)" stroke="var(--t1-node-bd)" stroke-width="1.5" />
+          <rect x="586" y="198" width="68" height="17" rx="8.5" fill="var(--emerald-bg)" stroke="var(--emerald-bd)" />
+          <text x="620" y="210" text-anchor="middle" fill="var(--emerald)" font-size="9.5" font-weight="700">C1 已落地</text>
           <text x="480" y="211" fill="var(--ink-1)" font-size="12.2" font-weight="800">纯客观画像与体测</text>
           <text x="480" y="231" fill="var(--ink-2)" font-size="10.6">
             <tspan x="480" dy="0">数据禁夹指令；30天内新鲜体脂</tspan>
@@ -1469,7 +1470,7 @@
         <div class="scenario-pills" id="scenario-pills">
           <button class="scen-btn active" data-scen="multi" type="button">① 跨能力多意图 + 单路超时降级</button>
           <button class="scen-btn" data-scen="safety" type="button">② 15岁冲极限 · 排课前闸门拦截</button>
-          <button class="scen-btn" data-scen="vision" type="button">③ 多模态拍餐食（模块 A 封稿）</button>
+          <button class="scen-btn" data-scen="vision" type="button">③ 多模态拍餐食（模块 A 已落地）</button>
           <button class="scen-btn" data-scen="hitl" type="button">④ 档案先问后改 + 附属确认卡</button>
         </div>
         <div class="step-controls">
@@ -1688,7 +1689,7 @@
             <p>主力梯队、主协同肌、关节压力与主项/孤立排序一律读取库表结构化字段，严禁在 Python 业务代码中私设静态中文动作白名单。</p>
           </div>
           <div class="guard-item">
-            <div class="guard-item-top"><strong>4. 多模态隐私脱敏与防刷护栏（模块 A）</strong><span class="badge-mini bm-plan">已封稿待落地</span></div>
+            <div class="guard-item-top"><strong>4. 多模态隐私脱敏与防刷护栏（模块 A）</strong><span class="badge-mini bm-read">已落地运行</span></div>
             <p>选图前端 1280px 缩放天然剥离 EXIF 定位；后端魔数硬拒视频、校验租户路径防越权；视觉缓存命中不扣额，违规图片物理立删防死循环。</p>
           </div>
         </div>
@@ -1734,7 +1735,7 @@
   "use strict";
 
   /* ==========================================================================
-     1. Complete Engineering Specifications Dictionary (v2.7.1 + Workorder 31)
+     1. Complete Engineering Specifications Dictionary (v2.8 · C+A & Prod Hardening)
      ========================================================================== */
   var NODE_ORDER = [
     "entry_client", "vision_intake", "safety_gate", "safety_shortcircuit",
@@ -1755,10 +1756,10 @@
         "<strong>切页不丢流式态</strong>：前端 <code>chatPending.ts</code> 全局托管进行中 SSE 请求，切去打卡页再切回实时续算耗时并保留已流出的阶段提示与正文增量；老网关 404/405 自动回退普通 POST。",
         "<strong>输入栏前瞻排布</strong>：底部输入区一次性预留「左：拍照 + 语音 ASR 插槽 ｜ 中：自适应输入 ｜ 右：发送」，全站媒体地址强制经 <code>resolveMediaUrl()</code> 转换以兼容独立 API 与原生 App 壳。"
       ],
-      code: "web/src/pages/CoachPage.tsx · web/src/store/chatPending.ts\napi/app/routers/chat.py (POST /api/chat/stream)\n耦合注意：登出或换号必须触发 chatPending.resetAll() 防跨账号串态。"
+      code: "web/src/pages/CoachPage.tsx · web/src/store/chatPending.ts\napi/app/routers/brain.py (POST /api/chat/images · /api/chat/stream)\n耦合注意：登出或换号必须触发 chatPending.resetAll() 防跨账号串态；SSE 取消即时置位停止上游流。"
     },
     vision_intake: {
-      track: "轨 ① · 多模态扩展（模块 A · 已封稿待回家落地）",
+      track: "轨 ① · 多模态扩展（模块 A · 已代码落地，待真机实图验收）",
       title: "多模态视觉前置提纯（Progressive Multi-Agent）",
       summary: "在进入主大脑前将 1～3 张图片提纯为结构化纯文本视觉事实，兼顾隐私脱敏、低首字延迟与跨能力全局协同。",
       metrics: ["单次 1~3 张图", "前端 ≤1280px 去 EXIF", "单图 ≤4.5s 首字", "日配额 15 张 · 缓存免扣"],
@@ -1768,7 +1769,7 @@
         "<strong>Read-Through 缓存与扣退闭环</strong>：优先查 Redis 租户隔离缓存（<code>vc:img</code> / <code>vc:imgset</code>，TTL 30min），命中 0 VLM 调用且不扣配额；仅超时或 5xx 异常原子回滚退额；后端 Pillow 魔数硬拒视频并引导去轨②。",
         "<strong>多轮防失忆</strong>：<code>ChatTurn.attachments_json</code> 落盘摘要，<code>split_turns</code> 自动向次轮历史拼入 <code>[附图摘要]</code>，解决「只发图不打字」次轮追问指代断链，且无需重喂历史原图。"
       ],
-      code: "docs/31-下阶段闭环A+C讨论与设计工单.md (§模块 A)\n新增接口：POST /api/chat/images · 扩展 POST /api/chat/stream (image_keys)\n评测双闭环：replay_fixture 存 vision_facts 支持 0 Token 脑链路复现，差评原图豁免孤儿清理。"
+      code: "api/app/brain/vision_intake.py · api/app/routers/brain.py (POST /api/chat/images)\nweb/src/lib/imageCompress.ts · api/tests/test_vision_intake.py\n评测双闭环：replay_fixture 存 vision_facts 支持 0 Token 脑链路复现，差评原图豁免孤儿清理。"
     },
     safety_gate: {
       track: "轨 ① · 物理安全防线（已落地运行）",
@@ -1806,7 +1807,7 @@
       code: "api/app/brain/memory.py · api/app/brain/memory_context.py\napi/app/brain/intent_rewrite.py (detect_capabilities / downgrade_premise_correction)"
     },
     body_context: {
-      track: "轨 ① · 纯净数据底座（模块 C1 · 已封稿待回家落地）",
+      track: "轨 ① · 纯净数据底座（模块 C1 · 已代码落地，待真机验收）",
       title: "纯客观画像注入与体测围度回流",
       summary: "严守「系统规则与上下文数据分层」，并将目标体重与 30 天内新鲜体脂/腰围按需注入营养与决策大脑。",
       metrics: ["数据 0 指令夹带", "30 天新鲜度 TTL", "11 围度非空合并", "存量 75 题 0 波动"],
@@ -1815,7 +1816,7 @@
         "<strong>体测落库与非空合并（C1）</strong>：<code>profiles.target_weight_kg</code> + <code>body_measurements</code> 快照表；按 11 个部位分别回溯最近非空记录合并（防单量腰围冲空胸臂围），支持本地旧缓存一键幂等迁入并联动首页半圆弧体重仪表盘。",
         "<strong>按需注入 + 过期静默</strong>：仅在营养/决策/周期报告场景注入目标体重及 ≤30 天内更新的体脂率与腰围（超 30 天静默降级不传防陈年数据误导）；普通排课与其余 10 项围度永不塞入 Prompt。"
       ],
-      code: "api/app/brain/memory.py (COACH_CORE / format_profile_for_llm)\ndocs/31 (§模块 C1：GET/POST/DELETE /api/profile/body-metrics)"
+      code: "api/app/services/body_metrics_service.py · api/app/brain/memory.py\nweb/src/pages/BodyDataPage.tsx · web/src/components/today/TodayBentoGrid.tsx\napi/tests/test_body_metrics.py (GET/POST/DELETE /api/profile/body-metrics)"
     },
     agent_harness: {
       track: "轨 ① · 核心护栏底座（已落地运行）",
@@ -1875,7 +1876,7 @@
         "<strong>零内存峰值上传</strong>：生产环境签发阿里云 OSS Presigned PUT 直传 <code>form-check/raw/</code>（本地开发走 1MB 流式分块写盘），API 进程不驻留百兆视频字节；前后端统一校验 <code>0 &lt; weight_kg ≤ 600</code> 并随全站斤/公斤偏好自动换算。",
         "<strong>断传自愈</strong>：前端持久化上传凭证结合后端 <code>upload-intent</code> 自动清理陈旧 <code>uploading</code> 记录，超过 125s 断传死锁自动回收且不影响正常双传 429 并发保护。"
       ],
-      code: "api/app/routers/form_check.py · web/src/pages/FormCheckPage.tsx\n上线前加固项（docs/31 P1-1）：submit 入队前核验 OSS 对象真实字节数防恶意超限直传。"
+      code: "api/app/routers/form_check.py · web/src/pages/FormCheckPage.tsx\n已加固（P1-1）：submit 入队前单次 object_size_or_none 校验 OSS 真实体积（≤310MB），原片落 form-check/raw/。"
     },
     fc_queue: {
       track: "轨 ② · 异步调度与防刷层（v2.7.1 已落地）",
@@ -1934,7 +1935,7 @@
         "<strong>静态目录防白屏挂载</strong>：容器挂载父目录 <code>./deploy:/srv/deploy:ro</code> 而非被原子替换的子目录，彻底规避 Linux bind mount 锁死旧 inode 导致发版不生效或白屏；入口 HTML/SW 禁强缓存、哈希静态资源一年长缓存。",
         "<strong>OSS 分层生命周期</strong>：FormCheck 原始大视频入 <code>form-check/raw/</code> 配 7 天过期自动清理省存储费；烧录成片、关键帧与被点踩关联的聊天原图持久保留。"
       ],
-      code: "deploy/Caddyfile · api/app/services/storage.py\n上线前必检（docs/31 P0-2）：boto3 s3v4 + virtual addressing + 线程安全客户端缓存。"
+      code: "deploy/Caddyfile · api/app/services/storage.py\n已加固（P0-2/P1-2）：boto3 s3v4 + virtual addressing + 线程安全缓存，S3 大文件上传走临时文件流式防 OOM。"
     },
     infra_docker: {
       track: "轨 ③ · 容器编排与自愈基建（生产就绪）",
@@ -1946,7 +1947,7 @@
         "<strong>平滑演进存储底座</strong>：默认 SQLite WAL + Redis 7 AOF 即可稳跑个人与早期公测；预留 <code>--profile postgres</code> 一键拉起 Postgres 16，且 <code>init_db</code> 内置文本列幂等升 JSONB 与跨机动作名对齐迁移。",
         "<strong>心跳感知孤儿收割</strong>：Worker 跑推理采用 <code>asyncio.to_thread</code> 不堵事件循环，持续更新任务心跳；重启收割器精准跳过活跃任务并清理 >10min 断传任务与 >24h 无引用孤儿图片。"
       ],
-      code: "docker-compose.prod.yml · api/Dockerfile · api/Dockerfile.worker · api/app/db.py\n上线前硬门槛（docs/31 P0-1）：APP_ENV=prod 启动强校验密钥强度与 CORS 白名单。"
+      code: "docker-compose.prod.yml · api/Dockerfile · api/Dockerfile.worker · api/app/db.py\n已加固（P0-1/P0-5/P1-3/P1-7）：APP_ENV=prod 启动强校验密钥与 CORS、全路由多租户隔离、登录注册限流与结算原子 CAS。"
     },
     obs_langfuse: {
       track: "轨 ③ · 可观测与成本治理（已落地运行）",
@@ -1969,7 +1970,7 @@
         "<strong>异构裁判防王婆卖瓜</strong>：主业务模型与评测裁判分离，统一收口 4 份公共裁判（问答质量/完整度/运动专业度/安全底线）由异构 <code>qwen3.7-plus</code> 执裁，通过 <code>judge-context.js</code> 注入完整画像、历史与草稿卡结构。",
         "<strong>先校秤再封版纪律</strong>：使用 16 条正负配对基准（8 好 + 8 坏）实网校准裁判达 <strong>16/16 (100%)</strong> 零误杀后冻结尺子；真实大动作库下 <code>gold</code> 46 题达 <strong>95.7%</strong>（安全 11/11、契约 46/46 全绿）。"
       ],
-      code: "eval/ (Promptfoo 套件 · judges/calibration.yaml · assertions/)\napi/tests/test_l0_eval_tables.py · api/tests/test_l0_intent_table.py"
+      code: "eval/ (Promptfoo 套件 · judges/calibration.yaml · assertions/)\napi/tests/test_l0_eval_tables.py · test_l0_intent_table.py · test_prod_hardening.py · test_body_metrics.py · test_vision_intake.py"
     },
     cicd_flywheel: {
       track: "轨 ③ · 持续演进与交付闭环（生产就绪）",
@@ -2174,7 +2175,7 @@
       URL.revokeObjectURL(url);
       var a = document.createElement("a");
       var themeSuffix = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-      a.download = "GymCoach-AI-Architecture-v2.7.1-" + themeSuffix + ".png";
+      a.download = "GymCoach-AI-Architecture-v2.8-" + themeSuffix + ".png";
       a.href = canvas.toDataURL("image/png");
       a.click();
     };
@@ -2678,7 +2679,7 @@
             "完整兑现企业级成本防刷、隐私合规与可测试性闭环。"
           ],
           sseStage: "多模态闭环演示完毕",
-          coachReply: "模块 A 已完成双模型白盒审查封稿，按 C2 → C1 → A 顺序落地验收。",
+          coachReply: "模块 A 连同 C2 / C1 及生产安全并发加固已全栈落地并通过双轮白盒审计与 30 项新增 L0 单测，待真机实图验收并扩充 L1 评测集。",
           artifact: null,
           capsules: []
         }

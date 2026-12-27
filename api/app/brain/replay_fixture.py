@@ -290,6 +290,9 @@ def profile_to_replay(profile: Any) -> dict[str, Any] | None:
     height = getattr(profile, "height_cm", None)
     if height is not None:
         data["height_cm"] = height
+    target_w = getattr(profile, "target_weight_kg", None)
+    if target_w is not None:
+        data["target_weight_kg"] = target_w
     minutes = getattr(profile, "session_minutes", None)
     if minutes is not None:
         data["session_minutes"] = minutes
@@ -381,6 +384,9 @@ def build_replay_fixture(
     memory_note: str | None,
     langfuse: dict[str, Any] | None,
     capture: dict[str, Any] | None,
+    vision_facts: str | None = None,
+    image_keys: list[str] | None = None,
+    image_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     """按 §3.1 拼一份可回放现场。画像必须是记忆写入之后的。
 
@@ -417,4 +423,7 @@ def build_replay_fixture(
         "memory_note_appended": memory_note or None,
         "langfuse": langfuse,
         "replay_fidelity": "partial" if partial else "full",
+        **({"vision_facts": vision_facts} if vision_facts else {}),
+        **({"image_keys": list(image_keys)} if image_keys else {}),
+        **({"image_urls": list(image_urls)} if image_urls else {}),
     }

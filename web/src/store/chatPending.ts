@@ -12,9 +12,12 @@ export type ChatDraftSnapshot = {
 
 export type ChatPendingEntry = {
   userText: string;
+  imageKeys?: string[];
+  imageUrls?: string[];
   startedAt: number;
   status: ChatPendingStatus;
   errorText?: string;
+  errorCode?: string;
   /** 后端 SSE 推送的实时阶段文案（如「正在检索动作库…」） */
   streamStage?: string;
   /** 后端 SSE 流式吐出的正文增量 */
@@ -30,6 +33,8 @@ type SendArgs = {
   scopeKey: string;
   userId: number;
   userText: string;
+  imageKeys?: string[];
+  imageUrls?: string[];
   draft: ChatDraftSnapshot;
   conversationId?: string | null;
   reviewSessionId?: number;
@@ -132,6 +137,7 @@ async function postChatStream(
       draft_title: entry.draft.title,
       draft_items: entry.draft.items,
       conversation_id: entry.conversationId ?? undefined,
+      image_keys: entry.imageKeys?.length ? entry.imageKeys : undefined,
     });
     const res = await fetch(apiUrl("/api/chat/stream"), {
       method: "POST",
@@ -179,6 +185,7 @@ async function postChatStream(
     let accText = "";
     let doneReply: AgentReply | null = null;
     let streamError: string | null = null;
+    let streamErrorCode: string | undefined;
 
     const handleBlock = (rawBlock: string) => {
       const block = rawBlock.replace(/\r/g, "").trim();
@@ -214,6 +221,7 @@ async function postChatStream(
       } else if (evName === "done") {
         doneReply = data as unknown as AgentReply;
       } else if (evName === "error") {
+        streamErrorCode = typeof data.code === "string" ? data.code : undefined;
         streamError =
           typeof data.message === "string" && data.message.trim()
             ? data.message.trim()
@@ -247,7 +255,9 @@ async function postChatStream(
       handleBlock(buffer);
     }
     if (streamError) {
-      throw new Error(streamError);
+      const err = new Error(streamError) as Error & { code?: string };
+      if (streamErrorCode) err.code = streamErrorCode;
+      throw err;
     }
     if (!doneReply) {
       throw new Error("连接中断，未收到完整回复");
@@ -335,6 +345,9 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
               id: `opt-u-${entry.requestId}`,
               role: "user",
               text: entry.userText,
+              attachments: entry.imageUrls?.length
+                ? entry.imageUrls.map((url) => ({ url }))
+                : undefined,
               created_at: nowIso,
             },
             {
@@ -363,11 +376,16 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
   } catch (e) {
     const current = useChatPendingStore.getState().byScope[scopeKey];
     if (!current || current.requestId !== entry.requestId) return;
+    const errObj = e as Error & { code?: string };
     const raw = e instanceof Error ? e.message : String(e);
+    const errorCode =
+      errObj?.code || (raw.includes("content_blocked") ? "content_blocked" : undefined);
     const errorText =
-      raw.includes("超时") || raw.includes("timeout") || raw.includes("Timeout") || raw.includes("aborted")
-        ? "教练响应超时，请检查网络后重试"
-        : raw.replace(/^Error:\s*/i, "") || "发送失败，请稍后重试";
+      errorCode === "content_blocked"
+        ? "图片内容未通过安全审核，请更换合规照片重试"
+        : raw.includes("超时") || raw.includes("timeout") || raw.includes("Timeout") || raw.includes("aborted")
+          ? "教练响应超时，请检查网络后重试"
+          : raw.replace(/^Error:\s*/i, "") || "发送失败，请稍后重试";
     useChatPendingStore.setState((s) => ({
       byScope: {
         ...s.byScope,
@@ -375,6 +393,7 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
           ...current,
           status: "error",
           errorText,
+          errorCode,
         },
       },
     }));
@@ -386,12 +405,16 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
 
   send: async (args) => {
     const text = args.userText.trim();
-    if (!text) return;
+    const imageKeys = args.imageKeys?.filter(Boolean) ?? [];
+    const imageUrls = args.imageUrls?.filter(Boolean) ?? [];
+    if (!text && !imageKeys.length) return;
     const existing = get().byScope[args.scopeKey];
     if (existing?.status === "pending") return;
 
     const entry: ChatPendingEntry = {
       userText: text,
+      imageKeys: imageKeys.length ? imageKeys : undefined,
+      imageUrls: imageUrls.length ? imageUrls : undefined,
       startedAt: Date.now(),
       status: "pending",
       requestId: args.requestId || newRequestId(),
@@ -409,10 +432,16 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
   retry: async (scopeKey) => {
     const prev = get().byScope[scopeKey];
     if (!prev || prev.status === "pending") return;
+    // 内容安全拦截已物理删片，禁止用原 imageKeys 重发防 404 死循环
+    if (prev.errorCode === "content_blocked") {
+      get().clearScope(scopeKey);
+      return;
+    }
     const entry: ChatPendingEntry = {
       ...prev,
       status: "pending",
       errorText: undefined,
+      errorCode: undefined,
       streamStage: undefined,
       streamText: undefined,
       startedAt: Date.now(),

@@ -67,6 +67,8 @@ _JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
     ("form_check_tasks", "metrics_json", "'{}'::jsonb"),
     ("form_check_tasks", "precheck_notes", "'[]'::jsonb"),
     ("form_check_tasks", "ai_diagnosis_json", "NULL"),
+    ("body_measurements", "measurements_json", "'{}'::jsonb"),
+    ("chatturn", "attachments_json", "NULL"),
 )
 
 
@@ -124,6 +126,7 @@ def _ensure_columns() -> None:
         ("trainingsetlog", "exercise_order", "INTEGER"),
         ("trainingsetlog", "is_warmup", "BOOLEAN"),
         ("profile", "height_cm", "REAL"),
+        ("profile", "target_weight_kg", "REAL"),
         ("profile", "gender", "VARCHAR"),
         ("profile", "birth_date", "VARCHAR"),
         ("profile", "activity_level", "VARCHAR"),
@@ -140,6 +143,7 @@ def _ensure_columns() -> None:
         ("chatturn", "conversation_id", "VARCHAR"),
         ("chatturn", "card", "TEXT"),
         ("chatturn", "suggestions", "TEXT"),
+        ("chatturn", "attachments_json", "TEXT"),
         ("chatturn", "trace_id", "INTEGER"),
         # A0 enriched exercise columns
         ("exercises", "sub_region", "VARCHAR"),
@@ -193,6 +197,7 @@ def _ensure_columns() -> None:
             ("chatturn", "suggestions"),
             ("trainingsession", "insight_json"),
             ("profile", "avoid_exercises"),
+            ("chatturn", "attachments_json"),
             ("exercises", "joint_stress"),
             ("exercises", "cues_zh"),
             ("exercises", "common_mistakes_zh"),
@@ -222,6 +227,7 @@ def _ensure_columns() -> None:
                         )
                     )
             _ensure_exercisestats_non_unique(conn, is_sqlite=True)
+            _ensure_profile_user_id_unique(conn, is_sqlite=True)
             return
         # Postgres：已有库补列；表还不存在时跳过（create_all 会带上新字段）
         for table, column, coltype in patches:
@@ -243,6 +249,29 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE profile ALTER COLUMN session_minutes DROP NOT NULL"))
         _promote_text_to_jsonb(conn)
         _ensure_exercisestats_non_unique(conn, is_sqlite=False)
+        _ensure_profile_user_id_unique(conn, is_sqlite=False)
+
+
+def _ensure_profile_user_id_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]
+    """为老库补齐 profile(user_id) 部分唯一索引（忽略 NULL），防止并发建档写双份。"""
+    import logging
+
+    if is_sqlite:
+        rows = conn.execute(text("PRAGMA table_info(profile)")).fetchall()
+        if not rows or "user_id" not in {r[1] for r in rows}:
+            return
+    else:
+        if not conn.execute(text("SELECT to_regclass(:name)"), {"name": "profile"}).scalar():
+            return
+    try:
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_profile_user_id "
+                "ON profile (user_id) WHERE user_id IS NOT NULL"
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("gym.db").warning("create uq_profile_user_id skipped: %s", exc)
 
 
 def _ensure_exercisestats_non_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]

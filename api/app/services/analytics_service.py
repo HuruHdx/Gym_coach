@@ -968,3 +968,44 @@ def get_exercise_history(
         )
 
     return {"name": exercise_name, "muscle": muscle, "sessions": sessions_out}
+
+
+def overview_from_exercise_history(
+    payload: dict[str, Any],
+    *,
+    history_limit: int = 12,
+) -> dict[str, Any] | None:
+    """从单动作历史结果直接推导概览指标，避免 exercise-history 重复扫描整表。"""
+    sessions = payload.get("sessions") or []
+    if not sessions:
+        return None
+    # sessions 为时间倒序（最新在前），反转为旧→新计算趋势与 PR
+    ordered = list(reversed(sessions))
+    weights: list[float] = []
+    best_reps: Optional[int] = None
+    last_date: Optional[str] = None
+    for sess in ordered:
+        last_date = sess.get("session_date") or last_date
+        top_w = sess.get("weight")
+        if top_w is not None and float(top_w) > 0:
+            weights.append(float(top_w))
+        for s in sess.get("sets") or []:
+            if s.get("is_warmup"):
+                continue
+            r = s.get("reps")
+            if r is not None and int(r) > 0 and (best_reps is None or int(r) > best_reps):
+                best_reps = int(r)
+    delta_kg: Optional[float] = None
+    is_new_pr = False
+    if len(weights) >= 2:
+        delta_kg = round(weights[-1] - weights[-2], 1)
+        is_new_pr = weights[-1] > max(weights[:-1])
+    return {
+        "history": weights[-history_limit:],
+        "last_date": last_date,
+        "session_count": len(ordered),
+        "delta_kg": delta_kg,
+        "is_new_pr": is_new_pr,
+        "best_reps": best_reps,
+        "muscle": payload.get("muscle"),
+    }

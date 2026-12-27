@@ -53,6 +53,7 @@ class Profile(SQLModel, table=True):
     goal: Goal = Goal.BULK
     experience: Experience = Experience.NOVICE
     weight_kg: Optional[float] = None
+    target_weight_kg: Optional[float] = None
     height_cm: Optional[float] = None
     gender: Optional[str] = Field(default=None, max_length=16)  # 男 | 女
     birth_date: Optional[str] = Field(default=None, max_length=16)  # YYYY-MM-DD
@@ -82,6 +83,20 @@ class ProfileHistory(SQLModel, table=True):
     field: str
     old_value: str
     new_value: str
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class BodyMeasurement(SQLModel, table=True):
+    """体脂率与 11 项身体围度快照表（强 user_id 租户隔离）。"""
+
+    __tablename__ = "body_measurements"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    measured_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    body_fat_pct: Optional[float] = None
+    body_fat_source: Optional[str] = Field(default=None, max_length=16)  # manual | navy
+    measurements_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
@@ -287,6 +302,8 @@ class ChatTurn(SQLModel, table=True):
     # 完整卡片 JSON，供前端从库还原草稿勾选/重量
     card: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     suggestions: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    # 用户轮多模态图片附件 [{key, url, vision_summary, category}]
+    attachments_json: Optional[list[dict[str, Any]]] = Field(default=None, sa_column=Column(JSON))
     # 助手轮对应的 DebugTrace.id；刷新后仍可点赞踩
     trace_id: Optional[int] = Field(default=None, index=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)

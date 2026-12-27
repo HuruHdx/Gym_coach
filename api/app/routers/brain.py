@@ -4,12 +4,13 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
 from app.auth import AuthContext, bind_auth, require_admin
 from app.brain.stream_events import StreamEmitter, format_sse, stream_scope
+from app.brain.vision_intake import VisionContentBlockedError, upload_chat_images
 from app.brain.memory_context import (
     get_or_create_active_conversation_id,
     get_or_create_review_conversation,
@@ -33,6 +34,7 @@ from app.brain.feedback import list_feedback, submit_feedback
 from app.models import DebugTrace, TrainingSession
 from app.schemas import (
     AgentReply,
+    ChatImageUploadOut,
     MarkCardAdopted,
     MemoryConfirmOut,
     MemoryConfirmRequest,
@@ -72,6 +74,17 @@ def _bind_chat_user(auth: AuthContext) -> int:
     return auth.user_id
 
 
+@router.post("/chat/images", response_model=ChatImageUploadOut)
+async def upload_images(
+    files: list[UploadFile] = File(...),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """模块 A：/coach 对话区预上传 1～3 张照片（防刷、魔数拒视频、剥离 EXIF）。"""
+    uid = _bind_chat_user(auth)
+    items = await upload_chat_images(uid, files)
+    return ChatImageUploadOut(items=items)
+
+
 @router.post("/chat", response_model=AgentReply)
 async def chat(
     body: ChatRequest,
@@ -82,14 +95,21 @@ async def chat(
     # 日常主会话始终在；深聊只在请求显式带 conversation_id 时写入那一条
     get_or_create_active_conversation_id(session)
     cid = (body.conversation_id or "").strip() or None
-    return await run_chat_pipeline(
-        session,
-        body.text,
-        draft_items=body.draft_items,
-        draft_title=body.draft_title,
-        history=body.history,
-        conversation_id=cid,
-    )
+    try:
+        return await run_chat_pipeline(
+            session,
+            body.text,
+            draft_items=body.draft_items,
+            draft_title=body.draft_title,
+            history=body.history,
+            conversation_id=cid,
+            image_keys=body.image_keys or None,
+        )
+    except VisionContentBlockedError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "content_blocked", "message": exc.message},
+        ) from None
 
 
 @router.post("/chat/stream")
@@ -100,7 +120,8 @@ async def chat_stream(
 ):
     """SSE 流式对话：实时推送 stage / delta / reset_text，终态以 done 下发完整 AgentReply。"""
     uid = _bind_chat_user(auth)
-    get_or_create_active_conversation_id(session)
+    raw_bind = session.get_bind()
+    bind = getattr(raw_bind, "engine", raw_bind)
     cid = (body.conversation_id or "").strip() or None
     emitter = StreamEmitter()
     log = logging.getLogger("gym.chat_stream")
@@ -108,30 +129,46 @@ async def chat_stream(
     async def _worker() -> None:
         set_current_user_id(uid)
         with stream_scope(emitter):
-            try:
-                reply = await run_chat_pipeline(
-                    session,
-                    body.text,
-                    draft_items=body.draft_items,
-                    draft_title=body.draft_title,
-                    history=body.history,
-                    conversation_id=cid,
-                )
-                emitter.put("done", reply.model_dump(mode="json"))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                log.warning("chat_stream pipeline error: %s", exc)
-                emitter.put("error", {"message": "教练暂时开小差了，请稍后重试"})
-            finally:
-                emitter.close()
+            with Session(bind) as worker_session:
+                try:
+                    get_or_create_active_conversation_id(worker_session)
+                    reply = await run_chat_pipeline(
+                        worker_session,
+                        body.text,
+                        draft_items=body.draft_items,
+                        draft_title=body.draft_title,
+                        history=body.history,
+                        conversation_id=cid,
+                        image_keys=body.image_keys or None,
+                    )
+                    emitter.put("done", reply.model_dump(mode="json"))
+                except VisionContentBlockedError as exc:
+                    worker_session.rollback()
+                    emitter.put("error", {"code": "content_blocked", "message": exc.message})
+                except HTTPException as exc:
+                    worker_session.rollback()
+                    msg = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+                    emitter.put("error", {"status": exc.status_code, "message": msg})
+                except asyncio.CancelledError:
+                    worker_session.rollback()
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    worker_session.rollback()
+                    log.warning("chat_stream pipeline error: %s", exc)
+                    emitter.put("error", {"message": "教练暂时开小差了，请稍后重试"})
+                finally:
+                    emitter.close()
 
     async def _event_gen():
         task = asyncio.create_task(_worker())
         try:
-            async for item in emitter.iter_events():
+            async for item in emitter.iter_events(heartbeat_sec=15.0):
+                if item["event"] == "__ping__":
+                    yield ": ping\n\n"
+                    continue
                 yield format_sse(item["event"], item["data"])
         finally:
+            emitter.cancel()
             if not task.done():
                 task.cancel()
             try:
@@ -200,8 +237,8 @@ def new_conversation(
 
 @router.post("/chat/turns/{turn_id}/adopted")
 def mark_adopted_card(
-    turn_id: int,
     body: MarkCardAdopted,
+    turn_id: int = Path(..., ge=1, le=2_147_483_647),
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
@@ -327,9 +364,10 @@ async def eval_thread(body: EvalThreadRequest, raw_request: Request, _: AuthCont
 def post_feedback(
     body: FeedbackRequest,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
     """聊天气泡点赞/点踩。差评写入快照，供候选生题。"""
+    _bind_chat_user(auth)
     row = submit_feedback(session, body)
     return FeedbackOut(
         id=row.id or 0,

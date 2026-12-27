@@ -5,10 +5,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "Gym Coach"
+    app_env: str = "dev"  # dev | prod（prod 启动强校验密钥与 CORS）
     app_token: str = "dev-token"
     # 用户登录 JWT（HS256）。空则回落到 app_token 派生，生产务必单独配置
     jwt_secret: str = ""
     jwt_expire_days: int = 30
+    admin_jwt_expire_hours: int = 12
     database_url: str = "sqlite:///./data/gym.db"
     llm_provider: str = "mock"  # mock | openai_compatible
     llm_api_key: str = ""
@@ -76,6 +78,18 @@ class Settings(BaseSettings):
     vlm_api_key: str = ""
     vlm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     vlm_model: str = "doubao-seed-2-1-lite-260915"
+    # /coach 多模态拍照输入（模块 A · 企业级可配置参数）
+    vision_max_images: int = 3
+    vision_max_upload_bytes: int = 5 * 1024 * 1024
+    vision_max_edge_px: int = 1280
+    vision_min_edge_px: int = 120
+    vision_single_timeout_sec: float = 15.0
+    vision_batch_timeout_sec: float = 20.0
+    vision_cache_ttl_sec: int = 1800
+    vision_daily_quota: int = 15
+    vision_unlimited_user_ids: str = "1"
+    vision_rate_limit_per_min: int = 6
+    vision_upload_per_min: int = 12
     # 本机 ffmpeg 绝对路径（可选）。IDE 旧终端 PATH 未刷新时优先读这里，避免找不到 ffmpeg
     ffmpeg_bin: str = ""
 

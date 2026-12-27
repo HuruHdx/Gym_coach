@@ -10,32 +10,78 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncIterator, Iterator
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
 
 class StreamEmitter:
-    """单次聊天请求的协程内事件队列。"""
+    """单次聊天请求的事件队列（支持跨线程安全投递与断连取消信号）。"""
 
     def __init__(self) -> None:
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._closed = False
+        self._lock = threading.Lock()
+        self.cancelled = threading.Event()
+        try:
+            self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+            self._loop_thread_id: int | None = threading.get_ident()
+        except RuntimeError:
+            self._loop = None
+            self._loop_thread_id = None
+
+    def _safe_put_nowait(self, item: dict[str, Any] | None) -> None:
+        try:
+            self._queue.put_nowait(item)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _enqueue(self, item: dict[str, Any] | None) -> None:
+        loop = self._loop
+        if loop is not None and threading.get_ident() != self._loop_thread_id:
+            if loop.is_closed():
+                return
+            try:
+                loop.call_soon_threadsafe(self._safe_put_nowait, item)
+            except RuntimeError:
+                pass
+            return
+        self._safe_put_nowait(item)
 
     def put(self, event: str, data: dict[str, Any]) -> None:
-        if self._closed:
-            return
-        self._queue.put_nowait({"event": event, "data": data})
+        with self._lock:
+            if self._closed:
+                return
+        self._enqueue({"event": event, "data": data})
+
+    def cancel(self) -> None:
+        """置位断连取消标志，通知上游流式 LLM 立即中止止损。"""
+        self.cancelled.set()
+
+    def is_cancelled(self) -> bool:
+        return self.cancelled.is_set()
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self._queue.put_nowait(None)
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self.cancelled.set()
+        self._enqueue(None)
 
-    async def iter_events(self) -> AsyncIterator[dict[str, Any]]:
+    async def iter_events(self, *, heartbeat_sec: float | None = None) -> AsyncIterator[dict[str, Any]]:
         while True:
-            item = await self._queue.get()
+            if heartbeat_sec is not None and heartbeat_sec > 0:
+                try:
+                    item = await asyncio.wait_for(self._queue.get(), timeout=heartbeat_sec)
+                except asyncio.TimeoutError:
+                    yield {"event": "__ping__", "data": {}}
+                    continue
+            else:
+                item = await self._queue.get()
             if item is None:
                 break
             yield item
@@ -123,8 +169,9 @@ class JsonStringFieldStreamer:
 
     兼容：
     - 前导空白或 ```json 代码围栏
-    - 字段前出现其他键（只匹配 `\"<field>\"` 后紧跟 `:` 再跟 `\"` 的字符串值）
-    - 跨 chunk 拆分的转义字符（`\\n`、`\\\"`、`\\uXXXX` 等）
+    - 严格只在顶层对象（brace_depth == 1 且不在数组/字符串内）的键位置匹配目标字段
+    - 跨 chunk 拆分的转义字符（`\\n`、`\\\"`、`\\uXXXX` 及 UTF-16 代理对合成 Emoji）
+    - 非法 `\\u` 序列回退字面量并重新处理当前字符，绝不吞闭合引号
     """
 
     _SIMPLE_ESCAPES = {
@@ -139,15 +186,48 @@ class JsonStringFieldStreamer:
     }
 
     def __init__(self, field_name: str = "text") -> None:
-        self._target_key = f'"{field_name}"'
-        self._state: str = "SEEK_KEY"  # SEEK_KEY | SEEK_COLON | SEEK_QUOTE | IN_VALUE | DONE
-        self._buf: str = ""
+        self._field_name = field_name
+        # SCAN | SEEK_COLON | SEEK_QUOTE | IN_VALUE | DONE
+        self._state: str = "SCAN"
+        # 顶层 JSON 语法追踪（用于 SCAN 阶段精准定位顶层键）
+        self._brace_depth: int = 0
+        self._bracket_depth: int = 0
+        self._in_string: bool = False
+        self._str_escape: bool = False
+        self._expect_top_key: bool = False
+        self._capturing_key: bool = False
+        self._key_chars: list[str] = []
+        # IN_VALUE 阶段转义与 UTF-16 代理对状态
         self._escaping: bool = False
         self._unicode_buf: str | None = None
+        self._high_surrogate: int | None = None
 
     @property
     def done(self) -> bool:
         return self._state == "DONE"
+
+    def _flush_high_surrogate(self, out: list[str]) -> None:
+        if self._high_surrogate is not None:
+            out.append("\ufffd")
+            self._high_surrogate = None
+
+    def _handle_code_unit(self, code: int, out: list[str]) -> None:
+        if self._high_surrogate is not None:
+            if 0xDC00 <= code <= 0xDFFF:
+                cp = 0x10000 + ((self._high_surrogate - 0xD800) << 10) + (code - 0xDC00)
+                self._high_surrogate = None
+                out.append(chr(cp))
+                return
+            # 前一个高代理项没有紧跟低代理项，替换成 U+FFFD 后再处理当前码元
+            out.append("\ufffd")
+            self._high_surrogate = None
+
+        if 0xD800 <= code <= 0xDBFF:
+            self._high_surrogate = code
+        elif 0xDC00 <= code <= 0xDFFF:
+            out.append("\ufffd")
+        else:
+            out.append(chr(code))
 
     def feed(self, chunk: str) -> str:
         if not chunk or self._state == "DONE":
@@ -156,74 +236,137 @@ class JsonStringFieldStreamer:
         i = 0
         n = len(chunk)
 
-        if self._state != "IN_VALUE":
-            self._buf += chunk
-            while self._state not in ("IN_VALUE", "DONE"):
-                if self._state == "SEEK_KEY":
-                    idx = self._buf.find(self._target_key)
-                    if idx < 0:
-                        # 保留尾部防跨 chunk 截断 key
-                        keep = max(len(self._target_key) - 1, 0)
-                        if len(self._buf) > keep:
-                            self._buf = self._buf[-keep:]
-                        return ""
-                    self._buf = self._buf[idx + len(self._target_key) :]
-                    self._state = "SEEK_COLON"
-                elif self._state == "SEEK_COLON":
-                    stripped = self._buf.lstrip(" \t\r\n")
-                    if not stripped:
-                        self._buf = ""
-                        return ""
-                    if stripped[0] == ":":
-                        self._buf = stripped[1:]
-                        self._state = "SEEK_QUOTE"
-                    else:
-                        # 不是真正的键（例如出现在前面字符串值里），继续向后找
-                        self._buf = stripped[1:]
-                        self._state = "SEEK_KEY"
-                elif self._state == "SEEK_QUOTE":
-                    stripped = self._buf.lstrip(" \t\r\n")
-                    if not stripped:
-                        self._buf = ""
-                        return ""
-                    if stripped[0] == '"':
-                        chunk = stripped[1:]
-                        self._buf = ""
-                        self._state = "IN_VALUE"
-                        i = 0
-                        n = len(chunk)
-                    else:
-                        # 该键的值不是字符串，放弃继续找
-                        self._buf = stripped[1:]
-                        self._state = "SEEK_KEY"
-
-        while i < n and self._state == "IN_VALUE":
+        while i < n and self._state != "DONE":
             ch = chunk[i]
             i += 1
-            if self._unicode_buf is not None:
-                self._unicode_buf += ch
-                if len(self._unicode_buf) == 4:
-                    try:
-                        out.append(chr(int(self._unicode_buf, 16)))
-                    except ValueError:
-                        out.append("\\u" + self._unicode_buf)
-                    self._unicode_buf = None
+
+            if self._state == "SCAN":
+                if self._brace_depth == 0:
+                    # 忽略前导空白、```json 代码围栏等，直到遇到顶层对象的 '{'
+                    if ch == "{":
+                        self._brace_depth = 1
+                        self._expect_top_key = True
+                    continue
+
+                if self._in_string:
+                    if self._str_escape:
+                        self._str_escape = False
+                        if self._capturing_key:
+                            self._key_chars.append(self._SIMPLE_ESCAPES.get(ch, ch))
+                        continue
+                    if ch == "\\":
+                        self._str_escape = True
+                        continue
+                    if ch == '"':
+                        self._in_string = False
+                        if self._capturing_key:
+                            key_name = "".join(self._key_chars)
+                            self._key_chars.clear()
+                            self._capturing_key = False
+                            if key_name == self._field_name:
+                                self._state = "SEEK_COLON"
+                        continue
+                    if self._capturing_key:
+                        self._key_chars.append(ch)
+                    continue
+
+                # 不在字符串内
+                if ch in " \t\r\n":
+                    continue
+                if ch == '"':
+                    self._in_string = True
+                    self._str_escape = False
+                    if self._brace_depth == 1 and self._bracket_depth == 0 and self._expect_top_key:
+                        self._capturing_key = True
+                        self._key_chars.clear()
+                        self._expect_top_key = False
+                    else:
+                        self._capturing_key = False
+                    continue
+                if ch == "{":
+                    self._brace_depth += 1
+                    self._expect_top_key = False
+                    continue
+                if ch == "}":
+                    self._brace_depth = max(0, self._brace_depth - 1)
+                    if self._brace_depth == 0:
+                        self._expect_top_key = False
+                    continue
+                if ch == "[":
+                    self._bracket_depth += 1
+                    self._expect_top_key = False
+                    continue
+                if ch == "]":
+                    self._bracket_depth = max(0, self._bracket_depth - 1)
+                    continue
+                if ch == "," and self._brace_depth == 1 and self._bracket_depth == 0:
+                    self._expect_top_key = True
+                    continue
+                if ch == ":" and self._brace_depth == 1 and self._bracket_depth == 0:
+                    self._expect_top_key = False
+                    continue
                 continue
+
+            if self._state == "SEEK_COLON":
+                if ch in " \t\r\n":
+                    continue
+                if ch == ":":
+                    self._state = "SEEK_QUOTE"
+                else:
+                    # 失配：切回 SCAN 并重新处理当前字符（不吞字符/左引号）
+                    self._state = "SCAN"
+                    i -= 1
+                continue
+
+            if self._state == "SEEK_QUOTE":
+                if ch in " \t\r\n":
+                    continue
+                if ch == '"':
+                    self._state = "IN_VALUE"
+                else:
+                    # 该顶层键的值不是字符串（如数字/数组/对象/null），回退 SCAN 并重新处理当前字符
+                    self._state = "SCAN"
+                    i -= 1
+                continue
+
+            # self._state == "IN_VALUE"
+            if self._unicode_buf is not None:
+                if ch in _HEX_DIGITS:
+                    self._unicode_buf += ch
+                    if len(self._unicode_buf) == 4:
+                        code = int(self._unicode_buf, 16)
+                        self._unicode_buf = None
+                        self._handle_code_unit(code, out)
+                    continue
+                # 非法十六进制字符：回退字面量并重新处理当前字符（防止吞掉闭合引号等）
+                self._flush_high_surrogate(out)
+                out.append("\\u" + self._unicode_buf)
+                self._unicode_buf = None
+                i -= 1
+                continue
+
             if self._escaping:
                 self._escaping = False
                 if ch == "u":
                     self._unicode_buf = ""
-                elif ch in self._SIMPLE_ESCAPES:
+                    continue
+                self._flush_high_surrogate(out)
+                if ch in self._SIMPLE_ESCAPES:
                     out.append(self._SIMPLE_ESCAPES[ch])
                 else:
                     out.append(ch)
                 continue
+
             if ch == "\\":
                 self._escaping = True
                 continue
+
             if ch == '"':
+                self._flush_high_surrogate(out)
                 self._state = "DONE"
                 break
+
+            self._flush_high_surrogate(out)
             out.append(ch)
 
         return "".join(out)

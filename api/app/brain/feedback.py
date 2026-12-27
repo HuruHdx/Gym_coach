@@ -198,6 +198,12 @@ def build_snapshot(
         snapshot["replay_fidelity"] = replay.get("replay_fidelity")
         snapshot["chat_mode"] = replay.get("chat_mode")
         snapshot["context_session_id"] = replay.get("context_session_id")
+        if replay.get("vision_facts"):
+            snapshot["vision_facts"] = replay.get("vision_facts")
+        if replay.get("image_keys"):
+            snapshot["image_keys"] = list(replay.get("image_keys") or [])
+        if replay.get("image_urls"):
+            snapshot["image_urls"] = list(replay.get("image_urls") or [])
     return snapshot
 
 

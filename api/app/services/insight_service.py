@@ -4,17 +4,44 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from datetime import timedelta
 from typing import Any, Optional
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
+from app import cache
 from app.config import settings
 from app.models import DebugTrace, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id, get_current_profile, set_current_user_id
 
 log = logging.getLogger("gym.insight")
+
+_INSIGHT_GUARD = threading.Lock()
+_INSIGHT_INFLIGHT: set[int] = set()
+
+
+class InsightInflightError(RuntimeError):
+    """同一场次的复盘洞察已在生成中，防并发重复触发。"""
+
+
+def _try_acquire_insight_job(session_id: int) -> bool:
+    with _INSIGHT_GUARD:
+        if session_id in _INSIGHT_INFLIGHT:
+            return False
+        _INSIGHT_INFLIGHT.add(session_id)
+    if not cache.acquire_lock(f"lock:insight:{session_id}", ttl_sec=120):
+        with _INSIGHT_GUARD:
+            _INSIGHT_INFLIGHT.discard(session_id)
+        return False
+    return True
+
+
+def _release_insight_job(session_id: int) -> None:
+    cache.release_lock(f"lock:insight:{session_id}")
+    with _INSIGHT_GUARD:
+        _INSIGHT_INFLIGHT.discard(session_id)
 
 INSIGHT_SYSTEM_PROMPT = """你是一位靠谱、懂行、有温度、说人话的真人私人健身教练。
 请根据学员档案和本场训练的结构化数据（已与历史同动作/同部位做过对比），写一句像当面说的短评。
@@ -719,17 +746,154 @@ async def generate_session_insight(
     return insight
 
 
+async def generate_session_insight_short_tx(
+    bind: Engine,
+    session_id: int,
+    uid: int | None = None,
+    *,
+    rewrite: bool = False,
+    check_owner: bool = False,
+) -> dict[str, Any]:
+    """短事务版复盘生成：归属校验 → 抢防重锁 → 短事务读 → 释放连接后 await LLM → 短事务写回。"""
+    import asyncio
+
+    from app.brain.llm import TEMPERATURE_COPY, get_llm
+
+    # 先只读校验存在性与归属，防止跨用户探测正在生成中的 session_id 得到 409 而非 404
+    with Session(bind) as pre_db:
+        pre_sess = pre_db.get(TrainingSession, session_id)
+        if not pre_sess or (check_owner and uid is not None and pre_sess.user_id != uid):
+            raise KeyError("session not found")
+
+    if not _try_acquire_insight_job(session_id):
+        raise InsightInflightError("正在重新生成复盘，请稍候")
+
+    prev_uid = current_user_id()
+    set_current_user_id(uid)
+    try:
+        # 阶段 1：短事务读事实并（重写时）标 pending，随后立即释放 Session
+        with Session(bind) as db:
+            sess = db.get(TrainingSession, session_id)
+            if not sess or (check_owner and uid is not None and sess.user_id != uid):
+                raise KeyError("session not found")
+            if rewrite:
+                begin_insight_rewrite(db, session_id)
+                db.refresh(sess)
+            regen_count, prev_headline, prev_comment = _prior_insight_bits(sess)
+            if rewrite and not (
+                isinstance(sess.insight_json, dict)
+                and sess.insight_json.get("status") == "pending"
+                and sess.insight_json.get("source") == "pending"
+            ):
+                regen_count += 1
+            metrics, prompt_facts = build_session_insight_facts(db, session_id, uid=uid)
+            metrics = dict(metrics)
+            metrics["regenerate_count"] = regen_count
+
+        user_prompt = prompt_facts
+        if rewrite and (prev_headline or prev_comment):
+            user_prompt += (
+                f"\n【上一版复盘】headline：{prev_headline}\ncomment：{prev_comment}"
+            )
+        has_real_llm = settings.llm_provider == "openai_compatible" and bool(settings.llm_api_key)
+        raw_llm: dict[str, Any] | None = None
+        err: str | None = None
+        temperature = 0.7 if rewrite else TEMPERATURE_COPY
+
+        # 阶段 2：不持任何 DB 事务或连接，纯异步等待 LLM；遇 CancelledError 补写 failed 防永久卡 pending
+        if has_real_llm and prompt_facts:
+            try:
+                try:
+                    _llm = get_llm("chat")  # type: ignore[call-arg]
+                except TypeError:
+                    _llm = get_llm()
+                raw_llm = await _llm.complete_json(
+                    INSIGHT_SYSTEM_PROMPT,
+                    user_prompt,
+                    temperature=temperature,
+                    max_tokens=320,
+                )
+            except asyncio.CancelledError:
+                with Session(bind) as cancel_db:
+                    cancel_sess = cancel_db.get(TrainingSession, session_id)
+                    if cancel_sess is not None:
+                        cancel_sess.insight_json = {
+                            "status": "failed",
+                            "headline": prev_headline,
+                            "comment": prev_comment,
+                            "points": [],
+                            "metrics": metrics,
+                            "source": "failed",
+                            "generated_at": utcnow().isoformat() + "Z",
+                            "regenerate_count": regen_count,
+                        }
+                        cancel_db.add(cancel_sess)
+                        cancel_db.commit()
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.exception("session insight llm failed for session=%s", session_id)
+                err = str(exc)
+
+        # 阶段 3：短事务写回结果与 DebugTrace
+        with Session(bind) as db:
+            sess = db.get(TrainingSession, session_id)
+            if not sess:
+                raise KeyError("session not found")
+            insight: dict[str, Any] | None = None
+            if raw_llm is not None:
+                insight = _sanitize_llm_insight(raw_llm, metrics, sess)
+                if insight is None:
+                    err = "模型返回 JSON 字段缺失"
+            if insight is None:
+                if rewrite and has_real_llm:
+                    insight = {
+                        "status": "failed",
+                        "headline": prev_headline,
+                        "comment": prev_comment,
+                        "points": [],
+                        "metrics": metrics,
+                        "source": "failed",
+                        "generated_at": utcnow().isoformat() + "Z",
+                        "regenerate_count": regen_count,
+                    }
+                else:
+                    insight = rule_fallback_insight(metrics, sess)
+            insight["regenerate_count"] = regen_count
+
+            sess.insight_json = insight
+            if insight.get("status") != "failed":
+                sess.summary = insight.get("headline") or sess.summary
+            db.add(sess)
+            db.add(
+                DebugTrace(
+                    user_text=f"复盘洞察 #{session_id}",
+                    payload={
+                        "kind": "session_insight",
+                        "session_id": session_id,
+                        "rewrite": rewrite,
+                        "regenerate_count": regen_count,
+                        "facts": user_prompt,
+                        "insight": insight,
+                        "error": err,
+                    },
+                )
+            )
+            db.commit()
+            return insight
+    finally:
+        _release_insight_job(session_id)
+        set_current_user_id(prev_uid)
+
+
 async def run_session_insight_background(
     bind: Engine,
     session_id: int,
     uid: int | None = None,
 ) -> None:
-    """FastAPI BackgroundTasks entrypoint with isolated Session and user context."""
-    set_current_user_id(uid)
+    """FastAPI BackgroundTasks entrypoint with isolated short-tx Session and user context."""
     try:
-        with Session(bind) as bg_session:
-            await generate_session_insight(bg_session, session_id, uid=uid)
+        await generate_session_insight_short_tx(bind, session_id, uid=uid, rewrite=False)
+    except InsightInflightError:
+        log.info("background session insight already inflight for session=%s", session_id)
     except Exception:  # noqa: BLE001
         log.exception("background session insight task failed for session=%s", session_id)
-    finally:
-        set_current_user_id(None)

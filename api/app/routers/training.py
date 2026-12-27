@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from sqlmodel import Session, select
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
+from sqlmodel import Session, col, select
 
-from app.auth import AuthContext, bind_auth
+from app.auth import AuthContext, bind_auth, bind_request_tenant
 from app.db import get_session
 from app.exercises_catalog import alternatives, alternatives_rich
 from app.models import ExerciseStats, MyExercise
-from app.tenancy import current_user_id, get_current_profile, set_current_user_id
+from app.routers.profile import _as_str_list
+from app.tenancy import current_user_id, get_current_profile
 from app.schemas import (
     AddExerciseRequest,
     AdoptRequest,
@@ -33,38 +34,53 @@ from app.services.analytics_service import (
     build_dashboard,
     exercise_overview_metrics,
     get_exercise_history,
+    overview_from_exercise_history,
 )
-from app.services.insight_service import generate_session_insight, run_session_insight_background
+from app.services.insight_service import (
+    InsightInflightError,
+    generate_session_insight_short_tx,
+    run_session_insight_background,
+)
 from app.services.report_service import get_or_build_period_report
 
 log = logging.getLogger("gym.session")
 
 router = APIRouter(prefix="/api/training", tags=["training"])
 
+_PG_INT_MAX = 2_147_483_647
+
+
+def _engine_of(session: Session):
+    raw_bind = session.get_bind()
+    return getattr(raw_bind, "engine", raw_bind)
+
 
 @router.get("/today", response_model=SessionOut | None)
 def today_session(
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     return svc.get_today_active(session)
 
 
 @router.get("/tomorrow", response_model=SessionOut | None)
 def tomorrow_session(
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     return svc.get_tomorrow_active(session)
 
 
 @router.post("/sessions/{session_id}/start-today", response_model=SessionOut)
 def start_session_today(
-    session_id: int,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     body: StartTodayRequest | None = None,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         return svc.promote_session_to_today(
             session,
@@ -74,36 +90,46 @@ def start_session_today(
         )
     except KeyError:
         raise HTTPException(404, "session not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.delete("/sessions/{session_id}")
 def delete_active_session(
-    session_id: int,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         svc.abandon_session_by_id(session, session_id)
         return {"ok": True}
     except KeyError:
         raise HTTPException(404, "session not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/adopt", response_model=SessionOut)
 def adopt(
     body: AdoptRequest,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
-    return svc.adopt_draft(session, body)
+    bind_request_tenant(auth, require_user_in_prod=True)
+    try:
+        return svc.adopt_draft(session, body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/rest-today", response_model=SessionOut)
 def rest_today(
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
     """记今天休息（source=rest）。统计口径应排除此类场次。"""
+    bind_request_tenant(auth, require_user_in_prod=True)
     return svc.mark_rest_today(session)
 
 
@@ -111,53 +137,64 @@ def rest_today(
 def add_exercise_today(
     body: AddExerciseRequest,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     if not (body.exercise_id or body.name):
         raise HTTPException(status_code=400, detail="需要 exercise_id 或 name")
-    return svc.add_exercise_to_today(
-        session,
-        exercise_id=body.exercise_id,
-        name=body.name,
-        sets=body.sets,
-        reps=body.reps,
-        weight=body.weight,
-    )
+    try:
+        return svc.add_exercise_to_today(
+            session,
+            exercise_id=body.exercise_id,
+            name=body.name,
+            sets=body.sets,
+            reps=body.reps,
+            weight=body.weight,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/sessions/{session_id}/reorder", response_model=SessionOut)
 def reorder_session(
-    session_id: int,
     body: ReorderRequest,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         return svc.reorder_exercises(session, session_id, body.names)
     except KeyError:
         raise HTTPException(404, "session not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.patch("/sets/{set_id}", response_model=SetOut)
 def patch_set(
-    set_id: int,
     body: SetPatch,
+    set_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         return svc.patch_set(session, set_id, body)
     except KeyError:
         raise HTTPException(404, "set not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.patch("/sessions/{session_id}/exercise-feedback", response_model=SessionOut)
 def patch_exercise_feedback(
-    session_id: int,
     body: ExerciseFeedbackRequest,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     fields = body.model_fields_set
     try:
         return svc.set_exercise_feedback(
@@ -171,15 +208,18 @@ def patch_exercise_feedback(
         )
     except KeyError:
         raise HTTPException(404, "session or exercise not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/sessions/{session_id}/timer", response_model=SessionOut)
 def session_timer(
-    session_id: int,
     body: TimerRequest,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         return svc.set_timer(session, session_id, body.action)
     except KeyError:
@@ -190,11 +230,12 @@ def session_timer(
 
 @router.post("/sessions/{session_id}/duration", response_model=SessionOut)
 def record_duration(
-    session_id: int,
     body: CompleteRequest,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     if body.duration_minutes is None:
         raise HTTPException(400, "duration_minutes required")
     try:
@@ -207,14 +248,15 @@ def record_duration(
 
 @router.post("/sessions/{session_id}/complete", response_model=SessionOut)
 def complete(
-    session_id: int,
     background_tasks: BackgroundTasks,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     body: CompleteRequest | None = None,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    uid = bind_request_tenant(auth, require_user_in_prod=True)
     try:
-        out = svc.complete_session(
+        out, first_complete = svc.complete_session_checked(
             session,
             session_id,
             duration_minutes=body.duration_minutes if body else None,
@@ -223,43 +265,50 @@ def complete(
         raise HTTPException(404, "session not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    if out.insight and out.insight.status == "pending":
+    if first_complete and out.insight and out.insight.status == "pending":
         background_tasks.add_task(
             run_session_insight_background,
-            session.get_bind(),
+            _engine_of(session),
             session_id,
-            current_user_id(),
+            uid,
         )
     return out
 
 
 @router.post("/sessions/{session_id}/resummarize", response_model=SessionOut)
 async def resummarize(
-    session_id: int,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
-    """强制跳过旧文案，走 LLM 重写 insight。不调用 complete_session，避免规则兜底盖掉上一版。"""
-    from app.services.insight_service import begin_insight_rewrite
-
+    """强制跳过旧文案，走短事务 LLM 重写 insight（不长时间占用 DB 事务/连接池）。"""
+    uid = bind_request_tenant(auth, require_user_in_prod=True)
+    target_engine = _engine_of(session)
     try:
-        svc.get_session_detail(session, session_id)
-        begin_insight_rewrite(session, session_id)
-        await generate_session_insight(
-            session, session_id, uid=current_user_id(), rewrite=True
+        await generate_session_insight_short_tx(
+            target_engine,
+            session_id,
+            uid=uid,
+            rewrite=True,
+            check_owner=True,
         )
-        return svc.get_session_detail(session, session_id)
+    except InsightInflightError as exc:
+        raise HTTPException(409, str(exc)) from None
     except KeyError:
         raise HTTPException(404, "session not found") from None
+
+    with Session(target_engine) as fresh_db:
+        return svc.get_session_detail(fresh_db, session_id)
 
 
 @router.get("/dashboard", response_model=TrainingDashboardOut)
 def training_dashboard(
     period: str = "week",
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
     """Pure-code week or month rhythm, plus 30d / same-muscle compare — no LLM."""
+    bind_request_tenant(auth, require_user_in_prod=True)
     if period not in ("week", "month"):
         period = "week"
     return TrainingDashboardOut.model_validate(build_dashboard(session, period=period))
@@ -269,7 +318,7 @@ def training_dashboard(
 async def training_period_report(
     background_tasks: BackgroundTasks,
     period: str = "week",
-    offset: int = 0,
+    offset: int = Query(0, ge=-52, le=0),
     retry: bool = False,
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
@@ -277,8 +326,7 @@ async def training_period_report(
     """指标立刻返回；已解锁且无缓存时后台写 LLM 诊断。"""
     from app.services.report_service import run_period_report_background
 
-    if auth.user_id is not None:
-        set_current_user_id(auth.user_id)
+    uid = bind_request_tenant(auth, require_user_in_prod=True)
     if period not in ("week", "month"):
         period = "week"
     payload = await get_or_build_period_report(
@@ -286,12 +334,14 @@ async def training_period_report(
     )
     kick = payload.pop("_kick", None) if isinstance(payload, dict) else None
     if kick and background_tasks is not None:
+        kick_offset = kick.get("offset")
+        resolved_offset = offset if kick_offset is None else int(kick_offset)
         background_tasks.add_task(
             run_period_report_background,
-            session.get_bind(),
-            current_user_id(),
+            _engine_of(session),
+            uid,
             period=str(kick.get("period") or period),
-            offset=int(kick.get("offset") or offset),
+            offset=resolved_offset,
             job_key=str(kick.get("job_key") or ""),
         )
     return payload
@@ -299,20 +349,22 @@ async def training_period_report(
 
 @router.get("/sessions", response_model=list[SessionOut])
 def list_sessions(
-    limit: int = 20,
+    limit: int = Query(20, ge=1, le=200),
     exclude_rest: bool = False,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     return svc.list_sessions(session, limit=max(1, min(limit, 200)), exclude_rest=exclude_rest)
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
 def get_session_detail(
-    session_id: int,
+    session_id: int = Path(..., ge=1, le=_PG_INT_MAX),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth, require_user_in_prod=True)
     try:
         return svc.get_session_detail(session, session_id)
     except KeyError:
@@ -324,10 +376,11 @@ def get_alternatives(
     muscle: str = "胸",
     exclude: str | None = None,
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
+    bind_request_tenant(auth)
     profile = get_current_profile(session)
-    injuries = profile.injuries if profile else []
+    injuries = _as_str_list(profile.injuries) if profile else []
     rich = alternatives_rich(muscle, exclude=exclude, injuries=injuries)
     names = [r["name"] for r in rich]
     ids = [str(r.get("id") or "") for r in rich]
@@ -381,20 +434,23 @@ def _to_exercise_stat_out(
 @router.get("/exercises", response_model=list[ExerciseStatOut])
 def list_exercises(
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
-    from app.tenancy import current_user_id
-
-    uid = current_user_id()
+    uid = bind_request_tenant(auth, require_user_in_prod=True)
     # 无登录用户时绝不回全局成绩，避免串号
     if uid is None:
         return []
-    mine = {m.name: m for m in session.exec(select(MyExercise)).all()}
     stats_q = select(ExerciseStats).where(ExerciseStats.user_id == uid)
     stats = {s.exercise_name: s for s in session.exec(stats_q).all()}
     overview = exercise_overview_metrics(session)
     # 合并 stats 与已做过但无负重（未入 stats）的动作，按最近训练日期倒序
     names = sorted(set(stats.keys()) | set(overview.keys()))
+    mine: dict[str, MyExercise] = {}
+    if names:
+        mine = {
+            m.name: m
+            for m in session.exec(select(MyExercise).where(col(MyExercise.name).in_(names))).all()
+        }
     out = [
         _to_exercise_stat_out(name, stats.get(name), mine.get(name), overview.get(name))
         for name in names
@@ -405,11 +461,11 @@ def list_exercises(
 
 @router.get("/exercise-history", response_model=ExerciseHistoryOut)
 def exercise_history_detail(
-    name: str,
+    name: str = Query(..., min_length=1, max_length=80),
     session: Session = Depends(get_session),
-    _: AuthContext = Depends(bind_auth),
+    auth: AuthContext = Depends(bind_auth),
 ):
-    uid = current_user_id()
+    uid = bind_request_tenant(auth, require_user_in_prod=True)
     if uid is None:
         return ExerciseHistoryOut(name=name, muscle=None, stat=None, sessions=[])
     payload = get_exercise_history(session, name)
@@ -419,7 +475,7 @@ def exercise_history_detail(
         .where(ExerciseStats.exercise_name == name)
     ).first()
     mine_row = session.exec(select(MyExercise).where(MyExercise.name == name)).first()
-    overview = exercise_overview_metrics(session, exercise_name=name).get(name)
+    overview = overview_from_exercise_history(payload)
     stat_out = _to_exercise_stat_out(name, stat_row, mine_row, overview) if (stat_row or overview) else None
     muscle = (stat_out.muscle if stat_out and stat_out.muscle else payload.get("muscle"))
     return ExerciseHistoryOut(

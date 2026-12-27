@@ -962,6 +962,7 @@ def _nutrition_system_prompt() -> str:
 【本路由边界】
 1) 目前不提供细到每日三餐配菜的一周食谱（诚恳说明、不硬凑七天菜单、不画大饼说开发计划）。
 2) 需要了解学员身体参考数据时，可调用 `nutrition_get_daily_targets` 获取客观事实；其余沟通方式由你以真人私教身份自主发挥：既可以先给好落地的饮食大方向、也可以按语境决定是否带参考数字，或温和问清用户的口味、作息与缺失资料帮他一步步落细（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
+3) 若当前输入或近期对话附带了餐食/营养成分表识别结果，先直接给出该餐热量区间与碳水/蛋白/脂肪评估，再结合全天目标与前文已摄入情况回答当餐或下餐搭配。
 """
 
 
@@ -1108,6 +1109,9 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话
         decided = Grounding(branch="llm", reason="chitchat", queried=False, hit=False)
+    elif "【附图客观识别结果（类别：food）】" in question or "【附图状态：" in question:
+        # 餐食/糊图/无关图不走动作库检索，防止 VLM 文本误命中动作卡
+        decided = Grounding(branch="llm", reason="vision_non_exercise", queried=False, hit=False)
     elif _is_memory_question(question) and not _is_progress_question(question):
         # 纯查数与带追问查数统一走 knowledge：模型组织口吻，stats 仍随回复带出。
         # queried=True 满足 shape 对 knowledge 的查库标记；branch=memory 按契约不调模型，不能再用。
@@ -1240,6 +1244,8 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
         sanitize_coach_text,
     )
     from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
+    from app.brain.memory import profile_should_include_nutrition
+    from app.brain.memory_context import build_worker_context
     from app.brain.tools import build_tool_context
 
     profile = get_current_profile(_session())
@@ -1247,6 +1253,21 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     ctx = build_tool_context(_session(), intent, profile)
     chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
     question = state.get("user_text") or intent.raw or "帮我看看每天该吃多少"
+    profile_text = build_profile_summary(
+        profile,
+        session=_session(),
+        include_nutrition=profile_should_include_nutrition(intent),
+        include_body_metrics=True,
+    )
+    worker_ctx = build_worker_context(
+        _session(),
+        question,
+        state.get("history") or [],
+        state.get("draft_title"),
+        state.get("draft_items") or [],
+        f"【长期记忆】\n{profile_text}",
+        "",
+    )
     model_called = False
     text = ""
     harness_meta: dict[str, Any] = {}
@@ -1254,7 +1275,7 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     if llm is not None and supports_tool_loop(llm):
         res = await run_agent_harness(
             llm,
-            f"【用户问题】\n{question}\n\n请先查每日目标，再挑 2 个核心数字用真人私教口吻简短回复。",
+            worker_ctx,
             ctx,
             HarnessConfig(
                 scene="nutrition",
@@ -1595,12 +1616,13 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
     caps = list(intent.params.get("capabilities") or [])
     profile = get_current_profile(_session())
     question = state.get("user_text") or intent.raw or ""
-    from app.brain.memory import profile_should_include_nutrition
+    from app.brain.memory import profile_should_include_body_metrics, profile_should_include_nutrition
 
     profile_text = build_profile_summary(
         profile,
         session=_session(),
         include_nutrition=profile_should_include_nutrition(intent),
+        include_body_metrics=profile_should_include_body_metrics(intent),
     )
     ctx = build_tool_context(
         _session(),

@@ -313,6 +313,7 @@ async def run_chat_pipeline(
     draft_title: str | None = None,
     history: list[Any] | None = None,
     conversation_id: str | None = None,
+    image_keys: list[str] | None = None,
 ) -> AgentReply:
     from app.brain.memory_context import (
         bind_request_conversation,
@@ -330,9 +331,78 @@ async def run_chat_pipeline(
             draft_title=draft_title,
             history=history,
             chat_meta=chat_meta,
+            image_keys=image_keys,
         )
     finally:
         reset_request_conversation(conv_token)
+
+
+_IMPLICIT_VISION_PROMPTS = {
+    "food": "请根据我上传的食物或营养成分表照片，直接估算热量区间与蛋白/碳水/脂肪，并结合我的身体目标给出当餐或下餐建议。",
+    "posture": "请根据我上传的动作静态照片，客观指出肉眼清晰可见的姿态要点或需要留意的地方。",
+    "equipment": "请帮我看看图里的器械，并结合我的情况给出训练动作或排课建议。",
+}
+
+
+def _short_circuit_vision_reply(
+    session: Session,
+    *,
+    user_text: str,
+    reply_text: str,
+    route: str,
+    vision_res: Any,
+    chat_meta: dict[str, Any],
+    draft_title: str | None,
+    draft_items: list[Any] | None,
+    history: list[Any] | None,
+    elapsed_ms: int,
+) -> AgentReply:
+    from app.brain.memory_context import save_exchange
+    from app.brain.replay_fixture import build_replay_fixture
+    from app.brain.stream_events import emit_delta
+    from app.tenancy import current_user_id, get_current_profile
+
+    emit_delta(reply_text)
+    blocks: list[TextBlock | CardBlock] = [TextBlock(text=reply_text)]
+    payload: dict[str, Any] = {
+        "graph": {"route": route, "steps": ["vision_short_circuit"]},
+        "intent": {"params": {"topic": "qa", "route": route}},
+        "grounding": {"branch": f"vision_{vision_res.category}"},
+        "blocks": [b.model_dump(mode="json") for b in blocks],
+        "vision_stats": vision_res.stats_dict(),
+        "elapsed_ms": elapsed_ms,
+        "user_id": current_user_id(),
+        "tool_calls": [],
+    }
+    payload["replay_fixture"] = build_replay_fixture(
+        session=session,
+        profile=get_current_profile(session),
+        user_text=user_text,
+        draft_title=draft_title,
+        draft_items=list(draft_items or []),
+        history=list(history or []),
+        chat_meta=chat_meta,
+        blocks=payload["blocks"],
+        memory_note=None,
+        langfuse=None,
+        capture=None,
+        vision_facts=vision_res.facts_text or None,
+        image_keys=vision_res.image_keys,
+        image_urls=vision_res.image_urls,
+    )
+    trace = DebugTrace(user_text=user_text or "[图片]", payload=payload)
+    session.add(trace)
+    session.commit()
+    session.refresh(trace)
+    turn_id = save_exchange(
+        session,
+        user_text,
+        [b.model_dump(mode="json") for b in blocks],
+        suggestions=[],
+        trace_id=trace.id,
+        attachments=vision_res.attachments_payload,
+    )
+    return AgentReply(blocks=blocks, suggestions=[], trace_id=trace.id, turn_id=turn_id)
 
 
 async def _run_chat_pipeline_bound(
@@ -343,10 +413,91 @@ async def _run_chat_pipeline_bound(
     draft_title: str | None,
     history: list[Any] | None,
     chat_meta: dict[str, Any],
+    image_keys: list[str] | None = None,
 ) -> AgentReply:
     from app.brain.graph import invoke_chat_graph
     from app.brain.memory_context import save_exchange
     from app.brain.memory_write import apply_user_memory
+    from app.tenancy import current_user_id
+
+    vision_res = None
+    effective_user_text = user_text
+    timeout_notice = ""
+    if image_keys:
+        from app.brain.vision_intake import analyze_chat_images
+
+        uid = current_user_id()
+        if uid is None:
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=401, detail="需要用户登录")
+        t_vis = time.perf_counter()
+        vision_res = await analyze_chat_images(uid, image_keys, user_text=user_text)
+        vis_ms = int((time.perf_counter() - t_vis) * 1000)
+        has_text = bool((user_text or "").strip())
+
+        if vision_res.timed_out:
+            if not has_text:
+                return _short_circuit_vision_reply(
+                    session,
+                    user_text=user_text,
+                    reply_text="照片识别超时了，这次没有扣你的识别次数。方便的话稍后再发一次，或者直接打字告诉我你想看什么。",
+                    route="chat",
+                    vision_res=vision_res,
+                    chat_meta=chat_meta,
+                    draft_title=draft_title,
+                    draft_items=draft_items,
+                    history=history,
+                    elapsed_ms=vis_ms,
+                )
+            timeout_notice = "\n\n（注：刚上传的照片识别超时，已自动退还识别次数，先按你的文字问题回复你。）"
+        elif vision_res.category == "medical":
+            return _short_circuit_vision_reply(
+                session,
+                user_text=user_text,
+                reply_text=(
+                    "从照片看这涉及明显外伤、红肿或医疗影像，我作为健身教练不能做医疗诊断，也不能在这类情况下帮你排训练课。"
+                    "请先停止相关部位训练，尽快去医院骨科/运动医学科或急诊面诊；如果伴随剧烈疼痛、持续出血、肢体麻木或活动受限加重，请立即拨打 120 急救。"
+                ),
+                route="chat",
+                vision_res=vision_res,
+                chat_meta=chat_meta,
+                draft_title=draft_title,
+                draft_items=draft_items,
+                history=history,
+                elapsed_ms=vis_ms,
+            )
+        elif vision_res.category in ("irrelevant", "unusable"):
+            if not has_text:
+                if vision_res.category == "unusable":
+                    reason = f"（{vision_res.unusable_reason}）" if vision_res.unusable_reason else ""
+                    tip = f"这张照片有点看不清主体{reason}，建议在光线亮一点的角度重新拍一张发我，或者直接打字告诉我你的问题。"
+                else:
+                    tip = "这张图看起来和训练动作、餐食营养或器械不太相关呢。你可以发动作照片、餐食/配料表或健身房器械照给我，我都能帮你分析。"
+                return _short_circuit_vision_reply(
+                    session,
+                    user_text=user_text,
+                    reply_text=tip,
+                    route="chat",
+                    vision_res=vision_res,
+                    chat_meta=chat_meta,
+                    draft_title=draft_title,
+                    draft_items=draft_items,
+                    history=history,
+                    elapsed_ms=vis_ms,
+                )
+            if vision_res.category == "unusable":
+                reason = f"：{vision_res.unusable_reason}" if vision_res.unusable_reason else ""
+                note = f"【附图状态：用户附了照片，但画面模糊或遮挡无法辨认主体{reason}】"
+            else:
+                note = "【附图状态：用户附了照片，但图片内容与健身训练、动作姿态、饮食营养或器械无关】"
+            effective_user_text = f"{user_text.strip()}\n\n{note}"
+        elif vision_res.facts_text:
+            base_q = (user_text or "").strip() or _IMPLICIT_VISION_PROMPTS.get(
+                vision_res.category,
+                "请结合我上传的照片给我客观、实用的训练或饮食建议。",
+            )
+            effective_user_text = f"{base_q}\n\n{vision_res.facts_text}"
 
     effect = apply_user_memory(
         session,
@@ -378,7 +529,7 @@ async def _run_chat_pipeline_bound(
         t0 = time.perf_counter()
         state = await invoke_chat_graph(
             session,
-            user_text=user_text,
+            user_text=effective_user_text,
             draft_title=draft_title,
             draft_items=draft_items or [],
             history=history or [],
@@ -389,6 +540,8 @@ async def _run_chat_pipeline_bound(
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
         measured_tokens = model_usage_rows()
     blocks = _blocks_from_state(state.get("blocks") or [])
+    if timeout_notice:
+        blocks = _append_memory_note(blocks, timeout_notice.strip())
     # 有 profile_confirm 卡时不再把确认句硬拼进正文，避免与正文追问冲突
     if effect.proposals:
         from app.brain.memory_write import build_profile_confirm_card
@@ -449,7 +602,12 @@ async def _run_chat_pipeline_bound(
         memory_note=effect.note or None,
         langfuse=state.get("langfuse") if isinstance(state.get("langfuse"), dict) else None,
         capture=capture,
+        vision_facts=vision_res.facts_text if vision_res and vision_res.facts_text else None,
+        image_keys=vision_res.image_keys if vision_res else None,
+        image_urls=vision_res.image_urls if vision_res else None,
     )
+    if vision_res is not None:
+        payload["vision_stats"] = vision_res.stats_dict()
 
     summary, token_rows, tool_rows = _observability_from_state(state)
     if measured_tokens:
@@ -463,7 +621,7 @@ async def _run_chat_pipeline_bound(
     payload["elapsed_ms"] = elapsed_ms
     payload["user_id"] = current_user_id()
 
-    trace = DebugTrace(user_text=user_text, payload=payload)
+    trace = DebugTrace(user_text=user_text or "[图片]", payload=payload)
     session.add(trace)
     session.commit()
     session.refresh(trace)
@@ -473,6 +631,7 @@ async def _run_chat_pipeline_bound(
         [block.model_dump(mode="json") for block in blocks],
         suggestions=[item.model_dump() for item in suggestions],
         trace_id=trace.id,
+        attachments=vision_res.attachments_payload if vision_res else None,
     )
     return AgentReply(
         blocks=blocks,

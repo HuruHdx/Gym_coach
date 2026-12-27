@@ -216,8 +216,8 @@ def get_plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="计划不存在或未发布")
     detail = _template_card(session, tpl)
     profile = get_current_profile(session)
-    injuries = list(getattr(profile, "injuries", None) or []) if profile else []
-    avoid = list(getattr(profile, "avoid_exercises", None) or []) if profile else []
+    injuries = _as_str_list(getattr(profile, "injuries", None)) if profile else []
+    avoid = _as_str_list(getattr(profile, "avoid_exercises", None)) if profile else []
 
     blocks_out: list[dict[str, Any]] = []
     blocks = session.exec(
@@ -659,8 +659,8 @@ def expand_plan_block(session: Session, plan_id: str, block_id: int) -> dict[str
         raise HTTPException(status_code=400, detail="该板块还没有动作行")
 
     profile = get_current_profile(session)
-    injuries = list(getattr(profile, "injuries", None) or []) if profile else []
-    avoid = list(getattr(profile, "avoid_exercises", None) or []) if profile else []
+    injuries = _as_str_list(getattr(profile, "injuries", None)) if profile else []
+    avoid = _as_str_list(getattr(profile, "avoid_exercises", None)) if profile else []
     experience = (profile.experience if profile and profile.experience else "进阶") or "进阶"
 
     used_names: set[str] = set()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -58,7 +59,7 @@ def validate_phone(phone: str) -> str:
 def validate_password(password: str) -> str:
     if len(password or "") < MIN_PASSWORD_LEN:
         raise HTTPException(status_code=400, detail=f"密码至少 {MIN_PASSWORD_LEN} 位")
-    if len(password) > 72:
+    if len(password.encode("utf-8")) > 72:
         raise HTTPException(status_code=400, detail="密码太长")
     return password
 
@@ -87,12 +88,13 @@ def issue_access_token(user_id: int) -> str:
 
 
 def issue_admin_token(admin_name: str = "admin") -> str:
-    """签发 gym-admin 工作台 JWT。"""
+    """签发 gym-admin 工作台 JWT（独立有效期，默认 12h）。"""
     now = datetime.now(timezone.utc)
+    hours = max(1, int(getattr(settings, "admin_jwt_expire_hours", 12) or 12))
     payload = {
         "sub": admin_name,
         "iat": now,
-        "exp": now + timedelta(days=max(1, settings.jwt_expire_days)),
+        "exp": now + timedelta(hours=hours),
         "typ": "admin",
     }
     return jwt.encode(payload, _jwt_secret(), algorithm=JWT_ALG)
@@ -113,6 +115,12 @@ def decode_admin_token(token: str) -> str:
     return sub
 
 
+def _const_eq(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def require_admin(
     creds: HTTPAuthorizationCredentials | None = Security(_bearer),
 ) -> AuthContext:
@@ -122,7 +130,7 @@ def require_admin(
     token = creds.credentials
     if not token:
         raise HTTPException(status_code=401, detail="Missing Bearer token")
-    if token == settings.app_token:
+    if _const_eq(token, settings.app_token):
         return AuthContext(token=token, user_id=None)
     decode_admin_token(token)
     return AuthContext(token=token, user_id=None)
@@ -130,7 +138,7 @@ def require_admin(
 
 def verify_admin_password(password: str) -> bool:
     expected = (settings.admin_password or "").strip() or settings.app_token
-    return bool(password) and password == expected
+    return _const_eq(password, expected)
 
 
 def decode_access_token(token: str) -> int:
@@ -164,7 +172,7 @@ async def require_auth(
         raise HTTPException(status_code=401, detail="Missing Bearer token")
 
     # 评测 / 脚本机器口令（非用户 JWT）
-    if token == settings.app_token:
+    if _const_eq(token, settings.app_token):
         set_current_user_id(None)
         return AuthContext(token=token, user_id=None)
 
@@ -188,6 +196,17 @@ async def bind_auth(auth: AuthContext = Depends(require_auth)) -> AuthContext:
     """
     set_current_user_id(auth.user_id)
     return auth
+
+
+def bind_request_tenant(auth: AuthContext, *, require_user_in_prod: bool = False) -> int | None:
+    """在同步/异步路由函数体内显式重绑 ContextVar 租户，防止线程池丢 ContextVar。
+
+    生产环境（APP_ENV=prod）下用户业务接口禁止以 APP_TOKEN（user_id is None）写入或越权操作。
+    """
+    if require_user_in_prod and auth.user_id is None and (settings.app_env or "dev").strip().lower() == "prod":
+        raise HTTPException(status_code=403, detail="需要用户登录")
+    set_current_user_id(auth.user_id)
+    return auth.user_id
 
 
 def require_user(

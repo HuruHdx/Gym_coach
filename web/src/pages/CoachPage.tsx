@@ -4,16 +4,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Apple,
   ArrowUp,
+  Camera,
   ClipboardList,
   Dumbbell,
+  Mic,
   PersonStanding,
   RefreshCw,
   Scale,
   StretchHorizontal,
   Video,
+  X,
   Zap,
 } from "lucide-react";
-import { api, resetCoachChat } from "../lib/api";
+import { api, resetCoachChat, resolveMediaUrl } from "../lib/api";
+import {
+  VISION_MAX_IMAGES,
+  uploadCompressedChatImages,
+  type UploadedChatImage,
+} from "../lib/imageCompress";
 import { toDateKey } from "../lib/trainingAnalytics";
 import { COACH_NAME } from "../lib/brand";
 import { BackButton, goBackOr } from "../components/BackButton";
@@ -33,6 +41,7 @@ import {
 } from "../store/chatPending";
 import type {
   CardBlock,
+  ChatAttachment,
   ConversationMessage,
   ConversationState,
   Profile,
@@ -45,6 +54,7 @@ type ChatMessage =
       id: string;
       role: "user";
       text: string;
+      attachments?: ChatAttachment[];
       createdAt?: number;
     }
   | {
@@ -155,6 +165,7 @@ function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
         id: row.id,
         role: "user" as const,
         text: row.text,
+        attachments: row.attachments,
         createdAt: createdAtMs(row.created_at),
       };
     }
@@ -284,6 +295,24 @@ export function CoachPage({ profile }: Props) {
   const qc = useQueryClient();
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [stagedImages, setStagedImages] = useState<UploadedChatImage[]>([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setStagedImages([]);
+    setPreviewImageUrl(null);
+  }, [reviewSessionId]);
+
+  useEffect(() => {
+    if (!previewImageUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewImageUrl(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewImageUrl]);
   const { data: todaySession } = useQuery({
     queryKey: ["training-today"],
     queryFn: () => api<TrainingSession | null>("/api/training/today"),
@@ -428,13 +457,20 @@ export function CoachPage({ profile }: Props) {
     if (!pending) return messages;
     const last = messages[messages.length - 1];
     const alreadyHasUser =
-      last?.role === "user" && last.text.trim() === pending.userText.trim();
+      last?.role === "user" &&
+      last.text.trim() === pending.userText.trim() &&
+      (last.attachments?.length ?? 0) === (pending.imageUrls?.length ?? 0);
     const overlay: ChatMessage[] = [];
     if (!alreadyHasUser) {
+      const showPendingImages =
+        pending.errorCode !== "content_blocked" && Boolean(pending.imageUrls?.length);
       overlay.push({
         id: `pending-user-${pending.requestId}`,
         role: "user",
         text: pending.userText,
+        attachments: showPendingImages
+          ? pending.imageUrls!.map((url) => ({ url }))
+          : undefined,
         createdAt: pending.startedAt,
       });
     }
@@ -520,20 +556,52 @@ export function CoachPage({ profile }: Props) {
     };
   }
 
+  async function handlePickImages(files: FileList | null) {
+    if (!files || !files.length) return;
+    const picked = Array.from(files);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    const remaining = VISION_MAX_IMAGES - stagedImages.length;
+    if (remaining <= 0) {
+      toast.info(`单次最多发送 ${VISION_MAX_IMAGES} 张照片`);
+      return;
+    }
+    const batch = picked.slice(0, remaining);
+    if (picked.length > remaining) {
+      toast.info(`最多保留前 ${VISION_MAX_IMAGES} 张照片`);
+    }
+    setUploadingImages(true);
+    try {
+      const uploaded = await uploadCompressedChatImages(batch);
+      setStagedImages((prev) => [...prev, ...uploaded].slice(0, VISION_MAX_IMAGES));
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setUploadingImages(false);
+    }
+  }
+
   async function handleSend(textToSend?: string) {
     const text = (textToSend ?? inputVal).trim();
+    const useStaged = textToSend === undefined ? stagedImages : [];
     const activeCid = convIdRef.current || conversation?.conversation_id || undefined;
-    if (!text || busy || !me?.id || !scopeKey) return;
+    if ((!text && !useStaged.length) || busy || uploadingImages || !me?.id || !scopeKey) return;
     if (reviewSessionId && !activeCid) return;
     if (pending?.status === "error") {
       clearScope(scopeKey);
     }
 
     setInputVal("");
+    if (textToSend === undefined && useStaged.length) {
+      setStagedImages([]);
+    }
     await sendPending({
       scopeKey,
       userId: me.id,
       userText: text,
+      imageKeys: useStaged.length ? useStaged.map((it) => it.image_key) : undefined,
+      imageUrls: useStaged.length ? useStaged.map((it) => it.url) : undefined,
       draft: pickLatestDraft(),
       conversationId: activeCid,
       reviewSessionId: reviewSessionId,
@@ -642,6 +710,8 @@ export function CoachPage({ profile }: Props) {
     if (scopeKey) {
       clearScope(scopeKey);
     }
+    setStagedImages([]);
+    setPreviewImageUrl(null);
     try {
       const next = await resetCoachChat();
       convIdRef.current = next.conversation_id;
@@ -676,7 +746,11 @@ export function CoachPage({ profile }: Props) {
 
   const bottomChips = promptChips;
   const showBottomChips = isReviewMode || !showWelcome;
-  const canSend = Boolean(inputVal.trim()) && !busy && pending?.status !== "error";
+  const canSend =
+    (Boolean(inputVal.trim()) || stagedImages.length > 0) &&
+    !busy &&
+    !uploadingImages &&
+    pending?.status !== "error";
 
   useEffect(() => {
     const el = inputRef.current;
@@ -860,11 +934,48 @@ export function CoachPage({ profile }: Props) {
             });
             return displayMessages.map((m, msgIdx) => {
             if (m.role === "user") {
+              const atts = m.attachments?.filter((a) => Boolean(a.url)) ?? [];
               return (
-                <div key={m.id} className="flex justify-end rise-in">
-                  <div className="smoked-glass max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-tr-[6px] px-4 py-2.5 text-meta font-medium leading-relaxed text-[var(--text-primary)]">
-                    {m.text}
-                  </div>
+                <div key={m.id} className="flex flex-col items-end gap-1.5 rise-in">
+                  {atts.length > 0 && (
+                    <div
+                      className={`grid max-w-[82%] gap-1.5 ${
+                        atts.length === 1
+                          ? "grid-cols-1"
+                          : atts.length === 2
+                            ? "grid-cols-2"
+                            : "grid-cols-3"
+                      }`}
+                    >
+                      {atts.map((att, idx) => {
+                        const resolved = resolveMediaUrl(att.url) || att.url;
+                        return (
+                          <button
+                            key={`${m.id}-img-${idx}`}
+                            type="button"
+                            onClick={() => setPreviewImageUrl(resolved)}
+                            className="pressable overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                          >
+                            <img
+                              src={resolved}
+                              alt="上传的照片"
+                              loading="lazy"
+                              className={
+                                atts.length === 1
+                                  ? "max-h-48 w-full object-cover"
+                                  : "h-24 w-24 object-cover"
+                              }
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {m.text && (
+                    <div className="smoked-glass max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-tr-[6px] px-4 py-2.5 text-meta font-medium leading-relaxed text-[var(--text-primary)]">
+                      {m.text}
+                    </div>
+                  )}
                 </div>
               );
             }
@@ -929,13 +1040,15 @@ export function CoachPage({ profile }: Props) {
                         <ChatRichText text={isPendingError ? `抱歉，定制失败：${m.text}` : m.text} />
                         {isPendingError && (
                           <div className="mt-3 flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={handleRetry}
-                              className="pressable rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-micro font-bold text-[var(--accent-ink)]"
-                            >
-                              重新发送
-                            </button>
+                            {pending?.errorCode !== "content_blocked" && (
+                              <button
+                                type="button"
+                                onClick={handleRetry}
+                                className="pressable rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-micro font-bold text-[var(--accent-ink)]"
+                              >
+                                重新发送
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={handleClearError}
@@ -1119,17 +1232,83 @@ export function CoachPage({ profile }: Props) {
             </div>
           ) : null}
 
-          <div className="smoked-glass flex items-end gap-2 rounded-full px-3 py-1.5">
+          {(stagedImages.length > 0 || uploadingImages) && (
+            <div className="mb-2 flex items-center gap-2 overflow-x-auto pb-0.5">
+              {stagedImages.map((img, idx) => {
+                const resolved = resolveMediaUrl(img.url) || img.url;
+                return (
+                  <div
+                    key={img.image_key}
+                    className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                  >
+                    <img
+                      src={resolved}
+                      alt={`待发照片 ${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="移除照片"
+                      onClick={() =>
+                        setStagedImages((prev) => prev.filter((it) => it.image_key !== img.image_key))
+                      }
+                      className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-[var(--mask)] text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+              {uploadingImages && (
+                <div className="grid h-14 w-14 shrink-0 place-items-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                  压缩中…
+                </div>
+              )}
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => void handlePickImages(e.target.files)}
+          />
+
+          <div className="smoked-glass flex items-end gap-1.5 rounded-full px-2.5 py-1.5">
+            <button
+              type="button"
+              disabled={busy || uploadingImages || pending?.status === "error" || stagedImages.length >= VISION_MAX_IMAGES}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="拍照或选图"
+              title="拍照或选图（最多 3 张）"
+              className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] disabled:opacity-50"
+            >
+              <Camera className="h-4 w-4" strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => toast.info("语音输入即将上线")}
+              aria-label="语音输入（即将上线）"
+              title="语音输入（即将上线）"
+              className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] opacity-70"
+            >
+              <Mic className="h-4 w-4" strokeWidth={2} />
+            </button>
             <textarea
               ref={inputRef}
               rows={1}
-              className="max-h-24 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
+              className="max-h-24 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
               placeholder={
                 busy
                   ? `${COACH_NAME}正在生成中…`
                   : pending?.status === "error"
                     ? "先重发或清除失败消息"
-                    : `问${COACH_NAME}，比如「练背」`
+                    : stagedImages.length > 0
+                      ? "补充一句问题，或直接发送照片"
+                      : `问${COACH_NAME}，比如「练背」`
               }
               value={inputVal}
               disabled={busy || pending?.status === "error"}
@@ -1159,6 +1338,28 @@ export function CoachPage({ profile }: Props) {
         </div>
       </div>
 
+      {previewImageUrl && (
+        <div
+          role="dialog"
+          aria-label="照片预览"
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--mask)] p-4 backdrop-blur-sm"
+        >
+          <img
+            src={previewImageUrl}
+            alt="照片大图预览"
+            className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
+          />
+          <button
+            type="button"
+            aria-label="关闭预览"
+            onClick={() => setPreviewImageUrl(null)}
+            className="pressable absolute right-4 top-[max(16px,env(safe-area-inset-top))] grid h-9 w-9 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

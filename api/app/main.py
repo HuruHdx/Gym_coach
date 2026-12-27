@@ -27,14 +27,38 @@ from app.routers import (
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
+def validate_production_security() -> None:
+    """生产环境启动强校验：缺弱密钥或通配 CORS 直接拒绝启动。"""
     import logging
 
-    if settings.app_token == "dev-token" or not (settings.jwt_secret or "").strip():
+    env = (settings.app_env or "dev").strip().lower()
+    jwt_bytes = len((settings.jwt_secret or "").strip().encode("utf-8"))
+    admin_pwd = (settings.admin_password or "").strip()
+    cors_list = [o.strip() for o in (settings.cors_origins or "").split(",") if o.strip()]
+
+    if env == "prod":
+        issues: list[str] = []
+        if not (settings.app_token or "").strip() or settings.app_token == "dev-token":
+            issues.append("APP_TOKEN 不能为默认 dev-token 或为空")
+        if jwt_bytes < 32:
+            issues.append("JWT_SECRET 长度必须至少 32 字节")
+        if not admin_pwd:
+            issues.append("ADMIN_PASSWORD 不能为空")
+        if not cors_list or "*" in cors_list:
+            issues.append("CORS_ORIGINS 不能为空且不能包含通配符 *")
+        if issues:
+            raise RuntimeError("生产安全启动校验未通过：" + "；".join(issues))
+        return
+
+    if settings.app_token == "dev-token" or jwt_bytes < 32:
         logging.getLogger("gym.security").warning(
-            "安全提醒：当前仍使用默认 app_token 或未配置 jwt_secret，生产/独立部署前请务必在 .env 中设置强随机密钥！"
+            "安全提醒：当前仍使用默认 app_token 或未配置足够强度的 jwt_secret，生产/独立部署前请务必在 .env 中设置强随机密钥！"
         )
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    validate_production_security()
     init_db()
     ensure_loaded()
     try:
@@ -53,11 +77,22 @@ async def lifespan(_: FastAPI):
         from app.form_check.storage_ext import cleanup_stale_temp_files
 
         cleanup_stale_temp_files(max_age_sec=3600)
-        reap_orphan_form_check_tasks(max_age_sec=300)
+        reap_orphan_form_check_tasks(max_age_sec=900)
     except Exception:
         import logging
 
         logging.getLogger("gym.form_check").exception("reap orphan form_check tasks on startup failed")
+    try:
+        from sqlmodel import Session
+
+        from app.brain.vision_intake import cleanup_orphan_chat_images
+
+        with Session(engine) as session:
+            cleanup_orphan_chat_images(session, max_age_sec=86400)
+    except Exception:
+        import logging
+
+        logging.getLogger("gym.vision").exception("cleanup orphan chat images on startup failed")
     yield
     from app.brain.llm import close_shared_async_client
     from app.brain.observability import shutdown_langfuse
@@ -105,12 +140,14 @@ app.mount("/static/studio", StaticFiles(directory=str(_studio_dir)), name="studi
 _form_check_dir = _STATIC_DIR / "form-check"
 _form_check_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/static/form-check", StaticFiles(directory=str(_form_check_dir)), name="form_check_media")
+_chat_images_dir = _STATIC_DIR / "chat-images"
+_chat_images_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/static/chat-images", StaticFiles(directory=str(_chat_images_dir)), name="chat_images_media")
 
 
 @app.get("/api/health")
 def health():
     return {
         "ok": True,
-        "llm_provider": settings.llm_provider,
         "app": settings.app_name,
     }

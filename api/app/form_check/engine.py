@@ -1055,9 +1055,18 @@ def _load_pose_model():
     global _POSE_MODEL
     if _POSE_MODEL is not None:
         return _POSE_MODEL
+    import os
+    from pathlib import Path
     from ultralytics import YOLO
 
-    _POSE_MODEL = YOLO("yolo11n-pose.pt")
+    yolo_dir = (os.environ.get("YOLO_CONFIG_DIR") or "").strip()
+    if yolo_dir:
+        base = Path(yolo_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        weights_ref = str(base / "yolo11n-pose.pt")
+    else:
+        weights_ref = "yolo11n-pose.pt"
+    _POSE_MODEL = YOLO(weights_ref)
     return _POSE_MODEL
 
 

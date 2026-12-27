@@ -279,6 +279,7 @@ async def run_analysis_reply(
                 profile,
                 session=session,
                 include_nutrition=profile_should_include_nutrition(intent),
+                include_body_metrics=True,
             )
         )
     if context_session_id is not None:

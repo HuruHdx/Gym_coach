@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, func, select
 
+from app import cache
 from app.auth import issue_admin_token, require_admin, verify_admin_password
 from app.db import get_session
 from app.models import Exercise, ExerciseAlias, ExerciseMedia
@@ -178,7 +179,10 @@ def admin_health(session: Session = Depends(get_session)):
 
 
 @router.post("/auth/login", response_model=AdminLoginOut)
-def admin_login(body: AdminLoginIn):
+def admin_login(body: AdminLoginIn, request: Request):
+    ip = str(request.client.host) if request.client and request.client.host else "unknown"
+    if not cache.allow_rate_limit(f"rl:admin:login:{ip}", limit=5, window_sec=60):
+        raise HTTPException(status_code=429, detail="登录尝试过于频繁，请 1 分钟后再试")
     if not verify_admin_password(body.password):
         raise HTTPException(status_code=401, detail="账号或密码不对")
     username = (body.username or "admin").strip() or "admin"

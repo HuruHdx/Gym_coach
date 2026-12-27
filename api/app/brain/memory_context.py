@@ -386,13 +386,33 @@ def extract_session_minutes(
     return extract_session_constraints(today_turns, user_text).get("minutes")
 
 
+def _user_text_with_vision_summary(text: str, attachments_raw: Any) -> str:
+    """多轮防失忆：将历史用户轮的有效 vision_summary 拼入文本，防止「只发图不打字」次轮丢失指代。"""
+    base = (text or "").strip()
+    atts = _as_list(attachments_raw)
+    summaries: list[str] = []
+    for item in atts:
+        if not isinstance(item, dict):
+            continue
+        s = str(item.get("vision_summary") or "").strip()
+        if s and s not in summaries:
+            summaries.append(s)
+    if not summaries:
+        return base
+    tag = f"[附图摘要: {'；'.join(summaries[:2])}]"
+    return f"{base}\n{tag}" if base else tag
+
+
 def _row_to_dict(row: ChatTurn) -> dict[str, Any]:
     card = _as_dict(row.card)
+    raw_text = row.text or ""
+    if row.role == "user":
+        raw_text = _user_text_with_vision_summary(raw_text, getattr(row, "attachments_json", None))
     return {
         "id": row.id,
         "conversation_id": row.conversation_id or "",
         "role": row.role,
-        "text": row.text or "",
+        "text": raw_text,
         "card_title": row.card_title,
         "card_items": [str(item) for item in _as_list(row.card_items) if str(item).strip()],
         "card": card,
@@ -629,14 +649,20 @@ def load_conversation_messages(
     for row in rows:
         created = utc_iso(row.created_at)
         if row.role == "user":
-            messages.append(
-                {
-                    "id": f"db-u-{row.id}",
-                    "role": "user",
-                    "text": row.text or "",
-                    "created_at": created,
-                }
-            )
+            atts = [
+                {"url": str(a.get("url") or ""), "category": a.get("category")}
+                for a in _as_list(getattr(row, "attachments_json", None))
+                if isinstance(a, dict) and str(a.get("url") or "").strip()
+            ]
+            msg_u: dict[str, Any] = {
+                "id": f"db-u-{row.id}",
+                "role": "user",
+                "text": row.text or "",
+                "created_at": created,
+            }
+            if atts:
+                msg_u["attachments"] = atts
+            messages.append(msg_u)
             continue
         card = _as_dict(row.card)
         stored_items = [str(item) for item in _as_list(row.card_items) if str(item).strip()]
@@ -987,6 +1013,7 @@ def save_exchange(
     *,
     suggestions: list[Any] | None = None,
     trace_id: int | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> int | None:
     """一轮来回追加入当前 conversation，不覆盖旧记录。"""
     today = today_cn()
@@ -999,6 +1026,7 @@ def save_exchange(
             session_day=today,
             role="user",
             text=user_text,
+            attachments_json=list(attachments) if attachments else None,
         )
     )
     text = ""

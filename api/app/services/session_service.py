@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
-from typing import Optional
+import threading
+import time
+from typing import Any, Iterator, Optional
 
 from fastapi import HTTPException
+from sqlalchemy import update as sa_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session
 from sqlmodel import Session, col, or_, select
 
+from app import cache
 from app.models import Exercise, ExerciseStats, MyExercise, TrainingSession, TrainingSetLog, utcnow
 from app.tenancy import current_user_id, get_current_profile
 from app.time_utils import today_cn, utc_iso
@@ -22,6 +28,59 @@ from app.schemas import AdoptRequest, DraftItemIn, SessionInsightOut, SessionOut
 from app.services.insight_service import prepare_pending_insight
 from app.services.nutrition_calc import estimate_session_kcal_range
 from app.taxonomy import canonicalize_exercise
+
+_DAY_LOCKS_GUARD = threading.Lock()
+_DAY_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_day_lock(key: str) -> threading.Lock:
+    with _DAY_LOCKS_GUARD:
+        lock = _DAY_LOCKS.get(key)
+        if lock is None:
+            if len(_DAY_LOCKS) > 512:
+                for k, lk in list(_DAY_LOCKS.items()):
+                    if not lk.locked():
+                        _DAY_LOCKS.pop(k, None)
+            lock = threading.Lock()
+            _DAY_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def _day_session_lock(uid: int | None, day: date) -> Iterator[None]:
+    """同用户同日写操作互斥锁（进程内锁 + Redis 分布式锁），防止并发双建活跃场次。"""
+    key = f"{uid if uid is not None else 'anon'}:{day.isoformat()}"
+    local_lock = _get_day_lock(key)
+    redis_key = f"lock:session_day:{key}"
+    local_lock.acquire()
+    acquired_dist = False
+    try:
+        for attempt in range(4):
+            if cache.acquire_lock(redis_key, ttl_sec=10):
+                acquired_dist = True
+                break
+            if attempt < 3:
+                time.sleep(0.08)
+        if not acquired_dist:
+            raise HTTPException(status_code=409, detail="正在更新今日训练，请稍后再试")
+        yield
+    finally:
+        if acquired_dist:
+            cache.release_lock(redis_key)
+        local_lock.release()
+
+
+def _ensure_my_exercise(session: Session, name: str, muscle: str) -> None:
+    """并发安全地写入全局动作字典（使用 SAVEPOINT 捕获唯一冲突，不回滚外层事务）。"""
+    existing = session.exec(select(MyExercise).where(MyExercise.name == name)).first()
+    if existing:
+        return
+    try:
+        with session.begin_nested():
+            session.add(MyExercise(name=name, muscle=muscle or "全身"))
+            session.flush()
+    except IntegrityError:
+        pass
 
 
 def _sets_for_item(item: DraftItemIn) -> int:
@@ -216,36 +275,38 @@ def get_today_active(session: Session, day: date | None = None) -> Optional[Sess
 def mark_rest_today(session: Session, day: date | None = None) -> SessionOut:
     """记今天休息：source=rest、status=done、0 组。已有正式训练完成则拒绝。"""
     day = day or today_cn()
-    existing = session.exec(
-        _sessions_q()
-        .where(TrainingSession.session_date == day)
-        .where(or_(TrainingSession.status == "active", TrainingSession.status == "done"))
-        .order_by(col(TrainingSession.id).desc())
-    ).first()
-    if existing and existing.source == "rest" and existing.status == "done":
-        return session_to_out(existing, [])
-    if existing and existing.status == "done" and existing.source != "rest":
-        raise HTTPException(status_code=409, detail="今日已有训练记录，不能再记成休息日")
-    if existing and existing.status == "active":
-        abandon_today_active(session, day)
-        session.commit()
+    uid = current_user_id()
+    with _day_session_lock(uid, day):
+        existing = session.exec(
+            _sessions_q()
+            .where(TrainingSession.session_date == day)
+            .where(or_(TrainingSession.status == "active", TrainingSession.status == "done"))
+            .order_by(col(TrainingSession.id).desc())
+        ).first()
+        if existing and existing.source == "rest" and existing.status == "done":
+            return session_to_out(existing, [])
+        if existing and existing.status == "done" and existing.source != "rest":
+            raise HTTPException(status_code=409, detail="今日已有训练记录，不能再记成休息日")
+        if existing and existing.status == "active":
+            abandon_today_active(session, day)
+            session.commit()
 
-    sess = TrainingSession(
-        user_id=current_user_id(),
-        session_date=day,
-        split_label="休息",
-        source="rest",
-        status="done",
-        total_volume=0,
-        session_outcome="休息",
-        summary="今天记为休息日。",
-        duration_seconds=0,
-        duration_minutes=0,
-    )
-    session.add(sess)
-    session.commit()
-    session.refresh(sess)
-    return session_to_out(sess, [])
+        sess = TrainingSession(
+            user_id=uid,
+            session_date=day,
+            split_label="休息",
+            source="rest",
+            status="done",
+            total_volume=0,
+            session_outcome="休息",
+            summary="今天记为休息日。",
+            duration_seconds=0,
+            duration_minutes=0,
+        )
+        session.add(sess)
+        session.commit()
+        session.refresh(sess)
+        return session_to_out(sess, [])
 
 
 def abandon_today_active(session: Session, day: date) -> None:
@@ -314,59 +375,56 @@ def add_exercise_to_today(
     n_sets = max(1, min(int(sets or 3), 12))
     target_reps = (reps or "8-12").strip() or "8-12"
 
-    sess = session.exec(
-        _sessions_q()
-        .where(TrainingSession.session_date == day)
-        .where(TrainingSession.status == "active")
-        .order_by(col(TrainingSession.id).desc())
-    ).first()
+    uid = current_user_id()
+    with _day_session_lock(uid, day):
+        sess = session.exec(
+            _sessions_q()
+            .where(TrainingSession.session_date == day)
+            .where(TrainingSession.status == "active")
+            .order_by(col(TrainingSession.id).desc())
+        ).first()
 
-    if not sess:
-        sess = TrainingSession(
-            user_id=current_user_id(),
-            session_date=day,
-            split_label="加练",
-            source="adopted",
-            status="active",
-        )
-        session.add(sess)
+        if not sess:
+            sess = TrainingSession(
+                user_id=uid,
+                session_date=day,
+                split_label="加练",
+                source="adopted",
+                status="active",
+            )
+            session.add(sess)
+            session.commit()
+            session.refresh(sess)
+            next_order = 1
+        else:
+            existing_sets = list(
+                session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all()
+            )
+            next_order = max((s.exercise_order or 0 for s in existing_sets), default=0) + 1
+
+        _ensure_my_exercise(session, exercise_name, muscle)
+
+        new_rows: list[TrainingSetLog] = []
+        for i in range(1, n_sets + 1):
+            row = TrainingSetLog(
+                session_id=sess.id or 0,
+                exercise_name=exercise_name,
+                exercise_id=ex.id if ex else None,
+                muscle=muscle,
+                exercise_order=next_order,
+                set_index=i,
+                target_reps=target_reps,
+                target_weight=weight,
+                actual_weight=weight,
+            )
+            session.add(row)
+            new_rows.append(row)
         session.commit()
+        for row in new_rows:
+            session.refresh(row)
         session.refresh(sess)
-        next_order = 1
-        existing_sets: list[TrainingSetLog] = []
-    else:
-        existing_sets = list(
-            session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all()
-        )
-        next_order = max((s.exercise_order or 0 for s in existing_sets), default=0) + 1
-
-    existing_mine = session.exec(select(MyExercise).where(MyExercise.name == exercise_name)).first()
-    if not existing_mine:
-        session.add(MyExercise(name=exercise_name, muscle=muscle))
-
-    new_rows: list[TrainingSetLog] = []
-    for i in range(1, n_sets + 1):
-        row = TrainingSetLog(
-            session_id=sess.id or 0,
-            exercise_name=exercise_name,
-            exercise_id=ex.id if ex else None,
-            muscle=muscle,
-            exercise_order=next_order,
-            set_index=i,
-            target_reps=target_reps,
-            target_weight=weight,
-            actual_weight=weight,
-        )
-        session.add(row)
-        new_rows.append(row)
-    session.commit()
-    for row in new_rows:
-        session.refresh(row)
-    session.refresh(sess)
-    all_sets = existing_sets + new_rows if existing_sets else new_rows
-    # re-fetch to include any concurrent rows
-    all_sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
-    return session_to_out(sess, all_sets)
+        all_sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
+        return session_to_out(sess, all_sets)
 
 
 def adopt_draft(session: Session, body: AdoptRequest) -> SessionOut:
@@ -376,112 +434,111 @@ def adopt_draft(session: Session, body: AdoptRequest) -> SessionOut:
     if not selected:
         selected = list(body.items)
 
-    append_today = bool(body.append_today)
-    if offset == 1:
-        # 设为明日待练：仅替换明日待练，绝不覆盖今日进行中或已完成记录
-        abandon_today_active(session, day)
-    elif append_today:
-        # 追加第 2 练：保留已完成；覆盖未完成仍走 replace 分支
-        # 若仍有 active，先强行清掉再开新场（不并行两条 active）
-        abandon_today_active(session, day)
-    else:
-        if body.replace_today and today_has_done(session, day) and not body.force_replace_done:
-            raise HTTPException(
-                status_code=409,
-                detail="今日训练已完成。若要再开一场请用 append_today；若要覆盖重来请确认 force_replace_done。",
-            )
-
-        if body.replace_today:
+    uid = current_user_id()
+    with _day_session_lock(uid, day):
+        append_today = bool(body.append_today)
+        if offset == 1:
+            # 设为明日待练：仅替换明日待练，绝不覆盖今日进行中或已完成记录
             abandon_today_active(session, day)
-            if body.force_replace_done:
-                abandon_today_done(session, day)
-
-    split = body.split_label
-    if not split and "·" in body.title:
-        split = body.title.split("·", 1)[-1].strip()
-
-    plan_type = body.plan_type
-    if not plan_type and body.plan_template_id:
-        plan_type = "framework"
-    quote = (body.coach_quote or "").strip() or None
-    if quote and len(quote) > 200:
-        quote = quote[:200]
-    sess = TrainingSession(
-        user_id=current_user_id(),
-        session_date=day,
-        split_label=split,
-        source="adopted",
-        status="active",
-        note=quote,
-        plan_template_id=body.plan_template_id,
-        plan_block_id=body.plan_block_id,
-        plan_type=plan_type,
-    )
-    session.add(sess)
-    session.commit()
-    session.refresh(sess)
-
-    from app.services.public_catalog import resolve_by_names
-
-    set_rows: list[TrainingSetLog] = []
-    name_ids = resolve_by_names(session, [canonicalize_exercise(it.title) for it in selected])
-    for order, item in enumerate(selected, start=1):
-        name = canonicalize_exercise(item.title)
-        muscle = _muscle_for_item(item)
-        n_sets = _sets_for_item(item)
-        warmup_n = _warmup_sets_for_item(item)
-        weight = _weight_for_item(item)
-        reps = _reps_for_item(item)
-        meta = item.meta if isinstance(getattr(item, "meta", None), dict) else {}
-        eid = meta.get("exercise_id") if isinstance(meta, dict) else None
-        if not isinstance(eid, str) or not eid.strip():
-            hit = name_ids.get(name) or name_ids.get(item.title)
-            eid = hit.get("id") if isinstance(hit, dict) else None
+        elif append_today:
+            # 追加第 2 练：保留已完成；覆盖未完成仍走 replace 分支
+            # 若仍有 active，先强行清掉再开新场（不并行两条 active）
+            abandon_today_active(session, day)
         else:
-            eid = eid.strip()
-        # seed MyExercise
-        existing = session.exec(select(MyExercise).where(MyExercise.name == name)).first()
-        if not existing:
-            session.add(MyExercise(name=name, muscle=muscle or "全身"))
-        set_index = 1
-        for _ in range(warmup_n):
-            row = TrainingSetLog(
-                session_id=sess.id or 0,
-                exercise_name=name,
-                exercise_id=eid,
-                muscle=muscle,
-                exercise_order=order,
-                set_index=set_index,
-                target_reps=reps,
-                target_weight=weight,
-                actual_weight=weight,
-                is_warmup=True,
-            )
-            session.add(row)
-            set_rows.append(row)
-            set_index += 1
-        for _ in range(n_sets):
-            row = TrainingSetLog(
-                session_id=sess.id or 0,
-                exercise_name=name,
-                exercise_id=eid,
-                muscle=muscle,
-                exercise_order=order,
-                set_index=set_index,
-                target_reps=reps,
-                target_weight=weight,
-                actual_weight=weight,
-                is_warmup=False,
-            )
-            session.add(row)
-            set_rows.append(row)
-            set_index += 1
+            if body.replace_today and today_has_done(session, day) and not body.force_replace_done:
+                raise HTTPException(
+                    status_code=409,
+                    detail="今日训练已完成。若要再开一场请用 append_today；若要覆盖重来请确认 force_replace_done。",
+                )
 
-    session.commit()
-    for r in set_rows:
-        session.refresh(r)
-    session.refresh(sess)
-    return session_to_out(sess, set_rows)
+            if body.replace_today:
+                abandon_today_active(session, day)
+                if body.force_replace_done:
+                    abandon_today_done(session, day)
+
+        split = body.split_label
+        if not split and "·" in body.title:
+            split = body.title.split("·", 1)[-1].strip()
+
+        plan_type = body.plan_type
+        if not plan_type and body.plan_template_id:
+            plan_type = "framework"
+        quote = (body.coach_quote or "").strip() or None
+        if quote and len(quote) > 200:
+            quote = quote[:200]
+        sess = TrainingSession(
+            user_id=uid,
+            session_date=day,
+            split_label=split,
+            source="adopted",
+            status="active",
+            note=quote,
+            plan_template_id=body.plan_template_id,
+            plan_block_id=body.plan_block_id,
+            plan_type=plan_type,
+        )
+        session.add(sess)
+        session.commit()
+        session.refresh(sess)
+
+        from app.services.public_catalog import resolve_by_names
+
+        set_rows: list[TrainingSetLog] = []
+        name_ids = resolve_by_names(session, [canonicalize_exercise(it.title) for it in selected])
+        for order, item in enumerate(selected, start=1):
+            name = canonicalize_exercise(item.title)
+            muscle = _muscle_for_item(item)
+            n_sets = _sets_for_item(item)
+            warmup_n = _warmup_sets_for_item(item)
+            weight = _weight_for_item(item)
+            reps = _reps_for_item(item)
+            meta = item.meta if isinstance(getattr(item, "meta", None), dict) else {}
+            eid = meta.get("exercise_id") if isinstance(meta, dict) else None
+            if not isinstance(eid, str) or not eid.strip():
+                hit = name_ids.get(name) or name_ids.get(item.title)
+                eid = hit.get("id") if isinstance(hit, dict) else None
+            else:
+                eid = eid.strip()
+            _ensure_my_exercise(session, name, muscle or "全身")
+            set_index = 1
+            for _ in range(warmup_n):
+                row = TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=name,
+                    exercise_id=eid,
+                    muscle=muscle,
+                    exercise_order=order,
+                    set_index=set_index,
+                    target_reps=reps,
+                    target_weight=weight,
+                    actual_weight=weight,
+                    is_warmup=True,
+                )
+                session.add(row)
+                set_rows.append(row)
+                set_index += 1
+            for _ in range(n_sets):
+                row = TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=name,
+                    exercise_id=eid,
+                    muscle=muscle,
+                    exercise_order=order,
+                    set_index=set_index,
+                    target_reps=reps,
+                    target_weight=weight,
+                    actual_weight=weight,
+                    is_warmup=False,
+                )
+                session.add(row)
+                set_rows.append(row)
+                set_index += 1
+
+        session.commit()
+        for r in set_rows:
+            session.refresh(r)
+        session.refresh(sess)
+        return session_to_out(sess, set_rows)
 
 
 def reorder_exercises(session: Session, session_id: int, names: list[str]) -> SessionOut:
@@ -515,7 +572,9 @@ def patch_set(session: Session, set_id: int, body: SetPatch) -> SetOut:
     row = session.get(TrainingSetLog, set_id)
     if not row:
         raise KeyError("set not found")
-    _assert_session_owner(session.get(TrainingSession, row.session_id))
+    sess = _assert_session_owner(session.get(TrainingSession, row.session_id))
+    if sess.status in ("done", "abandoned"):
+        raise ValueError("已结束的训练场次不可修改组记录")
     fields = body.model_fields_set
     if "completed" in fields and body.completed is not None:
         row.completed = body.completed
@@ -717,15 +776,36 @@ def set_exercise_feedback(
     return session_to_out(sess, refreshed)
 
 
-def complete_session(
+def complete_session_checked(
     session: Session,
     session_id: int,
     duration_minutes: int | None = None,
-) -> SessionOut:
+) -> tuple[SessionOut, bool]:
+    """原子 CAS 结算，返回 (SessionOut, is_first_complete)。仅赢家推进状态与统计。"""
     sess = _assert_session_owner(session.get(TrainingSession, session_id))
     if sess.status == "abandoned" or sess.source == "rest":
         raise ValueError("cannot complete abandoned or rest session")
     owner_uid = sess.user_id if sess.user_id is not None else current_user_id()
+
+    # 原子 CAS 判定首次结算：仅允许 draft/active 推进到 done（排除 abandoned 与已 done 竞态），
+    # 彻底防止并发覆盖 duration_minutes 或重复触发 ExerciseStats/Insight 写入。
+    cas_stmt = (
+        sa_update(TrainingSession)
+        .where(TrainingSession.id == session_id)
+        .where(col(TrainingSession.status).in_(["draft", "active"]))
+    )
+    if owner_uid is not None:
+        cas_stmt = cas_stmt.where(TrainingSession.user_id == owner_uid)
+    cas_res = session.execute(cas_stmt.values(status="done"))
+    first_complete = int(cas_res.rowcount or 0) == 1
+    if not first_complete:
+        session.commit()
+        session.refresh(sess)
+        if sess.status == "abandoned":
+            raise ValueError("cannot complete abandoned or rest session")
+        sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
+        return session_to_out(sess, sets), False
+
     sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
     by_name: dict[str, list[TrainingSetLog]] = {}
     for s in sets:
@@ -739,16 +819,14 @@ def complete_session(
         recompute_stats_for_exercise(session, name, session_sets=group, uid=owner_uid)
     volume = session_volume(sets)
     session_outcome = judge_session([o for _, o in outcomes])
-    already_done = sess.status == "done"
-    if not already_done:
-        seconds = _freeze_timer(sess)
-        if duration_minutes is not None:
-            sess.duration_seconds = int(duration_minutes) * 60
-            sess.duration_minutes = int(duration_minutes)
-            sess.duration_source = "manual"
-        else:
-            sess.duration_minutes = minutes_from_seconds(seconds)
-            sess.duration_source = "timer" if sess.duration_minutes else None
+    seconds = _freeze_timer(sess)
+    if duration_minutes is not None:
+        sess.duration_seconds = int(duration_minutes) * 60
+        sess.duration_minutes = int(duration_minutes)
+        sess.duration_source = "manual"
+    else:
+        sess.duration_minutes = minutes_from_seconds(seconds)
+        sess.duration_source = "timer" if sess.duration_minutes else None
     recorded_minutes = sess.duration_minutes
     groups = [(name, outcome, by_name[name]) for name, outcome in outcomes]
     sess.total_volume = volume
@@ -757,7 +835,6 @@ def complete_session(
     session.add(sess)
     session.flush()
 
-    owner_uid = sess.user_id if sess.user_id is not None else current_user_id()
     insight = prepare_pending_insight(session, session_id, uid=owner_uid)
     sess.insight_json = insight
     headline = str(insight.get("headline") or "").strip() if isinstance(insight, dict) else ""
@@ -766,7 +843,16 @@ def complete_session(
     session.commit()
     session.refresh(sess)
     sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
-    return session_to_out(sess, sets)
+    return session_to_out(sess, sets), True
+
+
+def complete_session(
+    session: Session,
+    session_id: int,
+    duration_minutes: int | None = None,
+) -> SessionOut:
+    out, _ = complete_session_checked(session, session_id, duration_minutes=duration_minutes)
+    return out
 
 
 def get_tomorrow_active(session: Session) -> Optional[SessionOut]:
@@ -792,28 +878,30 @@ def promote_session_to_today(
     force_replace_done: bool = False,
 ) -> SessionOut:
     """将明日待练提前挪到今天开练（沿用今日冲突保护）。"""
-    sess = _assert_session_owner(session.get(TrainingSession, session_id))
-    if sess.status != "active":
-        raise HTTPException(status_code=400, detail="只能将待练场次提前到今天")
     today = today_cn()
-    if sess.session_date != today:
-        if append_today:
-            abandon_today_active(session, today)
-        else:
-            if today_has_done(session, today) and not force_replace_done:
-                raise HTTPException(
-                    status_code=409,
-                    detail="今日训练已完成。若要再开一场请用 append_today；若要覆盖重来请确认 force_replace_done。",
-                )
-            abandon_today_active(session, today)
-            if force_replace_done:
-                abandon_today_done(session, today)
-        sess.session_date = today
-        session.add(sess)
-        session.commit()
-        session.refresh(sess)
-    sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
-    return session_to_out(sess, sets)
+    uid = current_user_id()
+    with _day_session_lock(uid, today):
+        sess = _assert_session_owner(session.get(TrainingSession, session_id))
+        if sess.status != "active":
+            raise HTTPException(status_code=400, detail="只能将待练场次提前到今天")
+        if sess.session_date != today:
+            if append_today:
+                abandon_today_active(session, today)
+            else:
+                if today_has_done(session, today) and not force_replace_done:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="今日训练已完成。若要再开一场请用 append_today；若要覆盖重来请确认 force_replace_done。",
+                    )
+                abandon_today_active(session, today)
+                if force_replace_done:
+                    abandon_today_done(session, today)
+            sess.session_date = today
+            session.add(sess)
+            session.commit()
+            session.refresh(sess)
+        sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == sess.id)).all())
+        return session_to_out(sess, sets)
 
 
 def abandon_session_by_id(session: Session, session_id: int) -> None:

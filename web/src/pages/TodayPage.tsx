@@ -228,6 +228,14 @@ export function TodayPage() {
   useScreenWakeLock(Boolean(running && !sessionAllSetsDone));
 
   useEffect(() => {
+    if (!local) return;
+    const doneIds = local.sets.filter((s) => s.completed && !s.is_warmup).map((s) => s.id);
+    if (doneIds.length > 0) {
+      useRestTimerStore.getState().seedTriggeredSets(local.id, doneIds);
+    }
+  }, [local?.id]);
+
+  useEffect(() => {
     if (isLoading) return;
     const rt = useRestTimerStore.getState();
     if (rt.phase === "idle") return;
@@ -329,8 +337,9 @@ export function TodayPage() {
           !targetRow.is_warmup
         ) {
           const prefs = usePreferencesStore.getState();
-          if (prefs.autoRestTimer) {
-            useRestTimerStore.getState().start(prefs.defaultRestSec, local.id, setId);
+          const rt = useRestTimerStore.getState();
+          if (prefs.autoRestTimer && !rt.hasTriggeredSet(local.id, setId)) {
+            rt.start(prefs.defaultRestSec, local.id, setId);
           }
         }
       }
@@ -407,8 +416,9 @@ export function TodayPage() {
         });
         void qc.invalidateQueries({ queryKey: ["training-sessions"] });
       } catch (e) {
-        if (body.completed === true && useRestTimerStore.getState().triggerSetId === setId) {
+        if (body.completed === true && local && useRestTimerStore.getState().triggerSetId === setId) {
           useRestTimerStore.getState().dismiss();
+          useRestTimerStore.getState().unmarkTriggeredSet(local.id, setId);
         }
         void refetch();
         throw e;
@@ -490,7 +500,7 @@ export function TodayPage() {
       void qc.invalidateQueries({ queryKey: ["plans-following"] });
       void qc.invalidateQueries({ queryKey: ["training-report"] });
       void qc.invalidateQueries({ queryKey: ["exercise-history"] });
-      useRestTimerStore.getState().dismiss();
+      useRestTimerStore.getState().dismiss({ clearSeen: true });
       void hapticSuccess();
       navigate("/recap");
     } catch (e) {

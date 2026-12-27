@@ -14,6 +14,43 @@ const FOREGROUND_GRACE_MS = 4000;
 /** 前台临近归零前主动取消原生通知，防止前台横幅 + 震动双重提醒 */
 const PRE_CANCEL_LEAD_MS = 700;
 const STORAGE_KEY = "gym_rest_timer_v1";
+const SEEN_SETS_KEY = "gym_rest_timer_seen_v1";
+
+type PersistedSeenSets = {
+  sessionId: number;
+  setIds: number[];
+};
+
+function loadSeenSets(): PersistedSeenSets | null {
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(SEEN_SETS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedSeenSets>;
+    if (typeof parsed.sessionId !== "number" || !Array.isArray(parsed.setIds)) {
+      return null;
+    }
+    return {
+      sessionId: parsed.sessionId,
+      setIds: parsed.setIds.filter((x): x is number => typeof x === "number").slice(-200),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistSeenSets(data: PersistedSeenSets | null): void {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    if (!data) {
+      sessionStorage.removeItem(SEEN_SETS_KEY);
+    } else {
+      sessionStorage.setItem(SEEN_SETS_KEY, JSON.stringify(data));
+    }
+  } catch {
+    /* 静默忽略 */
+  }
+}
 
 type PersistedRestTimer = {
   sessionId: number | null;
@@ -69,14 +106,20 @@ type RestTimerState = {
   totalSec: number;
   targetEndMs: number | null;
   doneUntilMs: number | null;
+  seenSessionId: number | null;
+  seenSetIds: number[];
   start: (sec: number, sessionId?: number | null, triggerSetId?: number | null) => void;
   adjust: (deltaSec: number) => void;
-  dismiss: () => void;
+  dismiss: (opts?: { clearSeen?: boolean }) => void;
+  hasTriggeredSet: (sessionId: number, setId: number) => boolean;
+  seedTriggeredSets: (sessionId: number, setIds: number[]) => void;
+  unmarkTriggeredSet: (sessionId: number, setId: number) => void;
   /** 校验当前时间：触发到点震动/绿闪或自动收起。返回 true 表示刚触发前台到点 */
   syncTick: (now?: number, isForeground?: boolean) => boolean;
 };
 
 const initial = loadPersisted();
+const initialSeen = loadSeenSets();
 
 export const useRestTimerStore = create<RestTimerState>((set, get) => ({
   phase: initial.phase ?? "idle",
@@ -85,12 +128,25 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
   totalSec: initial.totalSec ?? 90,
   targetEndMs: initial.targetEndMs ?? null,
   doneUntilMs: null,
+  seenSessionId: initialSeen?.sessionId ?? null,
+  seenSetIds: initialSeen?.setIds ?? [],
 
   start: (sec, sessionId = null, triggerSetId = null) => {
     if (!Number.isFinite(sec)) return;
     const safeSec = Math.max(5, Math.round(sec));
     const endMs = Date.now() + safeSec * 1000;
     preCancelledEndMs = null;
+    const cur = get();
+    let nextSeenSessionId = cur.seenSessionId;
+    let nextSeenSetIds = cur.seenSetIds;
+    if (sessionId != null && triggerSetId != null) {
+      const base = cur.seenSessionId === sessionId ? cur.seenSetIds : [];
+      nextSeenSessionId = sessionId;
+      nextSeenSetIds = base.includes(triggerSetId)
+        ? base
+        : [...base, triggerSetId].slice(-200);
+      persistSeenSets({ sessionId, setIds: nextSeenSetIds });
+    }
     set({
       phase: "running",
       sessionId,
@@ -98,6 +154,8 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
       totalSec: safeSec,
       targetEndMs: endMs,
       doneUntilMs: null,
+      seenSessionId: nextSeenSessionId,
+      seenSetIds: nextSeenSetIds,
     });
     persistRunning({ sessionId, triggerSetId, totalSec: safeSec, targetEndMs: endMs });
     // start 不防抖：用户勾完一组立刻锁屏也能稳稳挂上原生通知
@@ -130,20 +188,51 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
     void scheduleRestNotification(nextEndMs);
   },
 
-  dismiss: () => {
+  dismiss: (opts) => {
     const cur = get();
     preCancelledEndMs = null;
     persistRunning(null);
-    if (cur.phase !== "idle" || cur.targetEndMs != null || cur.triggerSetId != null) {
+    if (opts?.clearSeen) {
+      persistSeenSets(null);
+    }
+    if (
+      cur.phase !== "idle" ||
+      cur.targetEndMs != null ||
+      cur.triggerSetId != null ||
+      (opts?.clearSeen && (cur.seenSessionId != null || cur.seenSetIds.length > 0))
+    ) {
       set({
         phase: "idle",
         sessionId: null,
         triggerSetId: null,
         targetEndMs: null,
         doneUntilMs: null,
+        ...(opts?.clearSeen ? { seenSessionId: null, seenSetIds: [] } : {}),
       });
     }
     void cancelRestNotification();
+  },
+
+  hasTriggeredSet: (sessionId, setId) => {
+    const cur = get();
+    return cur.seenSessionId === sessionId && cur.seenSetIds.includes(setId);
+  },
+
+  seedTriggeredSets: (sessionId, setIds) => {
+    const cur = get();
+    const base = cur.seenSessionId === sessionId ? cur.seenSetIds : [];
+    const merged = Array.from(new Set([...base, ...setIds])).slice(-200);
+    if (cur.seenSessionId === sessionId && merged.length === cur.seenSetIds.length) return;
+    persistSeenSets({ sessionId, setIds: merged });
+    set({ seenSessionId: sessionId, seenSetIds: merged });
+  },
+
+  unmarkTriggeredSet: (sessionId, setId) => {
+    const cur = get();
+    if (cur.seenSessionId !== sessionId || !cur.seenSetIds.includes(setId)) return;
+    const next = cur.seenSetIds.filter((id) => id !== setId);
+    persistSeenSets({ sessionId, setIds: next });
+    set({ seenSetIds: next });
   },
 
   syncTick: (now = Date.now(), isForeground = true) => {

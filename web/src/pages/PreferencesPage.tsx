@@ -8,6 +8,7 @@ import {
   usePreferencesStore,
   type WeightUnit,
 } from "../store/preferences";
+import { useRestTimerStore } from "../store/restTimer";
 import { feedbackError, toast } from "../feedback";
 
 const THEMES: { id: Skin; label: string; sub: string }[] = SKIN_LIST.map((id) => ({
@@ -145,7 +146,13 @@ export function PreferencesPage({ onResetOnboarding }: Props) {
               role="switch"
               aria-checked={autoRestTimer}
               aria-label="自动开启组间倒计时"
-              onClick={() => setAutoRestTimer(!autoRestTimer)}
+              onClick={() => {
+                const next = !autoRestTimer;
+                setAutoRestTimer(next);
+                if (!next) {
+                  useRestTimerStore.getState().dismiss();
+                }
+              }}
               className={`pressable relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
                 autoRestTimer
                   ? "border-accent/60 bg-[var(--accent-primary)]"

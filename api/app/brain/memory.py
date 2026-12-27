@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -340,6 +341,25 @@ def profile_should_include_nutrition(intent: Intent | None) -> bool:
     return False
 
 
+def profile_should_include_body_metrics(intent: Intent | None) -> bool:
+    """仅分析、营养、减脂或个人决策场景按需注入目标体重与 30 天内新鲜体脂/腰围；普通排课/讲解/闲聊不注。"""
+    if intent is None:
+        return False
+    params = intent.params or {}
+    if str(params.get("domain") or "") == "nutrition":
+        return True
+    if str(params.get("qa_kind") or "") == "decide":
+        return True
+    if str(params.get("topic") or "") == "analysis":
+        return True
+    caps = params.get("capabilities") or []
+    if isinstance(caps, list) and any(str(c) in ("nutrition", "analysis") for c in caps):
+        return True
+    if params.get("goal") == "减脂":
+        return True
+    return False
+
+
 def format_profile_for_llm(
     profile: Profile | None,
     *,
@@ -347,6 +367,7 @@ def format_profile_for_llm(
     session: Session | None = None,
     target_muscles: list[str] | None = None,
     include_nutrition: bool = True,
+    include_body_metrics: bool = False,
 ) -> str:
     """档案数据本身。字段怎么用写在系统提示词里，不放进用户消息。"""
     del modalities  # 课型不再决定档案里藏哪些字段
@@ -382,6 +403,13 @@ def format_profile_for_llm(
         parts.append(f"身高：{profile.height_cm:g}cm")
     if profile.weight_kg is not None:
         parts.append(f"体重：{profile.weight_kg:g}kg")
+    raw_target_w = getattr(profile, "target_weight_kg", None)
+    if raw_target_w is not None and math.isfinite(float(raw_target_w)) and float(raw_target_w) > 0:
+        parts.append(f"目标体重：{float(raw_target_w):g}kg")
+    if include_body_metrics:
+        from app.services.body_metrics_service import format_body_metrics_for_llm
+
+        parts.extend(format_body_metrics_for_llm(session, profile, include_target_weight=False))
     raw_minutes = getattr(profile, "session_minutes", None)
     if raw_minutes is not None:
         parts.append(f"单次约：{int(raw_minutes)}分钟")
@@ -404,6 +432,7 @@ def build_profile_summary(
     session: Session | None = None,
     target_muscles: list[str] | None = None,
     include_nutrition: bool = True,
+    include_body_metrics: bool = False,
 ) -> str:
     """兼容旧调用；实际拼进提示词时优先用 format_profile_for_llm。"""
     return format_profile_for_llm(
@@ -412,6 +441,7 @@ def build_profile_summary(
         session=session,
         target_muscles=target_muscles,
         include_nutrition=include_nutrition,
+        include_body_metrics=include_body_metrics,
     )
 
 
@@ -1146,6 +1176,7 @@ def assemble_memory(
         session=session,
         target_muscles=list(intent.muscles or []) or None,
         include_nutrition=profile_should_include_nutrition(intent),
+        include_body_metrics=profile_should_include_body_metrics(intent),
     )
     derived: list[str] = []
     logs: list[str] = []

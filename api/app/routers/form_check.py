@@ -36,6 +36,7 @@ from app.form_check.storage_ext import (
     create_presigned_put_url,
     delete_object,
     object_exists,
+    object_size_or_none,
     storage_backend,
     write_object_async_stream,
 )
@@ -281,7 +282,7 @@ def upload_intent(
         session.add(task)
         session.commit()
         session.refresh(task)
-        task.source_object_key = f"form-check/{user.id}/{task.id}/source{suffix}"
+        task.source_object_key = f"form-check/raw/{user.id}/{task.id}/source{suffix}"
         session.add(task)
         session.commit()
 
@@ -331,8 +332,24 @@ def submit_task(
     task = _owned(session, task_id, user.id)
     if task.status != "uploading":
         raise HTTPException(status_code=400, detail="这条记录已经提交过了")
-    if not object_exists(task.source_object_key):
+    actual_bytes = object_size_or_none(task.source_object_key)
+    if actual_bytes is None:
         raise HTTPException(status_code=400, detail="还没有收到视频，请重新上传")
+    max_bytes = int(settings.form_check_max_bytes)
+    if actual_bytes <= 0 or actual_bytes > max_bytes:
+        delete_object(task.source_object_key)
+        task.status = "failed"
+        task.error_code = "file_too_large" if actual_bytes > max_bytes else "empty_file"
+        task.error_message = (
+            "视频超过 310MB，请先压缩或裁短后再传"
+            if actual_bytes > max_bytes
+            else "视频文件为空，请重新上传"
+        )
+        task.completed_at = utcnow()
+        session.add(task)
+        session.commit()
+        release_user_lock(user.id)
+        raise HTTPException(status_code=400, detail=task.error_message)
     if _pending_count(session) > queue_limit():
         raise HTTPException(status_code=429, detail="当前分析高峰，请 2 分钟后再试")
     if not consume_quota(user.id):

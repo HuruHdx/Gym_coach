@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlmodel import Session, col, or_, select
 
+from app import cache
 from app.brain.llm import TEMPERATURE_COPY, get_llm
 from app.models import ExerciseStats, MyExercise, Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog, utcnow
 from app.services.analytics_service import (
@@ -27,6 +29,25 @@ log = logging.getLogger("gym.report")
 
 _REPORT_GUARD = threading.Lock()
 _REPORT_INFLIGHT: set[str] = set()
+_REPORT_RETRY_LAST: dict[str, float] = {}
+_REPORT_RETRY_COOLDOWN_SEC = 30.0
+
+
+def _allow_report_retry(key: str) -> bool:
+    """限制同一用户同一周期的 retry=True 触发频率（30s 内仅放行 1 次），防刷 LLM。"""
+    if not cache.allow_rate_limit(f"rl:report_retry:{key}", limit=1, window_sec=int(_REPORT_RETRY_COOLDOWN_SEC)):
+        return False
+    now = time.monotonic()
+    with _REPORT_GUARD:
+        last = _REPORT_RETRY_LAST.get(key)
+        if last is not None and (now - last) < _REPORT_RETRY_COOLDOWN_SEC:
+            return False
+        _REPORT_RETRY_LAST[key] = now
+        if len(_REPORT_RETRY_LAST) > 512:
+            cutoff = now - _REPORT_RETRY_COOLDOWN_SEC * 2
+            for k in [kk for kk, ts in _REPORT_RETRY_LAST.items() if ts < cutoff]:
+                _REPORT_RETRY_LAST.pop(k, None)
+    return True
 
 
 def _report_job_key(uid: int | None, period: str, period_key: str) -> str:
@@ -180,6 +201,7 @@ def _rule_period_summary(
 
 async def _generate_ai_summary(
     *,
+    session: Session | None = None,
     profile: Profile | None,
     period_label: str,
     stats: dict[str, Any],
@@ -232,6 +254,10 @@ async def _generate_ai_summary(
         profile_bits.append(f"体重：{float(weight_kg):g}kg")
     if exp_raw:
         profile_bits.append(f"经验：{exp_raw}")
+    if profile is not None:
+        from app.services.body_metrics_service import format_body_metrics_for_llm
+
+        profile_bits.extend(format_body_metrics_for_llm(session, profile))
     prompt = (
         f"周期：{period_label} | {' | '.join(profile_bits)}\n"
         f"汇总：完成 {stats['sessions']} 场（{stats['trained_days']}/{stats['target_days']} 天），"
@@ -271,9 +297,10 @@ async def get_or_build_period_report(
     offset: int = 0,
     retry: bool = False,
     sync_ai: bool = False,
+    _internal: bool = False,
 ) -> dict[str, Any]:
     clean_period = "month" if period == "month" else "week"
-    clean_offset = max(-12, min(0, int(offset)))
+    clean_offset = max(-52, min(0, int(offset)))
     today = today_cn()
     anchor = _shifted_anchor(today, clean_period, clean_offset)
     start, end, _prev_s, _prev_e, _cmp_lbl, span = _period_bounds(anchor, clean_period)
@@ -282,6 +309,11 @@ async def get_or_build_period_report(
     is_sealed = end < today
 
     uid = current_user_id()
+    effective_retry = bool(retry)
+    if effective_retry and not _internal:
+        rkey = _report_job_key(uid, clean_period, pkey)
+        if not _allow_report_retry(rkey):
+            effective_retry = False
     profile = get_current_profile(session)
     weekly_target = profile.days_per_week if profile else 4
     target_days = (
@@ -337,11 +369,11 @@ async def get_or_build_period_report(
             payload["period_label"] = plabel
             payload["is_sealed"] = bool(is_sealed)
             if summary.get("headline") and status != "failed":
-                if not (retry and summary.get("source") == "rule"):
+                if not (effective_retry and summary.get("source") == "rule"):
                     payload["ai_summary"] = summary
                     payload["ai_status"] = "ready"
                     return payload
-            if status == "failed" and _failed_is_cooling(summary) and not retry:
+            if status == "failed" and _failed_is_cooling(summary) and not effective_retry:
                 payload["ai_summary"] = None
                 payload["ai_status"] = "failed"
                 return payload
@@ -442,6 +474,7 @@ async def get_or_build_period_report(
         return payload
 
     ai_summary = await _generate_ai_summary(
+        session=session,
         profile=profile,
         period_label=plabel,
         stats=stats,
@@ -511,7 +544,7 @@ async def run_period_report_background(
     try:
         with Session(bind) as db:
             report = await get_or_build_period_report(
-                db, period=period, offset=offset, retry=True
+                db, period=period, offset=offset, retry=True, _internal=True
             )
             # 若再次进入仍是 pending（锁还在），直接生成并落库
             if report.get("ai_status") == "pending" or report.get("_kick"):
@@ -519,6 +552,7 @@ async def run_period_report_background(
                 profile = get_current_profile(db)
                 try:
                     summary = await _generate_ai_summary(
+                        session=db,
                         profile=profile,
                         period_label=str(report.get("period_label") or ""),
                         stats=dict(report.get("stats") or {}),

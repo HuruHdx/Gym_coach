@@ -723,7 +723,12 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     branch = grounding.get("branch")
     question = state.get("user_text") or ""
 
-    from app.brain.memory import Intent, build_profile_summary, profile_should_include_nutrition
+    from app.brain.memory import (
+        Intent,
+        build_profile_summary,
+        profile_should_include_body_metrics,
+        profile_should_include_nutrition,
+    )
     from app.brain.memory_context import build_worker_context
 
     session = _session()
@@ -773,6 +778,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         profile,
         session=session,
         include_nutrition=profile_should_include_nutrition(intent),
+        include_body_metrics=profile_should_include_body_metrics(intent),
     )
     if branch == "llm":
         is_medical = (

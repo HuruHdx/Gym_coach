@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import mimetypes
+import os
 import shutil
 import tempfile
 import time
 from pathlib import Path
+
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 
@@ -69,23 +73,59 @@ def _clean_key(key: str) -> str:
     return key
 
 
-def _s3_client():
+@lru_cache(maxsize=1)
+def _build_s3_client(
+    endpoint_url: str,
+    access_key_id: str,
+    secret_access_key: str,
+    region_name: str,
+):
     try:
         import boto3
+        from botocore.config import Config
     except ImportError as e:
         raise RuntimeError("STORAGE_BACKEND=s3 需要安装 boto3：pip install boto3") from e
 
+    try:
+        cfg = Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "virtual"},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        )
+    except TypeError:
+        cfg = Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "virtual"},
+        )
+
+    session = boto3.session.Session()
+    return session.client(
+        "s3",
+        endpoint_url=endpoint_url,
+        aws_access_key_id=access_key_id or None,
+        aws_secret_access_key=secret_access_key or None,
+        region_name=region_name or "auto",
+        config=cfg,
+    )
+
+
+def clear_s3_client_cache() -> None:
+    """清空缓存的 S3 客户端（供单测或配置变更重置）。"""
+    _build_s3_client.cache_clear()
+
+
+def _s3_client():
     if not settings.s3_bucket_name:
         raise RuntimeError("S3_BUCKET_NAME 未配置")
     if not settings.s3_endpoint_url:
         raise RuntimeError("S3_ENDPOINT_URL 未配置")
 
-    return boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url,
-        aws_access_key_id=settings.s3_access_key_id or None,
-        aws_secret_access_key=settings.s3_secret_access_key or None,
-        region_name=settings.s3_region or "auto",
+    return _build_s3_client(
+        settings.s3_endpoint_url,
+        settings.s3_access_key_id or "",
+        settings.s3_secret_access_key or "",
+        settings.s3_region or "auto",
     )
 
 
@@ -155,31 +195,46 @@ def object_exists(key: str) -> bool:
     return local_path_for(key).is_file()
 
 
-def object_size(key: str) -> int:
+def object_size_or_none(key: str) -> int | None:
+    """Single-call existence + size probe. Returns None when missing or unreachable."""
     key = _clean_key(key)
     if storage_backend() == "s3":
         client = _s3_client()
-        head = client.head_object(Bucket=settings.s3_bucket_name, Key=key)
-        return int(head.get("ContentLength") or 0)
+        try:
+            head = client.head_object(Bucket=settings.s3_bucket_name, Key=key)
+            return int(head.get("ContentLength") or 0)
+        except Exception:  # noqa: BLE001
+            return None
     path = local_path_for(key)
-    return path.stat().st_size if path.is_file() else 0
+    return path.stat().st_size if path.is_file() else None
+
+
+def object_size(key: str) -> int:
+    size = object_size_or_none(key)
+    return int(size) if size is not None else 0
 
 
 def write_object_stream(key: str, chunks, *, max_bytes: int) -> int:
-    """Stream-write an object. Raises ValueError if size exceeds max_bytes."""
+    """Stream-write an object directly to disk/temp. Raises ValueError if size exceeds max_bytes."""
     key = _clean_key(key)
     written = 0
     if storage_backend() == "s3":
-        buf = bytearray()
-        for chunk in chunks:
-            if not chunk:
-                continue
-            written += len(chunk)
-            if written > max_bytes:
-                raise ValueError("文件超过大小上限")
-            buf.extend(chunk)
-        _save_s3(bytes(buf), key, mimetypes.guess_type(key)[0] or "application/octet-stream")
-        return written
+        fd, raw = tempfile.mkstemp(prefix="fc_up_", suffix=".bin", dir=str(form_check_temp_dir()))
+        tmp = Path(raw)
+        try:
+            os.close(fd)
+            with tmp.open("wb") as fh:
+                for chunk in chunks:
+                    if not chunk:
+                        continue
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ValueError("文件超过大小上限")
+                    fh.write(chunk)
+            save_public_file(tmp, key, mimetypes.guess_type(key)[0] or "application/octet-stream")
+            return written
+        finally:
+            tmp.unlink(missing_ok=True)
 
     dest = local_path_for(key)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -209,8 +264,6 @@ async def write_object_async_stream(key: str, stream, *, max_bytes: int) -> int:
         fd, raw = tempfile.mkstemp(prefix="fc_up_", suffix=".bin", dir=str(form_check_temp_dir()))
         tmp = Path(raw)
         try:
-            import os
-
             os.close(fd)
             with tmp.open("wb") as fh:
                 async for chunk in stream:
@@ -220,7 +273,8 @@ async def write_object_async_stream(key: str, stream, *, max_bytes: int) -> int:
                     if written > max_bytes:
                         raise ValueError("文件超过大小上限")
                     fh.write(chunk)
-            save_public_file(tmp, key, mimetypes.guess_type(key)[0] or "application/octet-stream")
+            ctype = mimetypes.guess_type(key)[0] or "application/octet-stream"
+            await run_in_threadpool(save_public_file, tmp, key, ctype)
             return written
         finally:
             tmp.unlink(missing_ok=True)
@@ -251,8 +305,6 @@ def download_to_temp(key: str, *, suffix: str = "") -> Path:
     fd, raw = tempfile.mkstemp(prefix="gym-fc-", suffix=suffix, dir=str(form_check_temp_dir()))
     path = Path(raw)
     try:
-        import os
-
         os.close(fd)
         if storage_backend() == "s3":
             client = _s3_client()
@@ -315,7 +367,9 @@ def create_presigned_put_url(
             "upload_url": url,
             "upload_headers": {"Content-Type": content_type or "application/octet-stream"},
         }
-    token = upload_token or key
+    token = (upload_token or "").strip()
+    if not token:
+        raise ValueError("local backend requires upload_token")
     return {
         "upload_url": f"/api/form-check/local-upload/{token}",
         "upload_headers": {"Content-Type": content_type or "application/octet-stream"},

@@ -121,6 +121,7 @@ export const KEY_LABELS: Record<CircumferenceKey, string> = {
 
 export type BodyMeasureEntry = {
   id: string;
+  measurementId?: number;
   recorded_at: string;
   key: CircumferenceKey | "body_fat";
   value: number;
@@ -132,7 +133,76 @@ export type UserBodyMetrics = {
   bodyFatEstimated: boolean;
   latest: Partial<Record<CircumferenceKey, number>>;
   entries: BodyMeasureEntry[];
+  migrated_v1?: boolean;
 };
+
+export type BodyMeasurementApiItem = {
+  id: number;
+  measured_at: string;
+  body_fat_pct: number | null;
+  body_fat_source: string | null;
+  measurements: Partial<Record<CircumferenceKey, number>>;
+  created_at: string;
+};
+
+export type BodyMetricsApiResponse = {
+  target_weight_kg: number | null;
+  latest_body_fat_pct: number | null;
+  latest_body_fat_source: string | null;
+  latest_measurements: Partial<Record<CircumferenceKey, number>>;
+  items: BodyMeasurementApiItem[];
+};
+
+export function apiToUserBodyMetrics(res: BodyMetricsApiResponse): UserBodyMetrics {
+  const entries: BodyMeasureEntry[] = [];
+  for (const item of res.items || []) {
+    if (item.body_fat_pct != null) {
+      entries.push({
+        id: `${item.id}-body_fat`,
+        measurementId: item.id,
+        recorded_at: item.measured_at,
+        key: "body_fat",
+        value: item.body_fat_pct,
+      });
+    }
+    const m = item.measurements || {};
+    for (const [k, v] of Object.entries(m)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        entries.push({
+          id: `${item.id}-${k}`,
+          measurementId: item.id,
+          recorded_at: item.measured_at,
+          key: k as CircumferenceKey,
+          value: v,
+        });
+      }
+    }
+  }
+  return {
+    targetWeightKg: res.target_weight_kg ?? null,
+    bodyFatPct: res.latest_body_fat_pct ?? null,
+    bodyFatEstimated: res.latest_body_fat_source === "navy",
+    latest: res.latest_measurements || {},
+    entries,
+    migrated_v1: true,
+  };
+}
+
+export function isBodyMetricsMigrated(userId: number | string | undefined): boolean {
+  try {
+    const raw = localStorage.getItem(storageKey(userId));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<UserBodyMetrics>;
+    return Boolean(parsed.migrated_v1);
+  } catch {
+    return false;
+  }
+}
+
+export function markBodyMetricsMigrated(userId: number | string | undefined): void {
+  const current = loadBodyMetrics(userId);
+  saveBodyMetrics(userId, { ...current, migrated_v1: true });
+}
 
 const EMPTY_METRICS: UserBodyMetrics = {
   targetWeightKg: null,
@@ -157,6 +227,7 @@ export function loadBodyMetrics(userId: number | string | undefined): UserBodyMe
       bodyFatEstimated: Boolean(parsed.bodyFatEstimated),
       latest: parsed.latest && typeof parsed.latest === "object" ? parsed.latest : {},
       entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+      migrated_v1: Boolean(parsed.migrated_v1),
     };
   } catch {
     return { ...EMPTY_METRICS, latest: {}, entries: [] };

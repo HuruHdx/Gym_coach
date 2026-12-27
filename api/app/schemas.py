@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models import Experience, Goal
 
@@ -60,8 +60,9 @@ class NutritionTargetsOut(BaseModel):
 class ProfileCreate(BaseModel):
     goal: Goal = Goal.BULK
     experience: Experience = Experience.NOVICE
-    weight_kg: Optional[float] = Field(default=None, gt=30, lt=300)
-    height_cm: Optional[float] = Field(default=None, gt=100, lt=250)
+    weight_kg: Optional[float] = Field(default=None, gt=20, lt=400, allow_inf_nan=False)
+    target_weight_kg: Optional[float] = Field(default=None, gt=30, lt=300, allow_inf_nan=False)
+    height_cm: Optional[float] = Field(default=None, gt=100, lt=250, allow_inf_nan=False)
     gender: Optional[Literal["男", "女"]] = None
     birth_date: Optional[str] = None
     activity_level: Optional[Literal["sedentary", "light", "moderate", "high"]] = None
@@ -70,15 +71,16 @@ class ProfileCreate(BaseModel):
     injuries: list[str] = Field(default_factory=list)
     preferences: list[str] = Field(default_factory=list)
     avoid_foods: list[str] = Field(default_factory=list)
-    protein_target_g: Optional[float] = None
-    calorie_target: Optional[float] = None
+    protein_target_g: Optional[float] = Field(default=None, allow_inf_nan=False)
+    calorie_target: Optional[float] = Field(default=None, allow_inf_nan=False)
 
 
 class ProfileUpdate(BaseModel):
     goal: Optional[Goal] = None
     experience: Optional[Experience] = None
-    weight_kg: Optional[float] = Field(default=None, gt=30, lt=300)
-    height_cm: Optional[float] = Field(default=None, gt=100, lt=250)
+    weight_kg: Optional[float] = Field(default=None, gt=20, lt=400, allow_inf_nan=False)
+    target_weight_kg: Optional[float] = Field(default=None, gt=30, lt=300, allow_inf_nan=False)
+    height_cm: Optional[float] = Field(default=None, gt=100, lt=250, allow_inf_nan=False)
     gender: Optional[Literal["男", "女"]] = None
     birth_date: Optional[str] = None
     activity_level: Optional[Literal["sedentary", "light", "moderate", "high"]] = None
@@ -95,8 +97,8 @@ class ProfileUpdate(BaseModel):
     avoid_exercises: Optional[list[str]] = None
     avoid_foods_add: list[str] = Field(default_factory=list)
     avoid_foods_remove: list[str] = Field(default_factory=list)
-    protein_target_g: Optional[float] = None
-    calorie_target: Optional[float] = None
+    protein_target_g: Optional[float] = Field(default=None, allow_inf_nan=False)
+    calorie_target: Optional[float] = Field(default=None, allow_inf_nan=False)
 
 
 class ProfileOut(BaseModel):
@@ -104,6 +106,7 @@ class ProfileOut(BaseModel):
     goal: Goal
     experience: Experience
     weight_kg: Optional[float]
+    target_weight_kg: Optional[float] = None
     height_cm: Optional[float]
     gender: Optional[str] = None
     birth_date: Optional[str] = None
@@ -122,12 +125,49 @@ class ProfileOut(BaseModel):
 
 
 class WeightLogIn(BaseModel):
-    weight_kg: float = Field(gt=30, lt=300)
+    weight_kg: float = Field(gt=20, lt=400, allow_inf_nan=False)
 
 
 class WeightPoint(BaseModel):
     weight_kg: float
     recorded_at: datetime
+
+
+class BodyMeasurementCreate(BaseModel):
+    measured_at: Optional[datetime] = None
+    body_fat_pct: Optional[float] = Field(default=None, ge=3, le=69, allow_inf_nan=False)
+    body_fat_source: Optional[Literal["manual", "navy"]] = None
+    measurements: dict[str, float] = Field(default_factory=dict)
+
+
+class BodyMeasurementOut(BaseModel):
+    id: int
+    measured_at: str
+    body_fat_pct: Optional[float] = None
+    body_fat_source: Optional[str] = None
+    measurements: dict[str, float] = Field(default_factory=dict)
+    created_at: str
+
+
+class BodyMetricsOut(BaseModel):
+    target_weight_kg: Optional[float] = None
+    latest_body_fat_pct: Optional[float] = None
+    latest_body_fat_source: Optional[str] = None
+    latest_measurements: dict[str, float] = Field(default_factory=dict)
+    items: list[BodyMeasurementOut] = Field(default_factory=list)
+
+
+class BodyMetricsImportEntry(BaseModel):
+    key: str
+    value: float = Field(allow_inf_nan=False)
+    recorded_at: Optional[str] = None
+
+
+class BodyMetricsImportIn(BaseModel):
+    target_weight_kg: Optional[float] = Field(default=None, gt=30, lt=300, allow_inf_nan=False)
+    body_fat_pct: Optional[float] = Field(default=None, ge=3, le=69, allow_inf_nan=False)
+    body_fat_estimated: bool = False
+    entries: list[BodyMetricsImportEntry] = Field(default_factory=list, max_length=200)
 
 
 # ---------- Blocks (AI output contract) ----------
@@ -258,6 +298,7 @@ class EvalProfileIn(BaseModel):
     goal: str = "增肌"
     experience: str = "新手"
     weight_kg: float = 70
+    target_weight_kg: Optional[float] = None
     days_per_week: int = 4
     injuries: list[str] = Field(default_factory=list)
     avoid_exercises: list[str] = Field(default_factory=list)
@@ -293,16 +334,35 @@ class EvalQaRequest(BaseModel):
     mode: Literal["full", "intent"] = "full"
     search_fixture: list[SearchHitIn] = Field(default_factory=list)
     stats_fixture: list[StatsFixtureItem] = Field(default_factory=list)
+    vision_facts: Optional[str] = None
+
+
+class ChatImageUploadItem(BaseModel):
+    image_key: str
+    url: str
+    sha256: str
+
+
+class ChatImageUploadOut(BaseModel):
+    items: list[ChatImageUploadItem] = Field(default_factory=list)
 
 
 class ChatRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=2000)
+    text: str = Field(default="", max_length=2000)
     draft_title: Optional[str] = None
     draft_items: list[ChatDraftItem] = Field(default_factory=list)
     # 当前句之前的近几轮；不含本句 text
     history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=24)
     # 深聊页显式带上自己的会话，避免写进日常教练主会话
     conversation_id: Optional[str] = None
+    # 模块 A：预上传的图片 Key（1～3 张），支持只发图不打字或图文混发
+    image_keys: list[str] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def _require_text_or_images(self) -> "ChatRequest":
+        if not (self.text or "").strip() and not self.image_keys:
+            raise ValueError("请输入内容或上传照片")
+        return self
 
 
 # ---------- 长对话评测（/api/eval/thread） ----------

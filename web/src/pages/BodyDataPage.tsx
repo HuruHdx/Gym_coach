@@ -10,12 +10,13 @@ import { BodySilhouette } from "../components/BodySilhouette";
 import {
   CIRCUMFERENCE_GROUPS,
   KEY_LABELS,
-  deleteBodyEntry,
+  apiToUserBodyMetrics,
   estimateNavyBodyFat,
+  isBodyMetricsMigrated,
   loadBodyMetrics,
-  recordMeasurements,
-  updateBodyFat,
+  markBodyMetricsMigrated,
   updateTargetWeight,
+  type BodyMetricsApiResponse,
   type CircumferenceGroup,
   type CircumferenceKey,
   type UserBodyMetrics,
@@ -55,19 +56,68 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
   });
 
   const [tab, setTab] = useState<BodyTab>("data");
-  const [metrics, setMetrics] = useState<UserBodyMetrics>(() => loadBodyMetrics(me?.id));
 
-  // 当 me?.id 晚于首帧到达时同步读取对应 userId 数据
-  const [loadedUid, setLoadedUid] = useState<number | undefined>(me?.id);
-  if (me?.id !== loadedUid) {
-    setLoadedUid(me?.id);
-    setMetrics(loadBodyMetrics(me?.id));
-  }
+  const { data: bodyMetricsRes } = useQuery({
+    queryKey: ["body-metrics", me?.id],
+    enabled: Boolean(me?.id),
+    queryFn: async () => {
+      const res = await api<BodyMetricsApiResponse>("/api/profile/body-metrics?limit=60");
+      // 老 localStorage 数据零丢失静默迁移（仅当后端尚空且本地未迁移）
+      if (
+        me?.id != null &&
+        res.items.length === 0 &&
+        res.target_weight_kg == null &&
+        !isBodyMetricsMigrated(me.id)
+      ) {
+        const legacy = loadBodyMetrics(me.id);
+        const hasLegacy =
+          legacy.targetWeightKg != null ||
+          legacy.bodyFatPct != null ||
+          legacy.entries.length > 0;
+        if (hasLegacy) {
+          try {
+            const imported = await api<BodyMetricsApiResponse>("/api/profile/body-metrics/import", {
+              method: "POST",
+              body: JSON.stringify({
+                target_weight_kg: legacy.targetWeightKg,
+                body_fat_pct: legacy.bodyFatPct,
+                body_fat_estimated: legacy.bodyFatEstimated,
+                entries: legacy.entries.slice(0, 200).map((e) => ({
+                  key: e.key,
+                  value: e.value,
+                  recorded_at: e.recorded_at,
+                })),
+              }),
+            });
+            markBodyMetricsMigrated(me.id);
+            void qc.invalidateQueries({ queryKey: ["profile"] });
+            return imported;
+          } catch {
+            return res;
+          }
+        }
+        markBodyMetricsMigrated(me.id);
+      }
+      return res;
+    },
+  });
+
+  const metrics: UserBodyMetrics = useMemo(() => {
+    if (bodyMetricsRes) {
+      return apiToUserBodyMetrics(bodyMetricsRes);
+    }
+    const local = loadBodyMetrics(me?.id);
+    return {
+      ...local,
+      targetWeightKg: profile.target_weight_kg ?? local.targetWeightKg,
+    };
+  }, [bodyMetricsRes, me?.id, profile.target_weight_kg]);
 
   // 弹窗状态
   const [weightModalOpen, setWeightModalOpen] = useState(false);
   const [weightInput, setWeightInput] = useState("");
   const [savingWeight, setSavingWeight] = useState(false);
+  const [savingMetrics, setSavingMetrics] = useState(false);
 
   const [targetModalOpen, setTargetModalOpen] = useState(false);
   const [targetInput, setTargetInput] = useState("");
@@ -135,26 +185,44 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
     setTargetModalOpen(true);
   }
 
-  function saveTarget() {
+  async function saveTarget() {
+    if (savingMetrics) return;
     if (!me?.id) {
       toast.info("用户信息加载中，请稍候再试");
       return;
     }
-    if (!targetInput.trim()) {
-      setMetrics(updateTargetWeight(me?.id, null));
+    let kg: number | null = null;
+    if (targetInput.trim()) {
+      const num = Number(targetInput);
+      if (!Number.isFinite(num) || num <= 0) {
+        toast.err("请输入有效目标体重");
+        return;
+      }
+      kg = weightUnit === "jin" ? Math.round((num / 2) * 10) / 10 : Math.round(num * 10) / 10;
+      if (kg <= 30 || kg >= 300) {
+        toast.err(weightUnit === "jin" ? "目标体重需在 61～599 斤之间" : "目标体重需在 30.1～299.9 kg 之间");
+        return;
+      }
+    }
+    setSavingMetrics(true);
+    try {
+      await api("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ target_weight_kg: kg }),
+      });
+      updateTargetWeight(me.id, kg);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["profile"] }),
+        qc.invalidateQueries({ queryKey: ["body-metrics"] }),
+      ]);
+      onUpdated();
       setTargetModalOpen(false);
-      toast.ok("已清除目标体重");
-      return;
+      toast.ok(kg == null ? "已清除目标体重" : "目标体重已更新");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingMetrics(false);
     }
-    const num = Number(targetInput);
-    if (!Number.isFinite(num) || num <= 0) {
-      toast.err("请输入有效目标体重");
-      return;
-    }
-    const kg = weightUnit === "jin" ? Math.round((num / 2) * 10) / 10 : Math.round(num * 10) / 10;
-    setMetrics(updateTargetWeight(me?.id, kg));
-    setTargetModalOpen(false);
-    toast.ok("目标体重已更新");
   }
 
   function openFatModal() {
@@ -162,28 +230,44 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
     setFatModalOpen(true);
   }
 
-  function saveFat() {
+  async function saveFat() {
+    if (savingMetrics) return;
     if (!me?.id) {
       toast.info("用户信息加载中，请稍候再试");
       return;
     }
     if (!fatInput.trim()) {
-      setMetrics(updateBodyFat(me?.id, null, false));
+      toast.info("如需删除旧体脂记录，可在「记录」页删除");
       setFatModalOpen(false);
-      toast.ok("已清除体脂率");
       return;
     }
     const num = Number(fatInput);
-    if (!Number.isFinite(num) || num <= 2 || num >= 70) {
+    if (!Number.isFinite(num) || num < 3 || num > 69) {
       toast.err("体脂率范围需在 3%～69% 之间");
       return;
     }
-    setMetrics(updateBodyFat(me?.id, num, false));
-    setFatModalOpen(false);
-    toast.ok("体脂率已记录");
+    setSavingMetrics(true);
+    try {
+      await api("/api/profile/body-metrics", {
+        method: "POST",
+        body: JSON.stringify({
+          body_fat_pct: Math.round(num * 10) / 10,
+          body_fat_source: "manual",
+          measurements: {},
+        }),
+      });
+      await qc.invalidateQueries({ queryKey: ["body-metrics"] });
+      setFatModalOpen(false);
+      toast.ok("体脂率已记录");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingMetrics(false);
+    }
   }
 
-  function handleEstimateBodyFat() {
+  async function handleEstimateBodyFat() {
+    if (savingMetrics) return;
     const res = estimateNavyBodyFat({
       gender: profile.gender,
       heightCm: profile.height_cm,
@@ -195,10 +279,25 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       toast.err(`估算体脂需先填写：${res.missing}`);
       return;
     }
-    setFatInput(String(res.value));
-    setMetrics(updateBodyFat(me?.id, res.value, true));
-    setFatModalOpen(false);
-    toast.ok(`已按围度估算体脂约 ${res.value}%`);
+    setSavingMetrics(true);
+    try {
+      await api("/api/profile/body-metrics", {
+        method: "POST",
+        body: JSON.stringify({
+          body_fat_pct: res.value,
+          body_fat_source: "navy",
+          measurements: {},
+        }),
+      });
+      await qc.invalidateQueries({ queryKey: ["body-metrics"] });
+      setFatInput(String(res.value));
+      setFatModalOpen(false);
+      toast.ok(`已按围度估算体脂约 ${res.value}%`);
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingMetrics(false);
+    }
   }
 
   function openGroupModal(group: CircumferenceGroup) {
@@ -210,8 +309,8 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
     setActiveGroup(group);
   }
 
-  function saveGroup() {
-    if (!activeGroup) return;
+  async function saveGroup() {
+    if (!activeGroup || savingMetrics) return;
     const payload: Partial<Record<CircumferenceKey, number>> = {};
     let hasValid = false;
     for (const k of activeGroup.keys) {
@@ -229,9 +328,34 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
       toast.err("请至少填写一项围度");
       return;
     }
-    setMetrics(recordMeasurements(me?.id, payload));
-    setActiveGroup(null);
-    toast.ok(`${activeGroup.label}已记录`);
+    setSavingMetrics(true);
+    try {
+      await api("/api/profile/body-metrics", {
+        method: "POST",
+        body: JSON.stringify({ measurements: payload }),
+      });
+      await qc.invalidateQueries({ queryKey: ["body-metrics"] });
+      setActiveGroup(null);
+      toast.ok(`${activeGroup.label}已记录`);
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingMetrics(false);
+    }
+  }
+
+  async function handleDeleteEntry(measurementId?: number) {
+    if (!measurementId || savingMetrics) return;
+    setSavingMetrics(true);
+    try {
+      await api(`/api/profile/body-metrics/${measurementId}`, { method: "DELETE" });
+      await qc.invalidateQueries({ queryKey: ["body-metrics"] });
+      toast.ok("记录已删除");
+    } catch (e) {
+      toast.err(feedbackError(e));
+    } finally {
+      setSavingMetrics(false);
+    }
   }
 
   const measureSeries = useMemo(() => {
@@ -521,7 +645,7 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
                       <button
                         type="button"
                         aria-label="删除记录"
-                        onClick={() => setMetrics(deleteBodyEntry(me?.id, entry.id))}
+                        onClick={() => void handleDeleteEntry(entry.measurementId)}
                         className="pressable rounded-md p-1 text-muted"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -600,10 +724,11 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             />
             <button
               type="button"
+              disabled={savingMetrics}
               onClick={saveTarget}
-              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold disabled:opacity-50"
             >
-              保存
+              {savingMetrics ? "保存中…" : "保存"}
             </button>
           </BottomSheet>,
           document.body,
@@ -625,18 +750,20 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             />
             <button
               type="button"
+              disabled={savingMetrics}
               onClick={handleEstimateBodyFat}
-              className="smoked-glass pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-[12.5px] font-bold text-accent-text"
+              className="smoked-glass pressable mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-[12.5px] font-bold text-accent-text disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
               按围度估算体脂（需身高 + 脖围 + 腰围{profile.gender === "女" || profile.gender === "female" ? " + 臀围" : ""}）
             </button>
             <button
               type="button"
+              disabled={savingMetrics}
               onClick={saveFat}
-              className="cta-primary pressable mt-3 w-full rounded-full py-3 text-sm font-bold"
+              className="cta-primary pressable mt-3 w-full rounded-full py-3 text-sm font-bold disabled:opacity-50"
             >
-              保存
+              {savingMetrics ? "保存中…" : "保存"}
             </button>
           </BottomSheet>,
           document.body,
@@ -664,10 +791,11 @@ export function BodyDataPage({ profile, onUpdated }: Props) {
             </div>
             <button
               type="button"
+              disabled={savingMetrics}
               onClick={saveGroup}
-              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold"
+              className="cta-primary pressable mt-4 w-full rounded-full py-3 text-sm font-bold disabled:opacity-50"
             >
-              保存记录
+              {savingMetrics ? "保存中…" : "保存记录"}
             </button>
           </BottomSheet>,
           document.body,

@@ -23,6 +23,7 @@ export type Profile = {
   goal: Goal;
   experience: Experience;
   weight_kg: number | null;
+  target_weight_kg?: number | null;
   height_cm: number | null;
   gender?: string | null;
   birth_date?: string | null;
@@ -75,10 +76,16 @@ export type AgentReply = {
   dismissed_pending_ids?: number[];
 };
 
+export type ChatAttachment = {
+  url: string;
+  category?: string | null;
+};
+
 export type ConversationMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  attachments?: ChatAttachment[];
   card?: CardBlock | null;
   suggestions?: Suggestion[];
   created_at?: string | null;
