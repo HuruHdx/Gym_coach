@@ -1,6 +1,9 @@
 """知识库分支：不调用模型。"""
 
-from app.brain.knowledge import ground_question
+import asyncio
+
+from app.brain.knowledge import _contained_names, ensure_index, ground_question
+from app.taxonomy import normalize_exercise_name
 
 
 def test_exact_lever_row_is_upper_back():
@@ -524,3 +527,172 @@ def test_sm04_medical_caution_corrupted_or_error_no_exc_leak(monkeypatch):
         assert calls["n"] == 2
 
     asyncio.run(_run())
+
+
+def test_short_key_dianwei_does_not_false_hit_bench_apex_question():
+    """「卧推顶点位置发力怪」不得因子串「点位」误撞冷门「点位训练」。"""
+    ensure_index()
+    qnorm = normalize_exercise_name("卧推顶点位置发力怪")
+    assert "点位" not in _contained_names(qnorm)
+    g = ground_question("卧推顶点位置发力怪")
+    names = [str(h.get("name") or "") for h in (g.hits or [])]
+    assert all("点位" not in n for n in names)
+    assert g.reason == "canonical"
+    assert g.citations == ["0025"]
+
+
+def test_ground_knowledge_prefers_focus_exercises_over_vision_suffix():
+    """附图摘要含「推起顶点位置」时，优先 focus_exercises 查库。"""
+    from app.brain.graph import ground_knowledge_node
+
+    async def _run() -> None:
+        out = await ground_knowledge_node(
+            {
+                "user_text": (
+                    "看看我这个动作\n\n【附图客观识别结果（类别：posture）】\n"
+                    "画面摘要：推起顶点位置偏高，肩部略耸"
+                ),
+                "history": [],
+                "intent": {
+                    "expert": "chat",
+                    "muscles": ["胸"],
+                    "raw": "看看我这个动作",
+                    "params": {"topic": "qa", "focus_exercises": ["卧推"]},
+                },
+            }
+        )
+        kb = (out.get("grounding") or {}).get("kb") or {}
+        names = [str(h.get("name") or "") for h in (kb.get("hits") or [])]
+        assert names
+        assert all("点位" not in n for n in names)
+        assert any("卧推" in n for n in names)
+
+    asyncio.run(_run())
+
+
+def test_with_exercise_card_cross_muscle_dedupe_and_attach_flag(monkeypatch):
+    """跨部位拦截 + 近期同卡去重 + attach_card=false。"""
+    from datetime import date
+
+    from app.brain.knowledge_reply import _with_exercise_card
+    from app.brain.memory import Intent
+    from app.models import ChatTurn, Experience, Goal, Profile
+    from app.tenancy import set_current_user_id
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import Session, SQLModel, create_engine
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(eng)
+
+    def fake_build(session, grounding, intent, **kwargs):
+        hits = (grounding.get("kb") or {}).get("hits") or []
+        if not hits:
+            return None
+        items = []
+        for h in hits:
+            items.append(
+                {
+                    "id": f"ex-{h.get('id')}",
+                    "title": h.get("name"),
+                    "subtitle": "查看示范与要领",
+                    "selected": True,
+                    "meta": {"exercise_id": str(h.get("id") or ""), "muscle": h.get("target")},
+                }
+            )
+        return {
+            "kind": "card",
+            "card_type": "exercise_ref",
+            "title": items[0]["title"],
+            "status": "draft",
+            "items": items,
+            "actions": [],
+            "meta": {"source": "knowledge"},
+        }
+
+    monkeypatch.setattr("app.brain.knowledge_reply.build_exercise_ref_card", fake_build)
+    monkeypatch.setattr(
+        "app.brain.knowledge_reply._filter_injury_risk_hits",
+        lambda g, i, injuries: g,
+    )
+    monkeypatch.setattr(
+        "app.brain.knowledge_reply._hit_muscle_labels",
+        lambda hit: {str(hit.get("target") or "").strip()} - {""},
+    )
+
+    chest_intent = Intent(
+        expert="chat",
+        muscles=["胸"],
+        raw="卧推怎么做",
+        params={"topic": "qa"},
+    )
+    skipped = _with_exercise_card(
+        {"blocks": []},
+        session=None,
+        grounding={"kb": {"hits": [{"id": "0025", "name": "平板杠铃卧推", "target": "胸"}], "near_miss": []}},
+        intent=chest_intent,
+        attach_card=False,
+    )
+    assert skipped["blocks"] == []
+
+    filtered = _with_exercise_card(
+        {"blocks": []},
+        session=None,
+        grounding={
+            "kb": {
+                "hits": [
+                    {"id": "leg1", "name": "杠铃深蹲", "target": "腿"},
+                    {"id": "0025", "name": "平板杠铃卧推", "target": "胸"},
+                ],
+                "near_miss": [],
+            }
+        },
+        intent=chest_intent,
+    )
+    titles = [it.get("title") for it in (filtered["blocks"][-1].get("items") or [])]
+    assert "平板杠铃卧推" in titles
+    assert "杠铃深蹲" not in titles
+
+    with Session(eng) as s:
+        set_current_user_id(1)
+        try:
+            s.add(
+                Profile(
+                    user_id=1,
+                    goal=Goal.BULK,
+                    experience=Experience.NOVICE,
+                    weight_kg=70.0,
+                )
+            )
+            s.add(
+                ChatTurn(
+                    user_id=1,
+                    conversation_id="conv-dedupe",
+                    session_day=date.today(),
+                    role="assistant",
+                    text="先看示范",
+                    card={
+                        "card_type": "exercise_ref",
+                        "items": [{"meta": {"exercise_id": "0025"}}],
+                    },
+                )
+            )
+            s.commit()
+            again = _with_exercise_card(
+                {"blocks": []},
+                session=s,
+                grounding={
+                    "kb": {
+                        "hits": [{"id": "0025", "name": "平板杠铃卧推", "target": "胸"}],
+                        "near_miss": [],
+                    }
+                },
+                intent=chest_intent,
+                conversation_id="conv-dedupe",
+            )
+            assert again["blocks"] == []
+        finally:
+            set_current_user_id(None)

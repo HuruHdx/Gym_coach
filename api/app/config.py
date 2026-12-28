@@ -90,6 +90,19 @@ class Settings(BaseSettings):
     vision_unlimited_user_ids: str = "1"
     vision_rate_limit_per_min: int = 6
     vision_upload_per_min: int = 12
+    # /coach 语音转文字（火山引擎豆包 Seed-ASR 2.0 · 小时版）
+    asr_enabled: bool = False
+    asr_app_id: str = ""  # 旧版控制台 X-Api-App-Key
+    asr_access_key: str = ""  # 旧版控制台 X-Api-Access-Key
+    asr_api_key: str = ""  # 新版控制台 X-Api-Key（可选，优先或兼容）
+    asr_resource_id: str = "volc.seedasr.sauc.duration"
+    asr_ws_url: str = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream"
+    asr_timeout_sec: float = 15.0
+    asr_max_audio_sec: int = 62  # 前端 60s + 2s 容差
+    asr_max_upload_bytes: int = 2_600_000  # ≈62s 16k/16bit mono WAV
+    asr_rate_limit_per_min: int = 15
+    asr_daily_quota: int = 60  # <=0 不限
+    asr_unlimited_user_ids: str = "1"
     # 本机 ffmpeg 绝对路径（可选）。IDE 旧终端 PATH 未刷新时优先读这里，避免找不到 ffmpeg
     ffmpeg_bin: str = ""
 

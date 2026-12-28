@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -97,6 +99,7 @@ class VisionIntakeResult:
     elapsed_ms: int = 0
     tokens: int = 0
     attachments_payload: list[dict[str, Any]] = field(default_factory=list)
+    mode: str = "intake"  # intake | direct
 
     def stats_dict(self) -> dict[str, Any]:
         return {
@@ -106,7 +109,97 @@ class VisionIntakeResult:
             "categories": [self.category] if self.category else [],
             "elapsed_ms": self.elapsed_ms,
             "tokens": self.tokens,
+            "mode": self.mode,
         }
+
+
+@dataclass
+class DirectVisionChatResult:
+    """单次原生多模态直出结果（问答 / 姿态 / 餐食 / 器械说明）。"""
+
+    text: str
+    category: str
+    summary: str
+    exercise_name: str
+    attach_exercise_card: bool
+    image_keys: list[str]
+    image_urls: list[str]
+    facts_text: str = ""
+    cache_hit: bool = False
+    timed_out: bool = False
+    unavailable: bool = False
+    elapsed_ms: int = 0
+    tokens: int = 0
+    attachments_payload: list[dict[str, Any]] = field(default_factory=list)
+
+    def as_intake_result(self) -> VisionIntakeResult:
+        return VisionIntakeResult(
+            image_keys=self.image_keys,
+            image_urls=self.image_urls,
+            category=self.category,
+            summary=self.summary,
+            facts_text=self.facts_text,
+            cache_hit=self.cache_hit,
+            timed_out=self.timed_out or self.unavailable,
+            elapsed_ms=self.elapsed_ms,
+            tokens=self.tokens,
+            attachments_payload=self.attachments_payload,
+            mode="direct",
+        )
+
+
+def brief_history_context(history: list[Any] | None, *, max_turns: int = 4) -> str:
+    """近 2 轮（约 4 条消息）短摘要，供两段式提纯与直出防失忆。"""
+    from app.brain.memory import format_dialogue_for_prompt
+
+    return format_dialogue_for_prompt(history, max_turns=max_turns)
+
+
+def _normalize_query(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def _recent_turn_sig(history: list[Any] | None) -> str:
+    brief = brief_history_context(history, max_turns=4)
+    if not brief.strip():
+        return "none"
+    return hashlib.sha256(brief.encode("utf-8")).hexdigest()[:16]
+
+
+def _direct_cache_key(uid: int, hashes: list[str], user_text: str, history: list[Any] | None) -> str:
+    blob = ":".join(hashes) + "|" + _normalize_query(user_text) + "|" + _recent_turn_sig(history)
+    digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    return f"vc:direct:{uid}:{digest}"
+
+
+DIRECT_VISION_SYSTEM_PROMPT = """【DIRECT_VISION】
+你是 GymCoach 私教，正在用眼睛直接看用户上传的 1～3 张照片并一次性给出可执行建议。
+
+{coach_core}
+
+【本路由规则】
+1) 严格只输出 JSON，且 `"text"` 必须是第一个字段（前端要边生成边显示正文）：
+{{
+  "text": "给用户的自然中文回复",
+  "category": "posture|food|equipment|medical|irrelevant|unusable",
+  "summary": "20~80字客观一句话摘要（餐食请带估算总热量与蛋白克数，供后续纯文字追问）",
+  "exercise_name": "仅 posture/equipment 明确识别出动作或器械对应动作时填标准中文名，否则空字符串",
+  "attach_exercise_card": false
+}}
+2) 内容边界：
+   - medical（明显外伤/红肿/医疗影像）→ text 立刻停训+建议就医；剧痛/出血/麻木加重提示 120；禁止出训练卡或替代练法硬撑。
+   - irrelevant / unusable → 温和说明看不清或与训练饮食无关，引导重拍或改打字；不要硬猜画面。
+3) 姿态看诊：亲眼重点看落点位置、小臂/关节对齐、肘部外展、明显耸肩/探肩/肩胛松弛、弓背/膝内扣等代偿线索；遮挡或看不清就诚实跳过；单凭 1～2 张静态图不轻率下「动作整体合格」定论；看不清发力感时主动反问体感；深蹲/硬拉/卧推/高位下拉可顺嘴轻引至「动作分析」录视频看全程。
+4) 餐食估算：给热量区间 + 蛋白/碳水/脂肪；结合档案每日参考给当餐或下餐建议；手机端短分段或列表，关键数字用 **...** 标 2～4 处；全程自然中文，不要中英夹杂。
+5) 伤病提醒：档案里的伤痛只在动作确实压到相关关节时轻提护伤；看到纯食物/营养成分表时绝不强行扯关节伤病。
+6) attach_exercise_card 仅在 posture/equipment 且确实识别出库内可查动作名、且对用户有帮助时为 true；medical/irrelevant/unusable/food 一律 false。
+"""
+
+
+def build_direct_vision_system_prompt() -> str:
+    from app.brain.memory import COACH_CORE
+
+    return DIRECT_VISION_SYSTEM_PROMPT.format(coach_core=COACH_CORE)
 
 
 def _unlimited_uid_set() -> set[int]:
@@ -364,25 +457,35 @@ def _parse_vlm_json(content: Any) -> dict[str, Any]:
         return {}
 
 
-async def _call_vlm_intake(images_bytes: list[bytes], *, user_text: str = "") -> tuple[dict[str, Any], int]:
+async def _call_vlm_intake(
+    images_bytes: list[bytes],
+    *,
+    user_text: str = "",
+    history_context: str = "",
+) -> tuple[dict[str, Any], int]:
     """单图或 2～3 图单次联合调用豆包视觉模型。"""
     if not _vlm_ready():
-        # 本地/测试未配 VLM Key 时返回安全占位，不阻断测试
-        return {
-            "category": "posture",
-            "summary": f"用户上传了 {len(images_bytes)} 张训练相关照片",
-            "facts": ["本地未配置视觉模型密钥，已按占位事实继续。"],
-            "food_items": [],
-            "posture_observations": [],
-            "equipment_names": [],
-            "unusable_reason": "",
-        }, 0
+        # 仅 mock 允许占位；真实 LLM 模式禁止伪造图片事实（由 analyze_chat_images 早退）
+        if settings.llm_provider == "mock":
+            return {
+                "category": "posture",
+                "summary": f"用户上传了 {len(images_bytes)} 张训练相关照片",
+                "facts": ["本地未配置视觉模型密钥，已按占位事实继续。"],
+                "food_items": [],
+                "posture_observations": [],
+                "equipment_names": [],
+                "unusable_reason": "",
+            }, 0
+        raise RuntimeError("VLM not configured (VLM_ENABLED / VLM_API_KEY)")
 
+    hist = (history_context or "").strip()
+    hist_block = f"\n近轮对话摘要：\n{hist}\n" if hist else ""
     user_content: list[dict[str, Any]] = [
         {
             "type": "text",
             "text": (
                 f"用户附言：{user_text.strip() or '（无附言，直接识图）'}\n"
+                f"{hist_block}"
                 f"共 {len(images_bytes)} 张照片，请按顺序联合识别并严格只输出 JSON。"
             ),
         }
@@ -508,8 +611,9 @@ async def analyze_chat_images(
     image_keys: list[str],
     *,
     user_text: str = "",
+    history_context: str = "",
 ) -> VisionIntakeResult:
-    """带图对话前置视觉提纯：鉴权 → 频控 → Read-Through 缓存 → 按张扣额 → 调 VLM → 失败退额 / 违规删片。"""
+    """两段式前置视觉提纯：鉴权 → 频控 → Read-Through 缓存 → 按张扣额 → 调 VLM → 失败退额 / 违规删片。"""
     t0 = time.perf_counter()
     owned_keys = validate_owned_image_keys(uid, image_keys)
     urls = [storage.public_url_for(k) for k in owned_keys]
@@ -537,6 +641,28 @@ async def analyze_chat_images(
         timed_out = False
     else:
         cache_hit = False
+        # 真实 LLM 模式未配 VLM：早退，不伪造事实、不写缓存、不扣额度
+        if settings.llm_provider != "mock" and not _vlm_ready():
+            log.warning(
+                "vision intake unavailable: enable VLM_ENABLED and set VLM_API_KEY "
+                "(and VLM_BASE_URL / VLM_MODEL) before photo recognition"
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return VisionIntakeResult(
+                image_keys=owned_keys,
+                image_urls=urls,
+                category="unavailable",
+                summary="",
+                facts_text="",
+                cache_hit=False,
+                timed_out=True,
+                elapsed_ms=elapsed_ms,
+                tokens=0,
+                attachments_payload=[
+                    {"key": k, "url": u, "category": "unavailable"} for k, u in zip(owned_keys, urls)
+                ],
+            )
+
         if not _try_consume_vision_quota(uid, len(owned_keys)):
             raise HTTPException(status_code=429, detail="今天的拍照识别次数已用完，明天再来")
 
@@ -544,7 +670,11 @@ async def analyze_chat_images(
         timed_out = False
         tokens = 0
         try:
-            parsed, tokens = await _call_vlm_intake(images_bytes, user_text=user_text)
+            parsed, tokens = await _call_vlm_intake(
+                images_bytes,
+                user_text=user_text,
+                history_context=history_context,
+            )
         except VisionContentBlockedError:
             await run_in_threadpool(_delete_keys, owned_keys)
             raise
@@ -622,6 +752,252 @@ async def analyze_chat_images(
     except Exception:  # noqa: BLE001
         pass
     return result
+
+
+def _direct_vision_timeout_sec(n_images: int) -> float:
+    """直出完整回复超时：单图 / 多图分别取 settings 视觉超时的 2.2 倍，并设下限防过短。"""
+    if n_images <= 1:
+        return max(18.0, float(settings.vision_single_timeout_sec) * 2.2)
+    return max(24.0, float(settings.vision_batch_timeout_sec) * 2.2)
+
+
+async def run_direct_vision_chat(
+    uid: int,
+    image_keys: list[str],
+    *,
+    user_text: str = "",
+    history: list[Any] | None = None,
+    profile_text: str = "",
+    nutrition_brief: str = "",
+) -> DirectVisionChatResult:
+    """单次原生多模态直出：原图 + 画像 + 近轮上下文 → VLM 一次流式 JSON 回复。
+
+    企业级防线：租户校验、频控、租户隔离缓存、按张扣额/退额、内容安全删片、SSE stage。
+    """
+    from app.brain.llm import get_llm
+    from app.brain.stream_events import emit_delta, stream_json_text
+
+    t0 = time.perf_counter()
+    owned_keys = validate_owned_image_keys(uid, image_keys)
+    urls = [storage.public_url_for(k) for k in owned_keys]
+
+    if not cache.allow_rate_limit(
+        f"vc:chatmin:{uid}",
+        limit=max(1, int(settings.vision_rate_limit_per_min)),
+        window_sec=60,
+    ):
+        raise HTTPException(status_code=429, detail="带图提问太频繁了，请稍后再试")
+
+    images_bytes: list[bytes] = []
+    hashes: list[str] = []
+    for k in owned_keys:
+        raw = await run_in_threadpool(_read_image_bytes, k)
+        images_bytes.append(raw)
+        hashes.append(hashlib.sha256(raw).hexdigest())
+
+    def _unavailable(msg_category: str = "unavailable") -> DirectVisionChatResult:
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return DirectVisionChatResult(
+            text="",
+            category=msg_category,
+            summary="",
+            exercise_name="",
+            attach_exercise_card=False,
+            image_keys=owned_keys,
+            image_urls=urls,
+            facts_text="",
+            cache_hit=False,
+            timed_out=True,
+            unavailable=True,
+            elapsed_ms=elapsed_ms,
+            tokens=0,
+            attachments_payload=[
+                {"key": k, "url": u, "category": msg_category} for k, u in zip(owned_keys, urls)
+            ],
+        )
+
+    if settings.llm_provider != "mock" and not _vlm_ready():
+        log.warning(
+            "direct vision unavailable: enable VLM_ENABLED and set VLM_API_KEY "
+            "(and VLM_BASE_URL / VLM_MODEL) before photo recognition"
+        )
+        return _unavailable("unavailable")
+
+    ckey = _direct_cache_key(uid, hashes, user_text, history)
+    cached = cache.get_json(ckey)
+    cache_hit = False
+    tokens = 0
+    parsed: dict[str, Any]
+
+    if isinstance(cached, dict) and str(cached.get("text") or "").strip():
+        parsed = cached
+        cache_hit = True
+        emit_delta(str(parsed.get("text") or ""))
+    else:
+        if not _try_consume_vision_quota(uid, len(owned_keys)):
+            raise HTTPException(status_code=429, detail="今天的拍照识别次数已用完，明天再来")
+
+        emit_stage("vision", "正在查看你上传的照片…")
+        hist = brief_history_context(history, max_turns=4)
+        context_bits = [
+            f"用户本句：{(user_text or '').strip() or '（无附言，请直接根据照片给建议）'}",
+            f"共 {len(images_bytes)} 张照片，请联合查看。",
+        ]
+        if profile_text.strip():
+            context_bits.append(profile_text.strip())
+        if nutrition_brief.strip():
+            context_bits.append(nutrition_brief.strip())
+        if hist.strip():
+            context_bits.append(hist.strip())
+
+        user_content: list[dict[str, Any]] = [
+            {"type": "text", "text": "\n".join(context_bits)},
+        ]
+        for raw in images_bytes:
+            b64 = base64.b64encode(raw).decode("ascii")
+            user_content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                }
+            )
+
+        llm = get_llm("vlm")
+        timeout_sec = _direct_vision_timeout_sec(len(images_bytes))
+        try:
+            with stream_json_text(True):
+                parsed = await asyncio.wait_for(
+                    llm.complete_json(
+                        build_direct_vision_system_prompt(),
+                        user_content,
+                        temperature=0.3,
+                        max_tokens=1200,
+                    ),
+                    timeout=timeout_sec,
+                )
+        except VisionContentBlockedError:
+            await run_in_threadpool(_delete_keys, owned_keys)
+            raise
+        except asyncio.TimeoutError:
+            log.warning(
+                "direct vision timed out after %.1fs (refunding %d quota)",
+                timeout_sec,
+                len(owned_keys),
+            )
+            _refund_vision_quota(uid, len(owned_keys))
+            return _unavailable("timeout")
+        except httpx.HTTPStatusError as exc:
+            body_text = ""
+            try:
+                body_text = exc.response.text
+            except Exception:  # noqa: BLE001
+                body_text = ""
+            if _is_content_blocked_response(exc.response.status_code, body_text):
+                await run_in_threadpool(_delete_keys, owned_keys)
+                raise VisionContentBlockedError() from exc
+            log.warning("direct vision HTTP error (refunding %d quota): %s", len(owned_keys), exc)
+            _refund_vision_quota(uid, len(owned_keys))
+            return _unavailable("timeout")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("direct vision failed (refunding %d quota): %s", len(owned_keys), exc)
+            _refund_vision_quota(uid, len(owned_keys))
+            return _unavailable("timeout")
+
+        if not isinstance(parsed, dict):
+            parsed = {}
+        cat_probe = str(parsed.get("category") or "").strip().lower()
+        if cat_probe == "blocked":
+            await run_in_threadpool(_delete_keys, owned_keys)
+            raise VisionContentBlockedError()
+
+        # usage tokens best-effort from last recorded row is not available here; leave 0 unless mock
+        tokens = int(parsed.pop("_tokens", 0) or 0) if isinstance(parsed, dict) else 0
+        if parsed.get("text") or parsed.get("summary"):
+            cache.set_json(
+                ckey,
+                {
+                    "text": str(parsed.get("text") or ""),
+                    "category": str(parsed.get("category") or "other"),
+                    "summary": str(parsed.get("summary") or ""),
+                    "exercise_name": str(parsed.get("exercise_name") or ""),
+                    "attach_exercise_card": bool(parsed.get("attach_exercise_card")),
+                },
+                ttl_sec=max(60, int(settings.vision_cache_ttl_sec)),
+            )
+
+    cat = str(parsed.get("category") or "other").strip().lower()
+    if cat == "blocked":
+        await run_in_threadpool(_delete_keys, owned_keys)
+        raise VisionContentBlockedError()
+    if cat not in _VALID_CATEGORIES and cat != "other":
+        cat = "other"
+
+    text = str(parsed.get("text") or "").strip()
+    summary = str(parsed.get("summary") or "").strip()
+    exercise_name = str(parsed.get("exercise_name") or "").strip()
+    attach = bool(parsed.get("attach_exercise_card")) and cat in ("posture", "equipment")
+    if cat in ("medical", "irrelevant", "unusable", "food"):
+        attach = False
+
+    persist_summary = summary if cat not in ("irrelevant", "unusable", "medical", "unavailable", "timeout") else ""
+    facts_text = ""
+    if persist_summary:
+        facts_text = f"【附图客观识别结果（类别：{cat}）】\n画面摘要：{persist_summary}"
+
+    attachments_payload = [
+        {
+            "key": k,
+            "url": u,
+            "vision_summary": persist_summary if idx == 0 else "",
+            "category": cat,
+        }
+        for idx, (k, u) in enumerate(zip(owned_keys, urls))
+    ]
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    result = DirectVisionChatResult(
+        text=text,
+        category=cat,
+        summary=summary,
+        exercise_name=exercise_name,
+        attach_exercise_card=attach,
+        image_keys=owned_keys,
+        image_urls=urls,
+        facts_text=facts_text,
+        cache_hit=cache_hit,
+        timed_out=False,
+        unavailable=False,
+        elapsed_ms=elapsed_ms,
+        tokens=tokens,
+        attachments_payload=attachments_payload,
+    )
+    try:
+        from app.brain.observability import observe_span
+
+        with observe_span(
+            "vision_direct",
+            input={"count": len(owned_keys), "cache_hit": cache_hit},
+            metadata=result.as_intake_result().stats_dict(),
+        ) as span:
+            span.set_output({"category": cat, "summary": summary[:80], "cache_hit": cache_hit})
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+def vision_needs_tool_loop(intent: Any | None) -> bool:
+    """轻量意图判定：是否需要两段式提纯后进排课/荐计划/分析工具环。"""
+    if intent is None:
+        return False
+    params = getattr(intent, "params", None) or {}
+    if not isinstance(params, dict):
+        return False
+    topic = str(params.get("topic") or "").strip()
+    if topic == "plan":
+        return True
+    caps = params.get("capabilities") or []
+    if isinstance(caps, list) and any(str(c) in ("plan", "recommend", "analysis") for c in caps):
+        return True
+    return False
 
 
 def _extract_keys_from_obj(obj: Any, sink: set[str]) -> None:

@@ -29,8 +29,9 @@ KNOWLEDGE_SYSTEM = f"""【知识问答】
 2) 按动作本身回答，不列库内变体名单或编号；给了动作段落时目标肌以中文段落为准，不整句抄英文。多个近似变体时，先把共性要点答清；只有做法确实不同才用口语顺带确认，不要用固定菜单句。
 3) 伤病问答：先正面回答原问题；关节在某平面出现卡痛/不适时，同一发力平面/会触发该痛弧的同类变式一律先停（禁止刚劝停某动作又推同平面变式）；替代只选避开触发平面、低关节压力或稳定激活类，并明确附带「全程无痛范围、轻负荷、一痛就停」前提；对比两动作且均对伤痛部位有负荷时须点明共同风险（绝不说毫无负担），并给出低压力替代动作或明确降载控幅方案（如空杆/极轻重量、缩小动作幅度）；不做医学诊断。
 4) 查数与跟练：有【训练统计】就准报数字并给调重/调次建议；无记录时亲和说明暂未查到。有当前跟练且问「今天练什么好」，顺着下一板块推荐。
+5) 动作参考卡开关：可选 `"attach_card": true|false`（缺省 true）。仅问做法/要领/器械用法或首次纠错需要标准示范时为 true；连续追问同一动作或只需纯结论确认时置 false，避免重复刷卡。
 
-严格只输出 JSON：{{"text":"你的中文回复"}}
+严格只输出 JSON：{{"text":"你的中文回复","attach_card":true}}
 """
 
 CHITCHAT_SYSTEM = f"""【日常闲聊与情绪接住】
@@ -77,6 +78,7 @@ DECIDE_SYSTEM = f"""【个人决策】
    - 问「瘦肚子/局部减脂/每天100个卷腹有用吗」：先温和破除局部减脂误区，说明靠整体控热量与全身运动；用户没提卷腹就别凭空扯卷腹；**用户未问具体吃多少热量时，禁止强行罗列一整套每日热量/蛋白数字**。
    - 问「减脂不知道从哪开始」等泛诉求：从吃（控缺口+够蛋白）+ 练（力量保肌+有氧增耗）两半答；本轮问减脂而档案为增肌时，以每日大概总消耗为基准扣约 300～500 大卡，不套增肌盈余。
    - 明确问热量/蛋白时才对齐档案热量数字（缺项用大白话说缺哪几项）；纯训练动作或频率问题不提热量；不编精细三餐食谱。
+4) 餐食估算与数字结论：手机端用简短分段或列表，把核心结论与关键数字（估算总热量、三大营养素克数、今日剩余目标等）用 `**...**` 标出 2～4 处，避免大段纯文字墙；全程自然中文（如「低脂优质蛋白」），不要中英夹杂。
 
 严格只输出 JSON：{{"text":"你的中文回复"}}
 """
@@ -539,6 +541,113 @@ def _filter_injury_risk_hits(grounding: dict[str, Any], intent: Any, injuries: l
     return out
 
 
+def _hit_muscle_labels(hit: dict[str, Any]) -> set[str]:
+    """从命中行与动作库解析部位标签（muscle / roles / target）。"""
+    from app.exercises_catalog import EXERCISE_BY_NAME, ensure_loaded, roles_of
+    from app.taxonomy import canonicalize_exercise
+
+    labels: set[str] = set()
+    name = str(hit.get("name") or "").strip()
+    target = str(hit.get("target") or "").strip()
+    if target:
+        labels.add(target)
+    if not name:
+        return labels
+    ensure_loaded()
+    for role in roles_of(name) or []:
+        if role:
+            labels.add(str(role).strip())
+    detail = EXERCISE_BY_NAME.get(name) or EXERCISE_BY_NAME.get(canonicalize_exercise(name))
+    if detail:
+        m = str(detail.get("muscle") or "").strip()
+        if m:
+            labels.add(m)
+    return {x for x in labels if x}
+
+
+def _filter_cross_muscle_hits(grounding: dict[str, Any], intent: Any) -> dict[str, Any]:
+    """意图已点名部位（非全身）时，过滤明确属于其他部位的命中。"""
+    intent_muscles = [
+        str(m).strip() for m in (getattr(intent, "muscles", None) or []) if str(m or "").strip()
+    ]
+    intent_muscles = [m for m in intent_muscles if m != "全身"]
+    if not intent_muscles:
+        return grounding
+    intent_set = set(intent_muscles)
+    kb = dict(grounding.get("kb") or {})
+
+    def _keep(hit: dict[str, Any]) -> bool:
+        labels = _hit_muscle_labels(hit)
+        # 无明确部位信息时放行；有明确部位但与意图不相交则丢弃
+        if not labels:
+            return True
+        if intent_set & labels:
+            return True
+        # 目标肌中文可能是「胸大肌」而意图是「胸」
+        if any(any(im in lab or lab in im for lab in labels) for im in intent_set):
+            return True
+        return False
+
+    kb["hits"] = [h for h in (kb.get("hits") or []) if isinstance(h, dict) and _keep(h)]
+    kb["near_miss"] = [h for h in (kb.get("near_miss") or []) if isinstance(h, dict) and _keep(h)]
+    out = dict(grounding)
+    out["kb"] = kb
+    return out
+
+
+def _recent_exercise_ref_ids(
+    session: Any,
+    conversation_id: str | None,
+    *,
+    limit_assistant_turns: int = 2,
+) -> set[str]:
+    """同会话最近 1～2 轮助手消息已挂过的 exercise_ref id。"""
+    if session is None or not (conversation_id or "").strip():
+        return set()
+    from sqlmodel import select
+
+    from app.models import ChatTurn
+    from app.tenancy import current_user_id
+
+    cid = conversation_id.strip()
+    stmt = (
+        select(ChatTurn)
+        .where(ChatTurn.conversation_id == cid)
+        .where(ChatTurn.role == "assistant")
+        .order_by(ChatTurn.id.desc())
+        .limit(max(1, int(limit_assistant_turns)))
+    )
+    uid = current_user_id()
+    if uid is not None:
+        stmt = stmt.where(ChatTurn.user_id == uid)
+    out: set[str] = set()
+    try:
+        rows = list(session.exec(stmt).all())
+    except Exception:  # noqa: BLE001
+        return set()
+    for row in rows:
+        card = row.card if isinstance(getattr(row, "card", None), dict) else None
+        if not isinstance(card, dict):
+            continue
+        cards: list[dict[str, Any]] = []
+        if card.get("card_type") == "exercise_ref":
+            cards.append(card)
+        meta = card.get("meta") if isinstance(card.get("meta"), dict) else {}
+        companions = meta.get("companion_cards") if isinstance(meta, dict) else None
+        if isinstance(companions, list):
+            cards.extend(
+                c for c in companions if isinstance(c, dict) and c.get("card_type") == "exercise_ref"
+            )
+        for c in cards:
+            for item in c.get("items") or []:
+                if not isinstance(item, dict):
+                    continue
+                eid = str((item.get("meta") or {}).get("exercise_id") or "").strip()
+                if eid:
+                    out.add(eid)
+    return out
+
+
 def _with_exercise_card(
     result: dict[str, Any],
     session: Any,
@@ -547,7 +656,11 @@ def _with_exercise_card(
     *,
     allow_inline_video: bool | None = None,
     session_injuries: list[str] | None = None,
+    conversation_id: str | None = None,
+    attach_card: bool = True,
 ) -> dict[str, Any]:
+    if attach_card is False:
+        return result
     risk = (intent.params or {}).get("safety_risk")
     if risk in ("medical_red_flag", "medical_caution"):
         return result
@@ -558,7 +671,8 @@ def _with_exercise_card(
         if name and name not in injuries:
             injuries.append(name)
     filtered_grounding = _filter_injury_risk_hits(grounding, intent, injuries)
-    # 若原有动作命中全因高风险伤痛被滤掉，不再从 focus_exercises 强行挂回高危动作卡
+    filtered_grounding = _filter_cross_muscle_hits(filtered_grounding, intent)
+    # 若原有动作命中全因高风险伤痛/跨部位被滤掉，不再从 focus_exercises 强行挂回
     orig_kb = grounding.get("kb") or {}
     new_kb = filtered_grounding.get("kb") or {}
     if (orig_kb.get("hits") or orig_kb.get("near_miss")) and not (new_kb.get("hits") or new_kb.get("near_miss")):
@@ -571,6 +685,28 @@ def _with_exercise_card(
     )
     if not card:
         return result
+    cid = (conversation_id or "").strip() or None
+    if cid is None and session is not None:
+        try:
+            from app.brain.memory_context import _conversation_id_for_request
+
+            cid = _conversation_id_for_request(session)
+        except Exception:  # noqa: BLE001
+            cid = None
+    recent_ids = _recent_exercise_ref_ids(session, cid)
+    if recent_ids:
+        kept_items = []
+        for item in card.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            eid = str((item.get("meta") or {}).get("exercise_id") or "").strip()
+            if eid and eid in recent_ids:
+                continue
+            kept_items.append(item)
+        if not kept_items:
+            return result
+        card = dict(card)
+        card["items"] = kept_items
     blocks = list(result.get("blocks") or [])
     blocks.append(card)
     result["blocks"] = blocks
@@ -727,6 +863,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         Intent,
         build_profile_summary,
         profile_should_include_body_metrics,
+        profile_should_include_injuries,
         profile_should_include_nutrition,
     )
     from app.brain.memory_context import build_worker_context
@@ -777,8 +914,10 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
     profile_text = build_profile_summary(
         profile,
         session=session,
+        target_muscles=list(intent.muscles or []) or None,
         include_nutrition=profile_should_include_nutrition(intent),
         include_body_metrics=profile_should_include_body_metrics(intent),
+        include_injuries=profile_should_include_injuries(intent),
     )
     if branch == "llm":
         is_medical = (
@@ -1001,6 +1140,10 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         recall_chips = recall_followup_suggestions(stats_payload, safety_risk=risk_now)
         if recall_chips:
             reply_chips = recall_chips
+    attach_flag = True
+    raw_attach = raw.get("attach_card") if isinstance(raw, dict) else None
+    if raw_attach is False or str(raw_attach).strip().lower() in ("false", "0", "no"):
+        attach_flag = False
     reply = _with_exercise_card(
         _finish_reply(
             started,
@@ -1019,6 +1162,7 @@ async def knowledge_reply_node(state: dict[str, Any]) -> dict[str, Any]:
         grounding,
         intent,
         session_injuries=session_injuries,
+        attach_card=attach_flag,
     )
     reply["stats"] = stats_payload
     return reply

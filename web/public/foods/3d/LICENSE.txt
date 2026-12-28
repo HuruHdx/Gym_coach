@@ -1,0 +1,4 @@
+3D food icons are derived from Microsoft Fluent Emoji
+https://github.com/microsoft/fluentui-emoji
+Licensed under the MIT License.
+Resized to 160×160 WebP by api/scripts/fetch_food_3d_icons.py.

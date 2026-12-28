@@ -88,7 +88,7 @@ flowchart LR
 
 > **安全上线前自检（必核 4 项）**：  
 > 1. `api/.env` 中 `APP_ENV=prod` 及 `JWT_SECRET`（≥32B）、`APP_TOKEN`、`ADMIN_PASSWORD`、`CORS_ORIGINS` 已全部替换（严禁留默认值上线）；  
-> 2. 回家先完成 [`docs/31`](31-下阶段闭环A+C讨论与设计工单.md) 附录「上线前 `.py` 必修安全与稳定加固清单」（生产密钥拒绝启动、阿里云 OSS `boto3` 签名/CRC32 适配、`submit` 文件大小校验与 `form-check/raw/` 路径对齐、登录防爆破限流）；  
+> 2. 上线前 `.py` 安全与并发加固（生产密钥拒绝启动、阿里云 OSS `boto3` 签名/CRC32 适配、`submit` 文件大小校验与 `form-check/raw/` 路径对齐、登录防爆破限流等，详单见 [`项目地图.md`](项目地图.md) §11）已于 2026-12-27 全量落地；上线前只需核对关键依赖版本已锁定；  
 > 3. 切通阿里云 OSS 后先跑一遍真实冒烟 3 条：`put_object`、浏览器 Presigned `PUT` 上传、Worker 下载；  
 > 4. 正式访问一律走 `https://你的域名`（Caddy 自动 TLS），公网安全组严禁放行 `8000 / 6379 / 5432`。
 

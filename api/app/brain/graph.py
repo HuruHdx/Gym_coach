@@ -962,7 +962,7 @@ def _nutrition_system_prompt() -> str:
 【本路由边界】
 1) 目前不提供细到每日三餐配菜的一周食谱（诚恳说明、不硬凑七天菜单、不画大饼说开发计划）。
 2) 需要了解学员身体参考数据时，可调用 `nutrition_get_daily_targets` 获取客观事实；其余沟通方式由你以真人私教身份自主发挥：既可以先给好落地的饮食大方向、也可以按语境决定是否带参考数字，或温和问清用户的口味、作息与缺失资料帮他一步步落细（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
-3) 若当前输入或近期对话附带了餐食/营养成分表识别结果，先直接给出该餐热量区间与碳水/蛋白/脂肪评估，再结合全天目标与前文已摄入情况回答当餐或下餐搭配。
+3) 若当前输入或近期对话附带了餐食/营养成分表识别结果，先直接给出该餐热量区间与碳水/蛋白/脂肪评估，再结合全天目标与前文已摄入情况回答当餐或下餐搭配；手机端用简短分段或列表，把总热量、三大营养素克数、今日剩余目标等关键数字用 **...** 标出 2～4 处；全程自然中文，不要中英夹杂。
 """
 
 
@@ -1095,6 +1095,16 @@ def _ask_to_llm_grounding(decided: Any, *, keep_suggestions: bool = True) -> Any
     )
 
 
+def _strip_vision_suffix_for_kb(question: str) -> str:
+    """剥离附图识别结果 / 附图状态，避免视觉摘要污染动作库检索。"""
+    text = question or ""
+    for marker in ("\n\n【附图客观识别结果", "【附图客观识别结果", "【附图状态："):
+        idx = text.find(marker)
+        if idx >= 0:
+            text = text[:idx]
+    return text.strip()
+
+
 async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     """chat 路由上的知识库 / 反问 / 搜索判定。排课和营养不进这里。"""
     started = time.perf_counter()
@@ -1102,6 +1112,7 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
 
     intent = _intent(state.get("intent") or {})
     question = state.get("user_text") or ""
+    clean_question = _strip_vision_suffix_for_kb(question)
     if intent.params.get("safety_risk") == "medical_red_flag":
         decided = Grounding(branch="llm", reason="medical_red_flag", queried=False, hit=False)
     elif intent.params.get("adopt_hint"):
@@ -1109,28 +1120,40 @@ async def ground_knowledge_node(state: ChatState) -> dict[str, Any]:
     elif intent.params.get("topic") == "chitchat":
         # 闲聊不查动作库、不调搜索，直接走 LLM 接话
         decided = Grounding(branch="llm", reason="chitchat", queried=False, hit=False)
-    elif "【附图客观识别结果（类别：food）】" in question or "【附图状态：" in question:
-        # 餐食/糊图/无关图不走动作库检索，防止 VLM 文本误命中动作卡
-        decided = Grounding(branch="llm", reason="vision_non_exercise", queried=False, hit=False)
-    elif _is_memory_question(question) and not _is_progress_question(question):
+    elif _is_memory_question(clean_question or question) and not _is_progress_question(
+        clean_question or question
+    ):
         # 纯查数与带追问查数统一走 knowledge：模型组织口吻，stats 仍随回复带出。
         # queried=True 满足 shape 对 knowledge 的查库标记；branch=memory 按契约不调模型，不能再用。
-        reason = "memory_followup" if _has_followup_question(question) else "memory_recall"
+        reason = "memory_followup" if _has_followup_question(clean_question or question) else "memory_recall"
         decided = Grounding(branch="knowledge", reason=reason, queried=True, hit=False)
     else:
-        decided = ground_question(question, state.get("history"))
-        # 多候选不再用固定反问句短路。饮食/决策类不挂动作胶囊，具体要点追问保留候选胶囊。
-        if decided.branch == "ask":
-            keep_chips = not _should_bypass_ask_short_circuit(intent, question)
-            decided = _ask_to_llm_grounding(decided, keep_suggestions=keep_chips)
-        mode = state.get("search_mode") or "off"
-        if decided.branch == "search" and mode != "off":
-            decided.search_called = True
-            if mode == "fixture":
-                decided.search_results = list(state.get("search_fixture") or [])
-            from app.brain.replay_fixture import note_search_results
+        focus = [
+            str(x).strip()
+            for x in (intent.params.get("focus_exercises") or [])
+            if str(x or "").strip()
+        ]
+        # 优先用意图点名动作查库，避免「推起顶点位置」等视觉摘要误撞冷门词
+        if focus:
+            kb_query = " ".join(focus)
+        else:
+            kb_query = clean_question
+        if not kb_query:
+            decided = Grounding(branch="llm", reason="empty_kb_query", queried=False, hit=False)
+        else:
+            decided = ground_question(kb_query, state.get("history"))
+            # 多候选不再用固定反问句短路。饮食/决策类不挂动作胶囊，具体要点追问保留候选胶囊。
+            if decided.branch == "ask":
+                keep_chips = not _should_bypass_ask_short_circuit(intent, clean_question or question)
+                decided = _ask_to_llm_grounding(decided, keep_suggestions=keep_chips)
+            mode = state.get("search_mode") or "off"
+            if decided.branch == "search" and mode != "off":
+                decided.search_called = True
+                if mode == "fixture":
+                    decided.search_results = list(state.get("search_fixture") or [])
+                from app.brain.replay_fixture import note_search_results
 
-            note_search_results(decided.search_results)
+                note_search_results(decided.search_results)
     payload = decided.as_dict()
     return {
         "grounding": payload,
@@ -1244,7 +1267,7 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
         sanitize_coach_text,
     )
     from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
-    from app.brain.memory import profile_should_include_nutrition
+    from app.brain.memory import profile_should_include_injuries, profile_should_include_nutrition
     from app.brain.memory_context import build_worker_context
     from app.brain.tools import build_tool_context
 
@@ -1256,8 +1279,10 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     profile_text = build_profile_summary(
         profile,
         session=_session(),
+        target_muscles=list(intent.muscles or []) or None,
         include_nutrition=profile_should_include_nutrition(intent),
         include_body_metrics=True,
+        include_injuries=profile_should_include_injuries(intent),
     )
     worker_ctx = build_worker_context(
         _session(),
@@ -1616,13 +1641,19 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
     caps = list(intent.params.get("capabilities") or [])
     profile = get_current_profile(_session())
     question = state.get("user_text") or intent.raw or ""
-    from app.brain.memory import profile_should_include_body_metrics, profile_should_include_nutrition
+    from app.brain.memory import (
+        profile_should_include_body_metrics,
+        profile_should_include_injuries,
+        profile_should_include_nutrition,
+    )
 
     profile_text = build_profile_summary(
         profile,
         session=_session(),
+        target_muscles=list(intent.muscles or []) or None,
         include_nutrition=profile_should_include_nutrition(intent),
         include_body_metrics=profile_should_include_body_metrics(intent),
+        include_injuries=profile_should_include_injuries(intent),
     )
     ctx = build_tool_context(
         _session(),

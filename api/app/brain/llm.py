@@ -121,7 +121,7 @@ class LLMClient(ABC):
     async def complete_json(
         self,
         system: str,
-        user: str,
+        user: str | list[dict[str, Any]],
         *,
         temperature: float = TEMPERATURE_COPY,
         max_tokens: int | None = None,
@@ -198,12 +198,27 @@ class MockLLM(LLMClient):
     async def complete_json(
         self,
         system: str,
-        user: str,
+        user: str | list[dict[str, Any]],
         *,
         temperature: float = TEMPERATURE_COPY,
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
         del max_tokens
+        if isinstance(user, list):
+            user = "\n".join(
+                str(part.get("text") or "")
+                for part in user
+                if isinstance(part, dict) and str(part.get("type") or "") == "text"
+            )
+        # 单次原生多模态直出：确定性占位，字段顺序保证 text 在前
+        if "【DIRECT_VISION】" in system:
+            return {
+                "text": "我看到了你上传的照片，先按画面给你几句实用建议。",
+                "category": "posture",
+                "summary": "用户上传了训练相关照片",
+                "exercise_name": "",
+                "attach_exercise_card": False,
+            }
         # 意图改写槽：与规则解析对齐，便于本地 hybrid 稳定可测；接真模型后走真实语义
         if "【AI_OPS_MISS_DIAGNOSE】" in system:
             return {
@@ -783,7 +798,7 @@ class OpenAICompatibleLLM(LLMClient):
     async def complete_json(
         self,
         system: str,
-        user: str,
+        user: str | list[dict[str, Any]],
         *,
         temperature: float = TEMPERATURE_COPY,
         max_tokens: int | None = None,
@@ -796,6 +811,16 @@ class OpenAICompatibleLLM(LLMClient):
             should_stream_json_text,
         )
 
+        user_preview = (
+            user
+            if isinstance(user, str)
+            else "\n".join(
+                str(part.get("text") or "")[:200]
+                for part in user
+                if isinstance(part, dict) and str(part.get("type") or "") == "text"
+            )
+            + f"\n[+{sum(1 for p in user if isinstance(p, dict) and p.get('type') == 'image_url')} images]"
+        )
         body: dict[str, Any] = {
             "model": self._model,
             "temperature": temperature,
@@ -812,7 +837,7 @@ class OpenAICompatibleLLM(LLMClient):
         with observe_generation(
             name="llm.complete_json",
             model=self._model,
-            input={"system": system[:2000], "user": user[:4000]},
+            input={"system": system[:2000], "user": user_preview[:4000]},
             model_parameters={"temperature": temperature, "max_tokens": max_tokens},
         ) as gen:
             if use_stream:
@@ -915,10 +940,18 @@ def supports_tool_loop(llm: LLMClient | None) -> bool:
 
 
 def get_llm(role: str = "default") -> LLMClient:
-    """按场景返回模型客户端：default/plan 走主模型；chat 可走豆包等表达模型；judge 走异构裁判模型。"""
+    """按场景返回模型客户端：default/plan 走主模型；chat 可走豆包等表达模型；vlm 走视觉模型；judge 走异构裁判。"""
     client: LLMClient
     if settings.llm_provider != "openai_compatible":
         client = MockLLM()
+    elif role == "vlm":
+        key = (settings.vlm_api_key or "").strip()
+        base_url = (settings.vlm_base_url or "").strip()
+        model = (settings.vlm_model or "").strip()
+        if key and base_url and model:
+            client = OpenAICompatibleLLM(api_key=key, base_url=base_url, model=model)
+        else:
+            client = MockLLM()
     elif role == "chat" and settings.llm_chat_model:
         key = settings.llm_chat_api_key or settings.llm_api_key
         base_url = settings.llm_chat_base_url or settings.llm_base_url

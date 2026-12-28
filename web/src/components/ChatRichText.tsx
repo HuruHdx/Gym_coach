@@ -24,7 +24,10 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
-        <strong key={`${keyPrefix}-b-${idx}`} className="font-bold text-ink">
+        <strong
+          key={`${keyPrefix}-b-${idx}`}
+          className="font-semibold text-[var(--accent-text)]"
+        >
           {part.slice(2, -2)}
         </strong>
       );
@@ -110,7 +113,7 @@ function parseBlocks(text: string): RichBlock[] {
 
 function Paragraph({ lines, blockKey }: { lines: string[]; blockKey: string }) {
   return (
-    <p className="text-meta leading-relaxed text-ink">
+    <p className="text-meta leading-[1.7] text-[rgb(var(--text-1-rgb)/0.86)]">
       {lines.map((line, idx) => (
         <Fragment key={`${blockKey}-l-${idx}`}>
           {idx > 0 ? <br /> : null}
@@ -122,17 +125,21 @@ function Paragraph({ lines, blockKey }: { lines: string[]; blockKey: string }) {
 }
 
 /**
- * 教练气泡轻量 Markdown：分段换行、列表、行内加粗、极简表格。
+ * 教练气泡轻量 Markdown：分段换行、列表、行内重点高亮、极简表格。
  * 无第三方依赖，兼容纯文本与超长回复。
  */
 export function ChatRichText({ text, className }: Props) {
   const blocks = parseBlocks(text || "");
   if (!blocks.length) {
-    return <p className={`text-meta leading-relaxed text-ink ${className || ""}`.trim()} />;
+    return (
+      <p
+        className={`text-meta leading-[1.7] text-[rgb(var(--text-1-rgb)/0.86)] ${className || ""}`.trim()}
+      />
+    );
   }
 
   return (
-    <div className={`space-y-2 ${className || ""}`.trim()}>
+    <div className={`space-y-2.5 ${className || ""}`.trim()}>
       {blocks.map((block, bi) => {
         const key = `b-${bi}`;
         if (block.kind === "paragraph") {
@@ -140,7 +147,10 @@ export function ChatRichText({ text, className }: Props) {
         }
         if (block.kind === "ul") {
           return (
-            <ul key={key} className="list-disc space-y-1.5 pl-4 text-meta leading-relaxed text-ink">
+            <ul
+              key={key}
+              className="list-disc space-y-1.5 pl-4 text-meta leading-[1.7] text-[rgb(var(--text-1-rgb)/0.86)] marker:text-[rgb(var(--accent-text-rgb)/0.78)]"
+            >
               {block.items.map((item, ii) => (
                 <li key={`${key}-i-${ii}`}>{renderInline(item, `${key}-${ii}`)}</li>
               ))}
@@ -149,7 +159,10 @@ export function ChatRichText({ text, className }: Props) {
         }
         if (block.kind === "ol") {
           return (
-            <ol key={key} className="list-decimal space-y-1.5 pl-4 text-meta leading-relaxed text-ink">
+            <ol
+              key={key}
+              className="list-decimal space-y-1.5 pl-4 text-meta leading-[1.7] text-[rgb(var(--text-1-rgb)/0.86)] marker:font-semibold marker:text-[rgb(var(--accent-text-rgb)/0.88)]"
+            >
               {block.items.map((item, ii) => (
                 <li key={`${key}-i-${ii}`}>{renderInline(item, `${key}-${ii}`)}</li>
               ))}

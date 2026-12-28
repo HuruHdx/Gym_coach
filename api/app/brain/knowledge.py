@@ -551,8 +551,35 @@ def _bare_canonical_keys(question: str) -> list[str]:
     return found
 
 
+def _norm_is_coach_core(norm: str) -> bool:
+    """短键子串匹配放行：对应词条在动作库标记为 coach_core。"""
+    from app.exercises_catalog import EXERCISE_BY_NAME, ensure_loaded
+    from app.taxonomy import canonicalize_exercise
+
+    ensure_loaded()
+    for doc in _by_norm.get(norm) or []:
+        for key in (doc.name_zh, canonicalize_exercise(doc.name_zh)):
+            detail = EXERCISE_BY_NAME.get(key)
+            if detail and detail.get("coach_core"):
+                return True
+    return False
+
+
 def _contained_names(question_norm: str) -> list[str]:
-    found = [norm for norm in _by_norm if norm and norm in question_norm]
+    """长句内子串命中动作名；≤2 字短键仅允许整句精确 / QA 核心简称 / coach_core。"""
+    found: list[str] = []
+    for norm in _by_norm:
+        if not norm or norm not in question_norm:
+            continue
+        if len(norm) <= 2:
+            if (
+                norm == question_norm
+                or norm in QA_CANONICAL
+                or _norm_is_coach_core(norm)
+            ):
+                found.append(norm)
+            continue
+        found.append(norm)
     if not found:
         return []
     longest = max(len(n) for n in found)

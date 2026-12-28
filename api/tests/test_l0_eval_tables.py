@@ -714,3 +714,67 @@ def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
         params={"topic": "plan", "domain": "nutrition"},
     )
     assert "recommend" in reconcile_diet_only_capabilities(["nutrition", "recommend"], cross_rec)
+
+
+def test_l0_table13_pure_nutrition_skips_injury_injection():
+    """纯饮食决策不注入伤痛；跨能力营养+排课 / 训练问答仍注入。"""
+    from app.brain.memory import (
+        format_profile_for_llm,
+        profile_should_include_injuries,
+    )
+
+    profile = Profile(
+        goal=Goal.CUT,
+        experience=Experience.NOVICE,
+        weight_kg=70.0,
+        injuries=["肩"],
+        avoid_exercises=["过头推举"],
+    )
+
+    pure_food = Intent(
+        expert="nutrition",
+        muscles=[],
+        raw="晚上吃烧烤热量高吗，碳水怎么控",
+        params={"domain": "nutrition", "qa_kind": "decide", "capabilities": ["nutrition"]},
+    )
+    assert profile_should_include_injuries(pure_food) is False
+    pure_txt = format_profile_for_llm(
+        profile,
+        include_nutrition=True,
+        include_injuries=profile_should_include_injuries(pure_food),
+    )
+    assert "伤痛：肩" not in pure_txt
+    assert "以后避开" not in pure_txt
+
+    cross_plan = Intent(
+        expert="nutrition",
+        muscles=[],
+        raw="算下减脂热量，顺便帮我排一堂力量课",
+        params={
+            "domain": "nutrition",
+            "qa_kind": "decide",
+            "capabilities": ["nutrition", "plan"],
+        },
+    )
+    assert profile_should_include_injuries(cross_plan) is True
+    cross_txt = format_profile_for_llm(
+        profile,
+        include_nutrition=True,
+        include_injuries=profile_should_include_injuries(cross_plan),
+    )
+    assert "伤痛：肩" in cross_txt
+
+    training_qa = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="肩伤还能练胸吗",
+        params={"topic": "qa", "qa_kind": "decide", "capabilities": ["qa"]},
+    )
+    assert profile_should_include_injuries(training_qa) is True
+    train_txt = format_profile_for_llm(
+        profile,
+        target_muscles=["胸"],
+        include_nutrition=False,
+        include_injuries=profile_should_include_injuries(training_qa),
+    )
+    assert "伤痛：肩" in train_txt

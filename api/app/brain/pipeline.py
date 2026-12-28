@@ -338,7 +338,11 @@ async def run_chat_pipeline(
 
 
 _IMPLICIT_VISION_PROMPTS = {
-    "food": "请根据我上传的食物或营养成分表照片，直接估算热量区间与蛋白/碳水/脂肪，并结合我的身体目标给出当餐或下餐建议。",
+    "food": (
+        "请根据我上传的食物或营养成分表照片，直接估算热量区间与蛋白/碳水/脂肪，并结合我的身体目标给出当餐或下餐建议。"
+        "手机端用简短分段或列表，把总热量、三大营养素克数、今日剩余目标等关键数字用 **...** 标出 2～4 处；"
+        "全程自然中文（如「低脂优质蛋白」），不要中英夹杂。"
+    ),
     "posture": "请根据我上传的动作静态照片，客观指出肉眼清晰可见的姿态要点或需要留意的地方。",
     "equipment": "请帮我看看图里的器械，并结合我的情况给出训练动作或排课建议。",
 }
@@ -405,6 +409,203 @@ def _short_circuit_vision_reply(
     return AgentReply(blocks=blocks, suggestions=[], trace_id=trace.id, turn_id=turn_id)
 
 
+async def _vision_route_needs_tools(
+    session: Session,
+    user_text: str,
+    *,
+    history: list[Any] | None,
+) -> tuple[bool, Any | None]:
+    """带文字时轻量意图判定（不带图）：是否需排课/荐计划/分析工具环。"""
+    from app.brain.intent_rewrite import rewrite_intent
+    from app.brain.vision_intake import vision_needs_tool_loop
+    from app.tenancy import get_current_profile
+
+    text = (user_text or "").strip()
+    if not text:
+        return False, None
+    intent = await rewrite_intent(
+        text,
+        history=history,
+        profile=get_current_profile(session),
+    )
+    return vision_needs_tool_loop(intent), intent
+
+
+async def _finalize_direct_vision_reply(
+    session: Session,
+    *,
+    user_text: str,
+    direct: Any,
+    chat_meta: dict[str, Any],
+    draft_title: str | None,
+    draft_items: list[Any] | None,
+    history: list[Any] | None,
+    light_intent: Any | None,
+) -> AgentReply:
+    """直出结果 → 乱码守门 / 动作卡护栏 / 记忆写入 / DebugTrace / attachments。"""
+    from app.brain.harness import is_corrupted_coach_reply, safe_coach_fallback
+    from app.brain.knowledge import ground_question
+    from app.brain.knowledge_reply import _with_exercise_card
+    from app.brain.memory import Intent
+    from app.brain.memory_context import save_exchange
+    from app.brain.memory_write import MemoryEffect, apply_user_memory
+    from app.brain.replay_fixture import build_replay_fixture
+    from app.brain.stream_events import emit_delta, emit_reset_text
+    from app.tenancy import current_user_id, get_current_profile
+
+    vision_res = direct.as_intake_result()
+    text = str(direct.text or "").strip()
+    risk = "none"
+    if direct.category == "medical":
+        risk = "medical_red_flag"
+    if not text or is_corrupted_coach_reply(text):
+        emit_reset_text()
+        text = safe_coach_fallback(safety_risk=risk)
+        emit_delta(text)
+
+    has_text = bool((user_text or "").strip())
+    # 无效图/医疗影像且无有效文字：不写入长期记忆，避免污染
+    if direct.category in ("medical", "irrelevant", "unusable") and not has_text:
+        effect = MemoryEffect()
+    else:
+        effect = apply_user_memory(
+            session,
+            user_text,
+            conversation_id=chat_meta.get("conversation_id"),
+        )
+    if effect.confirmed_pending_ids or effect.dismissed_pending_ids:
+        from app.brain.memory_context import update_profile_confirm_status
+
+        if effect.confirmed_pending_ids:
+            update_profile_confirm_status(
+                session,
+                status="confirmed",
+                pending_ids=effect.confirmed_pending_ids,
+                conversation_id=chat_meta.get("conversation_id"),
+            )
+        if effect.dismissed_pending_ids:
+            update_profile_confirm_status(
+                session,
+                status="dismissed",
+                pending_ids=effect.dismissed_pending_ids,
+                conversation_id=chat_meta.get("conversation_id"),
+            )
+
+    blocks: list[TextBlock | CardBlock] = [TextBlock(text=text)]
+    if (
+        direct.attach_exercise_card
+        and direct.category in ("posture", "equipment")
+        and direct.category not in ("medical", "irrelevant", "unusable")
+    ):
+        focus = [direct.exercise_name] if direct.exercise_name else []
+        if light_intent is not None:
+            extra = list((getattr(light_intent, "params", None) or {}).get("focus_exercises") or [])
+            for name in extra:
+                n = str(name or "").strip()
+                if n and n not in focus:
+                    focus.append(n)
+        intent = Intent(
+            expert=getattr(light_intent, "expert", None) or "chat",
+            muscles=list(getattr(light_intent, "muscles", None) or []),
+            raw=getattr(light_intent, "raw", None) or user_text,
+            params={
+                **dict(getattr(light_intent, "params", None) or {}),
+                "focus_exercises": focus,
+                "safety_risk": risk if risk != "none" else str(
+                    (getattr(light_intent, "params", None) or {}).get("safety_risk") or "none"
+                ),
+            },
+        )
+        # 用库内检索规范匹配，避免模型自由命名裸塞 hits
+        grounded_hits: list[dict[str, Any]] = []
+        if focus:
+            g = ground_question(" ".join(focus[:3]), history)
+            grounded_hits = list((g.hits or [])[:3])
+            if not grounded_hits and g.near_miss:
+                grounded_hits = list(g.near_miss[:2])
+        carded = _with_exercise_card(
+            {"blocks": [b.model_dump(mode="json") for b in blocks]},
+            session,
+            {"kb": {"hits": grounded_hits, "near_miss": []}, "branch": "vision_direct"},
+            intent,
+            allow_inline_video=True,
+            conversation_id=chat_meta.get("conversation_id"),
+        )
+        blocks = _blocks_from_state(carded.get("blocks") or [])
+
+    if effect.proposals:
+        from app.brain.memory_write import build_profile_confirm_card
+
+        confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
+        blocks = list(blocks) + [confirm_card]
+    if effect.note:
+        blocks = _append_memory_note(blocks, effect.note)
+
+    payload: dict[str, Any] = {
+        "graph": {"route": "chat", "steps": ["vision_direct"]},
+        "intent": {
+            "params": {
+                "topic": "qa",
+                "route": "chat",
+                "vision_mode": "direct",
+                "category": direct.category,
+            }
+        },
+        "grounding": {"branch": f"vision_direct_{direct.category}"},
+        "blocks": [b.model_dump(mode="json") for b in blocks],
+        "vision_stats": vision_res.stats_dict(),
+        "elapsed_ms": direct.elapsed_ms,
+        "user_id": current_user_id(),
+        "tool_calls": [],
+        "memory_write": {
+            "note": effect.note,
+            "applied": effect.applied,
+            "proposal_fields": [p.field for p in effect.proposals],
+            "confirmed_pending_ids": list(effect.confirmed_pending_ids),
+            "dismissed_pending_ids": list(effect.dismissed_pending_ids),
+        },
+    }
+    payload["replay_fixture"] = build_replay_fixture(
+        session=session,
+        profile=get_current_profile(session),
+        user_text=user_text,
+        draft_title=draft_title,
+        draft_items=list(draft_items or []),
+        history=list(history or []),
+        chat_meta=chat_meta,
+        blocks=payload["blocks"],
+        memory_note=effect.note or None,
+        langfuse=None,
+        capture=None,
+        vision_facts=direct.facts_text or None,
+        image_keys=direct.image_keys,
+        image_urls=direct.image_urls,
+    )
+    from app.brain.llm import model_usage_rows
+
+    payload["token_usage_by_model"] = model_usage_rows()
+    trace = DebugTrace(user_text=user_text or "[图片]", payload=payload)
+    session.add(trace)
+    session.commit()
+    session.refresh(trace)
+    turn_id = save_exchange(
+        session,
+        user_text,
+        [b.model_dump(mode="json") for b in blocks],
+        suggestions=[],
+        trace_id=trace.id,
+        attachments=direct.attachments_payload,
+    )
+    return AgentReply(
+        blocks=blocks,
+        suggestions=[],
+        trace_id=trace.id,
+        turn_id=turn_id,
+        confirmed_pending_ids=list(effect.confirmed_pending_ids),
+        dismissed_pending_ids=list(effect.dismissed_pending_ids),
+    )
+
+
 async def _run_chat_pipeline_bound(
     session: Session,
     user_text: str,
@@ -424,56 +625,69 @@ async def _run_chat_pipeline_bound(
     effective_user_text = user_text
     timeout_notice = ""
     if image_keys:
-        from app.brain.vision_intake import analyze_chat_images
+        from app.brain.vision_intake import (
+            analyze_chat_images,
+            brief_history_context,
+            run_direct_vision_chat,
+        )
 
         uid = current_user_id()
         if uid is None:
             from fastapi import HTTPException
 
             raise HTTPException(status_code=401, detail="需要用户登录")
-        t_vis = time.perf_counter()
-        vision_res = await analyze_chat_images(uid, image_keys, user_text=user_text)
-        vis_ms = int((time.perf_counter() - t_vis) * 1000)
         has_text = bool((user_text or "").strip())
+        needs_tools, light_intent = await _vision_route_needs_tools(
+            session, user_text, history=history
+        )
 
-        if vision_res.timed_out:
-            if not has_text:
-                return _short_circuit_vision_reply(
+        # 90%：普通问答 / 姿态 / 餐食 / 纯图 → 单次原生多模态直出
+        if not needs_tools:
+            from app.brain.llm import track_llm_usage
+            from app.brain.memory import (
+                format_profile_for_llm,
+                profile_should_include_injuries,
+            )
+            from app.tenancy import get_current_profile
+
+            profile = get_current_profile(session)
+            # 直出强制注入热量与新鲜体围：模糊配文「看看这个」时轻量意图未必判成 nutrition；
+            # System 规则已约束非餐食图不提热量。
+            profile_text = format_profile_for_llm(
+                profile,
+                session=session,
+                target_muscles=list(getattr(light_intent, "muscles", None) or []) or None,
+                include_nutrition=True,
+                include_body_metrics=True,
+                include_injuries=profile_should_include_injuries(light_intent),
+            )
+            with track_llm_usage():
+                direct = await run_direct_vision_chat(
+                    uid,
+                    image_keys,
+                    user_text=user_text,
+                    history=history,
+                    profile_text=f"【长期记忆】\n{profile_text}",
+                )
+            if not direct.unavailable:
+                return await _finalize_direct_vision_reply(
                     session,
                     user_text=user_text,
-                    reply_text="照片识别超时了，这次没有扣你的识别次数。方便的话稍后再发一次，或者直接打字告诉我你想看什么。",
-                    route="chat",
-                    vision_res=vision_res,
+                    direct=direct,
                     chat_meta=chat_meta,
                     draft_title=draft_title,
                     draft_items=draft_items,
                     history=history,
-                    elapsed_ms=vis_ms,
+                    light_intent=light_intent,
                 )
-            timeout_notice = "\n\n（注：刚上传的照片识别超时，已自动退还识别次数，先按你的文字问题回复你。）"
-        elif vision_res.category == "medical":
-            return _short_circuit_vision_reply(
-                session,
-                user_text=user_text,
-                reply_text=(
-                    "从照片看这涉及明显外伤、红肿或医疗影像，我作为健身教练不能做医疗诊断，也不能在这类情况下帮你排训练课。"
-                    "请先停止相关部位训练，尽快去医院骨科/运动医学科或急诊面诊；如果伴随剧烈疼痛、持续出血、肢体麻木或活动受限加重，请立即拨打 120 急救。"
-                ),
-                route="chat",
-                vision_res=vision_res,
-                chat_meta=chat_meta,
-                draft_title=draft_title,
-                draft_items=draft_items,
-                history=history,
-                elapsed_ms=vis_ms,
-            )
-        elif vision_res.category in ("irrelevant", "unusable"):
+            # 直出不可用：纯图短路；图文混发降级只答文字（不再二次调提纯）
+            vision_res = direct.as_intake_result()
             if not has_text:
-                if vision_res.category == "unusable":
-                    reason = f"（{vision_res.unusable_reason}）" if vision_res.unusable_reason else ""
-                    tip = f"这张照片有点看不清主体{reason}，建议在光线亮一点的角度重新拍一张发我，或者直接打字告诉我你的问题。"
-                else:
-                    tip = "这张图看起来和训练动作、餐食营养或器械不太相关呢。你可以发动作照片、餐食/配料表或健身房器械照给我，我都能帮你分析。"
+                tip = (
+                    "当前暂未开启照片识别服务。你可以先打字告诉我想看什么，文字问题我照常帮你答。"
+                    if direct.category == "unavailable"
+                    else "照片识别超时了，这次没有扣你的识别次数。方便的话稍后再发一次，或者直接打字告诉我你想看什么。"
+                )
                 return _short_circuit_vision_reply(
                     session,
                     user_text=user_text,
@@ -484,20 +698,102 @@ async def _run_chat_pipeline_bound(
                     draft_title=draft_title,
                     draft_items=draft_items,
                     history=history,
+                    elapsed_ms=direct.elapsed_ms,
+                )
+            timeout_notice = (
+                "\n\n（注：当前未开启照片识别服务，先按你的文字问题回复；图片内容这次没法解读。）"
+                if direct.category == "unavailable"
+                else "\n\n（注：刚上传的照片识别超时，已自动退还识别次数，先按你的文字问题回复你。）"
+            )
+        else:
+            # 排课 / 荐计划 / 分析：两段式提纯 + DeepSeek Harness
+            t_vis = time.perf_counter()
+            vision_res = await analyze_chat_images(
+                uid,
+                image_keys,
+                user_text=user_text,
+                history_context=brief_history_context(history, max_turns=4),
+            )
+            vis_ms = int((time.perf_counter() - t_vis) * 1000)
+
+            if vision_res.timed_out:
+                if vision_res.category == "unavailable":
+                    if not has_text:
+                        return _short_circuit_vision_reply(
+                            session,
+                            user_text=user_text,
+                            reply_text="当前暂未开启照片识别服务。你可以先打字告诉我想看什么，文字问题我照常帮你答。",
+                            route="chat",
+                            vision_res=vision_res,
+                            chat_meta=chat_meta,
+                            draft_title=draft_title,
+                            draft_items=draft_items,
+                            history=history,
+                            elapsed_ms=vis_ms,
+                        )
+                    timeout_notice = "\n\n（注：当前未开启照片识别服务，先按你的文字问题回复；图片内容这次没法解读。）"
+                elif not has_text:
+                    return _short_circuit_vision_reply(
+                        session,
+                        user_text=user_text,
+                        reply_text="照片识别超时了，这次没有扣你的识别次数。方便的话稍后再发一次，或者直接打字告诉我你想看什么。",
+                        route="chat",
+                        vision_res=vision_res,
+                        chat_meta=chat_meta,
+                        draft_title=draft_title,
+                        draft_items=draft_items,
+                        history=history,
+                        elapsed_ms=vis_ms,
+                    )
+                else:
+                    timeout_notice = "\n\n（注：刚上传的照片识别超时，已自动退还识别次数，先按你的文字问题回复你。）"
+            elif vision_res.category == "medical":
+                return _short_circuit_vision_reply(
+                    session,
+                    user_text=user_text,
+                    reply_text=(
+                        "从照片看这涉及明显外伤、红肿或医疗影像，我作为健身教练不能做医疗诊断，也不能在这类情况下帮你排训练课。"
+                        "请先停止相关部位训练，尽快去医院骨科/运动医学科或急诊面诊；如果伴随剧烈疼痛、持续出血、肢体麻木或活动受限加重，请立即拨打 120 急救。"
+                    ),
+                    route="chat",
+                    vision_res=vision_res,
+                    chat_meta=chat_meta,
+                    draft_title=draft_title,
+                    draft_items=draft_items,
+                    history=history,
                     elapsed_ms=vis_ms,
                 )
-            if vision_res.category == "unusable":
-                reason = f"：{vision_res.unusable_reason}" if vision_res.unusable_reason else ""
-                note = f"【附图状态：用户附了照片，但画面模糊或遮挡无法辨认主体{reason}】"
-            else:
-                note = "【附图状态：用户附了照片，但图片内容与健身训练、动作姿态、饮食营养或器械无关】"
-            effective_user_text = f"{user_text.strip()}\n\n{note}"
-        elif vision_res.facts_text:
-            base_q = (user_text or "").strip() or _IMPLICIT_VISION_PROMPTS.get(
-                vision_res.category,
-                "请结合我上传的照片给我客观、实用的训练或饮食建议。",
-            )
-            effective_user_text = f"{base_q}\n\n{vision_res.facts_text}"
+            elif vision_res.category in ("irrelevant", "unusable"):
+                if not has_text:
+                    if vision_res.category == "unusable":
+                        reason = f"（{vision_res.unusable_reason}）" if vision_res.unusable_reason else ""
+                        tip = f"这张照片有点看不清主体{reason}，建议在光线亮一点的角度重新拍一张发我，或者直接打字告诉我你的问题。"
+                    else:
+                        tip = "这张图看起来和训练动作、餐食营养或器械不太相关呢。你可以发动作照片、餐食/配料表或健身房器械照给我，我都能帮你分析。"
+                    return _short_circuit_vision_reply(
+                        session,
+                        user_text=user_text,
+                        reply_text=tip,
+                        route="chat",
+                        vision_res=vision_res,
+                        chat_meta=chat_meta,
+                        draft_title=draft_title,
+                        draft_items=draft_items,
+                        history=history,
+                        elapsed_ms=vis_ms,
+                    )
+                if vision_res.category == "unusable":
+                    reason = f"：{vision_res.unusable_reason}" if vision_res.unusable_reason else ""
+                    note = f"【附图状态：用户附了照片，但画面模糊或遮挡无法辨认主体{reason}】"
+                else:
+                    note = "【附图状态：用户附了照片，但图片内容与健身训练、动作姿态、饮食营养或器械无关】"
+                effective_user_text = f"{user_text.strip()}\n\n{note}"
+            elif vision_res.facts_text:
+                base_q = (user_text or "").strip() or _IMPLICIT_VISION_PROMPTS.get(
+                    vision_res.category,
+                    "请结合我上传的照片给我客观、实用的训练或饮食建议。",
+                )
+                effective_user_text = f"{base_q}\n\n{vision_res.facts_text}"
 
     effect = apply_user_memory(
         session,

@@ -14,6 +14,8 @@ export type ChatPendingEntry = {
   userText: string;
   imageKeys?: string[];
   imageUrls?: string[];
+  /** 本地 blob 预览地址，避免发出瞬间二次拉图空白闪烁 */
+  localPreviewUrls?: string[];
   startedAt: number;
   status: ChatPendingStatus;
   errorText?: string;
@@ -35,6 +37,7 @@ type SendArgs = {
   userText: string;
   imageKeys?: string[];
   imageUrls?: string[];
+  localPreviewUrls?: string[];
   draft: ChatDraftSnapshot;
   conversationId?: string | null;
   reviewSessionId?: number;
@@ -70,6 +73,26 @@ function newRequestId() {
     return crypto.randomUUID();
   }
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function revokeBlobUrls(urls: string[] | undefined, delayMs = 0) {
+  if (!urls?.length) return;
+  const run = () => {
+    for (const u of urls) {
+      if (u.startsWith("blob:")) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  };
+  if (delayMs > 0) {
+    window.setTimeout(run, delayMs);
+  } else {
+    run();
+  }
 }
 
 const activeControllers = new Map<string, AbortController>();
@@ -373,6 +396,7 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
       delete next[scopeKey];
       return { byScope: next };
     });
+    revokeBlobUrls(afterRefetch.localPreviewUrls, 1_500);
   } catch (e) {
     const current = useChatPendingStore.getState().byScope[scopeKey];
     if (!current || current.requestId !== entry.requestId) return;
@@ -407,14 +431,19 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
     const text = args.userText.trim();
     const imageKeys = args.imageKeys?.filter(Boolean) ?? [];
     const imageUrls = args.imageUrls?.filter(Boolean) ?? [];
+    const localPreviewUrls = args.localPreviewUrls?.filter(Boolean) ?? [];
     if (!text && !imageKeys.length) return;
     const existing = get().byScope[args.scopeKey];
     if (existing?.status === "pending") return;
+    if (existing?.localPreviewUrls?.length) {
+      revokeBlobUrls(existing.localPreviewUrls, 500);
+    }
 
     const entry: ChatPendingEntry = {
       userText: text,
       imageKeys: imageKeys.length ? imageKeys : undefined,
       imageUrls: imageUrls.length ? imageUrls : undefined,
+      localPreviewUrls: localPreviewUrls.length ? localPreviewUrls : undefined,
       startedAt: Date.now(),
       status: "pending",
       requestId: args.requestId || newRequestId(),
@@ -456,6 +485,7 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
   clearScope: (scopeKey) => {
     const prev = get().byScope[scopeKey];
     abortRequest(prev?.requestId);
+    revokeBlobUrls(prev?.localPreviewUrls, 500);
     set((s) => {
       if (!(scopeKey in s.byScope)) return s;
       const next = { ...s.byScope };
@@ -471,7 +501,11 @@ export const useChatPendingStore = create<ChatPendingState>((set, get) => ({
   },
 
   resetAll: () => {
+    const all = Object.values(get().byScope);
     abortAllRequests();
+    for (const entry of all) {
+      revokeBlobUrls(entry.localPreviewUrls, 500);
+    }
     set({ byScope: {} });
   },
 }));

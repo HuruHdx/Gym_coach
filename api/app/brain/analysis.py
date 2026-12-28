@@ -271,15 +271,20 @@ async def run_analysis_reply(
     parts: list[str] = []
     brief: dict[str, Any] | None = None
     if profile is not None:
-        from app.brain.memory import profile_should_include_nutrition
+        from app.brain.memory import (
+            profile_should_include_injuries,
+            profile_should_include_nutrition,
+        )
 
         parts.append(
             "【学员档案】\n"
             + format_profile_for_llm(
                 profile,
                 session=session,
+                target_muscles=list(getattr(intent, "muscles", None) or []) or None,
                 include_nutrition=profile_should_include_nutrition(intent),
                 include_body_metrics=True,
+                include_injuries=profile_should_include_injuries(intent),
             )
         )
     if context_session_id is not None:

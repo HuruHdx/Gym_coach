@@ -8,6 +8,7 @@ api/static/exercises/
 api/static/studio/
 api/static/plans/
 api/static/form-check/
+api/static/chat-images/
 api/yolo11n-pose.pt
 api/Ultralytics/
 api/data/ultralytics/

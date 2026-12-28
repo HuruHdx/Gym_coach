@@ -5,8 +5,10 @@ import {
   Apple,
   ArrowUp,
   Camera,
+  Check,
   ClipboardList,
   Dumbbell,
+  Loader2,
   Mic,
   PersonStanding,
   RefreshCw,
@@ -19,9 +21,16 @@ import {
 import { api, resetCoachChat, resolveMediaUrl } from "../lib/api";
 import {
   VISION_MAX_IMAGES,
+  isVideoFile,
   uploadCompressedChatImages,
   type UploadedChatImage,
 } from "../lib/imageCompress";
+import {
+  VOICE_MAX_SEC,
+  VoiceRecorder,
+  transcribeVoiceAudio,
+} from "../lib/voiceRecorder";
+import { hapticLight } from "../lib/native";
 import { toDateKey } from "../lib/trainingAnalytics";
 import { COACH_NAME } from "../lib/brand";
 import { BackButton, goBackOr } from "../components/BackButton";
@@ -285,6 +294,23 @@ function buildActions(injuries: string[]): CoachAction[] {
   ];
 }
 
+type StagedChatImage = {
+  localId: string;
+  previewUrl: string;
+  status: "uploading" | "ready";
+  uploaded?: UploadedChatImage;
+};
+
+type VoiceState = "idle" | "recording" | "transcribing";
+const IDLE_VOICE_BARS = [0.22, 0.34, 0.28, 0.38, 0.24];
+
+function formatVoiceClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
 type Props = { profile: Profile };
 
 export function CoachPage({ profile }: Props) {
@@ -296,14 +322,187 @@ export function CoachPage({ profile }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [stagedImages, setStagedImages] = useState<UploadedChatImage[]>([]);
-  const [uploadingImages, setUploadingImages] = useState(false);
+  const [stagedImages, setStagedImages] = useState<StagedChatImage[]>([]);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [voiceSec, setVoiceSec] = useState(0);
+  const [voiceBars, setVoiceBars] = useState<number[]>(IDLE_VOICE_BARS);
+  const stagedRef = useRef<StagedChatImage[]>([]);
+  const cancelledUploadIdsRef = useRef<Set<string>>(new Set());
+  const unmountedRef = useRef(false);
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceSeqRef = useRef(0);
+  const voiceStartingRef = useRef(false);
+  const asrAbortRef = useRef<AbortController | null>(null);
+  stagedRef.current = stagedImages;
+
+  function stopVoiceTimer() {
+    if (voiceTimerRef.current != null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+  }
+
+  function abortAsrRequest() {
+    if (asrAbortRef.current) {
+      asrAbortRef.current.abort();
+      asrAbortRef.current = null;
+    }
+  }
+
+  function cancelVoiceRecording() {
+    voiceSeqRef.current += 1;
+    voiceStartingRef.current = false;
+    stopVoiceTimer();
+    abortAsrRequest();
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
+      recorderRef.current = null;
+    }
+    setVoiceState("idle");
+    setVoiceSec(0);
+    setVoiceBars(IDLE_VOICE_BARS);
+  }
+
+  async function finishVoiceRecording(autoReason?: string) {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    recorderRef.current = null;
+    stopVoiceTimer();
+    const seq = ++voiceSeqRef.current;
+    setVoiceState("transcribing");
+    setVoiceBars(IDLE_VOICE_BARS);
+    if (autoReason) {
+      toast.info(autoReason);
+    }
+    const asrAbort = new AbortController();
+    asrAbortRef.current = asrAbort;
+    try {
+      const recorded = await rec.stop();
+      const res = await transcribeVoiceAudio(recorded.blob, { signal: asrAbort.signal });
+      if (unmountedRef.current || voiceSeqRef.current !== seq) return;
+      const recognized = (res.text || "").trim();
+      if (!recognized) {
+        toast.info("没听清，请靠近麦克风再试一次");
+        return;
+      }
+      setInputVal((prev) => {
+        const base = prev.trimEnd();
+        if (!base) return recognized;
+        const sep = /[，。！？,.!?\s]$/.test(base) ? "" : " ";
+        return `${base}${sep}${recognized}`;
+      });
+      void hapticLight();
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+    } catch (e) {
+      if (unmountedRef.current || voiceSeqRef.current !== seq) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (e instanceof Error && /abort|取消/i.test(e.message)) return;
+      toast.err(feedbackError(e));
+    } finally {
+      if (asrAbortRef.current === asrAbort) {
+        asrAbortRef.current = null;
+      }
+      if (!unmountedRef.current && voiceSeqRef.current === seq) {
+        setVoiceState("idle");
+        setVoiceSec(0);
+      }
+    }
+  }
+
+  async function startVoiceRecording() {
+    if (busy || pending?.status === "error" || voiceState !== "idle" || voiceStartingRef.current) {
+      return;
+    }
+    voiceStartingRef.current = true;
+    const seq = ++voiceSeqRef.current;
+    const rec = new VoiceRecorder();
+    recorderRef.current = rec;
+    try {
+      await rec.start((bars) => {
+        if (!unmountedRef.current && voiceSeqRef.current === seq) {
+          setVoiceBars(bars);
+        }
+      });
+      if (unmountedRef.current || voiceSeqRef.current !== seq) {
+        rec.cancel();
+        if (recorderRef.current === rec) recorderRef.current = null;
+        return;
+      }
+      setVoiceSec(0);
+      setVoiceState("recording");
+      void hapticLight();
+      const startedAt = Date.now();
+      stopVoiceTimer();
+      voiceTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        setVoiceSec(elapsed);
+        if (elapsed >= VOICE_MAX_SEC) {
+          void finishVoiceRecording(`已达 ${VOICE_MAX_SEC} 秒上限，正在转文字…`);
+        }
+      }, 250);
+    } catch (e) {
+      rec.cancel();
+      if (recorderRef.current === rec) recorderRef.current = null;
+      if (!unmountedRef.current && voiceSeqRef.current === seq) {
+        const msg = e instanceof Error ? e.message : "";
+        if (!/录音已取消/.test(msg)) {
+          toast.err(feedbackError(e));
+        }
+      }
+    } finally {
+      voiceStartingRef.current = false;
+    }
+  }
+
+  function revokeStagedPreviews(items: StagedChatImage[]) {
+    for (const item of items) {
+      if (item.previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  }
+
+  function clearAllStagedImages(opts?: { keepBlobUrls?: boolean }) {
+    for (const item of stagedRef.current) {
+      if (item.status === "uploading") {
+        cancelledUploadIdsRef.current.add(item.localId);
+      }
+    }
+    if (!opts?.keepBlobUrls) {
+      revokeStagedPreviews(stagedRef.current);
+    }
+    setStagedImages([]);
+  }
 
   useEffect(() => {
-    setStagedImages([]);
-    setPreviewImageUrl(null);
-  }, [reviewSessionId]);
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      voiceSeqRef.current += 1;
+      voiceStartingRef.current = false;
+      stopVoiceTimer();
+      abortAsrRequest();
+      if (recorderRef.current) {
+        recorderRef.current.cancel();
+        recorderRef.current = null;
+      }
+      for (const item of stagedRef.current) {
+        if (item.status === "uploading") {
+          cancelledUploadIdsRef.current.add(item.localId);
+        }
+      }
+      revokeStagedPreviews(stagedRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!previewImageUrl) return;
@@ -383,12 +582,16 @@ export function CoachPage({ profile }: Props) {
   const clearError = useChatPendingStore((s) => s.clearError);
   const clearScope = useChatPendingStore((s) => s.clearScope);
 
-  // 换账号 / 深聊切换后必须重新灌库，不能沿用上一会话的 hydrated 气泡
+  // 换账号 / 深聊切换后必须重新灌库，不能沿用上一会话的 hydrated 气泡或待发图/录音
   useEffect(() => {
     convIdRef.current = null;
     syncedSigRef.current = "";
     setMessages([]);
     setHydrated(false);
+    cancelVoiceRecording();
+    clearAllStagedImages();
+    setPreviewImageUrl(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id, reviewSessionId]);
 
   useEffect(() => {
@@ -464,13 +667,18 @@ export function CoachPage({ profile }: Props) {
     if (!alreadyHasUser) {
       const showPendingImages =
         pending.errorCode !== "content_blocked" && Boolean(pending.imageUrls?.length);
+      const pendingDisplayUrls =
+        pending.localPreviewUrls && pending.localPreviewUrls.length === pending.imageUrls?.length
+          ? pending.localPreviewUrls
+          : pending.imageUrls;
       overlay.push({
         id: `pending-user-${pending.requestId}`,
         role: "user",
         text: pending.userText,
-        attachments: showPendingImages
-          ? pending.imageUrls!.map((url) => ({ url }))
-          : undefined,
+        attachments:
+          showPendingImages && pendingDisplayUrls
+            ? pendingDisplayUrls.map((url) => ({ url }))
+            : undefined,
         createdAt: pending.startedAt,
       });
     }
@@ -556,52 +764,135 @@ export function CoachPage({ profile }: Props) {
     };
   }
 
+  function removeStagedImage(localId: string) {
+    cancelledUploadIdsRef.current.add(localId);
+    setStagedImages((prev) => {
+      const target = prev.find((it) => it.localId === localId);
+      if (target) {
+        if (previewImageUrl && previewImageUrl === target.previewUrl) {
+          setPreviewImageUrl(null);
+        }
+        revokeStagedPreviews([target]);
+      }
+      return prev.filter((it) => it.localId !== localId);
+    });
+  }
+
   async function handlePickImages(files: FileList | null) {
     if (!files || !files.length) return;
     const picked = Array.from(files);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
-    const remaining = VISION_MAX_IMAGES - stagedImages.length;
+    const validFiles: File[] = [];
+    for (const f of picked) {
+      if (isVideoFile(f)) {
+        toast.err("对话区仅支持发照片，分析动作视频请前往「训练 → 动作分析」");
+        continue;
+      }
+      validFiles.push(f);
+    }
+    if (!validFiles.length) return;
+
+    const remaining = VISION_MAX_IMAGES - stagedRef.current.length;
     if (remaining <= 0) {
       toast.info(`单次最多发送 ${VISION_MAX_IMAGES} 张照片`);
       return;
     }
-    const batch = picked.slice(0, remaining);
-    if (picked.length > remaining) {
+    const batch = validFiles.slice(0, remaining);
+    if (validFiles.length > remaining) {
       toast.info(`最多保留前 ${VISION_MAX_IMAGES} 张照片`);
     }
-    setUploadingImages(true);
-    try {
-      const uploaded = await uploadCompressedChatImages(batch);
-      setStagedImages((prev) => [...prev, ...uploaded].slice(0, VISION_MAX_IMAGES));
-    } catch (e) {
-      toast.err(feedbackError(e));
-    } finally {
-      setUploadingImages(false);
-    }
+
+    const placeholders: Array<{ file: File; item: StagedChatImage }> = batch.map((file, idx) => ({
+      file,
+      item: {
+        localId: `img-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        previewUrl: URL.createObjectURL(file),
+        status: "uploading",
+      },
+    }));
+
+    setStagedImages((prev) =>
+      [...prev, ...placeholders.map((p) => p.item)].slice(0, VISION_MAX_IMAGES),
+    );
+
+    await Promise.all(
+      placeholders.map(async ({ file, item }) => {
+        try {
+          const uploaded = await uploadCompressedChatImages([file]);
+          const first = uploaded[0];
+          if (unmountedRef.current || cancelledUploadIdsRef.current.has(item.localId)) {
+            cancelledUploadIdsRef.current.delete(item.localId);
+            revokeStagedPreviews([item]);
+            return;
+          }
+          if (!first) {
+            throw new Error("照片上传失败，请重试");
+          }
+          // 提前预热服务端 URL 到浏览器缓存，发送完成切回服务端消息时零闪烁
+          const remoteUrl = resolveMediaUrl(first.url) || first.url;
+          if (remoteUrl) {
+            const preload = new Image();
+            preload.src = remoteUrl;
+          }
+          setStagedImages((prev) =>
+            prev.map((row) =>
+              row.localId === item.localId
+                ? { ...row, status: "ready", uploaded: first }
+                : row,
+            ),
+          );
+        } catch (e) {
+          if (unmountedRef.current || cancelledUploadIdsRef.current.has(item.localId)) {
+            cancelledUploadIdsRef.current.delete(item.localId);
+            return;
+          }
+          setStagedImages((prev) => {
+            const target = prev.find((row) => row.localId === item.localId);
+            if (target) revokeStagedPreviews([target]);
+            return prev.filter((row) => row.localId !== item.localId);
+          });
+          toast.err(feedbackError(e));
+        }
+      }),
+    );
   }
 
   async function handleSend(textToSend?: string) {
     const text = (textToSend ?? inputVal).trim();
-    const useStaged = textToSend === undefined ? stagedImages : [];
+    const isManual = textToSend === undefined;
+    const uploadingNow = isManual && stagedImages.some((it) => it.status === "uploading");
+    const readyStaged = isManual
+      ? stagedImages.filter(
+          (it): it is StagedChatImage & { uploaded: UploadedChatImage } =>
+            it.status === "ready" && Boolean(it.uploaded),
+        )
+      : [];
     const activeCid = convIdRef.current || conversation?.conversation_id || undefined;
-    if ((!text && !useStaged.length) || busy || uploadingImages || !me?.id || !scopeKey) return;
+    if ((!text && !readyStaged.length) || busy || uploadingNow || !me?.id || !scopeKey) return;
     if (reviewSessionId && !activeCid) return;
     if (pending?.status === "error") {
       clearScope(scopeKey);
     }
+    if (voiceState !== "idle") {
+      cancelVoiceRecording();
+    }
 
+    setPreviewImageUrl(null);
     setInputVal("");
-    if (textToSend === undefined && useStaged.length) {
-      setStagedImages([]);
+    const localPreviewUrls = readyStaged.map((it) => it.previewUrl);
+    if (isManual && readyStaged.length) {
+      // 保留本地 blob URL 交给 chatPending 托管生命周期，发出瞬间 0ms 显示
+      clearAllStagedImages({ keepBlobUrls: true });
     }
     await sendPending({
       scopeKey,
       userId: me.id,
       userText: text,
-      imageKeys: useStaged.length ? useStaged.map((it) => it.image_key) : undefined,
-      imageUrls: useStaged.length ? useStaged.map((it) => it.url) : undefined,
+      imageKeys: readyStaged.length ? readyStaged.map((it) => it.uploaded.image_key) : undefined,
+      imageUrls: readyStaged.length ? readyStaged.map((it) => it.uploaded.url) : undefined,
+      localPreviewUrls: localPreviewUrls.length ? localPreviewUrls : undefined,
       draft: pickLatestDraft(),
       conversationId: activeCid,
       reviewSessionId: reviewSessionId,
@@ -710,7 +1001,8 @@ export function CoachPage({ profile }: Props) {
     if (scopeKey) {
       clearScope(scopeKey);
     }
-    setStagedImages([]);
+    cancelVoiceRecording();
+    clearAllStagedImages();
     setPreviewImageUrl(null);
     try {
       const next = await resetCoachChat();
@@ -746,10 +1038,15 @@ export function CoachPage({ profile }: Props) {
 
   const bottomChips = promptChips;
   const showBottomChips = isReviewMode || !showWelcome;
+  const uploadingImages = stagedImages.some((it) => it.status === "uploading");
+  const hasReadyImages = stagedImages.some((it) => it.status === "ready");
+  const hasTextInput = Boolean(inputVal.trim());
+  const hasDraftContent = hasTextInput || stagedImages.length > 0;
   const canSend =
-    (Boolean(inputVal.trim()) || stagedImages.length > 0) &&
+    (hasTextInput || hasReadyImages) &&
     !busy &&
     !uploadingImages &&
+    voiceState === "idle" &&
     pending?.status !== "error";
 
   useEffect(() => {
@@ -939,9 +1236,9 @@ export function CoachPage({ profile }: Props) {
                 <div key={m.id} className="flex flex-col items-end gap-1.5 rise-in">
                   {atts.length > 0 && (
                     <div
-                      className={`grid max-w-[82%] gap-1.5 ${
+                      className={`grid gap-1.5 ${
                         atts.length === 1
-                          ? "grid-cols-1"
+                          ? "w-[180px] grid-cols-1"
                           : atts.length === 2
                             ? "grid-cols-2"
                             : "grid-cols-3"
@@ -954,17 +1251,14 @@ export function CoachPage({ profile }: Props) {
                             key={`${m.id}-img-${idx}`}
                             type="button"
                             onClick={() => setPreviewImageUrl(resolved)}
-                            className="pressable overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                            className={`pressable overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] ${
+                              atts.length === 1 ? "h-44 w-[180px]" : "h-24 w-24"
+                            }`}
                           >
                             <img
                               src={resolved}
                               alt="上传的照片"
-                              loading="lazy"
-                              className={
-                                atts.length === 1
-                                  ? "max-h-48 w-full object-cover"
-                                  : "h-24 w-24 object-cover"
-                              }
+                              className="h-full w-full object-cover"
                             />
                           </button>
                         );
@@ -1232,41 +1526,6 @@ export function CoachPage({ profile }: Props) {
             </div>
           ) : null}
 
-          {(stagedImages.length > 0 || uploadingImages) && (
-            <div className="mb-2 flex items-center gap-2 overflow-x-auto pb-0.5">
-              {stagedImages.map((img, idx) => {
-                const resolved = resolveMediaUrl(img.url) || img.url;
-                return (
-                  <div
-                    key={img.image_key}
-                    className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
-                  >
-                    <img
-                      src={resolved}
-                      alt={`待发照片 ${idx + 1}`}
-                      className="h-full w-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      aria-label="移除照片"
-                      onClick={() =>
-                        setStagedImages((prev) => prev.filter((it) => it.image_key !== img.image_key))
-                      }
-                      className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-[var(--mask)] text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-              {uploadingImages && (
-                <div className="grid h-14 w-14 shrink-0 place-items-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                  压缩中…
-                </div>
-              )}
-            </div>
-          )}
-
           <input
             ref={fileInputRef}
             type="file"
@@ -1276,63 +1535,194 @@ export function CoachPage({ profile }: Props) {
             onChange={(e) => void handlePickImages(e.target.files)}
           />
 
-          <div className="smoked-glass flex items-end gap-1.5 rounded-full px-2.5 py-1.5">
-            <button
-              type="button"
-              disabled={busy || uploadingImages || pending?.status === "error" || stagedImages.length >= VISION_MAX_IMAGES}
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="拍照或选图"
-              title="拍照或选图（最多 3 张）"
-              className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] disabled:opacity-50"
-            >
-              <Camera className="h-4 w-4" strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => toast.info("语音输入即将上线")}
-              aria-label="语音输入（即将上线）"
-              title="语音输入（即将上线）"
-              className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] opacity-70"
-            >
-              <Mic className="h-4 w-4" strokeWidth={2} />
-            </button>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              className="max-h-24 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
-              placeholder={
-                busy
-                  ? `${COACH_NAME}正在生成中…`
-                  : pending?.status === "error"
-                    ? "先重发或清除失败消息"
-                    : stagedImages.length > 0
-                      ? "补充一句问题，或直接发送照片"
-                      : `问${COACH_NAME}，比如「练背」`
-              }
-              value={inputVal}
-              disabled={busy || pending?.status === "error"}
-              onChange={(e) => setInputVal(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-            />
-            <button
-              type="button"
-              disabled={!canSend}
-              onClick={() => void handleSend()}
-              aria-label="发送"
-              className={`pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${
-                canSend
-                  ? "bg-[var(--accent-primary)] text-[var(--accent-ink)]"
-                  : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
-              } disabled:opacity-70`}
-            >
-              <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
-            </button>
+          <div
+            className={`smoked-glass transition-all ${
+              stagedImages.length > 0 ? "rounded-[22px] p-2" : "rounded-[24px] px-2 py-1.5"
+            }`}
+          >
+            {stagedImages.length > 0 && (
+              <div className="mb-2 flex items-center gap-2 overflow-x-auto px-0.5 pt-0.5">
+                {stagedImages.map((img, idx) => {
+                  const previewSrc =
+                    img.previewUrl ||
+                    (img.uploaded ? resolveMediaUrl(img.uploaded.url) || img.uploaded.url : "");
+                  const isUploading = img.status === "uploading";
+                  return (
+                    <div
+                      key={img.localId}
+                      className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                    >
+                      <button
+                        type="button"
+                        disabled={isUploading}
+                        onClick={() => {
+                          if (!isUploading && previewSrc) setPreviewImageUrl(previewSrc);
+                        }}
+                        aria-label={`预览待发照片 ${idx + 1}`}
+                        className="block h-full w-full"
+                      >
+                        <img
+                          src={previewSrc}
+                          alt={`待发照片 ${idx + 1}`}
+                          className={`h-full w-full object-cover transition-transform duration-200 ${
+                            isUploading ? "scale-[1.03]" : ""
+                          }`}
+                        />
+                      </button>
+                      {isUploading && (
+                        <div
+                          className="pointer-events-none absolute inset-0 grid place-items-center bg-[var(--mask)] backdrop-blur-[2px]"
+                          aria-label="照片上传中"
+                        >
+                          <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={2.25} />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="移除照片"
+                        onClick={() => removeStagedImage(img.localId)}
+                        className="pressable absolute right-0.5 top-0.5 z-10 grid h-5 w-5 place-items-center rounded-full bg-[var(--mask)] text-white"
+                      >
+                        <X className="h-3 w-3" strokeWidth={2.25} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {voiceState === "recording" ? (
+              <div className="flex min-h-[36px] items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecording}
+                  aria-label="取消录音"
+                  title="取消录音"
+                  className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)]"
+                >
+                  <X className="h-[18px] w-[18px]" strokeWidth={2} />
+                </button>
+                <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5">
+                  <span
+                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--danger)]"
+                    aria-hidden
+                  />
+                  <div className="flex h-5 items-center gap-[3px]" aria-hidden>
+                    {voiceBars.map((level, idx) => (
+                      <span
+                        key={idx}
+                        style={{ height: `${Math.round(4 + level * 14)}px` }}
+                        className="w-[3px] rounded-full bg-[var(--accent-primary)] transition-[height] duration-75"
+                      />
+                    ))}
+                  </div>
+                  <span
+                    className={`num text-micro font-semibold ${
+                      voiceSec >= VOICE_MAX_SEC - 10
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {voiceSec >= VOICE_MAX_SEC - 10
+                      ? `剩 ${Math.max(1, VOICE_MAX_SEC - voiceSec)}s`
+                      : formatVoiceClock(voiceSec)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void finishVoiceRecording()}
+                  aria-label="完成录音并转文字"
+                  title="完成并转文字"
+                  className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-ink)]"
+                >
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                </button>
+              </div>
+            ) : voiceState === "transcribing" ? (
+              <div className="flex min-h-[36px] items-center gap-2">
+                <div className="h-8 w-8 shrink-0" aria-hidden />
+                <div className="flex min-w-0 flex-1 items-center justify-center gap-2 text-meta font-medium text-[var(--text-secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" strokeWidth={2.25} />
+                  <span>正在转文字…</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecording}
+                  aria-label="取消识别"
+                  title="取消识别"
+                  className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy || pending?.status === "error" || stagedImages.length >= VISION_MAX_IMAGES}
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="拍照或选图"
+                  title={`拍照或选图（最多 ${VISION_MAX_IMAGES} 张）`}
+                  className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] disabled:opacity-40"
+                >
+                  <Camera className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                </button>
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  className="max-h-24 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-[16px] leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
+                  placeholder={
+                    busy
+                      ? `${COACH_NAME}正在生成中…`
+                      : pending?.status === "error"
+                        ? "先重发或清除失败消息"
+                        : stagedImages.length > 0
+                          ? "补充一句问题，或直接发送"
+                          : `问${COACH_NAME}，比如「练背」`
+                  }
+                  value={inputVal}
+                  disabled={busy || pending?.status === "error"}
+                  onChange={(e) => setInputVal(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+                {!hasTextInput && (
+                  <button
+                    type="button"
+                    disabled={busy || pending?.status === "error"}
+                    onClick={() => void startVoiceRecording()}
+                    aria-label="语音输入"
+                    title="点击开始语音输入"
+                    className="pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] disabled:opacity-40"
+                  >
+                    <Mic className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                  </button>
+                )}
+                {hasDraftContent && (
+                  <button
+                    type="button"
+                    disabled={!canSend}
+                    onClick={() => void handleSend()}
+                    aria-label="发送"
+                    className={`pressable mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors ${
+                      canSend
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-ink)]"
+                        : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                    } disabled:opacity-60`}
+                  >
+                    {uploadingImages ? (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.25} />
+                    ) : (
+                      <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <p className="mt-1 text-center text-micro text-[var(--text-secondary)]">内容由 AI 生成 · 采纳前可改草稿</p>
         </div>

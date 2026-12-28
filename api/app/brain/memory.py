@@ -360,6 +360,26 @@ def profile_should_include_body_metrics(intent: Intent | None) -> bool:
     return False
 
 
+def profile_should_include_injuries(intent: Intent | None) -> bool:
+    """纯饮食/营养场景不注入骨科伤病与避练动作；其余默认注入。"""
+    if intent is None:
+        return True
+    params = intent.params or {}
+    if str(params.get("domain") or "") != "nutrition":
+        return True
+    caps = params.get("capabilities") or []
+    if isinstance(caps, list) and any(str(c) in ("plan", "recommend", "analysis") for c in caps):
+        return True
+    if any(str(m).strip() for m in (intent.muscles or [])):
+        return True
+    if str(params.get("plan_kind") or "").strip():
+        return True
+    risk = str(params.get("safety_risk") or "").strip()
+    if risk.startswith("medical_"):
+        return True
+    return False
+
+
 def format_profile_for_llm(
     profile: Profile | None,
     *,
@@ -368,19 +388,20 @@ def format_profile_for_llm(
     target_muscles: list[str] | None = None,
     include_nutrition: bool = True,
     include_body_metrics: bool = False,
+    include_injuries: bool = True,
 ) -> str:
     """档案数据本身。字段怎么用写在系统提示词里，不放进用户消息。"""
     del modalities  # 课型不再决定档案里藏哪些字段
     if not profile:
         return "档案：无"
-    raw_injuries = _as_name_list(profile.injuries)
+    raw_injuries = _as_name_list(profile.injuries) if include_injuries else []
     injuries = (
         filter_relevant_injuries(raw_injuries, target_muscles)
-        if target_muscles
+        if include_injuries and target_muscles
         else raw_injuries
     )
     prefs = _as_name_list(profile.preferences)
-    avoid = _as_name_list(getattr(profile, "avoid_exercises", None))
+    avoid = _as_name_list(getattr(profile, "avoid_exercises", None)) if include_injuries else []
     # 选「健身房」会存下旧 4 类或新 9 类标签，意思是都能用，不是偏好排序
     pref_set = set(prefs)
     if _LEGACY_ALL_GEAR <= pref_set or _CANONICAL_ALL_GEAR <= pref_set:
@@ -433,6 +454,7 @@ def build_profile_summary(
     target_muscles: list[str] | None = None,
     include_nutrition: bool = True,
     include_body_metrics: bool = False,
+    include_injuries: bool = True,
 ) -> str:
     """兼容旧调用；实际拼进提示词时优先用 format_profile_for_llm。"""
     return format_profile_for_llm(
@@ -442,6 +464,7 @@ def build_profile_summary(
         target_muscles=target_muscles,
         include_nutrition=include_nutrition,
         include_body_metrics=include_body_metrics,
+        include_injuries=include_injuries,
     )
 
 
@@ -1177,6 +1200,7 @@ def assemble_memory(
         target_muscles=list(intent.muscles or []) or None,
         include_nutrition=profile_should_include_nutrition(intent),
         include_body_metrics=profile_should_include_body_metrics(intent),
+        include_injuries=profile_should_include_injuries(intent),
     )
     derived: list[str] = []
     logs: list[str] = []

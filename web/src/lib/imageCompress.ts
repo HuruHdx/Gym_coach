@@ -20,7 +20,7 @@ export type UploadedChatImage = {
   sha256: string;
 };
 
-function isVideoFile(file: File): boolean {
+export function isVideoFile(file: File): boolean {
   if ((file.type || "").toLowerCase().startsWith("video/")) return true;
   return /\.(mp4|mov|m4v|avi|mkv|webm|3gp)$/i.test(file.name || "");
 }

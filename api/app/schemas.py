@@ -347,6 +347,14 @@ class ChatImageUploadOut(BaseModel):
     items: list[ChatImageUploadItem] = Field(default_factory=list)
 
 
+class ChatAsrOut(BaseModel):
+    """POST /api/chat/asr：语音转文字结果（前端写入输入框，不直接发对话）。"""
+
+    text: str
+    duration_sec: float = 0.0
+    mock: bool = False
+
+
 class ChatRequest(BaseModel):
     text: str = Field(default="", max_length=2000)
     draft_title: Optional[str] = None

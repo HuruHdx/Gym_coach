@@ -146,7 +146,8 @@ def test_vision_cache_quota_refund_content_blocked_and_cross_user_403(monkeypatc
     # 2. 多图联合调用：未命中按张数 N=2 扣额，再调用命中组合缓存不扣额
     vlm_calls = {"n": 0}
 
-    async def _fake_vlm(imgs, *, user_text=""):
+    async def _fake_vlm(imgs, *, user_text="", history_context=""):
+        del history_context
         vlm_calls["n"] += 1
         return {
             "category": "food",
@@ -176,7 +177,8 @@ def test_vision_cache_quota_refund_content_blocked_and_cross_user_403(monkeypatc
     k3 = "chat-images/5/img3.jpg"
     storage.save_public_asset(_make_jpeg(300, 300, (99, 88, 77)), k3, "image/jpeg")
 
-    async def _timeout_vlm(imgs, *, user_text=""):
+    async def _timeout_vlm(imgs, *, user_text="", history_context=""):
+        del user_text, history_context
         raise TimeoutError("vlm timeout")
 
     monkeypatch.setattr(vision_intake, "_call_vlm_intake", _timeout_vlm)
@@ -189,7 +191,8 @@ def test_vision_cache_quota_refund_content_blocked_and_cross_user_403(monkeypatc
     storage.save_public_asset(_make_jpeg(300, 300, (11, 11, 11)), k4, "image/jpeg")
     assert (tmp_path / k4).is_file()
 
-    async def _blocked_vlm(imgs, *, user_text=""):
+    async def _blocked_vlm(imgs, *, user_text="", history_context=""):
+        del user_text, history_context
         raise vision_intake.VisionContentBlockedError()
 
     monkeypatch.setattr(vision_intake, "_call_vlm_intake", _blocked_vlm)
@@ -277,6 +280,58 @@ def test_eval_runner_replays_vision_facts_with_zero_vlm_calls(monkeypatch):
     assert res.get("answer")
 
 
+def test_non_mock_without_vlm_does_not_fake_posture_or_charge_quota(monkeypatch, tmp_path):
+    """真实 LLM 模式未配 VLM：不伪造 posture、不写缓存、不扣额。"""
+    monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "storage_backend", "local")
+    monkeypatch.setattr(settings, "llm_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "vlm_api_key", "")
+    monkeypatch.setattr(settings, "vlm_base_url", "")
+    monkeypatch.setattr(settings, "vlm_model", "")
+    monkeypatch.setattr(settings, "vision_unlimited_user_ids", "")
+    monkeypatch.setattr(settings, "vision_daily_quota", 15)
+
+    fake_cache: dict[str, dict] = {}
+    quota = {"v": 0}
+    vlm_calls = {"n": 0}
+
+    monkeypatch.setattr(cache, "allow_rate_limit", lambda *a, **kw: True)
+    monkeypatch.setattr(cache, "get_json", lambda k: fake_cache.get(k))
+    monkeypatch.setattr(cache, "set_json", lambda k, v, ttl_sec=60: fake_cache.__setitem__(k, v) or True)
+
+    def _incr(k, ttl_sec=60):
+        quota["v"] += 1
+        return quota["v"]
+
+    def _decr(k, floor=0):
+        quota["v"] = max(floor, quota["v"] - 1)
+        return quota["v"]
+
+    monkeypatch.setattr(cache, "incr", _incr)
+    monkeypatch.setattr(cache, "decr_floor", _decr)
+
+    real_call = vision_intake._call_vlm_intake
+
+    async def _spy_vlm(*args, **kwargs):
+        vlm_calls["n"] += 1
+        return await real_call(*args, **kwargs)
+
+    monkeypatch.setattr(vision_intake, "_call_vlm_intake", _spy_vlm)
+
+    key = "chat-images/21/novlm.jpg"
+    storage.save_public_asset(_make_jpeg(300, 300), key, "image/jpeg")
+    res = asyncio.run(vision_intake.analyze_chat_images(21, [key], user_text="这顿能吃吗"))
+
+    assert res.category == "unavailable"
+    assert res.timed_out is True
+    assert res.facts_text == ""
+    assert res.summary == ""
+    assert res.cache_hit is False
+    assert fake_cache == {}
+    assert quota["v"] == 0
+    assert vlm_calls["n"] == 0  # 早退，不进入 _call_vlm_intake
+
+
 def test_vlm_empty_json_not_cached_and_content_filter_deletes_file(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
     monkeypatch.setattr(settings, "storage_backend", "local")
@@ -358,3 +413,229 @@ def test_vlm_empty_json_not_cached_and_content_filter_deletes_file(monkeypatch, 
     with pytest.raises(vision_intake.VisionContentBlockedError):
         asyncio.run(vision_intake.analyze_chat_images(12, [k2]))
     assert not (tmp_path / k2).exists()
+
+
+def test_vision_needs_tool_loop_routing():
+    from app.brain.memory import Intent
+
+    assert vision_intake.vision_needs_tool_loop(None) is False
+    assert (
+        vision_intake.vision_needs_tool_loop(
+            Intent(expert="chat", raw="看看姿势", params={"topic": "qa", "capabilities": ["qa"]})
+        )
+        is False
+    )
+    assert (
+        vision_intake.vision_needs_tool_loop(
+            Intent(
+                expert="training",
+                muscles=["背"],
+                raw="帮我排个练背课",
+                params={"topic": "plan", "capabilities": ["plan"]},
+            )
+        )
+        is True
+    )
+    assert (
+        vision_intake.vision_needs_tool_loop(
+            Intent(
+                expert="nutrition",
+                raw="算热量再推荐减脂计划",
+                params={"topic": "qa", "domain": "nutrition", "capabilities": ["nutrition", "recommend"]},
+            )
+        )
+        is True
+    )
+
+
+def test_direct_vision_chat_cache_quota_and_unavailable(monkeypatch, tmp_path):
+    """单次直出：命中缓存不扣额；未配 VLM 不伪造不扣额；mock 可直出 text。"""
+    monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "storage_backend", "local")
+    monkeypatch.setattr(settings, "vision_unlimited_user_ids", "")
+    monkeypatch.setattr(settings, "vision_daily_quota", 15)
+
+    fake_cache: dict[str, dict] = {}
+    quota = {"v": 0}
+    monkeypatch.setattr(cache, "allow_rate_limit", lambda *a, **kw: True)
+    monkeypatch.setattr(cache, "get_json", lambda k: fake_cache.get(k))
+    monkeypatch.setattr(cache, "set_json", lambda k, v, ttl_sec=60: fake_cache.__setitem__(k, v) or True)
+
+    def _incr(k, ttl_sec=60):
+        quota["v"] += 1
+        return quota["v"]
+
+    def _decr(k, floor=0):
+        quota["v"] = max(floor, quota["v"] - 1)
+        return quota["v"]
+
+    monkeypatch.setattr(cache, "incr", _incr)
+    monkeypatch.setattr(cache, "decr_floor", _decr)
+
+    key = "chat-images/33/direct.jpg"
+    storage.save_public_asset(_make_jpeg(320, 240), key, "image/jpeg")
+
+    # 1) 非 mock 未配 VLM：unavailable，不扣额不写缓存
+    monkeypatch.setattr(settings, "llm_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "vlm_api_key", "")
+    monkeypatch.setattr(settings, "vlm_base_url", "")
+    monkeypatch.setattr(settings, "vlm_model", "")
+    miss = asyncio.run(
+        vision_intake.run_direct_vision_chat(33, [key], user_text="看看动作", history=[])
+    )
+    assert miss.unavailable is True
+    assert miss.category == "unavailable"
+    assert miss.text == ""
+    assert quota["v"] == 0
+    assert fake_cache == {}
+
+    # 2) mock 直出：扣额并写缓存；二次命中不扣额
+    monkeypatch.setattr(settings, "llm_provider", "mock")
+    first = asyncio.run(
+        vision_intake.run_direct_vision_chat(33, [key], user_text="看看动作", history=[])
+    )
+    assert first.unavailable is False
+    assert first.text
+    assert first.category
+    assert '"text"' not in first.text or first.text.startswith("我看到")
+    assert quota["v"] == 1
+    assert any(k.startswith("vc:direct:33:") for k in fake_cache)
+
+    second = asyncio.run(
+        vision_intake.run_direct_vision_chat(33, [key], user_text="看看动作", history=[])
+    )
+    assert second.cache_hit is True
+    assert quota["v"] == 1
+
+
+def test_direct_vision_profile_includes_nutrition_and_body_metrics(monkeypatch, tmp_path):
+    """直出分支模糊配文仍注入热量与目标体重（include_nutrition/body_metrics=True）。"""
+    from app.brain.memory import format_profile_for_llm
+    from app.models import BodyMeasurement, Experience, Goal, Profile, utcnow
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import Session, SQLModel, create_engine
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(eng)
+    with Session(eng) as s:
+        p = Profile(
+            user_id=9,
+            goal=Goal.CUT,
+            experience=Experience.NOVICE,
+            gender="male",
+            birth_date="1995-01-01",
+            height_cm=175.0,
+            weight_kg=78.0,
+            target_weight_kg=72.0,
+            activity_level="moderate",
+        )
+        s.add(p)
+        s.add(
+            BodyMeasurement(
+                user_id=9,
+                measured_at=utcnow(),
+                body_fat_pct=18.5,
+                body_fat_source="manual",
+                measurements_json={"waist": 82.0},
+            )
+        )
+        s.commit()
+        s.refresh(p)
+        # 模拟 pipeline 直出强制 include_nutrition=True / include_body_metrics=True
+        txt = format_profile_for_llm(
+            p,
+            session=s,
+            include_nutrition=True,
+            include_body_metrics=True,
+            include_injuries=False,
+        )
+        assert "目标体重：72kg" in txt or "目标体重：72" in txt
+        assert "大卡" in txt or "热量" in txt
+        assert "体脂" in txt or "腰围" in txt
+
+
+def test_direct_vision_timeout_refunds_quota(monkeypatch, tmp_path):
+    """直出 asyncio 超时后原子退额。"""
+    import asyncio as aio
+
+    monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "storage_backend", "local")
+    monkeypatch.setattr(settings, "llm_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "vlm_api_key", "k")
+    monkeypatch.setattr(settings, "vlm_base_url", "https://example.test/v1")
+    monkeypatch.setattr(settings, "vlm_model", "doubao-vision")
+    monkeypatch.setattr(settings, "vision_unlimited_user_ids", "")
+    monkeypatch.setattr(settings, "vision_daily_quota", 15)
+    # 生产下限 18s；单测将超时函数压到 0.05s 以验证退额路径
+    monkeypatch.setattr(vision_intake, "_direct_vision_timeout_sec", lambda _n: 0.05)
+
+    quota = {"v": 0}
+    monkeypatch.setattr(cache, "allow_rate_limit", lambda *a, **kw: True)
+    monkeypatch.setattr(cache, "get_json", lambda k: None)
+    monkeypatch.setattr(cache, "set_json", lambda *a, **kw: True)
+
+    def _incr(k, ttl_sec=60):
+        quota["v"] += 1
+        return quota["v"]
+
+    def _decr(k, floor=0):
+        quota["v"] = max(floor, quota["v"] - 1)
+        return quota["v"]
+
+    monkeypatch.setattr(cache, "incr", _incr)
+    monkeypatch.setattr(cache, "decr_floor", _decr)
+
+    class _SlowLLM:
+        async def complete_json(self, *a, **kw):
+            await aio.sleep(2.0)
+            return {"text": "晚到", "category": "food", "summary": "", "exercise_name": "", "attach_exercise_card": False}
+
+    monkeypatch.setattr("app.brain.llm.get_llm", lambda role="default": _SlowLLM())
+
+    key = "chat-images/44/slow.jpg"
+    storage.save_public_asset(_make_jpeg(300, 300), key, "image/jpeg")
+    res = asyncio.run(vision_intake.run_direct_vision_chat(44, [key], user_text="看看"))
+    assert res.unavailable is True
+    assert res.category == "timeout"
+    assert quota["v"] == 0  # 扣 1 退 1
+
+
+def test_analyze_chat_images_forwards_history_context(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "storage_backend", "local")
+    monkeypatch.setattr(settings, "llm_provider", "mock")
+    monkeypatch.setattr(settings, "vision_unlimited_user_ids", "1")
+    monkeypatch.setattr(cache, "allow_rate_limit", lambda *a, **kw: True)
+    monkeypatch.setattr(cache, "get_json", lambda k: None)
+    monkeypatch.setattr(cache, "set_json", lambda *a, **kw: True)
+
+    seen = {"hist": None}
+
+    async def _capture(imgs, *, user_text="", history_context=""):
+        seen["hist"] = history_context
+        return {
+            "category": "equipment",
+            "summary": "酒店哑铃架",
+            "facts": ["可见一对哑铃"],
+            "food_items": [],
+            "posture_observations": [],
+            "equipment_names": ["哑铃"],
+            "unusable_reason": "",
+        }, 10
+
+    monkeypatch.setattr(vision_intake, "_call_vlm_intake", _capture)
+    key = "chat-images/7/hist.jpg"
+    storage.save_public_asset(_make_jpeg(300, 300), key, "image/jpeg")
+    asyncio.run(
+        vision_intake.analyze_chat_images(
+            7,
+            [key],
+            user_text="帮我排练背",
+            history_context="用户：昨晚练了胸\n教练：好的",
+        )
+    )
+    assert seen["hist"] == "用户：昨晚练了胸\n教练：好的"

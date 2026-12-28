@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from app.auth import AuthContext, bind_auth, require_admin
 from app.brain.stream_events import StreamEmitter, format_sse, stream_scope
+from app.brain.asr_service import recognize_chat_audio
 from app.brain.vision_intake import VisionContentBlockedError, upload_chat_images
 from app.brain.memory_context import (
     get_or_create_active_conversation_id,
@@ -34,6 +35,7 @@ from app.brain.feedback import list_feedback, submit_feedback
 from app.models import DebugTrace, TrainingSession
 from app.schemas import (
     AgentReply,
+    ChatAsrOut,
     ChatImageUploadOut,
     MarkCardAdopted,
     MemoryConfirmOut,
@@ -83,6 +85,17 @@ async def upload_images(
     uid = _bind_chat_user(auth)
     items = await upload_chat_images(uid, files)
     return ChatImageUploadOut(items=items)
+
+
+@router.post("/chat/asr", response_model=ChatAsrOut)
+async def chat_asr(
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """/coach 语音转文字：16kHz/16bit/mono WAV → 火山豆包 Seed-ASR 2.0（小时版）。"""
+    uid = _bind_chat_user(auth)
+    result = await recognize_chat_audio(uid, file)
+    return ChatAsrOut(text=result.text, duration_sec=result.duration_sec, mock=result.mock)
 
 
 @router.post("/chat", response_model=AgentReply)
