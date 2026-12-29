@@ -10,6 +10,7 @@
  */
 const {toResult} = require('./lib/to-result.js');
 const {resolveProfileAndJudgeContext} = require('./lib/judge-context.js');
+const {fetchWithRetry} = require('./lib/fetch-retry.js');
 
 function resolveProfile(vars) {
   return resolveProfileAndJudgeContext(vars);
@@ -63,7 +64,7 @@ class GymCoachEvalProvider {
     const mode = vars.mode || this.mode;
     if (mode) body.mode = mode;
 
-    const res = await fetch(`${this.baseUrl}/api/eval/qa`, {
+    const res = await fetchWithRetry(`${this.baseUrl}/api/eval/qa`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: `Bearer ${this.token}`},
       body: JSON.stringify(body),

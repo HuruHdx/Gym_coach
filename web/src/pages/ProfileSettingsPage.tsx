@@ -54,6 +54,7 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
     (profile.activity_level as ActivityLevel) || inferActivityLevel(profile.days_per_week),
   );
   const [injuryDraft, setInjuryDraft] = useState("");
+  const [avoidFoodDraft, setAvoidFoodDraft] = useState("");
   const equipment = currentEquipment(profile);
 
   useEffect(() => {
@@ -118,6 +119,28 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
       { avoid_exercises: (profile.avoid_exercises || []).filter((item) => item !== name) },
       "伤病记录已更新，后续排课将自动同步",
     );
+  }
+
+  const COMMON_AVOID_FOODS = ["海鲜", "牛奶", "乳糖不耐受", "花生", "坚果", "鸡蛋", "香菜", "白菜"];
+
+  function saveAvoidFoods(next: string[]) {
+    void patch({ avoid_foods: next }, "长期忌口已更新，配餐时将自动避开");
+  }
+
+  function toggleAvoidFood(food: string) {
+    const cur = profile.avoid_foods || [];
+    const next = cur.includes(food) ? cur.filter((item) => item !== food) : [...cur, food];
+    saveAvoidFoods(next);
+  }
+
+  function addAvoidFoodNote() {
+    const text = avoidFoodDraft.trim();
+    if (!text) return;
+    const cur = profile.avoid_foods || [];
+    if (!cur.includes(text)) {
+      saveAvoidFoods([...cur, text]);
+    }
+    setAvoidFoodDraft("");
   }
 
   function toggleEquipment(tag: EquipmentTag) {
@@ -218,6 +241,69 @@ export function ProfileSettingsPage({ profile, onUpdated, onResetOnboarding }: P
             </div>
           </div>
         )}
+      </motion.section>
+
+      <motion.section variants={ITEM} className="smoked-glass mt-3 rounded-2xl p-3.5">
+        <p className="text-[11px] font-bold text-muted">长期忌口</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {COMMON_AVOID_FOODS.map((food) => {
+            const on = (profile.avoid_foods || []).includes(food);
+            return (
+              <button
+                key={food}
+                type="button"
+                disabled={busy}
+                onClick={() => toggleAvoidFood(food)}
+                className={`rounded-full px-2.5 py-1 text-[12px] font-bold ${
+                  on ? "bg-tint text-[color:var(--warn)]" : "smoked-glass text-muted"
+                }`}
+              >
+                {food}
+              </button>
+            );
+          })}
+        </div>
+        {(profile.avoid_foods || []).filter((tag) => !COMMON_AVOID_FOODS.includes(tag)).length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {(profile.avoid_foods || [])
+              .filter((tag) => !COMMON_AVOID_FOODS.includes(tag))
+              .map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => toggleAvoidFood(tag)}
+                  className="rounded-full bg-tint px-2 py-0.5 text-[12px] font-bold text-[color:var(--warn)]"
+                >
+                  {tag} ×
+                </button>
+              ))}
+          </div>
+        )}
+        <div className="mt-2 flex gap-2">
+          <input
+            value={avoidFoodDraft}
+            onChange={(e) => setAvoidFoodDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addAvoidFoodNote();
+              }
+            }}
+            placeholder="添加过敏或长期不吃的食材"
+            className="min-w-0 flex-1 rounded-md border border-line bg-bg/75 px-3 py-2 text-[16px] text-ink"
+            style={{ fontSize: 16 }}
+          />
+          <button
+            type="button"
+            disabled={busy || !avoidFoodDraft.trim()}
+            onClick={addAvoidFoodNote}
+            className="cta-primary pressable rounded-full px-3 py-2 text-[12px] font-bold disabled:opacity-50"
+          >
+            添加
+          </button>
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted">过敏或不耐受食材将在 AI 配餐时自动避开</p>
       </motion.section>
 
       <motion.section variants={ITEM} className="smoked-glass mt-3 rounded-2xl p-3.5">

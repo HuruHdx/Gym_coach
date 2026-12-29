@@ -42,6 +42,7 @@ def _eval_profile(raw: EvalProfileIn | dict[str, Any] | None) -> Profile:
         days_per_week=profile.days_per_week,
         injuries=list(profile.injuries or []),
         avoid_exercises=list(profile.avoid_exercises or []),
+        avoid_foods=list(profile.avoid_foods or []),
         preferences=list(profile.preferences or []),
         session_minutes=profile.session_minutes,
         gender=profile.gender,
@@ -97,6 +98,44 @@ def _core_eval_body(
             profile_confirm_card = block
             continue
         items = list(block.get("items") or [])
+        if ctype == "meal_draft" or ctype == "meal_plan":
+            card_meta = dict(block.get("meta") or {})
+            meal_items_out: list[dict[str, Any]] = []
+            for it in items[:20]:
+                if not isinstance(it, dict):
+                    continue
+                im = dict(it.get("meta") or {})
+                meal_items_out.append(
+                    {
+                        "title": str(it.get("title") or im.get("food_name") or ""),
+                        "food_name": str(im.get("food_name") or it.get("title") or ""),
+                        "meal_type": im.get("meal_type") or card_meta.get("meal_type"),
+                        "grams": im.get("grams"),
+                        "kcal": im.get("kcal"),
+                        "protein_g": im.get("protein_g"),
+                        "carb_g": im.get("carb_g"),
+                        "fat_g": im.get("fat_g"),
+                        "food_id": im.get("food_id"),
+                        "is_estimated": bool(im.get("is_estimated")),
+                        "meta": im,
+                    }
+                )
+            cards.append(
+                {
+                    "card_type": ctype,
+                    "title": str(block.get("title") or ""),
+                    "status": str(block.get("status") or "draft"),
+                    "item_count": len(items),
+                    "meal_type": card_meta.get("meal_type"),
+                    "target_date_offset": card_meta.get("target_date_offset", 0),
+                    "log_date": card_meta.get("log_date"),
+                    "total_kcal": card_meta.get("total_kcal"),
+                    "total_protein_g": card_meta.get("total_protein_g"),
+                    "meta": card_meta,
+                    "items": meal_items_out,
+                }
+            )
+            continue
         items_out: list[dict[str, Any]] = []
         for it in items[:12]:
             if not isinstance(it, dict):
@@ -347,6 +386,111 @@ def _seed_eval_exercise_stats(session: Session, exercise_stats_fixture: Any) -> 
         )
 
 
+def _seed_eval_nutrition_fixture(
+    session: Session,
+    profile: Profile,
+    raw_fixture: Any,
+) -> None:
+    """评测夹具：把 nutrition_fixture 灌入内存库（targets / today_meals / yesterday_meals / presets / today_training）。"""
+    if not isinstance(raw_fixture, dict) or not raw_fixture:
+        return
+    from datetime import timedelta
+
+    from app.models import MealEntry, MealPreset, TrainingSession, TrainingSetLog
+    from app.time_utils import today_cn
+
+    today = today_cn()
+    today_s = today.isoformat()
+    yesterday_s = (today - timedelta(days=1)).isoformat()
+
+    targets = raw_fixture.get("targets")
+    if isinstance(targets, dict):
+        if targets.get("calorie_target") is not None:
+            profile.custom_calorie_target = int(round(float(targets["calorie_target"])))
+            profile.calorie_target = float(profile.custom_calorie_target)
+        if targets.get("protein_target_g") is not None:
+            profile.custom_protein_target_g = int(round(float(targets["protein_target_g"])))
+            profile.protein_target_g = float(profile.custom_protein_target_g)
+        if targets.get("carbs_target_g") is not None:
+            profile.custom_carbs_target_g = int(round(float(targets["carbs_target_g"])))
+        if targets.get("fat_target_g") is not None:
+            profile.custom_fat_target_g = int(round(float(targets["fat_target_g"])))
+        if targets.get("water_target_ml") is not None:
+            profile.custom_water_target_ml = int(round(float(targets["water_target_ml"])))
+
+    def _add_meals(rows: Any, log_date: str) -> None:
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("food_name") or row.get("name") or "").strip()
+            if not name:
+                continue
+            session.add(
+                MealEntry(
+                    user_id=0,  # 离线评测内存库哨兵值（真实账号自 1 起）
+                    log_date=log_date,
+                    meal_type=str(row.get("meal_type") or "lunch"),
+                    food_id=int(row["food_id"]) if isinstance(row.get("food_id"), int) else None,
+                    food_name=name[:120],
+                    grams=float(row.get("grams") or 100),
+                    kcal=float(row.get("kcal") or 0),
+                    protein_g=float(row.get("protein_g") or 0),
+                    carb_g=float(row.get("carb_g") if row.get("carb_g") is not None else row.get("carbs_g") or 0),
+                    fat_g=float(row.get("fat_g") or 0),
+                    source="manual",
+                )
+            )
+
+    _add_meals(raw_fixture.get("today_meals"), today_s)
+    _add_meals(raw_fixture.get("yesterday_meals"), yesterday_s)
+
+    presets = raw_fixture.get("presets")
+    if isinstance(presets, list):
+        for p in presets:
+            if not isinstance(p, dict):
+                continue
+            pname = str(p.get("name") or "").strip()
+            if not pname:
+                continue
+            session.add(
+                MealPreset(
+                    user_id=0,  # 离线评测内存库哨兵值
+                    name=pname[:80],
+                    default_meal_type=str(p.get("default_meal_type") or "lunch"),
+                    items_json=list(p.get("items") or []),
+                )
+            )
+
+    tt = raw_fixture.get("today_training")
+    if isinstance(tt, dict) and tt.get("has_session"):
+        sess = TrainingSession(
+            user_id=None,
+            session_date=today,
+            split_label=str(tt.get("split_label") or "训练"),
+            source="adopted",
+            status=str(tt.get("status") or "done"),
+            duration_minutes=int(tt.get("duration_minutes") or 50),
+        )
+        session.add(sess)
+        session.flush()
+        muscles = [str(m).strip() for m in (tt.get("muscles") or []) if str(m).strip()] or [
+            str(tt.get("split_label") or "全身")
+        ]
+        for idx, m in enumerate(muscles, start=1):
+            session.add(
+                TrainingSetLog(
+                    session_id=sess.id or 0,
+                    exercise_name=f"{m}训练",
+                    muscle=m,
+                    exercise_order=idx,
+                    set_index=1,
+                    completed=True,
+                )
+            )
+
+
 def _seed_eval_active_plan(session: Session, profile: Profile, active_plan: Any) -> None:
     """评测夹具：把 active_plan 写入内存库，供跟练上下文测试。"""
     if not isinstance(active_plan, dict):
@@ -490,6 +634,17 @@ def _normalize_qa_payload(payload: dict[str, Any]) -> dict[str, Any]:
         text = data.get("user_text")
         if isinstance(text, str) and text.strip():
             data["question"] = text
+    raw_history = data.get("history")
+    if isinstance(raw_history, list):
+        norm_hist: list[Any] = []
+        for h in raw_history:
+            if isinstance(h, dict) and not h.get("text") and h.get("content"):
+                item = dict(h)
+                item["text"] = str(h.get("content") or "")[:800]
+                norm_hist.append(item)
+            else:
+                norm_hist.append(h)
+        data["history"] = norm_hist
     return data
 
 
@@ -611,6 +766,11 @@ async def run_eval_qa_inprocess(
                 _seed_eval_exercise_stats(
                     session,
                     raw.get("exercise_stats_fixture") or raw.get("stats_fixture"),
+                )
+                _seed_eval_nutrition_fixture(
+                    session,
+                    profile,
+                    raw.get("nutrition_fixture") if raw.get("nutrition_fixture") is not None else body.nutrition_fixture,
                 )
                 latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
                 session.commit()
@@ -825,6 +985,11 @@ async def run_eval_thread_inprocess(payload: dict[str, Any]) -> EvalThreadOut:
                 _seed_eval_exercise_stats(
                     session,
                     raw.get("exercise_stats_fixture") or raw.get("stats_fixture"),
+                )
+                _seed_eval_nutrition_fixture(
+                    session,
+                    profile,
+                    raw.get("nutrition_fixture"),
                 )
                 latest_sid, seeded_ids = _seed_eval_history(session, raw.get("history_fixture"))
                 session.commit()

@@ -224,12 +224,13 @@ def _following_soft_line(session: Session | None, profile: Profile | None) -> st
 def _nutrition_brief_for_profile(profile: Profile) -> str:
     """轻量热量/蛋白参考行；用干净客观语义，禁止 TDEE/待补全/锚点等工程师黑话。"""
     from app.services.nutrition_calc import (
-        compute_profile_nutrition,
+        compute_nutrition_targets,
         nutrition_missing_fields,
     )
 
-    nut = compute_profile_nutrition(profile)
-    if nut is None:
+    merged = compute_nutrition_targets(profile)
+    nut = merged.get("formula_reference")
+    if nut is None and not merged.get("targets_ready"):
         missing = nutrition_missing_fields(profile)
         if not missing:
             return "热量资料：暂未填写完整身体资料"
@@ -238,19 +239,35 @@ def _nutrition_brief_for_profile(profile: Profile) -> str:
         if len(missing) == 2:
             return f"热量资料：暂未填写{missing[0]}和{missing[1]}"
         return f"热量资料：暂未填写{'、'.join(missing[:-1])}和{missing[-1]}"
-    # 档案已存目标优先；保留每日大概总消耗，方便本轮问减脂时从维持量另扣缺口
+    # 生效目标优先（含用户饮食页手动覆盖）；无手动覆盖时兼容档案既有字段与公式
+    eff_kcal = merged.get("calorie_target")
+    eff_protein = merged.get("protein_target_g")
     stored_kcal = getattr(profile, "calorie_target", None)
     stored_protein = getattr(profile, "protein_target_g", None)
-    target_kcal = int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
-    protein_g = (
-        int(round(float(stored_protein))) if stored_protein is not None else int(nut["protein_g"])
-    )
+    if merged.get("is_custom") and eff_kcal is not None:
+        target_kcal = int(eff_kcal)
+    elif stored_kcal is not None:
+        target_kcal = int(round(float(stored_kcal)))
+    elif eff_kcal is not None:
+        target_kcal = int(eff_kcal)
+    else:
+        target_kcal = int(nut["target_kcal"])
+    if merged.get("is_custom") and eff_protein is not None:
+        protein_g = int(eff_protein)
+    elif stored_protein is not None:
+        protein_g = int(round(float(stored_protein)))
+    elif eff_protein is not None:
+        protein_g = int(eff_protein)
+    else:
+        protein_g = int(nut["protein_g"])
     raw_goal = getattr(profile, "goal", None)
     goal_label = raw_goal.value if hasattr(raw_goal, "value") else str(raw_goal or "当前")
-    return (
-        f"每日大概总消耗约{int(nut['tdee'])}大卡；"
-        f"按当前{goal_label}目标建议热量约{target_kcal}大卡；目标蛋白约{protein_g}克"
-    )
+    if nut is not None:
+        return (
+            f"每日大概总消耗约{int(nut['tdee'])}大卡；"
+            f"按当前{goal_label}目标建议热量约{target_kcal}大卡；目标蛋白约{protein_g}克"
+        )
+    return f"当前设定热量约{target_kcal}大卡；目标蛋白约{protein_g}克"
 
 
 def profile_age(profile: Profile | None, *, today: Any | None = None) -> int | None:
@@ -440,6 +457,9 @@ def format_profile_for_llm(
         parts.append(f"以后避开：{'、'.join(avoid)}")
     if include_nutrition:
         parts.append(_nutrition_brief_for_profile(profile))
+        avoid_foods = _as_name_list(getattr(profile, "avoid_foods", None))
+        if avoid_foods:
+            parts.append(f"长期忌口：{'、'.join(avoid_foods)}")
     follow = _following_soft_line(session, profile)
     if follow:
         parts.append(follow)

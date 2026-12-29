@@ -295,7 +295,10 @@ def update_profile(
             _merge_list(p.preferences, body.preferences_add, body.preferences_remove)
         )
 
-    p.avoid_foods = _merge_list(p.avoid_foods, body.avoid_foods_add, body.avoid_foods_remove)
+    if body.avoid_foods is not None:
+        p.avoid_foods = _clean_tags(body.avoid_foods)
+    else:
+        p.avoid_foods = _merge_list(p.avoid_foods, body.avoid_foods_add, body.avoid_foods_remove)
     if "calorie_target" not in data and "protein_target_g" not in data:
         sync_profile_nutrition_targets(p)
     p.updated_at = now

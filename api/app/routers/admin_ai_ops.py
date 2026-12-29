@@ -329,10 +329,12 @@ class EvalRunStartIn(BaseModel):
         "core_long",
         "fat_loss",
         "multi_intent",
+        "nutrition_v2",
     ] = "full_release"
     tier_filter: str | None = Field(default=None, max_length=32)
     domain_filter: str | None = Field(default=None, max_length=40)
     repeat_count: int = Field(default=1, ge=1, le=5)
+    concurrency: int = Field(default=4, ge=1, le=8)
 
 
 class RejudgeIn(BaseModel):
@@ -398,6 +400,7 @@ async def post_start_eval_run(
         tier_filter=body.tier_filter,
         domain_filter=body.domain_filter,
         repeat_count=body.repeat_count,
+        concurrency=body.concurrency,
     )
 
 

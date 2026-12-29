@@ -56,6 +56,7 @@ _JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
     ("plan_exercises", "cues_zh", "'[]'::jsonb"),
     ("plan_exercises", "common_mistakes_zh", "'[]'::jsonb"),
     ("profile", "avoid_exercises", "'[]'::jsonb"),
+    ("profile", "avoid_foods", "'[]'::jsonb"),
     ("plan_templates", "goal_tags", "'[]'::jsonb"),
     ("feedbackevent", "ai_diagnosis", "NULL"),
     ("studio_tasks", "transcript_json", "'{}'::jsonb"),
@@ -135,6 +136,7 @@ def _ensure_columns() -> None:
         ("profile", "activity_level", "VARCHAR"),
         ("profile", "session_minutes", "INTEGER DEFAULT 45"),
         ("profile", "avoid_exercises", "TEXT"),
+        ("profile", "avoid_foods", "TEXT"),
         ("profile", "user_id", "INTEGER"),
         ("trainingsession", "user_id", "INTEGER"),
         ("activechat", "user_id", "INTEGER"),
@@ -209,6 +211,7 @@ def _ensure_columns() -> None:
             ("chatturn", "suggestions"),
             ("trainingsession", "insight_json"),
             ("profile", "avoid_exercises"),
+            ("profile", "avoid_foods"),
             ("chatturn", "attachments_json"),
             ("exercises", "joint_stress"),
             ("exercises", "cues_zh"),
@@ -820,7 +823,7 @@ def seed_foods_from_json(db: Session, *, seed_path: Path | None = None) -> dict[
         sodium_mg = _opt_float("sodium_mg")
         servings = normalize_servings(raw.get("servings"))
         if servings is None:
-            servings = infer_default_servings(name_zh, category)
+            servings = infer_default_servings(name_zh, category, cook_state=cook_state)
 
         row = by_code.get(code)
         if row is not None:

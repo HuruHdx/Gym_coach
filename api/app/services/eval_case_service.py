@@ -1283,13 +1283,16 @@ def _extract_case_entry(
     desc = str(raw.get("description") or "").strip()
     meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
     vars_ = raw.get("vars") if isinstance(raw.get("vars"), dict) else {}
+    domain = str(meta.get("domain") or "").strip()
     dims_raw = meta.get("dims")
-    if isinstance(dims_raw, list) and dims_raw:
-        dims = [str(d) for d in dims_raw if d]
+    if domain:
+        dims = [domain.split(".", 1)[0]]
+    elif isinstance(dims_raw, list) and dims_raw:
+        dims = [str(d).split(".", 1)[0] for d in dims_raw if d]
     elif meta.get("dim"):
-        dims = [str(meta.get("dim"))]
+        dims = [str(meta.get("dim")).split(".", 1)[0]]
     else:
-        dims = []
+        dims = ["other"]
     tags = [str(t) for t in (raw.get("tags") or []) if t]
     turns_raw = ((vars_.get("thread") or {}).get("turns") or []) if isinstance(vars_.get("thread"), dict) else []
     turns = [
@@ -1313,6 +1316,7 @@ def _extract_case_entry(
         "title": _clean_title(desc, question or code),
         "description": desc or code,
         "tags": tags,
+        "domain": domain or None,
         "dims": dims,
         "p0": bool(meta.get("p0")),
         "question": question,
@@ -1351,6 +1355,7 @@ _SINGLE_SUITE_FILES = (
     "cases-fat-loss-regression.yaml",
     "cases-multi-intent.yaml",
     "cases-v2-single.yaml",
+    "cases-nutrition-v2.yaml",
 )
 
 

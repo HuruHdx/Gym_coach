@@ -14,6 +14,7 @@
  */
 const { resolveProfileAndJudgeContext } = require('./lib/judge-context.js');
 const { formatDraftItem } = require('./lib/to-result.js');
+const { fetchWithRetry } = require('./lib/fetch-retry.js');
 
 function resolveProfile(vars) {
   return resolveProfileAndJudgeContext(vars);
@@ -67,7 +68,7 @@ class GymCoachThreadProvider {
     // 只跑意图、不跑排课（不出卡）。默认 false：长对话必须走真实链路
     if (vars.short_circuit !== undefined) body.short_circuit = Boolean(vars.short_circuit);
 
-    const res = await fetch(`${this.baseUrl}/api/eval/thread`, {
+    const res = await fetchWithRetry(`${this.baseUrl}/api/eval/thread`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -138,12 +139,17 @@ class GymCoachThreadProvider {
           }
         : undefined;
 
+    const turnsList = data.turns || [];
+    const lastLangfuse =
+      [...turnsList].reverse().find((t) => t && t.langfuse && t.langfuse.trace_url)?.langfuse || null;
+
     return {
       output: lines.join('\n'),
       ...(tokenUsage ? { tokenUsage } : {}),
       metadata: {
-        turns: data.turns || [],
+        turns: turnsList,
         adopted: data.adopted || null,
+        langfuse: lastLangfuse,
         latency_ms: Number(data.latency_ms || 0),
         token_usage: usage,
       },

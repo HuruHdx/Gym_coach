@@ -196,6 +196,7 @@ function toResult(data, options = {}) {
       report: body.report || null,
       stats: body.stats || {queried: false, filter: {}, tool_calls: [], hits: []},
       analysis: body.analysis || {tool_calls: [], context_session_id: null},
+      langfuse: body.langfuse || null,
       latency_ms: Number(body.latency_ms || 0),
       token_usage: usage,
       answer_chars: typeof body.answer === 'string' ? body.answer.length : 0,

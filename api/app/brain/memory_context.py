@@ -111,6 +111,29 @@ def _plan_summary_line(title: str | None, items: list[Any], *, status: str | Non
     return f"（曾给出《{label}》草稿，共 {count} 个动作）"
 
 
+def _meal_summary_block(title: str | None, items: list[Any], *, card_type: str, status: str | None) -> str:
+    label = (title or ("记餐确认" if card_type == "meal_draft" else "餐食搭配")).strip()
+    if status == "confirmed":
+        return f"（已确认入账《{label}》，共 {len(items or [])} 项）"
+    if status == "expired":
+        return f"（曾给出《{label}》，共 {len(items or [])} 项，已过期）"
+    bits: list[str] = []
+    for item in (items or [])[:10]:
+        if isinstance(item, str):
+            bits.append(item)
+            continue
+        if isinstance(item, dict):
+            meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+            name = str(meta.get("food_name") or item.get("title") or "").strip()
+            g = meta.get("grams")
+            kcal = meta.get("kcal")
+            if name:
+                detail = f"{name}({g:g}g/{round(float(kcal))}kcal)" if g is not None and kcal is not None else name
+                bits.append(detail)
+    prefix = "记餐确认卡" if card_type == "meal_draft" else "餐食搭配卡"
+    return f"（{prefix}《{label}》：{'、'.join(bits)}）" if bits else f"（{prefix}《{label}》）"
+
+
 def render_turn(
     role: str,
     text: str,
@@ -129,6 +152,13 @@ def render_turn(
         elif card_type == "plan_recommend":
             names = [_item_name(item) for item in (card_items or []) if _item_name(item)]
             plan = f"（曾推荐计划模板：{'、'.join(names[:4])}）" if names else ""
+        elif card_type in ("meal_draft", "meal_plan"):
+            plan = _meal_summary_block(
+                card_title,
+                list(card_items or []),
+                card_type=str(card_type),
+                status=compact_card_status,
+            )
         elif compact_card_status is not None:
             plan = _plan_summary_line(card_title, list(card_items or []), status=compact_card_status)
         else:
@@ -148,13 +178,17 @@ def format_short_term(
 ) -> str:
     """当前对话段里、今天的上下文。最新未锁定的草稿保留屏幕状态，已采纳或已失效的旧卡仅一句话带过。"""
     last_draft_idx: int | None = None
+    last_meal_draft_idx: int | None = None
     for idx, turn in enumerate(turns):
-        if (
-            str(turn.get("role") or "user") == "assistant"
-            and (turn.get("card_title") or turn.get("card_items"))
-            and turn.get("card_type") in (None, "training_draft")
-        ):
+        if str(turn.get("role") or "user") != "assistant":
+            continue
+        if not (turn.get("card_title") or turn.get("card_items")):
+            continue
+        ct = turn.get("card_type")
+        if ct in (None, "training_draft"):
             last_draft_idx = idx
+        elif ct == "meal_draft":
+            last_meal_draft_idx = idx
 
     rendered: list[str] = []
     for idx, turn in enumerate(turns):
@@ -168,12 +202,23 @@ def format_short_term(
                 compact_status = str(card_status)
             elif last_draft_idx is not None and idx != last_draft_idx:
                 compact_status = "expired"
+        elif role == "assistant" and has_card and card_type == "meal_draft":
+            if card_status in ("confirmed", "expired"):
+                compact_status = str(card_status)
+            elif last_meal_draft_idx is not None and idx != last_meal_draft_idx:
+                compact_status = "expired"
+        card_obj = turn.get("card")
+        items_for_render = (
+            list(card_obj.get("items") or [])
+            if isinstance(card_obj, dict) and card_type in ("meal_draft", "meal_plan") and card_obj.get("items")
+            else list(turn.get("card_items") or [])
+        )
         rendered.append(
             render_turn(
                 role,
                 str(turn.get("text") or ""),
                 turn.get("card_title"),
-                list(turn.get("card_items") or []),
+                items_for_render,
                 card_type=str(card_type) if card_type else None,
                 compact_card_status=compact_status,
             )
@@ -699,14 +744,30 @@ def load_conversation_messages(
             }
         )
     last_draft_msg_idx: int | None = None
+    last_meal_draft_msg_idx: int | None = None
     for idx, msg in enumerate(messages):
         c = msg.get("card")
-        if isinstance(c, dict) and c.get("card_type") == "training_draft":
-            last_draft_msg_idx = idx
+        if isinstance(c, dict):
+            ct = c.get("card_type")
+            if ct == "training_draft":
+                last_draft_msg_idx = idx
+            elif ct == "meal_draft":
+                last_meal_draft_msg_idx = idx
     if last_draft_msg_idx is not None:
         for idx in range(last_draft_msg_idx):
             c = messages[idx].get("card")
             if isinstance(c, dict) and c.get("card_type") == "training_draft" and c.get("status") not in ("confirmed", "expired"):
+                c = dict(c)
+                c["status"] = "expired"
+                c["actions"] = []
+                meta = dict(c.get("meta") or {})
+                meta.setdefault("expired_reason", "superseded")
+                c["meta"] = meta
+                messages[idx]["card"] = c
+    if last_meal_draft_msg_idx is not None:
+        for idx in range(last_meal_draft_msg_idx):
+            c = messages[idx].get("card")
+            if isinstance(c, dict) and c.get("card_type") == "meal_draft" and c.get("status") not in ("confirmed", "expired"):
                 c = dict(c)
                 c["status"] = "expired"
                 c["actions"] = []
@@ -970,6 +1031,7 @@ def _expire_prior_drafts(
     cid: str,
     before_turn_id: int | None = None,
     reason: str = "superseded",
+    card_type: str = "training_draft",
 ) -> int:
     if not cid:
         return 0
@@ -990,7 +1052,7 @@ def _expire_prior_drafts(
         card = _as_dict(row.card)
         if not isinstance(card, dict):
             continue
-        if card.get("card_type") != "training_draft":
+        if card.get("card_type") != card_type:
             continue
         if card.get("status") in ("confirmed", "expired"):
             continue
@@ -1057,8 +1119,14 @@ def save_exchange(
         meta = dict(card_payload.get("meta") or {})
         meta["companion_cards"] = companion_cards
         card_payload["meta"] = meta
-    if isinstance(card_payload, dict) and card_payload.get("card_type") == "training_draft":
-        _expire_prior_drafts(session, uid=uid, cid=cid, reason="superseded")
+    if isinstance(card_payload, dict) and card_payload.get("card_type") in ("training_draft", "meal_draft"):
+        _expire_prior_drafts(
+            session,
+            uid=uid,
+            cid=cid,
+            reason="superseded",
+            card_type=str(card_payload.get("card_type")),
+        )
     tip_rows: list[dict[str, Any]] = []
     for tip in suggestions or []:
         if isinstance(tip, dict):
@@ -1125,6 +1193,70 @@ def mark_card_adopted(
         before_turn_id=turn.id,
         reason="superseded",
     )
+    session.commit()
+    return True
+
+
+def mark_meal_card_confirmed(
+    session: Session,
+    turn_id: int,
+    *,
+    action: str = "logged",
+    batch_id: str | None = None,
+    log_date: str | None = None,
+    entry_count: int | None = None,
+    preset_id: int | None = None,
+    meal_type: str | None = None,
+    total_kcal: float | None = None,
+    total_protein_g: float | None = None,
+) -> bool:
+    """饮食确认卡 / 搭配卡入账或存食谱后幂等回写 ChatTurn 卡状态，防止刷新双记。"""
+    turn = session.get(ChatTurn, turn_id)
+    parsed_card = _as_dict(turn.card) if turn is not None else None
+    if turn is None or turn.role != "assistant" or not isinstance(parsed_card, dict):
+        return False
+    ctype = str(parsed_card.get("card_type") or "")
+    if ctype not in ("meal_draft", "meal_plan"):
+        return False
+    uid = current_user_id()
+    if uid is not None and turn.user_id != uid:
+        return False
+    card = dict(parsed_card)
+    meta = dict(card.get("meta") or {})
+    if action == "saved_preset":
+        if preset_id is not None:
+            meta["saved_preset_id"] = int(preset_id)
+        meta["saved_preset"] = True
+        card["meta"] = meta
+    else:
+        if batch_id:
+            meta["logged_batch_id"] = str(batch_id)[:64]
+        if log_date:
+            meta["logged_date"] = str(log_date)[:16]
+        if entry_count is not None:
+            meta["logged_count"] = int(entry_count)
+        if meal_type in ("breakfast", "lunch", "dinner", "snack"):
+            meta["meal_type"] = meal_type
+        if total_kcal is not None:
+            meta["total_kcal"] = round(float(total_kcal), 1)
+        if total_protein_g is not None:
+            meta["total_protein_g"] = round(float(total_protein_g), 1)
+        meta["logged"] = True
+        card["status"] = "confirmed"
+        card["actions"] = []
+        card["meta"] = meta
+    turn.card = card
+    flag_modified(turn, "card")
+    session.add(turn)
+    if action == "logged" and ctype == "meal_draft":
+        _expire_prior_drafts(
+            session,
+            uid=turn.user_id,
+            cid=turn.conversation_id or "",
+            before_turn_id=turn.id,
+            reason="superseded",
+            card_type="meal_draft",
+        )
     session.commit()
     return True
 

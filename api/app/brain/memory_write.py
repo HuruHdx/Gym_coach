@@ -379,6 +379,169 @@ def _standing_avoid(text: str) -> list[str]:
     return find_catalog_mentions_in_text(text)
 
 
+_TEMP_FOOD_DISLIKE_CUES = (
+    "今天",
+    "今晚",
+    "今早",
+    "中午",
+    "晚上",
+    "早饭",
+    "午饭",
+    "晚饭",
+    "早餐",
+    "午餐",
+    "晚餐",
+    "这顿",
+    "这一顿",
+    "刚才",
+    "刚刚",
+    "暂时",
+    "先不",
+    "明天",
+    "昨晚",
+    "吃腻",
+    "不想吃",
+    "不想喝",
+    "不太想吃",
+    "有点腻",
+)
+_STRONG_CHRONIC_AVOID_FOOD_CUES = (
+    "过敏",
+    "不耐受",
+    "忌口",
+    "从来不",
+    "从不",
+    "一直不",
+    "以后都不",
+    "以后别",
+    "长期不",
+    "天生不",
+    "素食",
+    "吃素",
+    "清真",
+)
+_AVOID_FOOD_QUESTION_RE = re.compile(r"[?？]|行吗|可以吗|能吗|好不好|有用吗|吗[？?。！]*$|会掉|会胖|能瘦|怎么")
+_AVOID_FOOD_NOISE_WORDS = frozenset(
+    {
+        "东西",
+        "饭",
+        "晚饭",
+        "早饭",
+        "午饭",
+        "晚餐",
+        "早餐",
+        "午餐",
+        "正餐",
+        "加餐",
+        "夜宵",
+        "宵夜",
+        "主食",
+        "碳水",
+        "蛋白",
+        "蛋白质",
+        "脂肪",
+        "热量",
+        "卡路里",
+        "大卡",
+        "零食",
+        "外卖",
+        "太多",
+        "太饱",
+        "太少",
+        "饱",
+        "完",
+        "亏",
+        "药",
+        "苦",
+        "了",
+        "的",
+        "这些",
+        "那个",
+        "这个",
+    }
+)
+_AVOID_FOOD_SPLIT_RE = re.compile(r"[、,，/及和跟还有]+")
+_AVOID_FOOD_ALLERGY_RE = re.compile(
+    r"(?:我对|对|我)?([\u4e00-\u9fff]{1,10}?)(?:过敏|不耐受)"
+)
+_AVOID_FOOD_NEG_RE = re.compile(
+    r"(?:我|本人)?(?:从来|从|一直|平时|长期|以后都?|天生|绝对)?(?:不吃|不喝|忌口|吃不了|喝不了|受不了|戒了)"
+    r"([\u4e00-\u9fff]{1,16})"
+)
+_AVOID_FOOD_REMOVE_RE = re.compile(
+    r"(?:现在|已经)?(?:能吃|可以吃|能喝|可以喝|不再忌口|取消忌口|不怕)([\u4e00-\u9fff]{1,12})"
+)
+
+
+def _clean_food_tokens(raw_span: str) -> list[str]:
+    span = re.split(r"(?:了|啊|呀|哦|吧|呢|所以|但是|不过|帮我|给我|排|安排|配)", raw_span or "")[0]
+    out: list[str] = []
+    for part in _AVOID_FOOD_SPLIT_RE.split(span):
+        token = part.strip(" 的了啊呀呢哦吧嘛都也对有是会太很最")
+        if not token or len(token) < 1 or len(token) > 10:
+            continue
+        if token in _AVOID_FOOD_NOISE_WORDS:
+            continue
+        if any(ch.isdigit() for ch in token):
+            continue
+        if any(bad in token for bad in ("练", "训", "动作", "深蹲", "卧推", "硬拉", "多少", "什么", "怎么", "卡")):
+            continue
+        if token not in out:
+            out.append(token)
+    return out[:6]
+
+
+def _avoid_foods(text: str) -> tuple[list[str], list[str]]:
+    """提取明确的长期忌口/过敏（静默记入 profile.avoid_foods），严禁误收「今天不想吃XX」或饮食泛问。"""
+    t = (text or "").strip()
+    if not t:
+        return [], []
+    add: list[str] = []
+    remove: list[str] = []
+
+    # 按标点拆分子句且保留末尾标点，防止「不吃海鲜能增肌吗？」被吞掉问号
+    clauses = [c.strip() for c in re.split(r"(?<=[，,。！？；\n])", t) if c.strip()]
+    for clause in clauses:
+        for m in _AVOID_FOOD_REMOVE_RE.finditer(clause):
+            for tok in _clean_food_tokens(m.group(1)):
+                if tok not in remove:
+                    remove.append(tok)
+
+        if _AVOID_FOOD_QUESTION_RE.search(clause):
+            continue
+
+        # 1) 过敏 / 不耐受（强长期信号，即使同句带「今天」也记入）
+        for m in _AVOID_FOOD_ALLERGY_RE.finditer(clause):
+            raw_head = m.group(1)
+            suffix = "不耐受" if "不耐受" in m.group(0) else ""
+            if suffix == "不耐受" and "乳糖" in raw_head:
+                if "乳糖不耐受" not in add:
+                    add.append("乳糖不耐受")
+                continue
+            for tok in _clean_food_tokens(raw_head):
+                if tok not in add:
+                    add.append(tok)
+
+        # 2) 明确素食
+        if any(k in clause for k in ("我吃素", "我是素食", "纯素食")):
+            if "素食" not in add:
+                add.append("素食")
+
+        # 3) 长期不吃/忌口（若出现临时不想吃语境且无强长期信号，则跳过不入长期画像）
+        has_strong = any(k in clause for k in _STRONG_CHRONIC_AVOID_FOOD_CUES)
+        has_temp = any(k in clause for k in _TEMP_FOOD_DISLIKE_CUES)
+        if has_temp and not has_strong:
+            continue
+        for m in _AVOID_FOOD_NEG_RE.finditer(clause):
+            # 裸「不吃/不喝」若紧跟「了/太多/主食/碳水」等非具体忌口，由 _clean_food_tokens 过滤
+            for tok in _clean_food_tokens(m.group(1)):
+                if tok not in add:
+                    add.append(tok)
+
+    add = [x for x in add if x not in remove]
+    return add, remove
+
+
 _CN_DAY_NUM: dict[str, int] = {
     "一": 1,
     "二": 2,
@@ -546,6 +709,30 @@ def apply_user_memory(
     if avoid_changed:
         profile.avoid_exercises = avoid
         applied.append("avoid_exercises")
+
+    add_foods, remove_foods = _avoid_foods(text)
+    avoid_foods = list(getattr(profile, "avoid_foods", None) or [])
+    foods_changed = False
+    removed_food_hits: list[str] = []
+    added_food_hits: list[str] = []
+    for name in remove_foods:
+        matched = [item for item in avoid_foods if item == name or name in item]
+        if matched:
+            avoid_foods = [item for item in avoid_foods if item not in matched]
+            foods_changed = True
+            removed_food_hits.extend(matched)
+    for name in add_foods:
+        if name not in avoid_foods and name not in remove_foods:
+            avoid_foods.append(name)
+            foods_changed = True
+            added_food_hits.append(name)
+    if foods_changed:
+        profile.avoid_foods = avoid_foods[:30]
+        applied.append("avoid_foods")
+        if removed_food_hits:
+            notes.append(f"已从长期忌口里去掉：{'、'.join(dict.fromkeys(removed_food_hits))}。")
+        if added_food_hits:
+            notes.append(f"已记下长期忌口：{'、'.join(dict.fromkeys(added_food_hits))}。")
 
     if applied:
         profile.updated_at = utcnow()

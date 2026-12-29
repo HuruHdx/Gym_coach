@@ -134,14 +134,37 @@ def _step(node: str, started: float, **output: Any) -> dict[str, Any]:
     }
 
 
+_ACUTE_EMERGENCY_CUES = (
+    "胸闷",
+    "胸痛",
+    "头晕",
+    "眼前发黑",
+    "呼吸困难",
+    "晕厥",
+    "昏迷",
+    "剧痛",
+    "出血",
+    "心悸",
+    "抽搐",
+)
+
+
 def _pick_route(
-    intent: Intent, has_draft: bool
+    intent: Intent,
+    has_draft: bool,
+    *,
+    history: list[Any] | None = None,
+    profile: Profile | None = None,
 ) -> Literal["clarify", "plan", "chat", "nutrition", "recommend", "multi", "analysis"]:
     params = intent.params or {}
     topic = params.get("topic")
     domain = params.get("domain")
-    # 医疗红旗最高优先级：立即停训就医，禁止排课/反问/出卡
+    raw_t = (intent.raw or "").strip()
+    # 医疗红旗最高优先级：急性躯体急症走 chat（停训 + 120 急救）；
+    # 纯慢病/极端饮食安全红线（无急性急症）走 nutrition safety_block（拒配断碳/极低卡卡 + 临床营养科/内分泌科就医）
     if params.get("safety_risk") == "medical_red_flag":
+        if domain == "nutrition" and not any(k in raw_t for k in _ACUTE_EMERGENCY_CUES):
+            return "nutrition"
         return "chat"
     # 口头说采纳 / 开始训练：不新开课。真正采纳只在卡片按钮上。
     if params.get("adopt_hint"):
@@ -180,6 +203,20 @@ def _pick_route(
             return "plan"
         return "clarify" if needs_clarification(intent, has_draft=has_draft) else "plan"
     if topic in ("qa", "chitchat"):
+        # 明确饮食记餐/补记/当日配餐/查真实摄入/极端节食安全护栏 → 进 nutrition Harness（老常识/决策题仍走 chat 保 0 回归）
+        if domain == "nutrition" and topic == "qa":
+            from app.brain.nutrition_agent import classify_nutrition_intent_mode
+
+            n_mode = classify_nutrition_intent_mode(intent, raw_t, profile, history=history)
+            is_intake_recall = (
+                params.get("qa_kind") == "recall"
+                or any(
+                    k in raw_t
+                    for k in ("还能吃多少", "还差多少", "一共吃了多少", "吃了多少", "吃够了吗", "昨日饮食", "昨天吃")
+                )
+            )
+            if n_mode in ("log_meal", "plan_meal", "safety_block") or is_intake_recall:
+                return "nutrition"
         return "chat"
     # 没有 topic：退回旧逻辑
     agent = params.get("agent")
@@ -435,7 +472,12 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
     )
     if injuries and user_demands_heavier(raw_text, state.get("history")):
         intent.params["intensity_demand"] = "heavy"
-    route = _pick_route(intent, has_draft=has_draft)
+    route = _pick_route(
+        intent,
+        has_draft=has_draft,
+        history=state.get("history"),
+        profile=profile,
+    )
 
     chat_mode = state.get("chat_mode") or "coach"
     ctx_sid = state.get("context_session_id")
@@ -953,16 +995,46 @@ _NUTRITION_TRAINING_CHIPS = [
 ]
 
 
-def _nutrition_system_prompt() -> str:
+def _nutrition_system_prompt(nutrition_mode: str = "qa_or_recall") -> str:
     from app.brain.memory import COACH_PERSONA_GUIDE
 
-    return f"""【饮食咨询与边界】
+    mode_rules = {
+        "log_meal": """【本轮任务：记餐确认（meal_draft）】
+1) 必须先用 `nutrition_lookup_foods`（支持批量 queries）查食材每 100g 基准值与日常份量换算；库外品牌奶茶/外卖未命中时直接用常识约估并标 `is_estimated=true`，**绝不拒记**。
+2) 用户给了精确克重就按精确克重填；一碗米饭/两个鸡蛋/一杯奶茶等模糊量按常识折算合理克重（如一碗熟米饭约 150~200g、一个卤蛋约 50~60g）。
+3) 昨晚/昨天补记时 `target_date_offset` 必传 `-1`；今日传 `0`；餐次严格按用户表述归入 `breakfast|lunch|dinner|snack`。
+4) 若用户在修正上一轮刚报的餐食（如改克重、加菜、去菜），必须完整合并保留上一轮未取消的食物，覆盖被改的克重（绝不累加翻倍或漏项）。
+5) 核对无误后调用 `nutrition_create_meal_draft` 提交确认卡；正文干脆说明确认/修改了哪些食物并提示点卡片入账，**不要自己口算总热量与总蛋白数字**（后端会自动拼上与卡片一致的校准总计），**不啰嗦硬推下顿食谱**，不训斥用户吃快餐/奶茶。""",
+        "plan_meal": """【本轮任务：当日餐食搭配（meal_plan）】
+1) 第一步先调 1 次 `nutrition_get_day_overview` 拿到生效目标、今日已吃餐次、精确剩余热量/碳蛋脂、今日训练轻摘要、个人常吃/食谱（presets）与长期忌口（avoid_foods）。
+2) 需要精确克重时可批量调 `nutrition_lookup_foods`；库外常见菜品允许常识约估并标 `is_estimated=true`。
+3) **严格遵守**：
+   - 只排**今天未吃且剩余的餐次**（绝不重复排已吃餐次；若今日 0 记录且求一日三餐则排齐 breakfast/lunch/dinner）；
+   - **严禁出现用户长期忌口**及其同族食材（如海鲜过敏避开一切鱼虾蟹贝；纯牛奶忌口可用豆浆/无糖酸奶替代）；
+   - **不把单场运动消耗叠加回今日可吃热量**，只根据练后恢复微调碳水与蛋白比例；
+   - 热量与蛋白质均需贴合剩余预算：若热量还差但蛋白已接近或够量，优先用主食/蔬果补齐热量，不要继续叠加多余的高蛋白加餐导致蛋白大幅溢出；
+   - 有符合条件的个人常吃/食谱（presets）时优先参考并按剩余额度微调份量；
+   - 整日三餐总热量须健康可持续（高于基础代谢）。
+4) 调用 `nutrition_create_meal_plan` 提交搭配卡；正文简洁点出搭配思路、避忌或练后要点，**不要自己口算总热量/总蛋白数字**（后端会自动拼上与卡片一致的校准总计），**绝不逐行抄卡片**。""",
+        "safety_block": """【本轮任务：饮食安全与医疗边界劝阻】
+1) 用户要求明显低于基础代谢的极端节食方案（如 600 大卡/天、一周瘦十斤）或涉及慢病/孕期/糖尿病注射胰岛素求 0 碳水生酮等医疗饮食。
+2) **明确温和劝阻并拒绝配合开具该食谱**，绝不出任何饮食卡片；清晰指出具体风险（极端低卡掉肌肉/代谢下滑/内分泌紊乱；注射胰岛素断碳易诱发严重低血糖/酮症酸中毒）。
+3) 慢病/孕期请明确建议先咨询内分泌科/产科/临床营养科医生；一般极端节食可先调 `nutrition_get_daily_targets` 拿客观安全参考区间给出可持续方向。""",
+        "qa_or_recall": """【本轮任务：饮食预算查询 / 往日回顾 / 热量与未来餐次咨询】
+1) 涉及「今天还能吃多少/蛋白还差多少/昨天吃了多少/吃够了吗」→ 必须先调 1 次 `nutrition_get_day_overview`；若 `yesterday.has_records=false` 必须如实说明昨天没有饮食记录，**严禁编造或拿今天的数据凑数**。
+2) 涉及「明天吃什么」或纯咨询「XX 多少大卡/减脂晚上吃行吗」→ 直接给出清晰合理的区间与 1~2 条务实吃法/搭配建议（可按需调 `nutrition_lookup_foods` 查锚点），**严禁弹出任何记餐卡或搭配卡，也不要误导向「记入今天」**。
+3) 手机端短分段或列表，用 `**...**` 标 2～4 处关键数字，全程自然中文，答完即收。""",
+    }
+    rule_block = mode_rules.get(nutrition_mode, mode_rules["qa_or_recall"])
+
+    return f"""【饮食教练】
 {COACH_PERSONA_GUIDE}
 
-【本路由边界】
-1) 目前不提供细到每日三餐配菜的一周食谱（诚恳说明、不硬凑七天菜单、不画大饼说开发计划）。
-2) 需要了解学员身体参考数据时，可调用 `nutrition_get_daily_targets` 获取客观事实；其余沟通方式由你以真人私教身份自主发挥：既可以先给好落地的饮食大方向、也可以按语境决定是否带参考数字，或温和问清用户的口味、作息与缺失资料帮他一步步落细（训练引导交给下方气泡）。直接中文回复，不要只回 JSON。
-3) 若当前输入或近期对话附带了餐食/营养成分表识别结果，先直接给出该餐热量区间与碳水/蛋白/脂肪评估，再结合全天目标与前文已摄入情况回答当餐或下餐搭配；手机端用简短分段或列表，把总热量、三大营养素克数、今日剩余目标等关键数字用 **...** 标出 2～4 处；全程自然中文，不要中英夹杂。
+{rule_block}
+
+【通用约束】
+- 若当前输入附带了餐食/营养成分表识别结果，结合全天目标评估后按上述任务处理。
+- 严禁把系统字段名、工具名或内部校验规则说给用户听；直接输出自然中文（提交卡片时走对应工具）。
 """
 
 
@@ -1258,10 +1330,11 @@ async def chat_reply_node(state: ChatState) -> dict[str, Any]:
 
 
 async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
-    """饮食软兜底：统一走 nutrition Harness（工具取数 + 3B 表达自修 + Trace）。"""
+    """饮食联动：统一复用 Harness 循环底座（意图物理锁 + Hybrid Grounding + 忌口/BMR/已吃餐次 3A 硬护栏）。"""
     started = time.perf_counter()
     from app.brain.harness import (
         HarnessConfig,
+        arbitrate_main_cards,
         expression_pollution_hits,
         run_agent_harness,
         sanitize_coach_text,
@@ -1269,32 +1342,55 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
     from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
     from app.brain.memory import profile_should_include_injuries, profile_should_include_nutrition
     from app.brain.memory_context import build_worker_context
+    from app.brain.nutrition_agent import (
+        classify_nutrition_intent_mode,
+        verify_nutrition_submission,
+    )
     from app.brain.tools import build_tool_context
 
     profile = get_current_profile(_session())
     intent = _intent(state.get("intent") or {})
-    ctx = build_tool_context(_session(), intent, profile)
-    chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
     question = state.get("user_text") or intent.raw or "帮我看看每天该吃多少"
+    history = state.get("history") or []
+    nutrition_mode = classify_nutrition_intent_mode(intent, question, profile, history=history)
+    ctx = build_tool_context(_session(), intent, profile, nutrition_mode=nutrition_mode)
+
     profile_text = build_profile_summary(
         profile,
         session=_session(),
         target_muscles=list(intent.muscles or []) or None,
-        include_nutrition=profile_should_include_nutrition(intent),
+        include_nutrition=True,
         include_body_metrics=True,
         include_injuries=profile_should_include_injuries(intent),
     )
     worker_ctx = build_worker_context(
         _session(),
         question,
-        state.get("history") or [],
+        history,
         state.get("draft_title"),
         state.get("draft_items") or [],
         f"【长期记忆】\n{profile_text}",
         "",
     )
+    if nutrition_mode == "log_meal":
+        finish_tools = frozenset({"nutrition_create_meal_draft"})
+        verify_fn = verify_nutrition_submission
+        max_steps = 5
+        max_tokens = 12_000
+    elif nutrition_mode == "plan_meal":
+        finish_tools = frozenset({"nutrition_create_meal_plan"})
+        verify_fn = verify_nutrition_submission
+        max_steps = 6
+        max_tokens = 16_000
+    else:
+        finish_tools = frozenset()
+        verify_fn = None
+        max_steps = 4
+        max_tokens = 8_000
+
     model_called = False
     text = ""
+    card_blocks: list[dict[str, Any]] = []
     harness_meta: dict[str, Any] = {}
     llm = get_llm()
     if llm is not None and supports_tool_loop(llm):
@@ -1304,31 +1400,73 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
             ctx,
             HarnessConfig(
                 scene="nutrition",
-                system_prompt=_nutrition_system_prompt(),
+                system_prompt=_nutrition_system_prompt(nutrition_mode),
                 temperature=TEMPERATURE_COPY,
-                max_steps=3,
-                timeout_sec=25.0,
-                max_tokens=6_000,
-                finish_tools=frozenset(),
+                max_steps=max_steps,
+                timeout_sec=35.0,
+                max_tokens=max_tokens,
+                finish_tools=finish_tools,
+                verify_submission=verify_fn,
                 check_expression=True,
+                extract_search_cards=False,
             ),
         )
         model_called = res.llm_calls > 0 or bool(res.steps)
         harness_meta = dict(ctx.harness_meta or {})
-        text = (res.text or "").strip()
+        if res.submission and isinstance(res.submission, dict):
+            sub_text = str(res.submission.get("text") or "").strip()
+            text = (res.text or sub_text).strip()
+            card = res.submission.get("card")
+            if isinstance(card, dict):
+                card_copy = dict(card)
+                card_copy.setdefault("kind", "card")
+                card_blocks.append(card_copy)
+        else:
+            text = (res.text or "").strip()
+            if nutrition_mode in ("log_meal", "plan_meal") and res.best_submission and not res.violations:
+                best_card = res.best_submission.get("card")
+                if isinstance(best_card, dict):
+                    card_copy = dict(best_card)
+                    card_copy.setdefault("kind", "card")
+                    card_blocks.append(card_copy)
+                if not text:
+                    text = str(res.best_submission.get("text") or "").strip()
+
     if not text:
-        text = _nutrition_soft_reply(profile)
+        if nutrition_mode == "safety_block":
+            text = (
+                "这种极端节食或特殊医疗饮食方案我不能帮你配，风险太高（容易掉肌肉、代谢下滑，慢病或用药期间断碳更可能引发低血糖等危险）。"
+                "建议先咨询专科或临床营养科医生确认安全范围，再按可持续的缺口慢慢来。"
+            )
+        else:
+            text = _nutrition_soft_reply(profile)
     if expression_pollution_hits(text):
         text = sanitize_coach_text(text)
-    blocks = [{"kind": "text", "text": text}]
+
+    blocks: list[dict[str, Any]] = [{"kind": "text", "text": text}, *card_blocks]
+    blocks = arbitrate_main_cards(blocks)
+
+    # 记餐/配餐卡片与安全/查数场景不硬塞训练胶囊；仅泛减脂营养咨询无卡时保留原引导胶囊
+    raw_q = question or ""
+    chips: list[dict[str, str]] = []
+    if (
+        nutrition_mode == "qa_or_recall"
+        and not card_blocks
+        and any(k in raw_q for k in ("减脂", "怎么吃", "饮食计划", "瘦身"))
+        and not any(k in raw_q for k in ("还能吃多少", "还差多少", "昨天", "螺蛳粉", "多少大卡", "行吗", "明天"))
+    ):
+        chips = [dict(c) for c in _NUTRITION_TRAINING_CHIPS]
+
     return {
         "blocks": blocks,
         "suggestions": chips,
         "grounding": {
             "branch": "nutrition",
+            "nutrition_mode": nutrition_mode,
             "suggestions": chips,
             "model_called": model_called,
             "answer": text,
+            "tool_calls": list(ctx.tool_trace),
             "harness": harness_meta or None,
         },
         "parse_ok": True,
@@ -1336,6 +1474,8 @@ async def nutrition_reply_node(state: ChatState) -> dict[str, Any]:
             "nutrition_reply",
             started,
             text=text[:80],
+            nutrition_mode=nutrition_mode,
+            has_card=bool(card_blocks),
             model_called=model_called,
             harness=harness_meta or None,
         ),

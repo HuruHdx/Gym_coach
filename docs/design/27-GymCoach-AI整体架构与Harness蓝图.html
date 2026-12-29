@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v2.9）</title>
+<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v3.0）</title>
 <style>
   /* ==========================================================================
      GymCoach Architecture Blueprint · v2.9 (ASR Backend + C+A Landed)
@@ -1015,7 +1015,7 @@
       <div class="brand-text">
         <h1>
           GymCoach · AI 整体架构与全链路 Harness 蓝图
-          <span class="ver-pill num">v2.9 · ASR 后端落地</span>
+          <span class="ver-pill num">v3.0 · 营养联动 B-2 落地</span>
         </h1>
         <p class="brand-sub">实时对话 Agent 主轨 × 离线动作视频 CV 旁轨 × 异构校秤与生产容器底座（点任意节点查看工程细则）</p>
       </div>
@@ -1520,7 +1520,7 @@
       <!-- Left Column: 9 Registered Tools + Scene Whitelist Matrix -->
       <div class="panel-box">
         <div class="panel-head">
-          <h2>A. 统一工具注册表（9 大已落地工具 + 二期营养插槽）</h2>
+          <h2>A. 统一工具注册表（13 大已落地工具 · 含 B-2 营养 4 工具）</h2>
           <span>点击任一工具卡查看调用契约与禁用边界</span>
         </div>
 
@@ -1578,11 +1578,35 @@
             <div class="t-card-id">draft_patch</div>
             <div class="t-card-duty">原地增删换动作或改组数；换新动作强制清空旧重量防跨动作粘重。</div>
           </div>
+
+          <div class="t-card read" data-tool="nutrition_get_day_overview">
+            <div class="t-card-top"><span class="t-card-title">饮食全景聚合读</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">nutrition_get_day_overview</div>
+            <div class="t-card-duty">1 次聚合目标/BMR、今昨流水、精确剩余（不加运动消耗）、食谱与长期忌口。</div>
+          </div>
+
+          <div class="t-card read" data-tool="nutrition_lookup_foods">
+            <div class="t-card-top"><span class="t-card-title">锚点食物库检索</span><span class="badge-mini bm-read">只读并发</span></div>
+            <div class="t-card-id">nutrition_lookup_foods</div>
+            <div class="t-card-duty">查国标食物库每 100g 宏量与日常份量；评测空库回退只读 JSON 种子。</div>
+          </div>
+
+          <div class="t-card draft" data-tool="nutrition_create_meal_draft">
+            <div class="t-card-top"><span class="t-card-title">记餐确认卡交卷</span><span class="badge-mini bm-draft">草稿互斥</span></div>
+            <div class="t-card-id">nutrition_create_meal_draft</div>
+            <div class="t-card-duty">仅 log_meal 开放；Hybrid Grounding 覆写库值，库外约估过 4-4-9；不拦忌口。</div>
+          </div>
+
+          <div class="t-card draft" data-tool="nutrition_create_meal_plan">
+            <div class="t-card-top"><span class="t-card-title">当日搭配卡交卷</span><span class="badge-mini bm-draft">草稿互斥</span></div>
+            <div class="t-card-id">nutrition_create_meal_plan</div>
+            <div class="t-card-duty">仅 plan_meal 开放；3A 硬拦长期忌口/已吃餐次/极端赤字，支持一键记账或存食谱。</div>
+          </div>
         </div>
 
         <div class="panel-head" style="margin-top:4px;">
           <h2>B. 动态最小权限裁剪矩阵（按场景物理白名单发包）</h2>
-          <span>二期预留：<code>nutrition_search_food</code> / <code>log_meal</code></span>
+          <span>B-2 已落地：<code>nutrition_get_day_overview</code> / <code>lookup_foods</code> / <code>create_meal_draft</code> / <code>create_meal_plan</code></span>
         </div>
         <table class="perm-table">
           <thead>

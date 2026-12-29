@@ -22,7 +22,7 @@ _SHARED_ASYNC_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncC
     WeakKeyDictionary()
 )
 _SHARED_CLIENT_TIMEOUT = httpx.Timeout(90.0)
-_SHARED_CLIENT_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+_SHARED_CLIENT_LIMITS = httpx.Limits(max_connections=48, max_keepalive_connections=20)
 
 
 def _get_shared_async_client() -> httpx.AsyncClient:

@@ -492,6 +492,21 @@ async def _finalize_direct_vision_reply(
             )
 
     blocks: list[TextBlock | CardBlock] = [TextBlock(text=text)]
+    # 拍餐食图直出 → 自动组装 meal_draft 确认卡（带首张实拍图 URL + Hybrid Grounding 校准）
+    if direct.category == "food" and getattr(direct, "food_items", None):
+        from app.brain.nutrition_agent import build_meal_draft_card_from_food_items
+
+        photo_url = direct.image_urls[0] if direct.image_urls else None
+        raw_user_t = (user_text or "").strip()
+        date_offset = -1 if any(k in raw_user_t for k in ("昨晚", "昨天")) else 0
+        meal_card_raw = build_meal_draft_card_from_food_items(
+            session,
+            list(direct.food_items or []),
+            photo_url=photo_url,
+            target_date_offset=date_offset,
+        )
+        if meal_card_raw is not None:
+            blocks = list(blocks) + [CardBlock.model_validate(meal_card_raw)]
     if (
         direct.attach_exercise_card
         and direct.category in ("posture", "equipment")

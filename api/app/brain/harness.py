@@ -37,6 +37,10 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "catalog_lookup_knowledge": "正在查阅动作要领…",
     "plan_recommend_templates": "正在匹配训练计划…",
     "nutrition_get_daily_targets": "正在核算热量与蛋白参考…",
+    "nutrition_get_day_overview": "正在查看今日饮食与剩余额度…",
+    "nutrition_lookup_foods": "正在查询食物库营养数据…",
+    "nutrition_create_meal_draft": "正在生成记餐确认卡…",
+    "nutrition_create_meal_plan": "正在编排今日餐食搭配…",
     "history_get_exercise_stats": "正在查看你的历史重量…",
     "history_get_recent_sets": "正在查看最近做组记录…",
     "history_get_session_detail": "正在调取历史场次明细…",
@@ -76,7 +80,7 @@ _BARE_TERM_RE = re.compile(r"(?<![A-Za-z])(TDEE|BMR)(?![A-Za-z])")
 _BARE_TERM_EXPLAIN_HINTS = ("总消耗", "每天消耗", "每日消耗", "基础代谢")
 
 # Artifact 主卡优先级（单轮最多 1 张主卡）
-_MAIN_CARD_PRIORITY = ("training_draft", "plan_recommend", "exercise_ref")
+_MAIN_CARD_PRIORITY = ("training_draft", "meal_draft", "meal_plan", "plan_recommend", "exercise_ref")
 
 
 @dataclass
@@ -192,6 +196,10 @@ def classify_reject_reason(violations: list[str]) -> str:
         "weight_jump",
         "same_day_overlap",
         "recovery_purity",
+        "avoid_food_conflict",
+        "already_eaten_meal",
+        "extreme_deficit",
+        "calorie_math",
     ):
         if f"[{code}]" in blob:
             return code
@@ -626,6 +634,8 @@ def card_text_structure_mismatch(text: str, plan: dict[str, Any] | None) -> list
     if not body.strip() or not isinstance(plan, dict):
         return []
     card = plan.get("card") if isinstance(plan.get("card"), dict) else {}
+    if str(card.get("card_type") or "") in ("meal_draft", "meal_plan"):
+        return []
     items = [it for it in (card.get("items") or plan.get("items") or []) if isinstance(it, dict)]
     if not items:
         return []
@@ -835,6 +845,8 @@ def _run_read_tool_in_own_session(
         draft_items=list(ctx.draft_items or []),
         tool_trace=[],
         harness_meta={},
+        today_done=dict(ctx.today_done or {}),
+        nutrition_mode=ctx.nutrition_mode,
     )
     try:
         result = _run_tool_sync_safe(name, args, thread_ctx, allowed_names=allowed_names)

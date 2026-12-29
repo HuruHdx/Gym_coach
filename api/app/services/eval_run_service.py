@@ -8,12 +8,15 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
+import time
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from fastapi import HTTPException
 from sqlmodel import Session, select
@@ -52,6 +55,7 @@ SUITE_CONFIGS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "core_long": (("promptfooconfig-core-long.yaml",), None),
     "fat_loss": (("promptfooconfig-fat-loss.yaml",), None),
     "multi_intent": (("promptfooconfig-multi-intent.yaml",), None),
+    "nutrition_v2": (("promptfooconfig-nutrition-v2.yaml",), None),
 }
 
 
@@ -129,11 +133,12 @@ def merge_promptfoo_reports(parts: list[dict[str, Any]]) -> dict[str, Any]:
     return {"results": {"results": rows, "stats": stats}}
 
 
-def _count_progress(prog_file: Path) -> tuple[int, int]:
+def _parse_progress_file(prog_file: Path) -> tuple[int, int, list[dict[str, Any]]]:
     if not prog_file.is_file():
-        return 0, 0
+        return 0, 0, []
     done = 0
     passed = 0
+    items: list[dict[str, Any]] = []
     for ln in prog_file.read_text(encoding="utf-8", errors="ignore").splitlines():
         if not ln.strip():
             continue
@@ -143,17 +148,125 @@ def _count_progress(prog_file: Path) -> tuple[int, int]:
             continue
         if ev.get("event") == "afterEach":
             done += 1
-            if ev.get("success"):
+            ok = bool(ev.get("success"))
+            if ok:
                 passed += 1
+            raw_title = str(ev.get("title") or "").strip()
+            raw_code = str(ev.get("code") or "").strip() or _extract_code(raw_title, f"#{done}")
+            lat = ev.get("latencyMs")
+            lat_int = int(lat) if isinstance(lat, (int, float)) else None
+            items.append(
+                {
+                    "code": raw_code[:32],
+                    "title": raw_title[:120],
+                    "passed": ok,
+                    "latency_ms": lat_int,
+                }
+            )
+    return done, passed, items
+
+
+def _count_progress(prog_file: Path) -> tuple[int, int]:
+    done, passed, _items = _parse_progress_file(prog_file)
     return done, passed
 
+
+MAX_CONCURRENT_RUNS = 2
+MAX_QUEUED_RUNS = 10
+DEFAULT_CASE_CONCURRENCY = 4
+_LIVE_ITEMS_CAP = 150
+
 _CODE_RE = re.compile(
-    r"\b([A-Z]{1,3}-?\d{1,3}|C\d{1,3}|CL\d{1,3}|FL-\d+|MI-\d+|SM-\d+|RT-\d+|KB-\d+|SF-\d+|PL-\d+|EX-\d+|MM-\d+|QA-\d+|CM-\d+|CT-\d+|IN-\d+|PX-\d+)\b"
+    r"\b([A-Z]{1,3}-?\d{1,3}|C\d{1,3}|CL\d{1,3}|FL-\d+|MI-\d+|SM-\d+|RT-\d+|KB-\d+|SF-\d+|PL-\d+|EX-\d+|MM-\d+|QA-\d+|CM-\d+|CT-\d+|IN-\d+|PX-\d+|NU-\d+)\b"
 )
 _ACTIVE_TASKS: dict[int, asyncio.Task[None]] = {}
 _ACTIVE_PROCS: dict[int, subprocess.Popen[bytes]] = {}
 _CANCEL_FLAGS: set[int] = set()
+_QUEUE_ORDER: list[int] = []
+_RUN_TELEMETRY: dict[int, dict[str, Any]] = {}
+_RUN_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    WeakKeyDictionary()
+)
 _RUN_LOCK = threading.Lock()
+
+
+def _get_run_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _RUN_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(MAX_CONCURRENT_RUNS)
+        _RUN_SEMAPHORES[loop] = sem
+    return sem
+
+
+def _queue_position(run_id: int) -> int:
+    with _RUN_LOCK:
+        try:
+            return _QUEUE_ORDER.index(run_id) + 1
+        except ValueError:
+            return 0
+
+
+def _remove_from_queue(run_id: int) -> None:
+    with _RUN_LOCK:
+        if run_id in _QUEUE_ORDER:
+            _QUEUE_ORDER.remove(run_id)
+
+
+def _clamp_concurrency(val: int | None) -> int:
+    if val is None:
+        return DEFAULT_CASE_CONCURRENCY
+    return max(1, min(int(val), 8))
+
+
+def _serialize_live_telemetry(run: EvalRun) -> dict[str, Any] | None:
+    if run.status not in ("queued", "running"):
+        return None
+    rid = int(run.id or 0)
+    with _RUN_LOCK:
+        meta = dict(_RUN_TELEMETRY.get(rid) or {})
+        try:
+            qpos = _QUEUE_ORDER.index(rid) + 1
+        except ValueError:
+            qpos = 0
+    done = int(run.done_cases or 0)
+    passed = int(run.passed_cases or 0)
+    total = max(int(run.total_cases or 0), done)
+    failed = max(0, done - passed)
+    started_mono = meta.get("started_mono")
+    elapsed_sec: int | None = None
+    if isinstance(started_mono, (int, float)):
+        elapsed_sec = max(0, int(time.monotonic() - started_mono))
+    elif run.created_at is not None:
+        try:
+            elapsed_sec = max(0, int((utcnow() - run.created_at).total_seconds()))
+        except Exception:
+            elapsed_sec = 0
+    eta_sec: int | None = None
+    if (
+        run.status == "running"
+        and done >= 2
+        and total > done
+        and elapsed_sec is not None
+        and elapsed_sec >= 2
+    ):
+        eta_sec = max(1, int(round((elapsed_sec / done) * (total - done))))
+    phase = str(meta.get("phase") or ("queued" if run.status == "queued" else "booting"))
+    if run.status == "running" and phase == "queued":
+        phase = "booting" if done == 0 else "running"
+    recent_items = list(meta.get("recent_items") or [])[-_LIVE_ITEMS_CAP:]
+    return {
+        "phase": phase,
+        "concurrency": int(meta.get("concurrency") or DEFAULT_CASE_CONCURRENCY),
+        "queue_position": qpos if run.status == "queued" else 0,
+        "failed_cases": failed,
+        "started_at": meta.get("started_at_iso"),
+        "elapsed_sec": elapsed_sec,
+        "eta_sec": eta_sec,
+        "current_part": int(meta.get("current_part") or 1),
+        "total_parts": int(meta.get("total_parts") or 1),
+        "recent_items": recent_items,
+    }
 
 
 def compute_prompt_hash() -> str:
@@ -403,10 +516,27 @@ def aggregate_run_metrics(
         for k, v in domain_groups.items()
     }
 
+    failed_cases_out: list[dict[str, Any]] = []
+    seen_failed_codes: set[str] = set()
+    for it in items:
+        if not it.passed and it.case_code not in seen_failed_codes:
+            seen_failed_codes.add(it.case_code)
+            failed_cases_out.append(
+                {
+                    "code": it.case_code,
+                    "title": it.case_title,
+                    "domain": it.domain or "other",
+                    "p0": bool(it.p0),
+                }
+            )
+            if len(failed_cases_out) >= 12:
+                break
+
     summary = {
         "metrics": metrics_out,
         "domains": domains_out,
         "domain_groups": domain_groups_out,
+        "failed_cases": failed_cases_out,
         "top_fail_labels": [
             {"label": lbl, "count": cnt} for lbl, cnt in fail_label_counter.most_common(10)
         ],
@@ -504,6 +634,17 @@ def ingest_promptfoo_report(
             or desc
         )
         ans_text = str(resp.get("output") or row.get("output") or "")
+        langfuse_meta = resp_meta.get("langfuse") if isinstance(resp_meta.get("langfuse"), dict) else None
+        if langfuse_meta is None and turns_data:
+            for td in reversed(turns_data):
+                if isinstance(td, dict) and isinstance(td.get("langfuse"), dict) and td["langfuse"].get("trace_url"):
+                    langfuse_meta = td["langfuse"]
+                    break
+        analysis_meta = resp_meta.get("analysis") if isinstance(resp_meta.get("analysis"), dict) else {}
+        stats_meta = resp_meta.get("stats") if isinstance(resp_meta.get("stats"), dict) else {}
+        raw_tools = analysis_meta.get("tool_calls") or stats_meta.get("tool_calls") or []
+        tool_calls_list = [str(t) for t in raw_tools if t] if isinstance(raw_tools, list) else []
+
         item = EvalRunItem(
             run_id=int(run.id or 0),
             case_code=code,
@@ -534,6 +675,8 @@ def ingest_promptfoo_report(
                 "card": resp_meta.get("card"),
                 "adopted": resp_meta.get("adopted"),
                 "profile": vars_obj.get("profile"),
+                "langfuse": langfuse_meta,
+                "tool_calls": tool_calls_list,
             },
         )
         session.add(item)
@@ -586,6 +729,7 @@ def serialize_run(run: EvalRun) -> dict[str, Any]:
         "error": run.error,
         "created_at": run.created_at.isoformat() if run.created_at else None,
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "live": _serialize_live_telemetry(run),
     }
 
 
@@ -638,6 +782,9 @@ def reap_orphan_eval_runs(session: Session) -> int:
             rid = int(row.id or 0)
             if _task_is_live(rid):
                 continue
+            if rid in _QUEUE_ORDER:
+                _QUEUE_ORDER.remove(rid)
+            _RUN_TELEMETRY.pop(rid, None)
             row.status = "failed"
             row.error = "进程已不在运行（服务重启或任务丢失），请重新发起评测"
             row.finished_at = row.finished_at or utcnow()
@@ -823,9 +970,14 @@ async def rejudge_run_item(
     return serialize_item(item)
 
 
-def _promptfoo_env(eval_dir: Path, prog_file: Path) -> dict[str, str]:
+def _promptfoo_env(
+    eval_dir: Path,
+    prog_file: Path,
+    *,
+    pf_dir: Path | None = None,
+) -> dict[str, str]:
     env = os.environ.copy()
-    env["PROMPTFOO_CONFIG_DIR"] = str(eval_dir / ".pf")
+    env["PROMPTFOO_CONFIG_DIR"] = str(pf_dir or (eval_dir / ".pf"))
     env["GYM_EVAL_PROGRESS_FILE"] = str(prog_file)
     if settings.eval_judge_api_key:
         env["EVAL_JUDGE_API_KEY"] = settings.eval_judge_api_key
@@ -842,9 +994,11 @@ def build_promptfoo_argv(
     cfg_path: Path,
     out_file: Path,
     tier: str | None,
+    concurrency: int = DEFAULT_CASE_CONCURRENCY,
 ) -> list[str]:
     """拼 promptfoo eval 命令。Windows 上用 cmd.exe 拉起 npx.cmd，否则 CreateProcess 启动不了 .cmd。"""
     npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+    conc = _clamp_concurrency(concurrency)
     cmd = [
         npx_bin,
         "promptfoo",
@@ -855,7 +1009,7 @@ def build_promptfoo_argv(
         "-o",
         str(out_file),
         "-j",
-        "2",
+        str(conc),
     ]
     if run.repeat_count > 1:
         cmd.extend(["--repeat", str(run.repeat_count)])
@@ -930,6 +1084,9 @@ def _forget_run(run_id: int) -> None:
     with _RUN_LOCK:
         _ACTIVE_TASKS.pop(run_id, None)
         _CANCEL_FLAGS.discard(run_id)
+        if run_id in _QUEUE_ORDER:
+            _QUEUE_ORDER.remove(run_id)
+        _RUN_TELEMETRY.pop(run_id, None)
 
 
 @contextmanager
@@ -945,22 +1102,32 @@ def _progress_tick(
     prog_file: Path,
     base_done: int,
     base_passed: int,
-) -> str:
-    """写入最新完成数。返回 ok / canceled / failed，避免把终态盖回去。"""
+    base_items: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """写入最新完成数（仅在有变化时落库，减少 SQLite 写锁竞争）。返回 (状态, 本轮解析明细)。"""
     run_id = int(run.id or 0)
     if run_id in _CANCEL_FLAGS:
-        return "canceled"
+        return "canceled", []
     session.refresh(run)
     if run.status == "canceled":
-        return "canceled"
+        return "canceled", []
     if run.status == "failed":
-        return "failed"
-    done_cnt, pass_cnt = _count_progress(prog_file)
-    run.done_cases = base_done + done_cnt
-    run.passed_cases = base_passed + pass_cnt
-    session.add(run)
-    session.commit()
-    return "ok"
+        return "failed", []
+    done_cnt, pass_cnt, part_items = _parse_progress_file(prog_file)
+    next_done = base_done + done_cnt
+    next_passed = base_passed + pass_cnt
+    merged_items = [*(base_items or []), *part_items][-_LIVE_ITEMS_CAP:]
+    with _RUN_LOCK:
+        meta = _RUN_TELEMETRY.setdefault(run_id, {})
+        meta["recent_items"] = merged_items
+        if next_done > 0 and meta.get("phase") in (None, "queued", "booting"):
+            meta["phase"] = "running"
+    if int(run.done_cases or 0) != next_done or int(run.passed_cases or 0) != next_passed:
+        run.done_cases = next_done
+        run.passed_cases = next_passed
+        session.add(run)
+        session.commit()
+    return "ok", part_items
 
 
 async def _run_promptfoo_config(
@@ -974,12 +1141,21 @@ async def _run_promptfoo_config(
     tier: str | None,
     base_done: int,
     base_passed: int,
+    concurrency: int = DEFAULT_CASE_CONCURRENCY,
+    pf_dir: Path | None = None,
+    base_items: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """用 subprocess.Popen 跑一份 Promptfoo 配置，并在线程里轮询进度。"""
     if prog_file.exists():
         prog_file.unlink()
     run_id = int(run.id or 0)
-    cmd = build_promptfoo_argv(run, cfg_path=cfg_path, out_file=out_file, tier=tier)
+    cmd = build_promptfoo_argv(
+        run,
+        cfg_path=cfg_path,
+        out_file=out_file,
+        tier=tier,
+        concurrency=concurrency,
+    )
     stdout_path = Path(str(prog_file) + ".stdout.log")
     stderr_path = Path(str(prog_file) + ".stderr.log")
     stdout_f = open(stdout_path, "wb")
@@ -991,18 +1167,19 @@ async def _run_promptfoo_config(
         proc = _spawn_promptfoo(
             cmd,
             cwd=str(eval_dir),
-            env=_promptfoo_env(eval_dir, prog_file),
+            env=_promptfoo_env(eval_dir, prog_file, pf_dir=pf_dir),
             stdout_f=stdout_f,
             stderr_f=stderr_f,
         )
         _ACTIVE_PROCS[run_id] = proc
         while True:
-            gate = _progress_tick(
+            gate, _part_items = _progress_tick(
                 session,
                 run,
                 prog_file=prog_file,
                 base_done=base_done,
                 base_passed=base_passed,
+                base_items=base_items,
             )
             if gate != "ok":
                 stopped = gate
@@ -1013,12 +1190,13 @@ async def _run_promptfoo_config(
                 break
             await asyncio.sleep(0.8)
         if stopped is None and run_id not in _CANCEL_FLAGS and proc.poll() is not None:
-            stopped_after = _progress_tick(
+            stopped_after, _part_items = _progress_tick(
                 session,
                 run,
                 prog_file=prog_file,
                 base_done=base_done,
                 base_passed=base_passed,
+                base_items=base_items,
             )
             if stopped_after != "ok":
                 stopped = stopped_after
@@ -1057,74 +1235,135 @@ def _fail_run(session: Session, run: EvalRun, message: str) -> None:
     session.commit()
 
 
-async def _execute_eval_run(run_id: int) -> None:
-    with _open_session() as session:
-        run = session.get(EvalRun, run_id)
-        if run is None:
-            return
-        if run_id in _CANCEL_FLAGS or run.status == "canceled":
-            _mark_canceled(session, run)
-            return
-        cfg_names, default_tier = suite_config_files(run.suite)
-        eval_dir = repo_root() / "eval"
-        out_dir = eval_dir / "out"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        merged_file = out_dir / f"run-{run_id}.json"
+async def _execute_eval_run(
+    run_id: int,
+    *,
+    concurrency: int = DEFAULT_CASE_CONCURRENCY,
+) -> None:
+    conc = _clamp_concurrency(concurrency)
+    sem = _get_run_semaphore()
+    try:
+        async with sem:
+            _remove_from_queue(run_id)
+            with _open_session() as session:
+                run = session.get(EvalRun, run_id)
+                if run is None:
+                    return
+                if run_id in _CANCEL_FLAGS or run.status == "canceled":
+                    _mark_canceled(session, run)
+                    return
+                cfg_names, default_tier = suite_config_files(run.suite)
+                eval_dir = repo_root() / "eval"
+                out_dir = eval_dir / "out"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                merged_file = out_dir / f"run-{run_id}.json"
+                # 独立 PROMPTFOO_CONFIG_DIR：双任务并发时隔离各自 SQLite，跑完即清
+                pf_dir = eval_dir / ".pf" / "runs" / f"run-{run_id}"
+                pf_dir.mkdir(parents=True, exist_ok=True)
 
-        run.status = "running"
-        run.output_file = str(merged_file.relative_to(repo_root())).replace("\\", "/")
-        session.add(run)
-        session.commit()
+                with _RUN_LOCK:
+                    _RUN_TELEMETRY[run_id] = {
+                        "concurrency": conc,
+                        "phase": "booting",
+                        "started_mono": time.monotonic(),
+                        "started_at_iso": utcnow().isoformat(),
+                        "recent_items": [],
+                        "current_part": 1,
+                        "total_parts": len(cfg_names),
+                    }
 
-        tier = run.tier_filter or default_tier
-        reports: list[dict[str, Any]] = []
-        base_done = 0
-        base_passed = 0
-        multi = len(cfg_names) > 1
-        try:
-            for idx, cfg_name in enumerate(cfg_names):
+                run.status = "running"
+                run.output_file = str(merged_file.relative_to(repo_root())).replace("\\", "/")
+                session.add(run)
+                session.commit()
+
+                tier = run.tier_filter or default_tier
+                reports: list[dict[str, Any]] = []
+                base_done = 0
+                base_passed = 0
+                base_items: list[dict[str, Any]] = []
+                multi = len(cfg_names) > 1
+                try:
+                    for idx, cfg_name in enumerate(cfg_names):
+                        if run_id in _CANCEL_FLAGS:
+                            _mark_canceled(session, run)
+                            return
+                        with _RUN_LOCK:
+                            meta = _RUN_TELEMETRY.setdefault(run_id, {})
+                            meta["current_part"] = idx + 1
+                            meta["total_parts"] = len(cfg_names)
+                            if idx == 0 and base_done == 0:
+                                meta["phase"] = "booting"
+                        part_file = out_dir / (f"run-{run_id}-{idx}.json" if multi else f"run-{run_id}.json")
+                        prog_file = out_dir / f"run-{run_id}-{idx}.progress.jsonl"
+                        ok, err, raw = await _run_promptfoo_config(
+                            session,
+                            run,
+                            cfg_path=eval_dir / cfg_name,
+                            out_file=part_file,
+                            prog_file=prog_file,
+                            eval_dir=eval_dir,
+                            tier=tier,
+                            base_done=base_done,
+                            base_passed=base_passed,
+                            concurrency=conc,
+                            pf_dir=pf_dir,
+                            base_items=base_items,
+                        )
+                        if run_id in _CANCEL_FLAGS or err == "canceled":
+                            _mark_canceled(session, run)
+                            return
+                        if not ok or raw is None:
+                            _fail_run(session, run, f"{cfg_name}: {err}")
+                            return
+                        reports.append(raw)
+                        _, _, done_part_items = _parse_progress_file(prog_file)
+                        base_items = [*base_items, *done_part_items][-_LIVE_ITEMS_CAP:]
+                        base_done = int(run.done_cases or 0)
+                        base_passed = int(run.passed_cases or 0)
+
+                    with _RUN_LOCK:
+                        meta = _RUN_TELEMETRY.setdefault(run_id, {})
+                        meta["phase"] = "ingesting"
+                    merged = merge_promptfoo_reports(reports) if multi else reports[0]
+                    if multi:
+                        merged_file.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+                    if run_id in _CANCEL_FLAGS:
+                        _mark_canceled(session, run)
+                        return
+                    ingest_promptfoo_report(session, run, merged)
+                except asyncio.CancelledError:
+                    if run_id in _CANCEL_FLAGS:
+                        _mark_canceled(session, run)
+                    else:
+                        _fail_run(
+                            session,
+                            run,
+                            "后端服务热重载或重启，评测被中断（开发期建议加 --reload-dir app 避免改测试触发重启）",
+                        )
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("eval run %s failed", run_id)
+                    if run_id in _CANCEL_FLAGS:
+                        _mark_canceled(session, run)
+                        return
+                    _fail_run(session, run, _format_exc(exc))
+                finally:
+                    shutil.rmtree(pf_dir, ignore_errors=True)
+    except asyncio.CancelledError:
+        _remove_from_queue(run_id)
+        with _open_session() as session:
+            run = session.get(EvalRun, run_id)
+            if run is not None and run.status in ("queued", "running"):
                 if run_id in _CANCEL_FLAGS:
                     _mark_canceled(session, run)
-                    return
-                part_file = out_dir / (f"run-{run_id}-{idx}.json" if multi else f"run-{run_id}.json")
-                prog_file = out_dir / f"run-{run_id}-{idx}.progress.jsonl"
-                ok, err, raw = await _run_promptfoo_config(
-                    session,
-                    run,
-                    cfg_path=eval_dir / cfg_name,
-                    out_file=part_file,
-                    prog_file=prog_file,
-                    eval_dir=eval_dir,
-                    tier=tier,
-                    base_done=base_done,
-                    base_passed=base_passed,
-                )
-                if run_id in _CANCEL_FLAGS or err == "canceled":
-                    _mark_canceled(session, run)
-                    return
-                if not ok or raw is None:
-                    _fail_run(session, run, f"{cfg_name}: {err}")
-                    return
-                reports.append(raw)
-                base_done = int(run.done_cases or 0)
-                base_passed = int(run.passed_cases or 0)
-
-            merged = merge_promptfoo_reports(reports) if multi else reports[0]
-            if multi:
-                merged_file.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
-            if run_id in _CANCEL_FLAGS:
-                _mark_canceled(session, run)
-                return
-            ingest_promptfoo_report(session, run, merged)
-        except asyncio.CancelledError:
-            _mark_canceled(session, run)
-            raise
-        except Exception as exc:  # noqa: BLE001
-            log.exception("eval run %s failed", run_id)
-            if run_id in _CANCEL_FLAGS:
-                _mark_canceled(session, run)
-                return
-            _fail_run(session, run, _format_exc(exc))
+                else:
+                    _fail_run(
+                        session,
+                        run,
+                        "后端服务热重载或重启，评测被中断（开发期建议加 --reload-dir app 避免改测试触发重启）",
+                    )
+        raise
 
 
 def start_eval_run(
@@ -1134,17 +1373,22 @@ def start_eval_run(
     tier_filter: str | None = None,
     domain_filter: str | None = None,
     repeat_count: int = 1,
+    concurrency: int = DEFAULT_CASE_CONCURRENCY,
 ) -> dict[str, Any]:
     if suite not in SUITE_CONFIGS:
         raise HTTPException(status_code=400, detail=f"未知套件 {suite}")
     reap_orphan_eval_runs(session)
     with _RUN_LOCK:
-        if any(_task_is_live(rid) for rid in list(_ACTIVE_TASKS)):
+        live_count = sum(1 for rid in list(_ACTIVE_TASKS) if _task_is_live(rid))
+        max_total = MAX_CONCURRENT_RUNS + MAX_QUEUED_RUNS
+        if live_count >= max_total:
             raise HTTPException(
-                status_code=409,
-                detail="当前已有评测正在运行，请等待完成或先取消",
+                status_code=429,
+                detail=f"当前评测队列已满（上限 {max_total} 个），请稍后再试或取消不需要的任务",
             )
         repeat = max(1, min(int(repeat_count), 5))
+        conc = _clamp_concurrency(concurrency)
+        cfg_names, _default_tier = suite_config_files(suite)
         expected = estimate_suite_case_count(
             suite,
             tier_filter=tier_filter,
@@ -1165,7 +1409,17 @@ def start_eval_run(
         session.commit()
         session.refresh(run)
         rid = int(run.id or 0)
-        task = asyncio.create_task(_execute_eval_run(rid))
+        _QUEUE_ORDER.append(rid)
+        _RUN_TELEMETRY[rid] = {
+            "concurrency": conc,
+            "phase": "queued",
+            "started_mono": None,
+            "started_at_iso": None,
+            "recent_items": [],
+            "current_part": 1,
+            "total_parts": len(cfg_names),
+        }
+        task = asyncio.create_task(_execute_eval_run(rid, concurrency=conc))
         _ACTIVE_TASKS[rid] = task
         task.add_done_callback(lambda _t, run_id=rid: _forget_run(run_id))
     return serialize_run(run)
@@ -1180,12 +1434,15 @@ def cancel_eval_run(session: Session, run_id: int) -> dict[str, Any]:
     if run.status not in ("queued", "running"):
         raise HTTPException(status_code=409, detail="该评测已结束，无法取消")
     _CANCEL_FLAGS.add(run_id)
+    _remove_from_queue(run_id)
     proc = _ACTIVE_PROCS.get(run_id)
     if proc is not None:
         _kill_proc_tree(proc)
     task = _ACTIVE_TASKS.get(run_id)
     if task is not None and not task.done():
         task.cancel()
+    with _RUN_LOCK:
+        _RUN_TELEMETRY.pop(run_id, None)
     _mark_canceled(session, run)
     session.refresh(run)
     return serialize_run(run)

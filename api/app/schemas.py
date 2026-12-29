@@ -95,6 +95,7 @@ class ProfileUpdate(BaseModel):
     preferences: Optional[list[str]] = None
     injuries: Optional[list[str]] = None
     avoid_exercises: Optional[list[str]] = None
+    avoid_foods: Optional[list[str]] = None
     avoid_foods_add: list[str] = Field(default_factory=list)
     avoid_foods_remove: list[str] = Field(default_factory=list)
     protein_target_g: Optional[float] = Field(default=None, allow_inf_nan=False)
@@ -190,6 +191,7 @@ class CardType(str, Enum):
     TRAINING_DRAFT = "training_draft"
     TRAINING_PLAN = "training_plan"
     MEAL_DRAFT = "meal_draft"
+    MEAL_PLAN = "meal_plan"
     PROFILE_CONFIRM = "profile_confirm"
     WEEKLY_REPORT = "weekly_report"
     EXERCISE_REF = "exercise_ref"
@@ -240,6 +242,19 @@ class MarkCardAdopted(BaseModel):
     adopted_for_tomorrow: bool = False
 
 
+class MarkMealCardConfirmed(BaseModel):
+    """饮食确认卡 / 搭配卡入账或存食谱后的幂等状态回写。"""
+
+    action: Literal["logged", "saved_preset"] = "logged"
+    batch_id: Optional[str] = Field(default=None, max_length=64)
+    log_date: Optional[str] = Field(default=None, max_length=16)
+    entry_count: Optional[int] = Field(default=None, ge=0, le=100)
+    preset_id: Optional[int] = Field(default=None, ge=1, le=2_147_483_647)
+    meal_type: Optional[Literal["breakfast", "lunch", "dinner", "snack"]] = None
+    total_kcal: Optional[float] = Field(default=None, ge=0, le=50000, allow_inf_nan=False)
+    total_protein_g: Optional[float] = Field(default=None, ge=0, le=2000, allow_inf_nan=False)
+
+
 class MemoryConfirmRequest(BaseModel):
     """档案确认卡落库：confirm 写 Profile；dismiss 只改 PendingMemory + 卡片状态。"""
 
@@ -285,6 +300,15 @@ class ChatHistoryTurn(BaseModel):
     card_title: Optional[str] = None
     card_items: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_content_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("text") and data.get("content"):
+            copied = dict(data)
+            copied["text"] = str(data.get("content") or "")[:800]
+            return copied
+        return data
+
 
 class EvalThresholds(BaseModel):
     hit: float = 0.82
@@ -302,6 +326,7 @@ class EvalProfileIn(BaseModel):
     days_per_week: int = 4
     injuries: list[str] = Field(default_factory=list)
     avoid_exercises: list[str] = Field(default_factory=list)
+    avoid_foods: list[str] = Field(default_factory=list)
     preferences: list[str] = Field(default_factory=list)
     session_minutes: Optional[int] = None
     gender: Optional[str] = None
@@ -334,6 +359,7 @@ class EvalQaRequest(BaseModel):
     mode: Literal["full", "intent"] = "full"
     search_fixture: list[SearchHitIn] = Field(default_factory=list)
     stats_fixture: list[StatsFixtureItem] = Field(default_factory=list)
+    nutrition_fixture: Optional[dict[str, Any]] = None
     vision_facts: Optional[str] = None
 
 

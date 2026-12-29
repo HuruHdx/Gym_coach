@@ -314,6 +314,8 @@ def _reset_eval_runtime() -> None:
     run_svc._ACTIVE_TASKS.clear()
     run_svc._ACTIVE_PROCS.clear()
     run_svc._CANCEL_FLAGS.clear()
+    run_svc._QUEUE_ORDER.clear()
+    run_svc._RUN_TELEMETRY.clear()
 
 
 class _LiveTask:
@@ -333,7 +335,7 @@ def test_estimate_suite_case_count_matches_release_set():
     assert run_svc.estimate_suite_case_count("core_long") == 17
 
 
-def test_start_eval_run_sets_total_and_rejects_concurrent(monkeypatch):
+def test_start_eval_run_supports_concurrent_queue_and_cap(monkeypatch):
     sess = _db()
     _reset_eval_runtime()
 
@@ -343,20 +345,56 @@ def test_start_eval_run_sets_total_and_rejects_concurrent(monkeypatch):
 
     monkeypatch.setattr(run_svc.asyncio, "create_task", _fake_create)
     try:
-        first = run_svc.start_eval_run(sess, suite="full_release", repeat_count=1)
+        first = run_svc.start_eval_run(sess, suite="full_release", repeat_count=1, concurrency=6)
         assert first["status"] == "queued"
         assert first["total_cases"] == 75
-        with pytest.raises(HTTPException) as exc_info:
-            run_svc.start_eval_run(sess, suite="smoke")
-        assert exc_info.value.status_code == 409
-        assert "取消" in str(exc_info.value.detail)
+        assert first["live"]["concurrency"] == 6
+        assert first["live"]["queue_position"] == 1
 
-        run_svc._ACTIVE_TASKS.clear()
-        repeated = run_svc.start_eval_run(sess, suite="smoke", repeat_count=3)
-        assert repeated["total_cases"] == 46 * 3
+        second = run_svc.start_eval_run(sess, suite="smoke", repeat_count=3)
+        assert second["status"] == "queued"
+        assert second["total_cases"] == 46 * 3
+        assert second["live"]["concurrency"] == run_svc.DEFAULT_CASE_CONCURRENCY
+        assert second["live"]["queue_position"] == 2
+
+        # 填满队列上限（MAX_CONCURRENT_RUNS + MAX_QUEUED_RUNS）后触发 429 背压
+        max_total = run_svc.MAX_CONCURRENT_RUNS + run_svc.MAX_QUEUED_RUNS
+        for _ in range(max_total - 2):
+            run_svc.start_eval_run(sess, suite="nutrition_v2")
+        with pytest.raises(HTTPException) as exc_info:
+            run_svc.start_eval_run(sess, suite="nutrition_v2")
+        assert exc_info.value.status_code == 429
     finally:
         _reset_eval_runtime()
         sess.close()
+
+
+def test_promptfoo_argv_concurrency_and_isolated_pf_dir(tmp_path):
+    run = EvalRun(suite="nutrition_v2", status="running", repeat_count=1, prompt_hash="h")
+    cfg = tmp_path / "cfg.yaml"
+    out = tmp_path / "out.json"
+    prog = tmp_path / "prog.jsonl"
+    pf_dir = tmp_path / ".pf" / "runs" / "run-42"
+
+    cmd_default = run_svc.build_promptfoo_argv(run, cfg_path=cfg, out_file=out, tier=None)
+    j_idx = cmd_default.index("-j")
+    assert cmd_default[j_idx + 1] == str(run_svc.DEFAULT_CASE_CONCURRENCY)
+
+    cmd_fast = run_svc.build_promptfoo_argv(run, cfg_path=cfg, out_file=out, tier=None, concurrency=6)
+    assert cmd_fast[cmd_fast.index("-j") + 1] == "6"
+
+    env = run_svc._promptfoo_env(tmp_path, prog, pf_dir=pf_dir)
+    assert env["PROMPTFOO_CONFIG_DIR"] == str(pf_dir)
+
+    prog.write_text(
+        '{"event":"afterEach","code":"NU-10","title":"饮食记账","success":true,"latencyMs":1230}\n'
+        '{"event":"afterEach","code":"NU-18","title":"忌口硬拦","success":false,"latencyMs":2100}\n',
+        encoding="utf-8",
+    )
+    done, passed, items = run_svc._parse_progress_file(prog)
+    assert (done, passed) == (2, 1)
+    assert [it["code"] for it in items] == ["NU-10", "NU-18"]
+    assert [it["passed"] for it in items] == [True, False]
 
 
 def test_run_promptfoo_config_uses_popen_and_counts_progress(monkeypatch, tmp_path):
@@ -438,6 +476,35 @@ def test_execute_eval_run_records_exception_type_when_message_empty(monkeypatch)
         assert run.error.startswith("NotImplementedError:")
         assert run.finished_at is not None
     finally:
+        sess.close()
+
+
+def test_execute_eval_run_marks_reload_interrupt_as_failed_not_canceled(monkeypatch):
+    sess = _db()
+    _reset_eval_runtime()
+    run = EvalRun(suite="smoke", status="queued", repeat_count=1, prompt_hash="h")
+    sess.add(run)
+    sess.commit()
+    sess.refresh(run)
+
+    @contextmanager
+    def _open():
+        yield sess
+
+    async def _interrupt(*_args, **_kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(run_svc, "_open_session", _open)
+    monkeypatch.setattr(run_svc, "_run_promptfoo_config", _interrupt)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(run_svc._execute_eval_run(int(run.id or 0)))
+        sess.refresh(run)
+        assert run.status == "failed"
+        assert "热重载" in (run.error or "")
+        assert run.finished_at is not None
+    finally:
+        _reset_eval_runtime()
         sess.close()
 
 

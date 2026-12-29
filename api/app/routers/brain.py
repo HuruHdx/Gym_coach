@@ -17,6 +17,7 @@ from app.brain.memory_context import (
     get_or_create_review_conversation,
     load_conversation_messages,
     mark_card_adopted,
+    mark_meal_card_confirmed,
     start_new_conversation,
     update_profile_confirm_status,
 )
@@ -38,6 +39,7 @@ from app.schemas import (
     ChatAsrOut,
     ChatImageUploadOut,
     MarkCardAdopted,
+    MarkMealCardConfirmed,
     MemoryConfirmOut,
     MemoryConfirmRequest,
     ChatRequest,
@@ -264,6 +266,31 @@ def mark_adopted_card(
         adopted_for_tomorrow=bool(body.adopted_for_tomorrow),
     ):
         raise HTTPException(status_code=404, detail="卡片不存在")
+    return {"ok": True}
+
+
+@router.post("/chat/turns/{turn_id}/meal-confirmed")
+def mark_meal_confirmed(
+    body: MarkMealCardConfirmed,
+    turn_id: int = Path(..., ge=1, le=2_147_483_647),
+    session: Session = Depends(get_session),
+    auth: AuthContext = Depends(bind_auth),
+):
+    """饮食确认卡 / 搭配卡入账或存食谱后幂等回写 ChatTurn 卡状态，防止刷新双记。"""
+    _bind_chat_user(auth)
+    if not mark_meal_card_confirmed(
+        session,
+        turn_id,
+        action=body.action,
+        batch_id=body.batch_id,
+        log_date=body.log_date,
+        entry_count=body.entry_count,
+        preset_id=body.preset_id,
+        meal_type=body.meal_type,
+        total_kcal=body.total_kcal,
+        total_protein_g=body.total_protein_g,
+    ):
+        raise HTTPException(status_code=404, detail="饮食卡片不存在")
     return {"ok": True}
 
 

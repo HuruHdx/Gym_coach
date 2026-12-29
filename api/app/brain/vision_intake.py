@@ -131,6 +131,7 @@ class DirectVisionChatResult:
     elapsed_ms: int = 0
     tokens: int = 0
     attachments_payload: list[dict[str, Any]] = field(default_factory=list)
+    food_items: list[dict[str, Any]] = field(default_factory=list)
 
     def as_intake_result(self) -> VisionIntakeResult:
         return VisionIntakeResult(
@@ -139,6 +140,7 @@ class DirectVisionChatResult:
             category=self.category,
             summary=self.summary,
             facts_text=self.facts_text,
+            food_items=list(self.food_items or []),
             cache_hit=self.cache_hit,
             timed_out=self.timed_out or self.unavailable,
             elapsed_ms=self.elapsed_ms,
@@ -184,15 +186,16 @@ DIRECT_VISION_SYSTEM_PROMPT = """【DIRECT_VISION】
   "category": "posture|food|equipment|medical|irrelevant|unusable",
   "summary": "20~80字客观一句话摘要（餐食请带估算总热量与蛋白克数，供后续纯文字追问）",
   "exercise_name": "仅 posture/equipment 明确识别出动作或器械对应动作时填标准中文名，否则空字符串",
-  "attach_exercise_card": false
+  "attach_exercise_card": false,
+  "food_items": [{{"name":"仅 category=food 时填识别出的每项食物中文名","grams":150,"kcal":240,"protein_g":36,"carb_g":0,"fat_g":5}}]
 }}
 2) 内容边界：
    - medical（明显外伤/红肿/医疗影像）→ text 立刻停训+建议就医；剧痛/出血/麻木加重提示 120；禁止出训练卡或替代练法硬撑。
    - irrelevant / unusable → 温和说明看不清或与训练饮食无关，引导重拍或改打字；不要硬猜画面。
 3) 姿态看诊：亲眼重点看落点位置、小臂/关节对齐、肘部外展、明显耸肩/探肩/肩胛松弛、弓背/膝内扣等代偿线索；遮挡或看不清就诚实跳过；单凭 1～2 张静态图不轻率下「动作整体合格」定论；看不清发力感时主动反问体感；深蹲/硬拉/卧推/高位下拉可顺嘴轻引至「动作分析」录视频看全程。
-4) 餐食估算：给热量区间 + 蛋白/碳水/脂肪；结合档案每日参考给当餐或下餐建议；手机端短分段或列表，关键数字用 **...** 标 2～4 处；全程自然中文，不要中英夹杂。
+4) 餐食估算：给热量区间 + 蛋白/碳水/脂肪；并尽量在 `food_items` 里列出识别出的每道菜品及估算克数与热量/三大营养素（系统会据此生成可核对修改的记餐确认卡）；结合档案每日参考给当餐或下餐建议；手机端短分段或列表，关键数字用 **...** 标 2～4 处；全程自然中文，不要中英夹杂。
 5) 伤病提醒：档案里的伤痛只在动作确实压到相关关节时轻提护伤；看到纯食物/营养成分表时绝不强行扯关节伤病。
-6) attach_exercise_card 仅在 posture/equipment 且确实识别出库内可查动作名、且对用户有帮助时为 true；medical/irrelevant/unusable/food 一律 false。
+6) attach_exercise_card 仅在 posture/equipment 且确实识别出库内可查动作名、且对用户有帮助时为 true；medical/irrelevant/unusable/food 一律 false。非 food 类别 food_items 留空数组 []。
 """
 
 
@@ -921,6 +924,7 @@ async def run_direct_vision_chat(
                     "summary": str(parsed.get("summary") or ""),
                     "exercise_name": str(parsed.get("exercise_name") or ""),
                     "attach_exercise_card": bool(parsed.get("attach_exercise_card")),
+                    "food_items": [x for x in (parsed.get("food_items") or []) if isinstance(x, dict)],
                 },
                 ttl_sec=max(60, int(settings.vision_cache_ttl_sec)),
             )
@@ -969,6 +973,7 @@ async def run_direct_vision_chat(
         elapsed_ms=elapsed_ms,
         tokens=tokens,
         attachments_payload=attachments_payload,
+        food_items=[x for x in (parsed.get("food_items") or []) if isinstance(x, dict)],
     )
     try:
         from app.brain.observability import observe_span

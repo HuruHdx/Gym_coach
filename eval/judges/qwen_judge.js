@@ -5,6 +5,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { fetchWithRetry } = require('../lib/fetch-retry.js');
 
 function loadApiEnvFallback() {
   if (process.env.EVAL_JUDGE_API_KEY) return;
@@ -74,7 +75,7 @@ class QwenJudgeProvider {
     if (this.model.toLowerCase().startsWith('qwen')) {
       body.enable_thinking = false;
     }
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+    const res = await fetchWithRetry(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

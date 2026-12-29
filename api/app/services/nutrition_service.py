@@ -484,7 +484,7 @@ def _build_entry_from_item(
         carb_g=round(carb_g, 2),
         fat_g=round(fat_g, 2),
         fiber_g=None if fiber_g is None else round(fiber_g, 2),
-        source="custom",
+        source=source if source in ("ai", "preset", "custom") else "custom",
         photo_url=str(photo_url)[:512] if photo_url else None,
         chat_turn_id=chat_turn_id,
         batch_id=batch_id,

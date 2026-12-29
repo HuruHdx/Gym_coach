@@ -952,3 +952,87 @@ def test_multi_meal_preset_patch_apply_and_idor():
         assert app3.json()["entries"][0]["meal_type"] == "snack"
     finally:
         _cleanup()
+
+
+def test_foods_seed_servings_full_catalog_invariants():
+    """全库 1800+ 食物日常单位不变量巡检：防复合成品/干粉/坚果被单原料词劫持。"""
+    import json
+    import re
+    from pathlib import Path
+
+    from app.services.food_servings import infer_default_servings
+
+    path = Path(__file__).resolve().parents[1] / "assets" / "foods_seed.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    items = payload.get("items") if isinstance(payload, dict) else payload
+
+    for row in items:
+        name = row["name_zh"]
+        servs = row.get("servings")
+        # 种子文件须与 infer_default_servings 保持完全一致
+        assert servs == infer_default_servings(
+            name, row.get("category"), cook_state=row.get("cook_state")
+        ), f"seed drift: {name}"
+        if not servs:
+            continue
+        u, g = servs[0]["unit"], servs[0]["grams"]
+        # 1) 干粉严禁被标成液态盒/杯/碗
+        if re.search(r"奶粉|豆浆粉|豆奶粉|咖啡粉|奶茶粉|藕粉", name):
+            assert u == "勺" and g <= 35, f"dry powder hijacked: {name} -> {servs}"
+        # 2) 汉堡/鸡腿堡/牛肉堡/三明治（非肉类切片火腿）严禁低于 150g
+        if re.search(r"汉堡|鸡腿堡|牛肉堡|鱼堡|虾堡|三明治", name) and row.get("category") != "肉蛋水产":
+            assert u == "个" and g >= 150, f"burger too small: {name} -> {servs}"
+        # 3) 坚果（杏仁/核桃等）严禁被水果「杏/桃」劫持成 80g/180g 个装
+        if re.search(r"杏仁|核桃|腰果|巴旦木|开心果|榛子|松子", name) and not re.search(r"奶|露|饮|糊|油|酱", name):
+            assert u == "把" and g <= 30, f"nut hijacked by fruit: {name} -> {servs}"
+        # 4) 蛋白棒/能量棒严禁被饮品补剂分类劫持成 350ml 杯装
+        if re.search(r"蛋白棒|能量棒", name):
+            assert u == "根" and 40 <= g <= 80, f"bar hijacked: {name} -> {servs}"
+        # 5) 复合套饭/炖炒菜严禁被单原料词劫持成 1 个土豆/1 个鸡腿
+        if re.search(r"鸡腿饭|牛肉饭|卤肉饭|黄焖鸡米饭|土豆炖牛腩", name):
+            assert u == "份" and g >= 200, f"dish hijacked: {name} -> {servs}"
+        # 6) 菜品（如可乐鸡翅）严禁被饮品词劫持成杯装
+        if "可乐鸡翅" in name:
+            assert u != "杯", f"dish hijacked as drink: {name} -> {servs}"
+        # 7) 固体奶酪严禁被低脂奶/牛奶劫持成 250ml 盒装
+        if re.search(r"奶酪|芝士", name):
+            assert u != "盒", f"cheese hijacked as milk: {name} -> {servs}"
+        # 8) 寿司严禁被三文鱼劫持成 150g 鱼排
+        if "寿司" in name:
+            assert u == "个" and g <= 60, f"sushi hijacked: {name} -> {servs}"
+        # 9) 生/干面条与干玉米粒严禁被标成 250g 熟碗 / 180g 鲜玉米棒（允许油条 50g 根装）
+        if row.get("category") == "主食谷薯" and row.get("cook_state") == "raw" and float(row["kcal"]) >= 240:
+            assert not (u in ("碗", "根") and g >= 120), f"dry/raw staple given cooked/fresh unit: {name} -> {servs}"
+        # 10) 叶菜（红薯叶等）严禁被红薯劫持成 150g 个装
+        if row.get("category") == "蔬菜菌菇" and re.search(r"叶|苗|芽", name):
+            assert u != "个", f"leafy green hijacked: {name} -> {servs}"
+        # 11) 蔬菜菌菇（除小番茄类外）严禁被水果「桃/梨」或「汤」劫持成 180g 个 / 250g 碗
+        if row.get("category") == "蔬菜菌菇" and not re.search(r"圣女果|小番茄|樱桃番茄", name):
+            assert u not in ("个", "碗"), f"veg hijacked by fruit/soup: {name} -> {servs}"
+        # 12) 多字水果严禁被单字「桃/梨/葡萄」劫持
+        if "樱桃" in name and row.get("category") == "水果":
+            assert u == "把" and g == 50, f"cherry hijacked by peach: {name} -> {servs}"
+        if "猕猴桃" in name:
+            assert u == "个" and g == 80, f"kiwi hijacked by peach: {name} -> {servs}"
+        if "鳄梨" in name or "牛油果" in name:
+            assert u == "个" and g == 120, f"avocado hijacked by pear: {name} -> {servs}"
+        if "葡萄柚" in name:
+            assert u == "个" and g == 180, f"grapefruit hijacked by grape: {name} -> {servs}"
+        # 13) 蛋粉严禁按「个」计数
+        if re.search(r"鸡蛋粉|蛋黄粉", name):
+            assert u != "个", f"egg powder hijacked as whole egg: {name} -> {servs}"
+        # 14) 脱水薯丁/玉米笋罐头严禁按鲜整根/整薯计数
+        if re.search(r"脱水|玉米笋", name):
+            assert u not in ("个", "根"), f"dehydrated/baby-corn hijacked: {name} -> {servs}"
+        # 15) 油炸/奶油香坚果严禁被食用油规则劫持成 10g 勺
+        if row.get("category") == "坚果油脂" and re.search(r"油炸|过油|奶油香", name):
+            assert u == "把" and g == 15, f"flavored nut hijacked as cooking oil: {name} -> {servs}"
+
+    # 16) 关键回归锚点：无糖/微糖豆浆、零乳糖/草莓味调制乳、三明治火腿、鸡蛋粉、汤菜、马铃薯丁（脱水）
+    by_name = {row["name_zh"]: row for row in items}
+    for must_milk in ("无糖豆浆", "微糖豆浆", "调制乳（全脂，蒙牛珍养型零乳糖牛奶）", "调制乳（全脂，草莓味，卡夫牌）"):
+        assert must_milk in by_name
+        assert by_name[must_milk].get("servings") == [{"unit": "盒", "grams": 250, "hint": "1盒约250ml"}], must_milk
+    for must_none in ("三明治火腿", "鸡蛋粉", "鸡蛋黄粉", "汤菜（鲜）", "马铃薯丁（脱水）", "玉米笋（罐头）", "棠梨花", "樱桃萝卜"):
+        assert must_none in by_name
+        assert by_name[must_none].get("servings") is None, f"should have no servings: {must_none}"

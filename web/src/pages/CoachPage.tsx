@@ -38,6 +38,8 @@ import { ChatRichText } from "../components/ChatRichText";
 import { CoachMark } from "../components/CoachMark";
 import { DraftCard } from "../components/DraftCard";
 import { ExerciseRefCards } from "../components/ExerciseRefCards";
+import { MealDraftCard } from "../components/MealDraftCard";
+import { MealPlanCard } from "../components/MealPlanCard";
 import { MessageFeedback } from "../components/MessageFeedback";
 import { PlanRecommendCard } from "../components/PlanRecommendCard";
 import { ProfileConfirmCard } from "../components/ProfileConfirmCard";
@@ -602,6 +604,8 @@ export function CoachPage({ profile }: Props) {
     const statusSig = rows
       .map((row) => {
         const cardSt = row.card?.status || "";
+        const savedPreset = row.card?.meta?.saved_preset ? "1" : "0";
+        const logged = row.card?.meta?.logged ? "1" : "0";
         const companions = Array.isArray(row.card?.meta?.companion_cards)
           ? (row.card?.meta?.companion_cards as Array<{ status?: string; card_type?: string }>)
           : [];
@@ -609,7 +613,7 @@ export function CoachPage({ profile }: Props) {
           row.card?.card_type === "profile_confirm"
             ? row.card.status || ""
             : companions.find((c) => c?.card_type === "profile_confirm")?.status || "";
-        return `${row.id}:${cardSt}:${pc}`;
+        return `${row.id}:${cardSt}:${pc}:${savedPreset}:${logged}`;
       })
       .join(",");
     const sig = `${conversation.conversation_id}|${rows.length}|${lastId}|${statusSig}`;
@@ -991,6 +995,61 @@ export function CoachPage({ profile }: Props) {
     navigate("/");
   }
 
+  function handleMealCardConfirmed(msgId: string, nextCard: CardBlock, turnId?: number | null) {
+    const expireMealDraft = (card: CardBlock): CardBlock => ({
+      ...card,
+      status: "expired",
+      actions: [],
+      meta: { ...(card.meta || {}), expired_reason: "superseded" },
+    });
+    const isLoggingMealDraft =
+      nextCard.card_type === "meal_draft" && nextCard.status === "confirmed";
+
+    setMessages((prev) => {
+      const targetIdx = prev.findIndex((m) => m.id === msgId);
+      return prev.map((m, idx) => {
+        if (m.id === msgId && m.role === "assistant") {
+          return { ...m, card: nextCard };
+        }
+        if (
+          isLoggingMealDraft &&
+          (targetIdx === -1 || idx < targetIdx) &&
+          m.role === "assistant" &&
+          m.card?.card_type === "meal_draft" &&
+          !isDraftLocked(m.card.status)
+        ) {
+          return { ...m, card: expireMealDraft(m.card) };
+        }
+        return m;
+      });
+    });
+
+    const id = turnIdOf(msgId, turnId);
+    qc.setQueryData<ConversationState>(convQueryKey, (prev) => {
+      if (!prev) return prev;
+      const targetIdx = prev.messages.findIndex(
+        (row) => row.id === msgId || (id != null && row.turn_id === id),
+      );
+      return {
+        ...prev,
+        messages: prev.messages.map((row, idx) => {
+          if (row.id === msgId || (id != null && row.turn_id === id)) {
+            return { ...row, card: nextCard };
+          }
+          if (
+            isLoggingMealDraft &&
+            (targetIdx === -1 || idx < targetIdx) &&
+            row.card?.card_type === "meal_draft" &&
+            !isDraftLocked(row.card.status)
+          ) {
+            return { ...row, card: expireMealDraft(row.card) };
+          }
+          return row;
+        }),
+      };
+    });
+  }
+
   function leaveReview() {
     const from = (location.state as { from?: string } | null)?.from;
     goBackOr(navigate, from || "/training");
@@ -1218,9 +1277,13 @@ export function CoachPage({ profile }: Props) {
 
           {(() => {
             let lastDraftIdx = -1;
+            let lastMealDraftIdx = -1;
             displayMessages.forEach((row, i) => {
               if (row.role === "assistant" && row.card?.card_type === "training_draft") {
                 lastDraftIdx = i;
+              }
+              if (row.role === "assistant" && row.card?.card_type === "meal_draft") {
+                lastMealDraftIdx = i;
               }
             });
             const supersedeDraft = (card: CardBlock): CardBlock => ({
@@ -1314,6 +1377,14 @@ export function CoachPage({ profile }: Props) {
                     : m.card
                   : undefined;
               const draftLocked = draftCard ? isDraftLocked(draftCard.status) : false;
+              const mealDraftCard =
+                m.card?.card_type === "meal_draft"
+                  ? msgIdx < lastMealDraftIdx && !isDraftLocked(m.card.status)
+                    ? supersedeDraft(m.card)
+                    : m.card
+                  : undefined;
+              const mealPlanCard =
+                m.card?.card_type === "meal_plan" ? m.card : undefined;
               return (
                 <div key={m.id} className="flex flex-col gap-2 rise-in">
                   <div className="flex gap-2.5">
@@ -1324,11 +1395,15 @@ export function CoachPage({ profile }: Props) {
                           <div className="mb-1 text-micro font-medium text-[var(--text-secondary)]">
                             {m.card?.card_type === "training_draft"
                               ? `已按画像排好 · ${m.elapsedSec}s`
-                              : m.card?.card_type === "plan_recommend"
-                                ? `挑了可跟计划 · ${m.elapsedSec}s`
-                              : m.awaitingConfirm
-                                ? `先跟你确认 · ${m.elapsedSec}s`
-                                : `${m.elapsedSec}s`}
+                              : m.card?.card_type === "meal_draft"
+                                ? `已整理记餐 · ${m.elapsedSec}s`
+                                : m.card?.card_type === "meal_plan"
+                                  ? `已配好餐单 · ${m.elapsedSec}s`
+                                  : m.card?.card_type === "plan_recommend"
+                                    ? `挑了可跟计划 · ${m.elapsedSec}s`
+                                    : m.awaitingConfirm
+                                      ? `先跟你确认 · ${m.elapsedSec}s`
+                                      : `${m.elapsedSec}s`}
                           </div>
                         )}
                         <ChatRichText text={isPendingError ? `抱歉，定制失败：${m.text}` : m.text} />
@@ -1374,7 +1449,11 @@ export function CoachPage({ profile }: Props) {
                       )}
 
                       {/* 普通文字消息（clarify / 知识问答）的快捷胶囊仍挂在正文下方 */}
-                      {!(m.card?.card_type === "training_draft") &&
+                      {!(
+                        m.card?.card_type === "training_draft" ||
+                        m.card?.card_type === "meal_draft" ||
+                        m.card?.card_type === "meal_plan"
+                      ) &&
                         m.suggestions &&
                         m.suggestions.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1456,6 +1535,31 @@ export function CoachPage({ profile }: Props) {
 
                       {m.card && m.card.card_type === "exercise_ref" && (
                         <ExerciseRefCards card={m.card} />
+                      )}
+
+                      {mealDraftCard && (
+                        <div className="mt-2.5">
+                          <MealDraftCard
+                            card={mealDraftCard}
+                            turnId={m.turnId}
+                            onChange={(newCard) => handleCardChange(m.id, newCard)}
+                            onConfirmed={(confirmedCard) =>
+                              handleMealCardConfirmed(m.id, confirmedCard, m.turnId)
+                            }
+                          />
+                        </div>
+                      )}
+
+                      {mealPlanCard && (
+                        <div className="mt-2.5">
+                          <MealPlanCard
+                            card={mealPlanCard}
+                            turnId={m.turnId}
+                            onUpdated={(nextCard) =>
+                              handleMealCardConfirmed(m.id, nextCard, m.turnId)
+                            }
+                          />
+                        </div>
                       )}
 
                     </div>

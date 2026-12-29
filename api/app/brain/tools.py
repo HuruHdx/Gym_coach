@@ -48,6 +48,7 @@ class ToolContext:
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
     harness_meta: dict[str, Any] = field(default_factory=dict)
     today_done: dict[str, Any] = field(default_factory=dict)
+    nutrition_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -760,11 +761,8 @@ def _goal_label(raw: Any) -> str | None:
 
 
 def tool_nutrition_get_daily_targets(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """只读返回干净客观的每日热量/蛋白目标 JSON（无 TDEE/待补全等黑话）。"""
-    from app.services.nutrition_calc import (
-        compute_profile_nutrition,
-        nutrition_missing_fields,
-    )
+    """只读返回干净客观的每日热量/蛋白/碳水/脂肪目标 JSON（同步读取手动覆写目标，无黑话）。"""
+    from app.services.nutrition_calc import compute_nutrition_targets
 
     profile = ctx.profile
     profile_goal = _goal_label(getattr(profile, "goal", None)) if profile is not None else None
@@ -773,17 +771,21 @@ def tool_nutrition_get_daily_targets(ctx: ToolContext, args: dict[str, Any]) -> 
         or _goal_label((ctx.intent.params or {}).get("goal"))
         or profile_goal
     )
-    missing = nutrition_missing_fields(profile)
-    nut = compute_profile_nutrition(profile) if profile is not None else None
-    if nut is None:
+    merged = compute_nutrition_targets(profile)
+    nut = merged.get("formula_reference")
+    missing = list(merged.get("missing_fields") or [])
+    if nut is None and not merged.get("targets_ready"):
         return {
             "ok": True,
             "ready": False,
+            "is_custom": False,
             "missing_fields": missing,
             "daily_burn_kcal": None,
             "suggested_kcal_range": None,
             "target_kcal": None,
             "protein_g": None,
+            "carbs_g": None,
+            "fat_g": None,
             "effective_goal": effective_goal,
             "hint": (
                 f"暂未填写{'、'.join(missing)}，可先给通用减脂底线："
@@ -794,44 +796,207 @@ def tool_nutrition_get_daily_targets(ctx: ToolContext, args: dict[str, Any]) -> 
             ),
         }
 
-    burn = int(nut["tdee"])
-    bmr = int(nut["bmr"])
-    cut_low = max(bmr, burn - 500)
-    cut_high = max(cut_low, burn - 300)
-    # 本轮咨询减脂、但档案长期目标不是减脂：绝不用增肌盈余 calorie_target，按总消耗扣温和缺口
-    consult_cut_override = effective_goal == "减脂" and profile_goal != "减脂"
+    is_custom = bool(merged.get("is_custom"))
+    burn = int(nut["tdee"]) if isinstance(nut, dict) and nut.get("tdee") else None
+    bmr = int(nut["bmr"]) if isinstance(nut, dict) and nut.get("bmr") else None
+    cut_low = max(bmr, burn - 500) if (bmr and burn) else None
+    cut_high = max(cut_low, burn - 300) if (cut_low and burn) else None
+
+    # 本轮咨询减脂、但档案长期目标不是减脂且未手动覆写目标：按总消耗扣温和缺口
+    consult_cut_override = (
+        not is_custom and effective_goal == "减脂" and profile_goal != "减脂" and burn is not None and bmr is not None
+    )
     if consult_cut_override:
-        target_kcal = max(bmr, burn - 400)
+        target_kcal = max(int(bmr), int(burn) - 400)
         hint = (
             "本轮按减脂咨询：以每日大概总消耗为基准扣温和缺口约 300～500 大卡；"
-            "不要引用档案里的增肌/力量建议热量；只挑 2 个核心数字；"
-            "不要细到每日三餐配菜，不要说正在开发中。"
+            "不要引用档案里的增肌/力量建议热量；只挑 2 个核心数字。"
         )
     else:
+        eff_kcal = merged.get("calorie_target")
         stored_kcal = getattr(profile, "calorie_target", None) if profile else None
-        target_kcal = (
-            int(round(float(stored_kcal))) if stored_kcal is not None else int(nut["target_kcal"])
-        )
+        if is_custom and eff_kcal is not None:
+            target_kcal = int(eff_kcal)
+        elif stored_kcal is not None:
+            target_kcal = int(round(float(stored_kcal)))
+        elif eff_kcal is not None:
+            target_kcal = int(eff_kcal)
+        else:
+            target_kcal = int(nut["target_kcal"]) if isinstance(nut, dict) else None
         hint = (
             "用大白话回复：每日大概总消耗、建议热量区间、目标蛋白克数；"
-            "只挑 2 个核心数字；不要细到每日三餐配菜，不要说正在开发中。"
+            "只挑 2 个核心数字。"
         )
-    stored_protein = getattr(profile, "protein_target_g", None) if profile else None
-    protein_g = (
-        int(round(float(stored_protein)))
-        if stored_protein is not None
-        else int(nut["protein_g"])
-    )
+    eff_pro = merged.get("protein_target_g")
+    stored_pro = getattr(profile, "protein_target_g", None) if profile else None
+    if is_custom and eff_pro is not None:
+        protein_g = int(eff_pro)
+    elif stored_pro is not None:
+        protein_g = int(round(float(stored_pro)))
+    elif eff_pro is not None:
+        protein_g = int(eff_pro)
+    else:
+        protein_g = int(nut["protein_g"]) if isinstance(nut, dict) else None
     return {
         "ok": True,
         "ready": True,
+        "is_custom": is_custom,
         "missing_fields": [],
+        "bmr_kcal": bmr,
         "daily_burn_kcal": burn,
-        "suggested_kcal_range": {"low": cut_low, "high": cut_high},
+        "suggested_kcal_range": {"low": cut_low, "high": cut_high} if cut_low and cut_high else None,
         "target_kcal": target_kcal,
         "protein_g": protein_g,
+        "carbs_g": merged.get("carbs_target_g"),
+        "fat_g": merged.get("fat_target_g"),
+        "water_target_ml": merged.get("water_target_ml"),
         "effective_goal": effective_goal,
         "hint": hint,
+    }
+
+
+def tool_nutrition_get_day_overview(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """聚合读工具：一次拿齐目标、今日已吃、剩余热量/碳蛋脂、昨日记录、饮水、今日训练轻摘要、常吃组合与最近吃过。"""
+    from app.brain.nutrition_agent import build_day_overview_payload
+
+    include_7d = args.get("include_recent_7d", True) is not False
+    return build_day_overview_payload(ctx.session, ctx.profile, include_recent_7d=include_7d)
+
+
+def tool_nutrition_lookup_foods(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """只读查询本地食物库每 100g 数值与日常份量换算（DB 为主，内存评测空表回退种子）。"""
+    from app.brain.nutrition_agent import lookup_foods_for_agent
+
+    query = str(args.get("query") or args.get("name") or "").strip()
+    queries = args.get("queries")
+    limit = int(args.get("limit") or 6)
+    category = str(args.get("category") or "").strip() or None
+    if isinstance(queries, list) and queries:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for q_raw in queries[:8]:
+            qs = str(q_raw or "").strip()
+            if not qs:
+                continue
+            grouped[qs] = lookup_foods_for_agent(ctx.session, qs, limit=min(limit, 5), category=category)
+        return {"ok": True, "results_by_query": grouped}
+    hits = lookup_foods_for_agent(ctx.session, query, limit=limit, category=category)
+    return {
+        "ok": True,
+        "query": query,
+        "count": len(hits),
+        "items": hits,
+        "hint": (
+            "未命中本地食物库时可直接用常识约估并标 is_estimated=true，绝不拒记。"
+            if not hits
+            else "提交卡片时尽量带上命中的 food_id，后端会自动按国标每 100g × 克重校准。"
+        ),
+    }
+
+
+def _compose_nutrition_card_text(
+    raw_text: str,
+    totals: dict[str, Any],
+    *,
+    is_draft: bool,
+) -> str:
+    """方案 A：确定性总计归代码，人话说明归 LLM，确保正文与卡片数字 100% 一致（库内外通用）。"""
+    kcal_i = round(float(totals.get("total_kcal") or 0.0))
+    pro_f = round(float(totals.get("total_protein_g") or 0.0), 1)
+    pro_s = f"{pro_f:g}"
+    est_mark = "（含约估）" if totals.get("has_estimated") else ""
+    truth_line = f"合计约 **{kcal_i} 大卡** · 蛋白 **{pro_s}g**{est_mark}。"
+    body = (raw_text or "").strip()
+    if not body:
+        return f"{truth_line}核对没问题点下方卡片入账。" if is_draft else f"帮你配好了，{truth_line}"
+    if str(kcal_i) in body and pro_s in body:
+        return body
+    return f"{truth_line}{body}"
+
+
+def tool_nutrition_create_meal_draft(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """提交 `meal_draft` 记餐确认卡（不写库；由前端确认按钮走 HTTP 入账）。"""
+    from app.brain.nutrition_agent import (
+        MEAL_TYPES,
+        build_meal_draft_card,
+        ground_nutrition_items,
+    )
+
+    raw_items = args.get("items") or []
+    if not isinstance(raw_items, list) or not raw_items:
+        return {"ok": False, "error": "items 不能为空"}
+    raw_mt = str(args.get("meal_type") or "").strip()
+    meal_type = raw_mt if raw_mt in MEAL_TYPES else "lunch"
+    raw_offset = args.get("target_date_offset")
+    try:
+        offset = int(raw_offset) if raw_offset is not None else 0
+    except (TypeError, ValueError):
+        offset = 0
+    if offset not in (0, -1):
+        return {"ok": False, "error": "target_date_offset 只能是 0（今日）或 -1（昨日）"}
+
+    # 记餐草稿单卡同餐次，统一对齐条目 meal_type 与卡片餐次一致，防模型单条误填串餐次
+    normalized_raw = [
+        {**it, "meal_type": meal_type} if isinstance(it, dict) else it
+        for it in raw_items
+    ]
+    grounded, errors = ground_nutrition_items(ctx.session, normalized_raw, default_meal_type=meal_type)
+    if errors:
+        return {"ok": False, "error": "；".join(errors)}
+    photo_url = str(args.get("photo_url") or "").strip() or None
+    card = build_meal_draft_card(
+        grounded,
+        meal_type=meal_type,
+        target_date_offset=offset,
+        photo_url=photo_url,
+        title=str(args.get("title") or "").strip() or None,
+    )
+    totals = card["meta"]
+    return {
+        "ok": True,
+        "plan": {
+            "text": _compose_nutrition_card_text(str(args.get("text") or ""), totals, is_draft=True),
+            "card": card,
+        },
+        "totals": {
+            "total_kcal": totals["total_kcal"],
+            "total_protein_g": totals["total_protein_g"],
+            "total_carb_g": totals["total_carb_g"],
+            "total_fat_g": totals["total_fat_g"],
+        },
+    }
+
+
+def tool_nutrition_create_meal_plan(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """提交 `meal_plan` 当日搭配建议卡（不写库；仅排当天/剩余餐次）。"""
+    from app.brain.nutrition_agent import (
+        build_meal_plan_card,
+        ground_nutrition_items,
+    )
+
+    raw_items = args.get("items") or []
+    if not isinstance(raw_items, list) or not raw_items:
+        return {"ok": False, "error": "items 不能为空"}
+    grounded, errors = ground_nutrition_items(ctx.session, raw_items)
+    if errors:
+        return {"ok": False, "error": "；".join(errors)}
+    card = build_meal_plan_card(
+        grounded,
+        title=str(args.get("title") or "").strip() or None,
+        summary=str(args.get("summary") or "").strip() or None,
+    )
+    totals = card["meta"]
+    return {
+        "ok": True,
+        "plan": {
+            "text": _compose_nutrition_card_text(str(args.get("text") or ""), totals, is_draft=False),
+            "card": card,
+        },
+        "totals": {
+            "total_kcal": totals["total_kcal"],
+            "total_protein_g": totals["total_protein_g"],
+            "total_carb_g": totals["total_carb_g"],
+            "total_fat_g": totals["total_fat_g"],
+        },
     }
 
 
@@ -999,9 +1164,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "function": {
                 "name": "nutrition_get_daily_targets",
                 "description": (
-                    "按学员档案计算每日大概总消耗、建议热量区间与目标蛋白克数（干净客观 JSON）。"
+                    "按学员档案计算每日大概总消耗、建议热量区间与目标蛋白克数（同步读取手动覆写目标）。"
                     "本轮 goal=减脂 且档案长期目标非减脂时，按总消耗扣 300～500 缺口，不用增肌盈余热量。"
-                    "【何时调用】学员问热量/蛋白/饮食怎么吃，或减脂起步需要数字参考时。"
+                    "【何时调用】学员问热量/蛋白目标、极端节食劝阻需要安全参考数字时。"
                     "【何时禁用】纯训练动作要领/排课问题不要调用。"
                 ),
                 "parameters": {
@@ -1012,6 +1177,169 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                             "description": "本轮目标参考，如『减脂』；优先于档案长期目标；可不填",
                         },
                     },
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="nutrition_get_day_overview",
+        domain="nutrition",
+        risk="read",
+        scenes=frozenset({"nutrition", "multi"}),
+        handler=tool_nutrition_get_day_overview,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "nutrition_get_day_overview",
+                "description": (
+                    "【聚合读】一次拿齐：生效目标（含手动覆写）、今日已吃明细、后端精确算好的剩余热量/碳蛋脂、"
+                    "昨日记录（含 has_records 标记）、饮水、今日训练轻摘要、用户个人常吃/食谱（presets）、"
+                    "最近吃过 Top 10、长期忌口（avoid_foods）与近 7 天均值。"
+                    "【何时调用】回答「今天还能吃多少/蛋白还差多少/昨天吃了多少」、或配今日/剩余餐次前调用 1 次即可。"
+                    "【何时禁用】纯训练问题不要调用；单场运动消耗不叠加回今日可吃热量。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "include_recent_7d": {
+                            "type": "boolean",
+                            "description": "是否同时返回近 7 天记录天数与均值，默认 true",
+                        },
+                    },
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="nutrition_lookup_foods",
+        domain="nutrition",
+        risk="read",
+        scenes=frozenset({"nutrition", "multi"}),
+        handler=tool_nutrition_lookup_foods,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "nutrition_lookup_foods",
+                "description": (
+                    "按食材名查询本地食物库每 100g 热量/蛋白/碳水/脂肪/纤维/GI 及日常份量单位（servings）。"
+                    "支持传单个 query 或批量 queries 数组一次查多味食材。"
+                    "【何时调用】记餐或配餐前查锚点数值；命中库返回 food_id 供交卷精准校准。"
+                    "【何时禁用】库外品牌奶茶/外卖未命中时直接用常识约估并标 is_estimated=true，绝不拒记。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "单个食材关键词，如『鸡胸肉』"},
+                        "queries": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "批量食材关键词，如 ['鸡胸肉','米饭','卤蛋']",
+                        },
+                        "limit": {"type": "integer", "description": "每词返回上限，默认 6"},
+                    },
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="nutrition_create_meal_draft",
+        domain="nutrition",
+        risk="draft",
+        scenes=frozenset({"nutrition"}),
+        handler=tool_nutrition_create_meal_draft,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "nutrition_create_meal_draft",
+                "description": (
+                    "提交 `meal_draft` 记餐确认卡（不写库，由用户点卡上按钮入账）。"
+                    "【何时调用】仅限用户明确已吃/已喝要记餐、补记昨日、或修正上一轮刚报的那顿饭。"
+                    "命中食物库传 food_id 由后端按国标每 100g × 克重校准；库外品牌/外卖直接填常识约估 kcal/碳蛋脂并标 is_estimated=true。"
+                    "【何时禁用】纯问热量/能不能吃/问明天吃啥/要求配餐时严禁调用。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "干脆精炼的确认文案（只说明食物明细/修改点和提示点卡片入账；不要自己口算整顿总热量与蛋白数字，后端会自动附上与卡片一致的校准总计）"},
+                        "title": {"type": "string", "description": "可选卡片标题，如『今日午餐记餐』『昨日晚餐补记』"},
+                        "target_date_offset": {
+                            "type": "integer",
+                            "enum": [0, -1],
+                            "description": "0=今日（默认），-1=昨日（昨晚/昨天补记必传 -1）",
+                        },
+                        "meal_type": {
+                            "type": "string",
+                            "enum": ["breakfast", "lunch", "dinner", "snack"],
+                            "description": "餐次枚举",
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "food_id": {"type": "integer", "description": "若命中本地食物库则填 food_id"},
+                                    "food_name": {"type": "string", "description": "食材/菜品中文名"},
+                                    "grams": {"type": "number", "description": "克重（精确给了就精确填；一碗米饭/两个鸡蛋等按常识折克）"},
+                                    "kcal": {"type": "number", "description": "该份热量 kcal（库外约估必填）"},
+                                    "protein_g": {"type": "number", "description": "该份蛋白质 g"},
+                                    "carb_g": {"type": "number", "description": "该份碳水 g"},
+                                    "fat_g": {"type": "number", "description": "该份脂肪 g"},
+                                    "is_estimated": {"type": "boolean", "description": "库外约估填 true"},
+                                },
+                                "required": ["food_name", "grams"],
+                            },
+                        },
+                    },
+                    "required": ["text", "meal_type", "items"],
+                },
+            },
+        },
+    ),
+    ToolSpec(
+        name="nutrition_create_meal_plan",
+        domain="nutrition",
+        risk="draft",
+        scenes=frozenset({"nutrition"}),
+        handler=tool_nutrition_create_meal_plan,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "nutrition_create_meal_plan",
+                "description": (
+                    "提交 `meal_plan` 当日搭配建议卡（不写库，供用户一键记入今日或存进我的食谱）。"
+                    "【何时调用】用户明确要求安排今天的餐食或剩余餐次搭配（如『今天练完背晚上吃啥帮我配』『安排今天减脂一日三餐』）。"
+                    "必须严守：严禁出现用户长期忌口（avoid_foods）、严禁重复排今日已吃餐次、整日三餐总热量严禁显著低于基础代谢。"
+                    "【何时禁用】用户说已吃了要记餐、纯问热量/能不能吃、问明天吃啥、或要求极端节食时严禁调用。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "简短搭配说明（说明搭配思路、避开的忌口或练后恢复要点，不逐行抄卡片，也不要自己口算总热量/总蛋白数字，后端会自动附上校准总计）"},
+                        "title": {"type": "string", "description": "卡片标题，如『练后晚餐搭配』『今日减脂三餐』"},
+                        "summary": {"type": "string", "description": "可选一句摘要"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "meal_type": {
+                                        "type": "string",
+                                        "enum": ["breakfast", "lunch", "dinner", "snack"],
+                                    },
+                                    "food_id": {"type": "integer", "description": "若命中本地食物库则填 food_id"},
+                                    "food_name": {"type": "string", "description": "食材/菜品中文名"},
+                                    "grams": {"type": "number", "description": "克重"},
+                                    "kcal": {"type": "number", "description": "该份热量 kcal"},
+                                    "protein_g": {"type": "number", "description": "该份蛋白质 g"},
+                                    "carb_g": {"type": "number", "description": "该份碳水 g"},
+                                    "fat_g": {"type": "number", "description": "该份脂肪 g"},
+                                    "is_estimated": {"type": "boolean"},
+                                },
+                                "required": ["meal_type", "food_name", "grams"],
+                            },
+                        },
+                    },
+                    "required": ["text", "items"],
                 },
             },
         },
@@ -1298,6 +1626,33 @@ def specs_for_scene(scene: SceneName, *, ctx: ToolContext | None = None) -> list
         # 物理红线：分析模式永不开放草稿工具
         specs = [spec for spec in specs if spec.risk == "read" and spec.domain != "draft"]
         return specs
+    if scene == "nutrition" and ctx is not None:
+        # 意图物理锁：防乱弹卡（纯问热量/查数/问明天/安全劝阻均屏蔽双交卷工具）
+        nmode = ctx.nutrition_mode or "qa_or_recall"
+        if nmode == "log_meal":
+            specs = [
+                s
+                for s in specs
+                if s.name in ("nutrition_lookup_foods", "nutrition_get_day_overview", "nutrition_create_meal_draft")
+            ]
+        elif nmode == "plan_meal":
+            specs = [
+                s
+                for s in specs
+                if s.name
+                in (
+                    "nutrition_get_day_overview",
+                    "nutrition_lookup_foods",
+                    "nutrition_get_daily_targets",
+                    "nutrition_create_meal_plan",
+                )
+            ]
+        elif nmode == "safety_block":
+            specs = [s for s in specs if s.name == "nutrition_get_daily_targets"]
+        else:
+            # qa_or_recall：双交卷工具物理屏蔽
+            specs = [s for s in specs if s.risk == "read" and s.domain == "nutrition"]
+        return specs
     if scene == "multi" and ctx is not None:
         caps = set((ctx.intent.params or {}).get("capabilities") or [])
         # 多意图按能力并集再裁一刀，避免无排课诉求时误开放 draft_create
@@ -1309,9 +1664,11 @@ def specs_for_scene(scene: SceneName, *, ctx: ToolContext | None = None) -> list
         # 无荐模板诉求时收掉 plan_recommend_templates
         if "recommend" not in caps and (ctx.intent.params or {}).get("plan_kind") != "recommend_plan":
             specs = [spec for spec in specs if spec.name != "plan_recommend_templates"]
-        # 无营养诉求时收掉 nutrition 工具
+        # 无营养诉求时收掉全部 nutrition 工具；有营养诉求时 multi 也仅开放 read（避免乱弹餐食卡）
         if "nutrition" not in caps and (ctx.intent.params or {}).get("domain") != "nutrition":
-            specs = [spec for spec in specs if spec.name != "nutrition_get_daily_targets"]
+            specs = [spec for spec in specs if spec.domain != "nutrition"]
+        else:
+            specs = [spec for spec in specs if not (spec.domain == "nutrition" and spec.risk != "read")]
     return specs
 
 
@@ -1374,6 +1731,7 @@ def build_tool_context(
     draft_items: list[Any] | None = None,
     session_injuries: list[str] | None = None,
     allow_exercises: list[str] | None = None,
+    nutrition_mode: str | None = None,
 ) -> ToolContext:
     long_injuries = list(profile.injuries) if profile and profile.injuries else []
     if session_injuries is None:
@@ -1400,4 +1758,5 @@ def build_tool_context(
         draft_title=draft_title,
         draft_items=norm_draft,
         today_done=build_today_done_snapshot(session),
+        nutrition_mode=nutrition_mode,
     )

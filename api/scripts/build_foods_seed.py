@@ -1191,9 +1191,16 @@ def build_seed(sql_path: Path) -> list[dict[str, Any]]:
         reconciled += 1
     print(f"reconciled_kcal_to_4_4_9={reconciled}")
 
-    # Assign icons
+    # Assign icons & default servings (SSOT with app.services.food_servings)
+    if str(API_DIR) not in sys.path:
+        sys.path.insert(0, str(API_DIR))
+    from app.services.food_servings import infer_default_servings
+
     for it in all_items:
         it["icon_key"] = match_icon(it["name_zh"], it["aliases"], it["category"], icons)
+        sv = infer_default_servings(it["name_zh"], it["category"], cook_state=it["cook_state"])
+        if sv:
+            it["servings"] = sv
         it.pop("_raw_name", None)
 
     # Stable sort: core first, then by category, name
