@@ -5,12 +5,16 @@ import { motion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
 import { api } from "../../lib/api";
 import { isBodyMetricsMigrated, loadBodyMetrics } from "../../lib/bodyMetricsStore";
+import { fetchNutritionDay, todayCnDateKey } from "../../lib/nutritionApi";
 import { formatDisplayWeight, usePreferencesStore, weightUnitLabel } from "../../store/preferences";
-import { useNutritionSheetStore } from "../../store/nutritionSheet";
+import {
+  MACRO_COLOR_CARBS,
+  MACRO_COLOR_FAT,
+  MACRO_COLOR_PROTEIN,
+  MacroRing,
+} from "../nutrition/MacroRing";
 import type { KeyLift, Profile, WeekDayCell } from "../../types";
 
-const MACRO_CARBS = "var(--macro-carbs-ring)";
-const MACRO_FAT = "var(--text-3)";
 const BADGE =
   "rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--accent-neutral)]";
 const CARD =
@@ -41,19 +45,23 @@ export function TodayBentoGrid({
   sessionKcalMin,
   sessionKcalMax,
 }: Props) {
-  const openNutrition = useNutritionSheetStore((s) => s.openSheet);
   const { weightUnit } = usePreferencesStore();
   const unitLabel = weightUnitLabel(weightUnit);
+  const todayKey = todayCnDateKey();
   const { data: me } = useQuery({
     queryKey: ["me"],
     queryFn: () => api<{ id: number }>("/api/auth/me"),
+  });
+  const { data: dayNutrition, isError: dayNutritionError } = useQuery({
+    queryKey: ["nutrition-day", todayKey],
+    queryFn: () => fetchNutritionDay(todayKey),
+    staleTime: 30_000,
   });
   const targetWeightKg =
     profile?.target_weight_kg ??
     (me?.id != null && !isBodyMetricsMigrated(me.id)
       ? loadBodyMetrics(me.id).targetWeightKg
       : null);
-  const nutrition = profile?.nutrition ?? null;
   const hasSessionKcal =
     sessionKcalMin != null && sessionKcalMax != null && sessionKcalMin > 0;
   const displayWeight =
@@ -116,50 +124,98 @@ export function TodayBentoGrid({
           </div>
         </Link>
 
-        {nutrition ? (
-          <button type="button" onClick={() => openNutrition()} className={`${CARD} text-left`}>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-semibold text-muted">每日热量参考</span>
-              <span className={BADGE}>估算</span>
-            </div>
+        <Link to="/nutrition" className={`${CARD} text-left`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-semibold text-muted">今日饮食</span>
+            {dayNutrition?.targets.targets_ready && dayNutrition.targets.calorie_target ? (
+              <span
+                className={`num ${BADGE} ${
+                  dayNutrition.remaining && dayNutrition.remaining.kcal < 0
+                    ? "!text-danger"
+                    : ""
+                }`}
+              >
+                {Math.round(
+                  (dayNutrition.consumed.kcal / dayNutrition.targets.calorie_target) * 100,
+                )}
+                %
+              </span>
+            ) : (
+              <span className="text-[10px] font-semibold text-soft">记录 ›</span>
+            )}
+          </div>
 
-            <div className="mt-1.5 flex items-center gap-2.5">
-              <MacroRing
-                carbs={nutrition.carbs_g}
-                protein={nutrition.protein_g}
-                fat={nutrition.fat_g}
-                kcal={nutrition.target_kcal}
-              />
-              <div className="min-w-0 flex-1 space-y-1 text-[10.5px]">
-                <MacroDotRow color={MACRO_CARBS} label="碳水" value={`${nutrition.carbs_g}g`} />
-                <MacroDotRow
-                  color="var(--accent-primary)"
-                  label="蛋白"
-                  value={`${nutrition.protein_g}g`}
+          {dayNutrition ? (
+            <>
+              <div className="mt-1.5 flex items-center gap-2.5">
+                <MacroRing
+                  carbs={dayNutrition.consumed.carb_g}
+                  protein={dayNutrition.consumed.protein_g}
+                  fat={dayNutrition.consumed.fat_g}
+                  centerValue={dayNutrition.consumed.kcal}
+                  size={64}
                 />
-                <MacroDotRow color={MACRO_FAT} label="脂肪" value={`${nutrition.fat_g}g`} />
+                <div className="min-w-0 flex-1 space-y-1 text-[10.5px]">
+                  <BentoMacroRow
+                    color={MACRO_COLOR_CARBS}
+                    label="碳水"
+                    value={`${Math.round(dayNutrition.consumed.carb_g)}g`}
+                  />
+                  <BentoMacroRow
+                    color={MACRO_COLOR_PROTEIN}
+                    label="蛋白"
+                    value={`${Math.round(dayNutrition.consumed.protein_g)}g`}
+                  />
+                  <BentoMacroRow
+                    color={MACRO_COLOR_FAT}
+                    label="脂肪"
+                    value={`${Math.round(dayNutrition.consumed.fat_g)}g`}
+                  />
+                </div>
               </div>
-            </div>
 
-            <p className="mt-1 truncate text-[10px] text-soft">
-              TDEE <span className="num">{nutrition.tdee}</span> · 点看口径 ›
-            </p>
-          </button>
-        ) : (
-          <Link
-            to="/me/settings"
-            className="pressable smoked-glass smoked-glass-dashed flex min-h-[138px] flex-col justify-between rounded-[20px] border-dashed p-3.5"
-          >
-            <span className="text-[11px] font-semibold text-muted">每日热量参考</span>
-            <div>
-              <p className="text-[13px] font-bold leading-snug text-ink">补全性别与生日</p>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
-                解锁每日热量与碳蛋脂参考
-              </p>
-            </div>
-            <span className="text-[11px] font-bold text-accent-text">去完善 ›</span>
-          </Link>
-        )}
+              <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-soft">
+                {dayNutrition.targets.targets_ready && dayNutrition.remaining ? (
+                  <>
+                    <span className="num truncate">
+                      目标 {dayNutrition.targets.calorie_target}
+                    </span>
+                    <span
+                      className={`num shrink-0 font-semibold ${
+                        dayNutrition.remaining.kcal < 0
+                          ? "text-danger"
+                          : "text-accent-text"
+                      }`}
+                    >
+                      {dayNutrition.remaining.kcal < 0
+                        ? `超 ${Math.round(Math.abs(dayNutrition.remaining.kcal))}`
+                        : `剩 ${Math.round(dayNutrition.remaining.kcal)}`}
+                    </span>
+                  </>
+                ) : (
+                  <span className="truncate">点进记饮食与喝水 ›</span>
+                )}
+              </div>
+            </>
+          ) : dayNutritionError ? (
+            <>
+              <p className="mt-1 text-[13px] font-bold text-ink">进入饮食记录</p>
+              <p className="mt-1 text-[10.5px] text-muted">点此查看热量、蛋白与饮水 ›</p>
+            </>
+          ) : (
+            <>
+              <div className="mt-1.5 flex items-center gap-2.5">
+                <MacroRing carbs={0} protein={0} fat={0} centerValue={0} size={64} />
+                <div className="min-w-0 flex-1 space-y-1 text-[10.5px]">
+                  <BentoMacroRow color={MACRO_COLOR_CARBS} label="碳水" value="0g" />
+                  <BentoMacroRow color={MACRO_COLOR_PROTEIN} label="蛋白" value="0g" />
+                  <BentoMacroRow color={MACRO_COLOR_FAT} label="脂肪" value="0g" />
+                </div>
+              </div>
+              <p className="mt-1 truncate text-[10px] text-soft">同步今日饮食…</p>
+            </>
+          )}
+        </Link>
 
         <Link to="/training" className={`${CARD} min-h-[126px]`}>
           <div className="flex items-center justify-between gap-1">
@@ -233,7 +289,7 @@ export function TodayBentoGrid({
   );
 }
 
-function MacroDotRow({
+function BentoMacroRow({
   color,
   label,
   value,
@@ -244,7 +300,7 @@ function MacroDotRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-1">
-      <span className="flex items-center gap-1 text-muted">
+      <span className="flex items-center gap-1.5 text-muted">
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: color }}
@@ -253,99 +309,6 @@ function MacroDotRow({
         {label}
       </span>
       <span className="num font-bold text-ink">{value}</span>
-    </div>
-  );
-}
-
-function MacroRing({
-  carbs,
-  protein,
-  fat,
-  kcal,
-}: {
-  carbs: number;
-  protein: number;
-  fat: number;
-  kcal: number;
-}) {
-  const safeC = Number.isFinite(carbs) ? Math.max(0, carbs) : 0;
-  const safeP = Number.isFinite(protein) ? Math.max(0, protein) : 0;
-  const safeF = Number.isFinite(fat) ? Math.max(0, fat) : 0;
-  const safeKcal = Number.isFinite(kcal) ? Math.max(0, Math.round(kcal)) : 0;
-  const cCal = safeC * 4;
-  const pCal = safeP * 4;
-  const fCal = safeF * 9;
-  const sumCal = cCal + pCal + fCal;
-  const total = Math.max(1, sumCal);
-  const R = 21;
-  const C = 2 * Math.PI * R;
-  const cLen = sumCal > 0 ? (C * cCal) / total : 0;
-  const pLen = sumCal > 0 ? (C * pCal) / total : 0;
-  const fLen = sumCal > 0 ? Math.max(0, C - cLen - pLen) : 0;
-
-  return (
-    <div className="relative h-[54px] w-[54px] shrink-0">
-      <svg width="54" height="54" viewBox="0 0 54 54" className="-rotate-90">
-        <circle cx="27" cy="27" r={R} stroke="var(--line)" strokeWidth="5.5" fill="none" />
-        <motion.g
-          initial={{ rotate: -18, opacity: 0.35 }}
-          animate={{ rotate: 0, opacity: 1 }}
-          transition={{ duration: 0.55, ease: "easeOut" }}
-          style={{ transformOrigin: "27px 27px" }}
-        >
-          {cLen > 2 && (
-            <motion.circle
-              cx="27"
-              cy="27"
-              r={R}
-              stroke={MACRO_CARBS}
-              strokeWidth="5.5"
-              fill="none"
-              strokeDasharray={`${Math.max(0, cLen - 2)} ${C}`}
-              strokeLinecap="round"
-              initial={{ strokeDashoffset: C }}
-              animate={{ strokeDashoffset: 0 }}
-              transition={{ duration: 0.7, ease: "easeOut" }}
-            />
-          )}
-          {pLen > 2 && (
-            <motion.circle
-              cx="27"
-              cy="27"
-              r={R}
-              stroke="var(--accent-primary)"
-              strokeWidth="5.5"
-              fill="none"
-              strokeDasharray={`${Math.max(0, pLen - 2)} ${C}`}
-              strokeLinecap="round"
-              initial={{ strokeDashoffset: C }}
-              animate={{ strokeDashoffset: -cLen }}
-              transition={{ duration: 0.7, delay: 0.08, ease: "easeOut" }}
-            />
-          )}
-          {fLen > 2 && (
-            <motion.circle
-              cx="27"
-              cy="27"
-              r={R}
-              stroke={MACRO_FAT}
-              strokeWidth="5.5"
-              fill="none"
-              strokeDasharray={`${Math.max(0, fLen - 2)} ${C}`}
-              strokeLinecap="round"
-              initial={{ strokeDashoffset: C }}
-              animate={{ strokeDashoffset: -(cLen + pLen) }}
-              transition={{ duration: 0.7, delay: 0.16, ease: "easeOut" }}
-            />
-          )}
-        </motion.g>
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-        <span className="num text-[11.5px] font-extrabold text-[var(--text-primary)]">
-          <NumberFlow value={safeKcal} />
-        </span>
-        <span className="mt-0.5 text-[8.5px] text-soft">kcal</span>
-      </div>
     </div>
   );
 }

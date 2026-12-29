@@ -11,6 +11,12 @@ import { Onboarding } from "./pages/Onboarding";
 import { TodayPage } from "./pages/TodayPage";
 import { CoachPage } from "./pages/CoachPage";
 import { ExercisesPage, clearExercisesSavedState } from "./pages/ExercisesPage";
+import { clearFoodsSavedState } from "./store/foodsLibraryState";
+import {
+  clearNutritionMigrationCache,
+  useNutritionPlanDraftStore,
+} from "./store/nutritionPlansStore";
+import { useCustomPlanDraftStore } from "./store/customPlanDraftStore";
 import { MePage } from "./pages/MePage";
 import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { PageState } from "./feedback";
@@ -35,6 +41,9 @@ const ExerciseDetailPage = lazy(() =>
 );
 const PlansPage = lazy(() =>
   import("./pages/PlansPage").then((m) => ({ default: m.PlansPage })),
+);
+const CustomPlanEditorPage = lazy(() =>
+  import("./pages/CustomPlanEditorPage").then((m) => ({ default: m.CustomPlanEditorPage })),
 );
 const BodyDataPage = lazy(() =>
   import("./pages/BodyDataPage").then((m) => ({ default: m.BodyDataPage })),
@@ -62,6 +71,24 @@ const FormCheckDetailPage = lazy(() =>
 );
 const RecapPage = lazy(() =>
   import("./pages/RecapPage").then((m) => ({ default: m.RecapPage })),
+);
+const NutritionPage = lazy(() =>
+  import("./pages/NutritionPage").then((m) => ({ default: m.NutritionPage })),
+);
+const FoodsLibraryPage = lazy(() =>
+  import("./pages/FoodsLibraryPage").then((m) => ({ default: m.FoodsLibraryPage })),
+);
+const NutritionPlansPage = lazy(() =>
+  import("./pages/NutritionPlansPage").then((m) => ({ default: m.NutritionPlansPage })),
+);
+const NutritionPlanEditorPage = lazy(() =>
+  import("./pages/NutritionPlansPage").then((m) => ({ default: m.NutritionPlanEditorPage })),
+);
+const NutritionAnalyticsPage = lazy(() =>
+  import("./pages/NutritionAnalyticsPage").then((m) => ({ default: m.NutritionAnalyticsPage })),
+);
+const FoodDetailPage = lazy(() =>
+  import("./pages/FoodDetailPage").then((m) => ({ default: m.FoodDetailPage })),
 );
 const DebugPage = lazy(() =>
   import("./pages/DebugPage").then((m) => ({ default: m.DebugPage })),
@@ -94,6 +121,11 @@ export default function App() {
     return subscribeAuthInvalidated(() => {
       useChatPendingStore.getState().resetAll();
       useRestTimerStore.getState().dismiss({ clearSeen: true });
+      clearExercisesSavedState();
+      clearFoodsSavedState();
+      clearNutritionMigrationCache();
+      useNutritionPlanDraftStore.getState().resetDraft();
+      useCustomPlanDraftStore.getState().resetDraft();
       void qc.clear();
       setAuthed(false);
     });
@@ -108,6 +140,10 @@ export default function App() {
       /* ignore */
     }
     clearExercisesSavedState();
+    clearFoodsSavedState();
+    clearNutritionMigrationCache();
+    useNutritionPlanDraftStore.getState().resetDraft();
+    useCustomPlanDraftStore.getState().resetDraft();
     useChatPendingStore.getState().resetAll();
     useRestTimerStore.getState().dismiss({ clearSeen: true });
     void qc.clear();
@@ -125,6 +161,10 @@ export default function App() {
     }
     clearAuth();
     clearExercisesSavedState();
+    clearFoodsSavedState();
+    clearNutritionMigrationCache();
+    useNutritionPlanDraftStore.getState().resetDraft();
+    useCustomPlanDraftStore.getState().resetDraft();
     useChatPendingStore.getState().resetAll();
     useRestTimerStore.getState().dismiss({ clearSeen: true });
     void qc.clear();
@@ -182,6 +222,54 @@ export default function App() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<TodayPage />} />
+        <Route
+          path="/nutrition"
+          element={
+            <LazyRoute>
+              <NutritionPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/nutrition/foods"
+          element={
+            <LazyRoute>
+              <FoodsLibraryPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/nutrition/plans"
+          element={
+            <LazyRoute>
+              <NutritionPlansPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/nutrition/plans/edit"
+          element={
+            <LazyRoute>
+              <NutritionPlanEditorPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/nutrition/analytics"
+          element={
+            <LazyRoute>
+              <NutritionAnalyticsPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/nutrition/foods/:id"
+          element={
+            <LazyRoute>
+              <FoodDetailPage />
+            </LazyRoute>
+          }
+        />
         <Route path="/coach" element={<CoachPage profile={data} />} />
         <Route path="/coach/review/:sessionId" element={<CoachPage profile={data} />} />
         <Route
@@ -270,6 +358,14 @@ export default function App() {
           element={
             <LazyRoute>
               <PlansPage />
+            </LazyRoute>
+          }
+        />
+        <Route
+          path="/plans/custom/edit"
+          element={
+            <LazyRoute>
+              <CustomPlanEditorPage />
             </LazyRoute>
           }
         />

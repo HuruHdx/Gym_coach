@@ -26,7 +26,7 @@ from app.schemas import (
 )
 from app.services import body_metrics_service
 from app.services.nutrition_calc import (
-    compute_profile_nutrition,
+    compute_nutrition_targets,
     infer_activity_level,
     normalize_birth_date,
     sync_profile_nutrition_targets,
@@ -102,7 +102,27 @@ def _as_str_list(value: Any) -> list[str]:
 
 def _out(p: Profile) -> ProfileOut:
     """只读序列化：严禁原地修改 ORM 字段，避免意外触发脏写。"""
-    nut = compute_profile_nutrition(p)
+    # 有效口径与 /api/nutrition/day 一致：自定义覆盖优先，公式为底；reset 后回退公式值。
+    # calorie_target / protein_target_g 顶层字段同步展示有效值（不写脏 ORM）。
+    merged = compute_nutrition_targets(p)
+    nutrition_out = None
+    if merged.get("bmr") is not None:
+        nutrition_out = NutritionTargetsOut(
+            bmr=int(merged["bmr"]),
+            tdee=int(merged["tdee"]),
+            target_kcal=int(merged["target_kcal"]),
+            protein_g=int(merged["protein_g"]),
+            carbs_g=int(merged["carbs_g"]),
+            fat_g=int(merged["fat_g"]),
+            activity_level=str(merged["activity_level"]),
+            activity_label=str(merged["activity_label"]),
+            pal_factor=float(merged["pal_factor"]),
+            goal_delta_kcal=int(merged["goal_delta_kcal"]),
+            age=int(merged["age"]),
+            formula_note=str(merged["formula_note"]),
+        )
+    eff_kcal = merged.get("calorie_target")
+    eff_protein = merged.get("protein_target_g")
     return ProfileOut(
         id=p.id or 0,
         goal=p.goal,
@@ -119,9 +139,9 @@ def _out(p: Profile) -> ProfileOut:
         preferences=_as_str_list(p.preferences),
         avoid_exercises=_as_str_list(getattr(p, "avoid_exercises", None)),
         avoid_foods=_as_str_list(p.avoid_foods),
-        protein_target_g=p.protein_target_g,
-        calorie_target=p.calorie_target,
-        nutrition=NutritionTargetsOut.model_validate(nut) if nut else None,
+        protein_target_g=float(eff_protein) if eff_protein is not None else p.protein_target_g,
+        calorie_target=float(eff_kcal) if eff_kcal is not None else p.calorie_target,
+        nutrition=nutrition_out,
         created_at=p.created_at,
         updated_at=p.updated_at,
     )

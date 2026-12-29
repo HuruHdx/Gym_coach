@@ -179,9 +179,12 @@ def test_insight_isolates_user_and_excludes_warmup():
             set_current_user_id(None)
 
 
-def test_cache_degrades_gracefully_without_redis():
+def test_cache_degrades_gracefully_without_redis(monkeypatch):
     from app import cache
+    from app.config import settings
 
+    # 本机若配了不可达 REDIS_URL，status 会变 degraded；单测强制无 Redis
+    monkeypatch.setattr(settings, "redis_url", "")
     cache.reset_cache_client()
     assert cache.cache_status() == "disabled"
     assert cache.get_json("gym:dash:u1:week") is None

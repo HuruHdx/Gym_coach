@@ -69,6 +69,9 @@ _JSON_TEXT_PROMOTIONS: tuple[tuple[str, str, str], ...] = (
     ("form_check_tasks", "ai_diagnosis_json", "NULL"),
     ("body_measurements", "measurements_json", "'{}'::jsonb"),
     ("chatturn", "attachments_json", "NULL"),
+    ("foods", "aliases", "'[]'::jsonb"),
+    ("foods", "servings", "NULL"),
+    ("meal_presets", "items_json", "'[]'::jsonb"),
 )
 
 
@@ -162,6 +165,7 @@ def _ensure_columns() -> None:
         ("plan_templates", "scene_tag", "VARCHAR"),
         ("plan_templates", "goal_tags", "TEXT"),
         ("plan_templates", "audience", "VARCHAR DEFAULT '通用'"),
+        ("plan_templates", "owner_user_id", "INTEGER"),
         ("plan_exercises", "target_muscle", "VARCHAR"),
         ("plan_exercises", "source_kind", "VARCHAR"),
         ("plan_exercises", "match_confidence", "REAL"),
@@ -185,11 +189,19 @@ def _ensure_columns() -> None:
         ("form_check_tasks", "skip_mismatch_check", "BOOLEAN"),
         ("form_check_tasks", "suggested_mode", "VARCHAR"),
         ("form_check_tasks", "suggested_reason", "VARCHAR"),
+        # 二期营养：画像自定义饮食目标覆盖列
+        ("profile", "custom_calorie_target", "INTEGER"),
+        ("profile", "custom_protein_target_g", "INTEGER"),
+        ("profile", "custom_carbs_target_g", "INTEGER"),
+        ("profile", "custom_fat_target_g", "INTEGER"),
+        ("profile", "custom_water_target_ml", "INTEGER"),
+        # 二期营养：日常份量单位 JSON
+        ("foods", "servings", "TEXT"),
     ]
     url = settings.database_url
 
     def _patch_type(table: str, column: str, coltype: str) -> str:
-        if column in {"is_warmup", "skip_mismatch_check"}:
+        if column in {"is_warmup", "skip_mismatch_check", "is_customized", "is_core"}:
             # SQLite 用 0；Postgres 必须用 FALSE，不能写 DEFAULT 0
             return "BOOLEAN DEFAULT 0" if url.startswith("sqlite") else "BOOLEAN DEFAULT FALSE"
         if not url.startswith("sqlite") and (table, column) in {
@@ -211,6 +223,9 @@ def _ensure_columns() -> None:
             ("studio_tasks", "score"),
             ("studio_tasks", "result_ref"),
             ("feedbackevent", "ai_diagnosis"),
+            ("foods", "aliases"),
+            ("foods", "servings"),
+            ("meal_presets", "items_json"),
         }:
             return "JSONB"
         return coltype
@@ -723,6 +738,183 @@ def _backfill_plan_template_substance() -> None:
             session.commit()
 
 
+def _food_seed_float_eq(a: float | None, b: float | None) -> bool:
+    if a is None and b is None:
+        return True
+    if a is None or b is None:
+        return False
+    return abs(float(a) - float(b)) < 1e-6
+
+
+def _food_seed_aliases_eq(existing: object, expected: list[str]) -> bool:
+    cur = existing if isinstance(existing, list) else []
+    return [str(x).strip() for x in cur if str(x).strip()] == expected
+
+
+def seed_foods_from_json(db: Session, *, seed_path: Path | None = None) -> dict[str, int]:
+    """按 food_code 幂等增量导入 api/assets/foods_seed.json。
+
+    - 缺失条目一律补插（不只在空表时导入）；
+    - 已有且 is_customized=True 的行绝不覆盖；
+    - 已有非定制行：仅当种子字段（含 servings）与库内现值确有差异时才写库并计入 updated；
+    - 二次重启同内容 → inserted=0 且 updated=0（0 次 DB 写入）；
+    - 写库后热清进程内搜索缓存，确保新补食物立即可搜。
+    """
+    from app.models import Food, utcnow
+    from app.services.food_servings import (
+        infer_default_servings,
+        normalize_servings,
+        servings_equal,
+    )
+
+    path = seed_path or (Path(__file__).resolve().parent.parent / "assets" / "foods_seed.json")
+    if not path.exists():
+        return {"inserted": 0, "updated": 0, "skipped_customized": 0, "total": 0}
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    items = payload.get("items") if isinstance(payload, dict) else payload
+    if not isinstance(items, list) or not items:
+        return {"inserted": 0, "updated": 0, "skipped_customized": 0, "total": 0}
+
+    existing_rows = list(db.exec(select(Food)).all())
+    by_code = {str(r.food_code): r for r in existing_rows if r.food_code}
+
+    inserted = 0
+    updated = 0
+    skipped_customized = 0
+    now = utcnow()
+
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        code = str(raw.get("food_code") or "").strip()
+        name_zh = str(raw.get("name_zh") or "").strip()
+        if not code or not name_zh:
+            continue
+        aliases = raw.get("aliases") if isinstance(raw.get("aliases"), list) else []
+        aliases_clean = [str(a).strip() for a in aliases if str(a).strip()]
+        category = str(raw.get("category") or "").strip()
+        cook_state = str(raw.get("cook_state") or "raw").strip() or "raw"
+        source = str(raw.get("source") or "cn_v6").strip() or "cn_v6"
+        icon_key = str(raw.get("icon_key") or "cooking").strip() or "cooking"
+        is_core = bool(raw.get("is_core"))
+        try:
+            kcal = float(raw.get("kcal") if raw.get("kcal") is not None else 0)
+            protein_g = float(raw.get("protein_g") if raw.get("protein_g") is not None else 0)
+            carb_g = float(raw.get("carb_g") if raw.get("carb_g") is not None else 0)
+            fat_g = float(raw.get("fat_g") if raw.get("fat_g") is not None else 0)
+        except (TypeError, ValueError):
+            continue
+
+        def _opt_float(key: str) -> float | None:
+            v = raw.get(key)
+            if v is None or v == "":
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        fiber_g = _opt_float("fiber_g")
+        gi = _opt_float("gi")
+        sodium_mg = _opt_float("sodium_mg")
+        servings = normalize_servings(raw.get("servings"))
+        if servings is None:
+            servings = infer_default_servings(name_zh, category)
+
+        row = by_code.get(code)
+        if row is not None:
+            if bool(getattr(row, "is_customized", False)):
+                skipped_customized += 1
+                continue
+            # 种子字段含 servings（food_code 为键不计入）
+            unchanged = (
+                (row.name_zh or "") == name_zh
+                and _food_seed_aliases_eq(row.aliases, aliases_clean)
+                and (row.category or "") == category
+                and (row.cook_state or "") == cook_state
+                and _food_seed_float_eq(row.kcal, kcal)
+                and _food_seed_float_eq(row.protein_g, protein_g)
+                and _food_seed_float_eq(row.carb_g, carb_g)
+                and _food_seed_float_eq(row.fat_g, fat_g)
+                and _food_seed_float_eq(row.fiber_g, fiber_g)
+                and _food_seed_float_eq(row.gi, gi)
+                and _food_seed_float_eq(row.sodium_mg, sodium_mg)
+                and bool(row.is_core) == is_core
+                and (row.icon_key or "") == icon_key
+                and (row.source or "") == source
+                and servings_equal(getattr(row, "servings", None), servings)
+            )
+            if unchanged:
+                continue
+            row.name_zh = name_zh
+            row.aliases = aliases_clean
+            row.category = category
+            row.cook_state = cook_state
+            row.kcal = kcal
+            row.protein_g = protein_g
+            row.carb_g = carb_g
+            row.fat_g = fat_g
+            row.fiber_g = fiber_g
+            row.gi = gi
+            row.sodium_mg = sodium_mg
+            row.is_core = is_core
+            row.icon_key = icon_key
+            row.source = source
+            row.servings = servings
+            row.updated_at = now
+            db.add(row)
+            updated += 1
+            continue
+
+        food = Food(
+            food_code=code,
+            name_zh=name_zh,
+            aliases=aliases_clean,
+            category=category,
+            cook_state=cook_state,
+            kcal=kcal,
+            protein_g=protein_g,
+            carb_g=carb_g,
+            fat_g=fat_g,
+            fiber_g=fiber_g,
+            gi=gi,
+            sodium_mg=sodium_mg,
+            is_core=is_core,
+            icon_key=icon_key,
+            source=source,
+            servings=servings,
+            is_customized=False,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(food)
+        by_code[code] = food
+        inserted += 1
+
+    if inserted or updated:
+        db.commit()
+        try:
+            from app.services.nutrition_service import reload_foods_cache
+
+            # 带 Session 热载，避免进程内旧缓存漏掉新补插食物
+            reload_foods_cache(db)
+        except Exception:
+            try:
+                from app.services.nutrition_service import reload_foods_cache
+
+                reload_foods_cache(None)
+            except Exception:
+                pass
+
+    return {
+        "inserted": inserted,
+        "updated": updated,
+        "skipped_customized": skipped_customized,
+        "total": len(by_code),
+    }
+
+
 def init_db() -> None:
     # Register all SQLModel tables on metadata before create_all.
     from app import models as _models  # noqa: F401
@@ -743,6 +935,13 @@ def init_db() -> None:
     _backfill_plan_template_substance()
     with Session(engine) as session:
         ensure_plan_seeds(session)
+        seed_foods_from_json(session)
+    try:
+        from app.services.nutrition_service import reload_foods_cache
+
+        reload_foods_cache()
+    except Exception:
+        pass
     from app.exercises_catalog import reload_catalog
 
     reload_catalog()

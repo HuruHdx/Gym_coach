@@ -6,8 +6,9 @@ import { Drawer } from "vaul";
 import { motion } from "framer-motion";
 import { api, expandPlan, fetchFollowing, fetchPlanDetail, unfollowPlan } from "../lib/api";
 import { toast } from "../feedback";
-import { hapticSuccess } from "../lib/native";
+import { hapticLight, hapticSuccess } from "../lib/native";
 import { elapsedSeconds } from "../lib/todayClock";
+import { defaultMealTypeByHour, todayCnDateKey } from "../lib/nutritionApi";
 import { toDateKey } from "../lib/trainingAnalytics";
 import { useScreenWakeLock } from "../lib/wakeLock";
 import { usePreferencesStore } from "../store/preferences";
@@ -22,8 +23,10 @@ import type {
 } from "../types";
 import { ReorderItem, ReorderList } from "../components/ReorderList";
 import { DraftCard } from "../components/DraftCard";
+import { QuickRecordDrawer } from "../components/nutrition/QuickRecordDrawer";
 import { TodayBentoGrid } from "../components/today/TodayBentoGrid";
 import { TodayHeroCard } from "../components/today/TodayHeroCard";
+import { Plus } from "lucide-react";
 import {
   HeaderTimerPill,
   LiveClockLabel,
@@ -568,7 +571,7 @@ export function TodayPage() {
   return (
     <div
       className={[
-        "flex min-h-full flex-col px-5 pt-4",
+        "flex min-h-full flex-col overflow-x-clip px-5 pt-4",
         showFinishBar || workoutLive
           ? "pb-[calc(108px+env(safe-area-inset-bottom))]"
           : "pb-2",
@@ -611,7 +614,10 @@ export function TodayPage() {
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
           <div className="mt-1.5 flex items-start justify-between gap-3">
             <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-            <p className="pt-2 text-[12px] font-semibold text-muted">{dateLabel}</p>
+            <div className="flex items-center gap-2 pt-1">
+              <p className="text-[12px] font-semibold text-muted">{dateLabel}</p>
+              <TodayQuickRecordTrigger />
+            </div>
           </div>
         </>
       )}
@@ -1028,6 +1034,36 @@ export function TodayPage() {
   );
 }
 
+/** 今日页三个非训练态共用的轻量 `+` 快捷记录入口 */
+function TodayQuickRecordTrigger() {
+  const navigate = useNavigate();
+  const [quickOpen, setQuickOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="快捷记录"
+        onClick={() => {
+          void hapticLight();
+          setQuickOpen(true);
+        }}
+        className="smoked-glass pressable grid h-9 w-9 place-items-center rounded-full text-accent-text"
+      >
+        <Plus size={18} strokeWidth={2.25} />
+      </button>
+      <QuickRecordDrawer
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        onLogMeal={() => {
+          navigate(
+            `/nutrition/foods?date=${encodeURIComponent(todayCnDateKey())}&meal=${encodeURIComponent(defaultMealTypeByHour())}`,
+          );
+        }}
+      />
+    </>
+  );
+}
+
 function DoneNextHint() {
   const { data: following } = useQuery({
     queryKey: ["plans-following"],
@@ -1164,11 +1200,14 @@ function TodayIdleWorkbench() {
   }
 
   return (
-    <div className="flex min-h-full flex-col px-5 pb-2 pt-4 rise-in">
+    <div className="flex min-h-full flex-col overflow-x-clip px-5 pb-2 pt-4 rise-in">
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+        <div className="flex items-center gap-2 pt-1">
+          <p className="text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+          <TodayQuickRecordTrigger />
+        </div>
       </div>
 
       <TodayHeroCard showPortrait>
@@ -1408,11 +1447,14 @@ function TodayRestDone({
   summary?: string | null;
 }) {
   return (
-    <div className="flex min-h-full flex-col px-5 pb-2 pt-4 rise-in">
+    <div className="flex min-h-full flex-col overflow-x-clip px-5 pb-2 pt-4 rise-in">
       <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Gym Coach</p>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h1 className="font-display text-[28px] font-extrabold tracking-tight">今日</h1>
-        <p className="pt-2 text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+        <div className="flex items-center gap-2 pt-1">
+          <p className="text-[12px] font-semibold text-muted">{formatTodayLabel()}</p>
+          <TodayQuickRecordTrigger />
+        </div>
       </div>
       <TodayHeroCard showPortrait>
         <div className="max-w-[56%]">

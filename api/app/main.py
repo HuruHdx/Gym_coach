@@ -19,6 +19,7 @@ from app.routers import (
     brain,
     catalog,
     form_check,
+    nutrition,
     plan,
     profile,
     training,
@@ -117,6 +118,7 @@ app.add_middleware(
 app.include_router(app_meta.router)
 app.include_router(auth.router)
 app.include_router(profile.router)
+app.include_router(nutrition.router)
 app.include_router(brain.router)
 app.include_router(training.router)
 app.include_router(form_check.router)

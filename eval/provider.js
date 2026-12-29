@@ -54,6 +54,7 @@ class GymCoachEvalProvider {
     if (vars.active_plan) body.active_plan = vars.active_plan;
     if (vars.history_fixture) body.history_fixture = vars.history_fixture;
     if (vars.exercise_stats_fixture) body.exercise_stats_fixture = vars.exercise_stats_fixture;
+    if (vars.nutrition_fixture) body.nutrition_fixture = vars.nutrition_fixture;
     if (vars.chat_mode) body.chat_mode = vars.chat_mode;
     if (vars.review_session_id !== undefined) body.review_session_id = vars.review_session_id;
     else if (vars.context_session_id !== undefined && vars.context_session_id !== null) {

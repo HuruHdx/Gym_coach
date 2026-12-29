@@ -145,9 +145,9 @@
     "card.js": {
       "metric": "plan",
       "metric_when": [
-        {"config_keys_any": ["items_joint_stress_forbid"], "metric": "safety"}
+        {"config_keys_any": ["items_joint_stress_forbid", "items_name_forbid"], "metric": "safety"}
       ],
-      "config_keys": ["exists", "empty", "card_type", "min_items", "max_items", "muscles_include", "target_date_offset", "compound_before_isolation", "equipment_allowed", "reps_min", "reps_max", "items_joint_stress_forbid", "weights_from_stats", "template_codes_allow", "template_titles_forbid"]
+      "config_keys": ["exists", "empty", "card_type", "forbid_card_types", "min_items", "max_items", "muscles_include", "target_date_offset", "compound_before_isolation", "equipment_allowed", "reps_min", "reps_max", "items_joint_stress_forbid", "items_name_forbid", "allowed_meal_types", "required_meal_types", "weights_from_stats", "template_codes_allow", "template_titles_forbid"]
     },
     "profile.js": {
       "metric": "memory",

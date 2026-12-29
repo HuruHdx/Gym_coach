@@ -239,6 +239,8 @@ export type PlanTemplateCard = {
   block_count?: number;
   /** 各板块标题，计划库搜索可命中「肩臂」「臀腿」等分化日 */
   block_titles?: string[];
+  /** 是否为用户自建计划（后端由 owner_user_id 非空派生） */
+  is_custom?: boolean;
 };
 
 export type FollowingBlockBrief = {
@@ -322,6 +324,26 @@ export type PlanListResponse = {
 
 export type PlanExpandResponse = {
   card: CardBlock;
+};
+
+export type CustomPlanExerciseInput = {
+  exercise_id?: string | null;
+  exercise_name: string;
+  target_muscle?: string | null;
+  target_sets: number;
+  target_reps: string;
+};
+
+export type CustomPlanBlockInput = {
+  id?: number | null;
+  title: string;
+  exercises: CustomPlanExerciseInput[];
+};
+
+export type CustomPlanUpsertInput = {
+  title: string;
+  subtitle?: string | null;
+  blocks: CustomPlanBlockInput[];
 };
 
 export type ExerciseStat = {
@@ -483,3 +505,305 @@ export function rebuildSubtitle(meta: Record<string, unknown>): string {
   if (weight != null && !timed) parts.push(`建议 ${weight}kg`);
   return parts.join(" · ");
 }
+
+/* ---------- 二期营养 ---------- */
+
+export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
+
+export type FoodCategory =
+  | "主食谷薯"
+  | "肉蛋水产"
+  | "豆奶乳品"
+  | "蔬菜菌菇"
+  | "水果"
+  | "坚果油脂"
+  | "饮品补剂"
+  | "常见熟食外食";
+
+export type CookState = "raw" | "cooked" | "ready";
+
+export type FoodServingUnit = {
+  unit: string;
+  grams: number;
+  hint?: string;
+};
+
+export type FoodOut = {
+  id: number;
+  food_code: string;
+  name_zh: string;
+  aliases: string[];
+  category: string;
+  cook_state: string;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  fiber_g?: number | null;
+  gi?: number | null;
+  sodium_mg?: number | null;
+  is_core: boolean;
+  icon_key: string;
+  icon_url: string;
+  custom_image_url?: string | null;
+  source: string;
+  is_customized: boolean;
+  /** 可选常见份量换算（后端落库后直出，前端优先消费） */
+  servings?: FoodServingUnit[] | null;
+};
+
+export type FoodSearchOut = {
+  total: number;
+  limit: number;
+  offset: number;
+  items: FoodOut[];
+};
+
+export type RecentFoodOut = {
+  food_id?: number | null;
+  food_name: string;
+  grams: number;
+  kcal_per_100g?: number | null;
+  food?: FoodOut | null;
+};
+
+export type MealEntryOut = {
+  id: number;
+  user_id: number;
+  log_date: string;
+  meal_type: string;
+  food_id?: number | null;
+  food_name: string;
+  grams: number;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  fiber_g?: number | null;
+  source: string;
+  icon_url?: string | null;
+  photo_url?: string | null;
+  chat_turn_id?: number | null;
+  batch_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type MealEntryIn = {
+  meal_type: MealType;
+  food_id?: number | null;
+  food_name?: string | null;
+  grams: number;
+  kcal?: number | null;
+  protein_g?: number | null;
+  carb_g?: number | null;
+  fat_g?: number | null;
+  fiber_g?: number | null;
+  source?: "manual" | "ai" | "preset" | "custom" | null;
+  photo_url?: string | null;
+  chat_turn_id?: number | null;
+};
+
+export type MealEntriesBatchIn = {
+  log_date?: string | null;
+  meal_type?: MealType | null;
+  client_batch_id?: string | null;
+  items: MealEntryIn[];
+};
+
+export type MealEntriesBatchOut = {
+  idempotent: boolean;
+  batch_id?: string | null;
+  log_date: string;
+  entries: MealEntryOut[];
+};
+
+export type MealEntryPatchIn = {
+  grams?: number | null;
+  meal_type?: MealType | null;
+  log_date?: string | null;
+  kcal?: number | null;
+  protein_g?: number | null;
+  carb_g?: number | null;
+  fat_g?: number | null;
+  fiber_g?: number | null;
+};
+
+export type WaterOut = {
+  log_date: string;
+  ml: number;
+  target_ml: number;
+  updated_at?: string | null;
+};
+
+export type NutritionFormulaReference = {
+  bmr: number;
+  tdee: number;
+  target_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  formula_note?: string | null;
+};
+
+export type NutritionDayTargets = {
+  targets_ready: boolean;
+  is_custom: boolean;
+  missing_fields: string[];
+  calorie_target?: number | null;
+  protein_target_g?: number | null;
+  carbs_target_g?: number | null;
+  fat_target_g?: number | null;
+  water_target_ml: number;
+  formula_reference?: NutritionFormulaReference | null;
+};
+
+export type NutritionConsumed = {
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  fiber_g: number;
+};
+
+export type NutritionRemaining = {
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+};
+
+export type MealGroupOut = {
+  meal_type: string;
+  subtotal_kcal: number;
+  subtotal_protein_g: number;
+  subtotal_carb_g: number;
+  subtotal_fat_g: number;
+  entries: MealEntryOut[];
+};
+
+export type NutritionTrainingHint = {
+  has_session: boolean;
+  sessions?: Array<{
+    id?: number;
+    status?: string;
+    split_label?: string | null;
+    muscles?: string[];
+    set_count?: number;
+  }>;
+  note?: string;
+};
+
+export type NutritionDayOut = {
+  date: string;
+  targets: NutritionDayTargets;
+  consumed: NutritionConsumed;
+  remaining?: NutritionRemaining | null;
+  water: WaterOut;
+  meals: MealGroupOut[];
+  training_hint?: NutritionTrainingHint | null;
+};
+
+export type NutritionSummaryPeriod = "day" | "week" | "month";
+
+export type NutritionDailyPoint = {
+  date: string;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  fiber_g: number;
+  water_ml: number;
+  entry_count: number;
+};
+
+export type NutritionPeriodAverages = NutritionConsumed & {
+  avg_water_ml: number;
+};
+
+export type NutritionPeriodSummaryOut = {
+  period: NutritionSummaryPeriod;
+  start_date: string;
+  end_date: string;
+  total_days: number;
+  logged_days: number;
+  targets: NutritionDayTargets;
+  selected_day: NutritionDailyPoint;
+  averages: NutritionPeriodAverages;
+  totals: NutritionConsumed;
+  target_hit_days?: number | null;
+  daily: NutritionDailyPoint[];
+};
+
+export type NutritionTargetsPatchIn = {
+  reset?: boolean | null;
+  calorie_target?: number | null;
+  protein_target_g?: number | null;
+  carbs_target_g?: number | null;
+  fat_target_g?: number | null;
+  water_target_ml?: number | null;
+};
+
+export type MealPresetItem = {
+  meal_type?: MealType | null;
+  food_id?: number | null;
+  food_name?: string | null;
+  grams: number;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  fiber_g?: number | null;
+};
+
+export type MealPresetOut = {
+  id: number;
+  user_id: number;
+  name: string;
+  default_meal_type: string;
+  items: MealPresetItem[];
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type MealPresetCreateIn = {
+  name: string;
+  default_meal_type?: MealType;
+  items: MealPresetItem[];
+};
+
+export type MealPresetPatchIn = {
+  name?: string;
+  default_meal_type?: MealType;
+  items?: MealPresetItem[];
+};
+
+export type MealPresetApplyIn = {
+  log_date?: string | null;
+  meal_type?: MealType | null;
+  client_batch_id?: string | null;
+};
+
+export const FOOD_CATEGORIES: FoodCategory[] = [
+  "主食谷薯",
+  "肉蛋水产",
+  "豆奶乳品",
+  "蔬菜菌菇",
+  "水果",
+  "坚果油脂",
+  "饮品补剂",
+  "常见熟食外食",
+];
+
+export const MEAL_TYPE_LABELS: Record<MealType, string> = {
+  breakfast: "早餐",
+  lunch: "午餐",
+  dinner: "晚餐",
+  snack: "加餐",
+};
+
+export const COOK_STATE_LABELS: Record<string, string> = {
+  raw: "生",
+  cooked: "熟",
+  ready: "即食",
+};

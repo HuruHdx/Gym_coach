@@ -175,25 +175,25 @@ export function TrainingPage() {
         </div>
       </div>
 
-      {/* 顶部 4 格快捷入口 */}
-      <div className="mt-3 grid grid-cols-4 gap-2">
+      {/* 顶部 4 格轻量线性快捷条（去重块边框与染色底，视觉焦点让给下方容量主卡） */}
+      <div className="smoked-glass mt-3 grid grid-cols-4 rounded-2xl py-2.5">
         <QuickEntry
-          icon={<Layers className="h-4 w-4 text-accent-text" />}
+          icon={<Layers className="h-[18px] w-[18px]" strokeWidth={1.85} />}
           label="计划库"
           onClick={() => navigate("/plans")}
         />
         <QuickEntry
-          icon={<BookOpen className="h-4 w-4 text-accent-text" />}
+          icon={<BookOpen className="h-[18px] w-[18px]" strokeWidth={1.85} />}
           label="动作库"
           onClick={() => navigate("/exercises")}
         />
         <QuickEntry
-          icon={<ClipboardList className="h-4 w-4 text-accent-text" />}
+          icon={<ClipboardList className="h-[18px] w-[18px]" strokeWidth={1.85} />}
           label="训练记录"
           onClick={() => navigate("/training/records")}
         />
         <QuickEntry
-          icon={<Video className="h-4 w-4 text-accent-text" />}
+          icon={<Video className="h-[18px] w-[18px]" strokeWidth={1.85} />}
           label="动作分析"
           onClick={() => navigate("/training/form-check")}
         />
@@ -318,19 +318,19 @@ export function TrainingPage() {
           </AnimatePresence>
         </div>
 
-        {/* 极简一行 AI 周/月报入口 */}
+        {/* 极简一行 AI 周/月报入口（去整条重色底，与饮食 Hero 底部保持统一轻盈感） */}
         <button
           type="button"
           onClick={() => navigate(`/training/report?period=${period}`)}
-          className="pressable flex w-full items-center justify-between gap-2 border-t border-line/70 bg-tint/55 px-3.5 py-2.5 text-left"
+          className="pressable flex w-full items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3.5 py-2.5 text-left"
         >
-          <span className="flex items-center gap-1.5 text-[12.5px] font-bold text-accent-text">
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-primary)]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-text" />
             {period === "month" ? "AI 教练月报" : "AI 教练周报"}
           </span>
-          <span className="flex items-center gap-0.5 text-[11px] font-semibold text-accent-text/85">
+          <span className="inline-flex items-center gap-0.5 rounded-full bg-[rgb(var(--accent-rgb)/0.14)] px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
             周期诊断
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3 w-3" />
           </span>
         </button>
       </section>
@@ -444,19 +444,17 @@ function QuickEntry({
     <button
       type="button"
       onClick={onClick}
-      className={`pressable smoked-glass relative flex flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2.5 ${
+      className={`pressable relative flex flex-col items-center justify-center gap-1.5 px-1 py-0.5 ${
         muted ? "opacity-65" : ""
       }`}
     >
       {badge && (
-        <span className="absolute right-1 top-1 rounded border border-line/60 bg-bg/80 px-1 py-[1px] text-[8.5px] font-bold text-muted">
+        <span className="absolute right-1 top-0 rounded border border-line/60 bg-bg/80 px-1 py-[1px] text-[8.5px] font-bold text-muted">
           {badge}
         </span>
       )}
-      <span className="grid h-7 w-7 place-items-center rounded-lg bg-tint">
-        {icon}
-      </span>
-      <span className="text-[11.5px] font-bold text-ink">{label}</span>
+      <span className="text-[var(--text-primary)] opacity-85">{icon}</span>
+      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">{label}</span>
     </button>
   );
 }

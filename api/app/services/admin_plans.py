@@ -221,7 +221,8 @@ def list_admin_plans(
     page: int = 1,
     page_size: int = 30,
 ) -> dict[str, Any]:
-    filters = []
+    # 运营列表只含官方模板，绝不混入 C 端个人自建计划
+    filters = [PlanTemplate.owner_user_id.is_(None)]
     if q:
         like = f"%{q.strip()}%"
         filters.append(

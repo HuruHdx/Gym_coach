@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Optional
 
 from pydantic import NaiveDatetime
-from sqlalchemy import Column, ForeignKey, Integer, JSON, String
+from sqlalchemy import Column, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -68,6 +68,12 @@ class Profile(SQLModel, table=True):
     avoid_foods: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     protein_target_g: Optional[float] = None
     calorie_target: Optional[float] = None
+    # 二期营养：可选手动覆盖目标（留空则回退 nutrition_calc 公式）
+    custom_calorie_target: Optional[int] = None
+    custom_protein_target_g: Optional[int] = None
+    custom_carbs_target_g: Optional[int] = None
+    custom_fat_target_g: Optional[int] = None
+    custom_water_target_ml: Optional[int] = None
     # 正在跟练的计划模板（周进度由本周 TrainingSession 推算，不另建进度表）
     active_plan_id: Optional[str] = Field(default=None, index=True, max_length=32)
     active_plan_started_at: Optional[NaiveDatetime] = Field(default=None)
@@ -98,6 +104,92 @@ class BodyMeasurement(SQLModel, table=True):
     body_fat_source: Optional[str] = Field(default=None, max_length=16)  # manual | navy
     measurements_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class Food(SQLModel, table=True):
+    """公开食物库（每 100g 核心营养；启动幂等导入 foods_seed.json）。"""
+
+    __tablename__ = "foods"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    food_code: str = Field(index=True, unique=True, max_length=32)
+    name_zh: str = Field(index=True, max_length=120)
+    aliases: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    category: str = Field(index=True, max_length=32)
+    cook_state: str = Field(default="raw", max_length=16)  # raw | cooked | ready
+    kcal: float
+    protein_g: float
+    carb_g: float
+    fat_g: float
+    fiber_g: Optional[float] = None
+    gi: Optional[float] = None
+    sodium_mg: Optional[float] = None
+    is_core: bool = Field(default=False, index=True)
+    icon_key: str = Field(default="cooking", max_length=64)
+    custom_image_url: Optional[str] = Field(default=None, max_length=512)
+    source: str = Field(default="cn_v6", max_length=32)  # cn_v6 | custom_core | custom_admin
+    is_customized: bool = Field(default=False)
+    # 日常份量单位：[{unit, grams, hint?}]；可空，启动种子幂等回填
+    servings: Optional[list[Any]] = Field(default=None, sa_column=Column(JSON))
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class MealEntry(SQLModel, table=True):
+    """扁平餐食流水（热量/碳蛋脂数值快照落盘，防食物库后续改动篡改历史）。"""
+
+    __tablename__ = "meal_entries"
+    __table_args__ = (
+        Index("ix_meal_entries_user_date", "user_id", "log_date"),
+        Index("ix_meal_entries_user_batch", "user_id", "batch_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    log_date: str = Field(max_length=10)  # YYYY-MM-DD 东八区自然日
+    meal_type: str = Field(max_length=16)  # breakfast | lunch | dinner | snack
+    food_id: Optional[int] = Field(default=None, index=True)
+    food_name: str = Field(max_length=120)
+    grams: float
+    kcal: float
+    protein_g: float
+    carb_g: float
+    fat_g: float
+    fiber_g: Optional[float] = None
+    source: str = Field(default="manual", max_length=16)  # manual | ai | preset | custom
+    photo_url: Optional[str] = Field(default=None, max_length=512)
+    chat_turn_id: Optional[int] = Field(default=None)
+    batch_id: Optional[str] = Field(default=None, max_length=64)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class WaterLog(SQLModel, table=True):
+    """按 (user_id, log_date) 唯一的当日饮水记录。"""
+
+    __tablename__ = "water_logs"
+    __table_args__ = (UniqueConstraint("user_id", "log_date", name="uq_water_user_date"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    log_date: str = Field(max_length=10)
+    ml: int = Field(default=0)
+    target_ml: int = Field(default=2000)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class MealPreset(SQLModel, table=True):
+    """个人常吃组合（items_json 存快照列表）。"""
+
+    __tablename__ = "meal_presets"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    name: str = Field(max_length=80)
+    default_meal_type: str = Field(default="lunch", max_length=16)
+    items_json: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MyExercise(SQLModel, table=True):
@@ -434,6 +526,8 @@ class PlanTemplate(SQLModel, table=True):
     cover_url: Optional[str] = Field(default=None, max_length=512)
     # 仅 H5 前端展示栏目（热门计划/博主同款/编辑精选…）；运营可自由增改，AI 绝不拿它做硬过滤
     scene_tag: Optional[str] = Field(default=None, index=True, max_length=32)
+    # NULL = 官方模板；非空 = 用户自建「我的计划」（强隔离，不进 admin / AI 荐模板）
+    owner_user_id: Optional[int] = Field(default=None, index=True)
     is_published: bool = Field(default=False, index=True)
     sort_order: int = Field(default=0, index=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)

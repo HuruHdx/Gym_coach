@@ -3,11 +3,13 @@ import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, ChevronRight, Clock, Dumbbell, Layers, Play, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, Dumbbell, Layers, Pencil, Play, Sparkles } from "lucide-react";
 import { BackButton, canGoBackInApp } from "./BackButton";
 import { DraftCard } from "./DraftCard";
 import { toast } from "../feedback";
 import { LoopClip } from "./LoopClip";
+import { hapticLight } from "../lib/native";
+import { useCustomPlanDraftStore } from "../store/customPlanDraftStore";
 import {
   api,
   expandPlan,
@@ -42,12 +44,20 @@ type PlanDetailViewProps = {
   planId: string;
   previewPlan?: PlanTemplateCard;
   onClose?: () => void;
+  /** 从计划库 overlay 进入编辑时自定义跳转（用 replace 顶掉假 overlay 栈帧，防返回空点） */
+  onEditNavigate?: () => void;
 };
 
-export function PlanDetailView({ planId, previewPlan, onClose }: PlanDetailViewProps) {
+export function PlanDetailView({
+  planId,
+  previewPlan,
+  onClose,
+  onEditNavigate,
+}: PlanDetailViewProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const startEditCustomPlan = useCustomPlanDraftStore((s) => s.startEdit);
   const [expandedBlockId, setExpandedBlockId] = useState<number | null>(null);
   const [draft, setDraft] = useState<CardBlock | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -187,6 +197,29 @@ export function PlanDetailView({ planId, previewPlan, onClose }: PlanDetailViewP
         <div className={`absolute z-20 ${hasCover ? "left-4 top-3" : "left-3 top-3"}`}>
           <BackButton variant="glass" onClick={goBack} />
         </div>
+
+        {detail?.is_custom ? (
+          <div className={`absolute z-20 ${hasCover ? "right-4 top-3" : "right-3 top-3"}`}>
+            <button
+              type="button"
+              aria-label="编辑计划"
+              onClick={() => {
+                void hapticLight();
+                startEditCustomPlan(detail);
+                if (onEditNavigate) {
+                  onEditNavigate();
+                } else {
+                  navigate(`/plans/custom/edit?id=${encodeURIComponent(detail.id)}`, {
+                    state: { fromPlanDetail: true },
+                  });
+                }
+              }}
+              className="smoked-glass-float pressable grid h-9 w-9 place-items-center rounded-full text-[var(--text-primary)]"
+            >
+              <Pencil size={16} strokeWidth={2.1} />
+            </button>
+          </div>
+        ) : null}
 
         {hasCover ? (
           <>

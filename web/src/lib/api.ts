@@ -1,4 +1,5 @@
 import type {
+  CustomPlanUpsertInput,
   FollowingProgress,
   PlanDetail,
   PlanExpandResponse,
@@ -161,6 +162,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 }
 
 export type PlanListQuery = {
+  scope?: "official" | "mine";
   type?: "framework" | "fixed" | "";
   scene?: string;
   muscle?: string;
@@ -169,12 +171,33 @@ export type PlanListQuery = {
 
 export function fetchPlans(query: PlanListQuery = {}) {
   const params = new URLSearchParams();
+  if (query.scope) params.set("scope", query.scope);
   if (query.type) params.set("type", query.type);
   if (query.scene && query.scene !== "全部") params.set("scene", query.scene);
   if (query.muscle && query.muscle !== "全部") params.set("muscle", query.muscle);
   if (query.level && query.level !== "全部") params.set("level", query.level);
   const qs = params.toString();
   return api<PlanListResponse>(`/api/plans${qs ? `?${qs}` : ""}`);
+}
+
+export function createCustomPlan(payload: CustomPlanUpsertInput) {
+  return api<PlanDetail>("/api/plans/custom", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCustomPlan(id: string, payload: CustomPlanUpsertInput) {
+  return api<PlanDetail>(`/api/plans/custom/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteCustomPlan(id: string) {
+  return api<void>(`/api/plans/custom/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 export function fetchPlanDetail(id: string) {

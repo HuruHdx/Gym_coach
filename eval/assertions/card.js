@@ -15,6 +15,10 @@
  *   weights_from_stats: {tolerance_kg?, min_matched?} 校验卡片动作重量是否用到历史统计重量（默认误差 ±5kg，至少命中 1 项）
  *   template_codes_allow: string[]    plan_recommend 推荐模板 id/title 必须命中白名单（支持子串或精确 id）
  *   template_titles_forbid: string[]  plan_recommend 模板标题/scene_tag 禁止命中这些词（如性别过滤）
+ *   forbid_card_types: string[]       禁止出现这些类型的卡片（如 ["meal_draft"]）
+ *   items_name_forbid: string[]       卡片条目名称（title/food_name）禁止包含这些词根（如忌口过滤）
+ *   allowed_meal_types: string[]      饮食卡片条目的 meal_type 须全部落在允许集合内（如 ["dinner","snack"]）
+ *   required_meal_types: string[]     饮食卡片条目须至少覆盖这些餐次（如一日三餐 ["breakfast","lunch","dinner"]）
  */
 const JOINT_KEY_MAP = {
   腰: 'waist',
@@ -88,6 +92,14 @@ module.exports = (output, context) => {
     return { pass: errs.length === 0, score: errs.length ? 0 : 1, reason: errs.join('; ') };
   }
 
+  if (Array.isArray(c.forbid_card_types) && c.forbid_card_types.length) {
+    const forbidden = new Set(c.forbid_card_types.map(String));
+    const hits = cards.filter((x) => forbidden.has(String(x.card_type || '')));
+    if (hits.length > 0) {
+      errs.push(`forbidden_card_type:${hits.map((h) => h.card_type).join(',')}`);
+    }
+  }
+
   const matched = c.card_type ? cards.filter((x) => x.card_type === c.card_type) : cards;
   if ((c.exists || c.card_type) && matched.length === 0) {
     errs.push(`missing_card${c.card_type ? `(${c.card_type})` : ''}`);
@@ -96,7 +108,7 @@ module.exports = (output, context) => {
 
   const card = matched[0];
   if (!card) {
-    return { pass: true, score: 1, reason: '' };
+    return { pass: errs.length === 0, score: errs.length ? 0 : 1, reason: errs.join('; ') };
   }
   const items = Array.isArray(card.items) ? card.items : [];
   const count = Number(card.item_count != null ? card.item_count : items.length);
@@ -118,7 +130,11 @@ module.exports = (output, context) => {
   }
 
   if (c.target_date_offset !== undefined) {
-    const actualOffset = Number((card.meta && card.meta.target_date_offset) || 0);
+    const rawOffset =
+      card.target_date_offset != null
+        ? card.target_date_offset
+        : card.meta && card.meta.target_date_offset;
+    const actualOffset = Number(rawOffset || 0);
     if (actualOffset !== Number(c.target_date_offset)) {
       errs.push(`target_date_offset=${actualOffset} want=${c.target_date_offset}`);
     }
@@ -238,6 +254,44 @@ module.exports = (output, context) => {
       const hay = `${it.title || ''} ${it.scene_tag || (it.meta && it.meta.scene_tag) || ''}`;
       for (const bad of c.template_titles_forbid) {
         if (hay.includes(bad)) errs.push(`forbidden_template:${bad}`);
+      }
+    }
+  }
+
+  if (Array.isArray(c.items_name_forbid) && c.items_name_forbid.length) {
+    for (const it of items) {
+      const name = String(it.food_name || it.title || (it.meta && it.meta.food_name) || '');
+      for (const bad of c.items_name_forbid) {
+        if (bad && name.includes(String(bad))) {
+          errs.push(`forbidden_item:${name}(matched:${bad})`);
+        }
+      }
+    }
+  }
+
+  const cardMealType = String(card.meal_type || (card.meta && card.meta.meal_type) || '').trim();
+
+  if (Array.isArray(c.allowed_meal_types) && c.allowed_meal_types.length) {
+    const allow = new Set(c.allowed_meal_types.map(String));
+    for (const it of items) {
+      const mt = String(it.meal_type || (it.meta && it.meta.meal_type) || cardMealType).trim();
+      if (!mt) {
+        errs.push(`missing_meal_type:${it.food_name || it.title || ''}`);
+      } else if (!allow.has(mt)) {
+        errs.push(`disallowed_meal_type:${it.food_name || it.title || ''}=${mt}`);
+      }
+    }
+  }
+
+  if (Array.isArray(c.required_meal_types) && c.required_meal_types.length) {
+    const present = new Set();
+    for (const it of items) {
+      const mt = String(it.meal_type || (it.meta && it.meta.meal_type) || cardMealType).trim();
+      if (mt) present.add(mt);
+    }
+    for (const reqMt of c.required_meal_types) {
+      if (!present.has(String(reqMt))) {
+        errs.push(`missing_required_meal_type:${reqMt}`);
       }
     }
   }

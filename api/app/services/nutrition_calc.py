@@ -161,6 +161,65 @@ def sync_profile_nutrition_targets(profile: Any) -> dict[str, Any] | None:
     return res
 
 
+DEFAULT_WATER_TARGET_ML = 2000
+
+
+def compute_nutrition_targets(
+    profile: Any,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """合并公式目标与 Profile 自定义覆盖，供饮食日汇总 / 画像展示。
+
+    缺身体资料时不抛错：targets_ready=False，目标字段可为 None。
+    自定义列优先；未覆盖字段回退公式（公式不可用则保持 None）。
+    """
+    formula = compute_profile_nutrition(profile, today=today)
+    missing = nutrition_missing_fields(profile, today=today)
+    custom_kcal = getattr(profile, "custom_calorie_target", None) if profile is not None else None
+    custom_protein = getattr(profile, "custom_protein_target_g", None) if profile is not None else None
+    custom_carbs = getattr(profile, "custom_carbs_target_g", None) if profile is not None else None
+    custom_fat = getattr(profile, "custom_fat_target_g", None) if profile is not None else None
+    custom_water = getattr(profile, "custom_water_target_ml", None) if profile is not None else None
+
+    has_any_custom = any(
+        v is not None for v in (custom_kcal, custom_protein, custom_carbs, custom_fat, custom_water)
+    )
+
+    target_kcal = int(custom_kcal) if custom_kcal is not None else (int(formula["target_kcal"]) if formula else None)
+    protein_g = (
+        int(custom_protein) if custom_protein is not None else (int(formula["protein_g"]) if formula else None)
+    )
+    carbs_g = int(custom_carbs) if custom_carbs is not None else (int(formula["carbs_g"]) if formula else None)
+    fat_g = int(custom_fat) if custom_fat is not None else (int(formula["fat_g"]) if formula else None)
+    water_ml = int(custom_water) if custom_water is not None else DEFAULT_WATER_TARGET_ML
+
+    targets_ready = target_kcal is not None and protein_g is not None and carbs_g is not None and fat_g is not None
+
+    return {
+        "targets_ready": targets_ready,
+        "is_custom": bool(has_any_custom),
+        "missing_fields": missing,
+        "calorie_target": target_kcal,
+        "protein_target_g": protein_g,
+        "carbs_target_g": carbs_g,
+        "fat_target_g": fat_g,
+        "water_target_ml": water_ml,
+        "formula_reference": formula,
+        # 兼容 NutritionTargetsOut：有公式时带齐字段，并用有效值覆盖展示目标
+        **(
+            {
+                **formula,
+                "target_kcal": target_kcal if target_kcal is not None else formula["target_kcal"],
+                "protein_g": protein_g if protein_g is not None else formula["protein_g"],
+                "carbs_g": carbs_g if carbs_g is not None else formula["carbs_g"],
+                "fat_g": fat_g if fat_g is not None else formula["fat_g"],
+            }
+            if formula
+            else {}
+        ),
+    }
+
+
 def _met_for_set(muscle: Optional[str], modality: Optional[str] = None) -> float:
     mod = (modality or "").strip()
     if mod == "HIIT":

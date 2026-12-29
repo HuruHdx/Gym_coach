@@ -1,8 +1,8 @@
 {
   "version": 1,
   "source": "china_food_composition_v6 + custom_core",
-  "count": 1792,
-  "core_count": 308,
+  "count": 1802,
+  "core_count": 318,
   "items": [
     {
       "food_code": "C005",
@@ -22,7 +22,14 @@
       "sodium_mg": 420.0,
       "is_core": true,
       "icon_key": "bread",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "片",
+          "grams": 35,
+          "hint": "1片约35g"
+        }
+      ]
     },
     {
       "food_code": "C017",
@@ -41,7 +48,14 @@
       "sodium_mg": 400.0,
       "is_core": true,
       "icon_key": "bread",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "片",
+          "grams": 40,
+          "hint": "1片约40g"
+        }
+      ]
     },
     {
       "food_code": "C035",
@@ -81,7 +95,14 @@
       "sodium_mg": 2.0,
       "is_core": true,
       "icon_key": "potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "021101",
@@ -102,7 +123,14 @@
       "sodium_mg": 5.9,
       "is_core": true,
       "icon_key": "potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "012001x",
@@ -142,7 +170,14 @@
       "sodium_mg": 4.1,
       "is_core": true,
       "icon_key": "bowl_with_spoon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "015101",
@@ -199,7 +234,14 @@
       "sodium_mg": 460.0,
       "is_core": true,
       "icon_key": "flatbread",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "011301x",
@@ -259,7 +301,14 @@
       "sodium_mg": 10.0,
       "is_core": true,
       "icon_key": "roasted_sweet_potato",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "C037",
@@ -279,7 +328,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "ear_of_corn",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "019012",
@@ -299,7 +355,14 @@
       "sodium_mg": 2.1,
       "is_core": true,
       "icon_key": "bowl_with_spoon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 20,
+          "hint": "1大勺约20g"
+        }
+      ]
     },
     {
       "food_code": "013101",
@@ -319,7 +382,14 @@
       "sodium_mg": 1.1,
       "is_core": true,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "C031",
@@ -339,7 +409,14 @@
       "sodium_mg": 2.0,
       "is_core": true,
       "icon_key": "bowl_with_spoon",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "012401x",
@@ -360,7 +437,14 @@
       "sodium_mg": 2.5,
       "is_core": true,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 150,
+          "hint": "1小碗约150g"
+        }
+      ]
     },
     {
       "food_code": "012201",
@@ -394,7 +478,14 @@
       "sodium_mg": 9.3,
       "is_core": true,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "022203",
@@ -470,7 +561,14 @@
       "sodium_mg": 70.9,
       "is_core": true,
       "icon_key": "roasted_sweet_potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "C034",
@@ -607,7 +705,14 @@
       "sodium_mg": 450.0,
       "is_core": true,
       "icon_key": "bagel",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "011305x",
@@ -627,7 +732,14 @@
       "sodium_mg": 21.4,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011404x",
@@ -647,7 +759,14 @@
       "sodium_mg": 165.1,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "022107",
@@ -688,7 +807,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C043",
@@ -727,7 +853,14 @@
       "sodium_mg": 756.4,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071014",
@@ -746,7 +879,14 @@
       "sodium_mg": 8.3,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071004",
@@ -766,7 +906,14 @@
       "sodium_mg": 6.4,
       "is_core": true,
       "icon_key": "chestnut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "192019",
@@ -783,7 +930,14 @@
       "sodium_mg": null,
       "is_core": true,
       "icon_key": "olive",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192016",
@@ -800,7 +954,14 @@
       "sodium_mg": 1.4,
       "is_core": true,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072016",
@@ -819,7 +980,14 @@
       "sodium_mg": 32.2,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071036",
@@ -838,7 +1006,14 @@
       "sodium_mg": 35.7,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192014",
@@ -857,7 +1032,14 @@
       "sodium_mg": 5.1,
       "is_core": true,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192017",
@@ -876,7 +1058,14 @@
       "sodium_mg": 1.1,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192007",
@@ -893,7 +1082,14 @@
       "sodium_mg": 3.5,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072001",
@@ -913,7 +1109,14 @@
       "sodium_mg": 48.8,
       "is_core": true,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192001",
@@ -932,7 +1135,14 @@
       "sodium_mg": 7.0,
       "is_core": true,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "C105",
@@ -952,7 +1162,14 @@
       "sodium_mg": 420.0,
       "is_core": true,
       "icon_key": "sushi",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "C068",
@@ -991,7 +1208,14 @@
       "sodium_mg": 480.0,
       "is_core": true,
       "icon_key": "rice_ball",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "C092",
@@ -1012,7 +1236,14 @@
       "sodium_mg": 800.0,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C089",
@@ -1031,7 +1262,14 @@
       "sodium_mg": 350.0,
       "is_core": true,
       "icon_key": "pot_of_food",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C055",
@@ -1070,7 +1308,14 @@
       "sodium_mg": 520.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C050",
@@ -1109,7 +1354,14 @@
       "sodium_mg": 520.0,
       "is_core": true,
       "icon_key": "cut_of_meat",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "C049",
@@ -1148,7 +1400,14 @@
       "sodium_mg": 450.0,
       "is_core": true,
       "icon_key": "dumpling",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 25,
+          "hint": "1个约25g"
+        }
+      ]
     },
     {
       "food_code": "C112",
@@ -1207,7 +1466,14 @@
       "sodium_mg": 700.0,
       "is_core": true,
       "icon_key": "hamburger",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "C066",
@@ -1265,7 +1531,14 @@
       "sodium_mg": 680.0,
       "is_core": true,
       "icon_key": "hamburger",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "1个约180g"
+        }
+      ]
     },
     {
       "food_code": "C099",
@@ -1285,7 +1558,14 @@
       "sodium_mg": 650.0,
       "is_core": true,
       "icon_key": "bento_box",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "C114",
@@ -1325,7 +1605,14 @@
       "sodium_mg": 600.0,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C093",
@@ -1364,7 +1651,14 @@
       "sodium_mg": 720.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "C038",
@@ -1384,7 +1678,14 @@
       "sodium_mg": 400.0,
       "is_core": true,
       "icon_key": "dumpling",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 25,
+          "hint": "1个约25g"
+        }
+      ]
     },
     {
       "food_code": "C094",
@@ -1444,7 +1745,14 @@
       "sodium_mg": 380.0,
       "is_core": true,
       "icon_key": "dumpling",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 70,
+          "hint": "1个约70g"
+        }
+      ]
     },
     {
       "food_code": "C023",
@@ -1464,7 +1772,14 @@
       "sodium_mg": 420.0,
       "is_core": true,
       "icon_key": "dumpling",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 25,
+          "hint": "1个约25g"
+        }
+      ]
     },
     {
       "food_code": "C024",
@@ -1523,7 +1838,14 @@
       "sodium_mg": 380.0,
       "is_core": true,
       "icon_key": "bowl_with_spoon",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C067",
@@ -1581,7 +1903,14 @@
       "sodium_mg": 380.0,
       "is_core": true,
       "icon_key": "pot_of_food",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C070",
@@ -1678,7 +2007,14 @@
       "sodium_mg": 550.0,
       "is_core": true,
       "icon_key": "stuffed_flatbread",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "1个约180g"
+        }
+      ]
     },
     {
       "food_code": "C107",
@@ -1719,7 +2055,14 @@
       "sodium_mg": 350.0,
       "is_core": true,
       "icon_key": "dumpling",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 70,
+          "hint": "1个约70g"
+        }
+      ]
     },
     {
       "food_code": "C069",
@@ -1758,7 +2101,14 @@
       "sodium_mg": 520.0,
       "is_core": true,
       "icon_key": "cooked_rice",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 150,
+          "hint": "1小碗约150g"
+        }
+      ]
     },
     {
       "food_code": "C095",
@@ -1777,7 +2127,14 @@
       "sodium_mg": 980.0,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C082",
@@ -1797,7 +2154,14 @@
       "sodium_mg": 320.0,
       "is_core": true,
       "icon_key": "pot_of_food",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C101",
@@ -1857,7 +2221,14 @@
       "sodium_mg": 780.0,
       "is_core": true,
       "icon_key": "steaming_bowl",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "C057",
@@ -2032,7 +2403,14 @@
       "sodium_mg": 480.0,
       "is_core": true,
       "icon_key": "flatbread",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "1个约180g"
+        }
+      ]
     },
     {
       "food_code": "C103",
@@ -2052,7 +2430,14 @@
       "sodium_mg": 750.0,
       "is_core": true,
       "icon_key": "hamburger",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "C100",
@@ -2092,7 +2477,14 @@
       "sodium_mg": 680.0,
       "is_core": true,
       "icon_key": "bento_box",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 150,
+          "hint": "1小碗约150g"
+        }
+      ]
     },
     {
       "food_code": "062201",
@@ -2109,7 +2501,14 @@
       "sodium_mg": 3.8,
       "is_core": true,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "064301",
@@ -2130,7 +2529,14 @@
       "sodium_mg": 3.0,
       "is_core": true,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "064302",
@@ -2186,7 +2592,14 @@
       "sodium_mg": 1.7,
       "is_core": true,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061201x",
@@ -2205,7 +2618,14 @@
       "sodium_mg": 1.7,
       "is_core": true,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065017",
@@ -2242,7 +2662,14 @@
       "sodium_mg": 8.0,
       "is_core": true,
       "icon_key": "cherries",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "064101",
@@ -2262,7 +2689,14 @@
       "sodium_mg": 1.2,
       "is_core": true,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065023",
@@ -2283,7 +2717,14 @@
       "sodium_mg": 2.7,
       "is_core": true,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063909",
@@ -2305,7 +2746,14 @@
       "sodium_mg": 10.0,
       "is_core": true,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063201x",
@@ -2322,7 +2770,14 @@
       "sodium_mg": 0.7,
       "is_core": true,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065011",
@@ -2362,7 +2817,14 @@
       "sodium_mg": 1.3,
       "is_core": true,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063910",
@@ -2383,7 +2845,14 @@
       "sodium_mg": 4.2,
       "is_core": true,
       "icon_key": "strawberry",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "065010",
@@ -2440,7 +2909,14 @@
       "sodium_mg": 1.9,
       "is_core": true,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "064303",
@@ -2460,7 +2936,14 @@
       "sodium_mg": 7.0,
       "is_core": true,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066201x",
@@ -2499,7 +2982,14 @@
       "sodium_mg": 0.8,
       "is_core": true,
       "icon_key": "banana",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 100,
+          "hint": "中等1根去皮约100g"
+        }
+      ]
     },
     {
       "food_code": "062301",
@@ -2539,7 +3029,14 @@
       "sodium_mg": 63.3,
       "is_core": true,
       "icon_key": "fish",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "081107",
@@ -2601,7 +3098,14 @@
       "sodium_mg": 620.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "122121",
@@ -2642,7 +3146,14 @@
       "sodium_mg": 520.0,
       "is_core": true,
       "icon_key": "egg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "C053",
@@ -2662,7 +3173,14 @@
       "sodium_mg": 680.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "C004",
@@ -2683,7 +3201,14 @@
       "sodium_mg": 380.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "122109",
@@ -2804,7 +3329,14 @@
       "sodium_mg": 160.0,
       "is_core": true,
       "icon_key": "egg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 33,
+          "hint": "1个蛋白约33g"
+        }
+      ]
     },
     {
       "food_code": "C003",
@@ -2825,7 +3357,14 @@
       "sodium_mg": 70.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "129001",
@@ -3135,7 +3674,14 @@
       "sodium_mg": 480.0,
       "is_core": true,
       "icon_key": "egg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "121102",
@@ -3374,7 +3920,14 @@
       "sodium_mg": 130.3,
       "is_core": true,
       "icon_key": "fish",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "091114",
@@ -3394,7 +3947,14 @@
       "sodium_mg": 50.8,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 45,
+          "hint": "1个约45g"
+        }
+      ]
     },
     {
       "food_code": "091101x",
@@ -3434,7 +3994,14 @@
       "sodium_mg": 480.0,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 20,
+          "hint": "1个约20g"
+        }
+      ]
     },
     {
       "food_code": "091112",
@@ -3455,7 +4022,14 @@
       "sodium_mg": 44.8,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "091113",
@@ -3475,7 +4049,14 @@
       "sodium_mg": 73.6,
       "is_core": true,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "111101x",
@@ -3495,7 +4076,14 @@
       "sodium_mg": 131.5,
       "is_core": true,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111105",
@@ -3517,7 +4105,14 @@
       "sodium_mg": 79.4,
       "is_core": true,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 33,
+          "hint": "1个蛋白约33g"
+        }
+      ]
     },
     {
       "food_code": "111107",
@@ -3537,7 +4132,14 @@
       "sodium_mg": 54.9,
       "is_core": true,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 17,
+          "hint": "1个蛋黄约17g"
+        }
+      ]
     },
     {
       "food_code": "112101",
@@ -3554,7 +4156,14 @@
       "sodium_mg": 106.0,
       "is_core": true,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 65,
+          "hint": "1个约65g"
+        }
+      ]
     },
     {
       "food_code": "114101",
@@ -3571,7 +4180,14 @@
       "sodium_mg": 106.6,
       "is_core": true,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 10,
+          "hint": "1个约10g"
+        }
+      ]
     },
     {
       "food_code": "121211",
@@ -4035,7 +4651,14 @@
       "sodium_mg": 3.5,
       "is_core": true,
       "icon_key": "mushroom",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "042109",
@@ -5029,7 +5652,14 @@
       "sodium_mg": 1684.8,
       "is_core": true,
       "icon_key": "cheese_wedge",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102101x",
@@ -5048,7 +5678,14 @@
       "sodium_mg": 352.0,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031304",
@@ -5204,7 +5841,14 @@
       "sodium_mg": 25.0,
       "is_core": true,
       "icon_key": "beverage_box",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "C007",
@@ -5225,7 +5869,14 @@
       "sodium_mg": 50.0,
       "is_core": true,
       "icon_key": "custard",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "C127",
@@ -5245,7 +5896,14 @@
       "sodium_mg": 20.0,
       "is_core": true,
       "icon_key": "beverage_box",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031506",
@@ -5284,7 +5942,14 @@
       "sodium_mg": 80.1,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101101x",
@@ -5305,7 +5970,14 @@
       "sodium_mg": 63.7,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101161x",
@@ -5327,7 +5999,14 @@
       "sodium_mg": 127.3,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "032101",
@@ -5401,7 +6080,14 @@
       "sodium_mg": 3.7,
       "is_core": true,
       "icon_key": "beverage_box",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031301x",
@@ -5498,7 +6184,14 @@
       "sodium_mg": 43.0,
       "is_core": true,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103001x",
@@ -5519,7 +6212,14 @@
       "sodium_mg": 37.7,
       "is_core": true,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "C077",
@@ -5616,7 +6316,14 @@
       "sodium_mg": 50.0,
       "is_core": true,
       "icon_key": "hot_beverage",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C116",
@@ -5637,7 +6344,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "hot_beverage",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C002",
@@ -5658,7 +6372,14 @@
       "sodium_mg": 200.0,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 30,
+          "hint": "1平勺约30g"
+        }
+      ]
     },
     {
       "food_code": "C122",
@@ -5679,7 +6400,14 @@
       "sodium_mg": 10.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C130",
@@ -5699,7 +6427,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "beer_mug",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C124",
@@ -5719,7 +6454,14 @@
       "sodium_mg": 40.0,
       "is_core": true,
       "icon_key": "bubble_tea",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C123",
@@ -5739,7 +6481,14 @@
       "sodium_mg": 40.0,
       "is_core": true,
       "icon_key": "bubble_tea",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C121",
@@ -5760,7 +6509,14 @@
       "sodium_mg": 15.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C120",
@@ -5781,7 +6537,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "teacup_without_handle",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C125",
@@ -5801,7 +6564,14 @@
       "sodium_mg": 10.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C126",
@@ -5821,7 +6591,14 @@
       "sodium_mg": 105.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C134",
@@ -5841,7 +6618,14 @@
       "sodium_mg": 10.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C001",
@@ -5863,7 +6647,14 @@
       "sodium_mg": 250.0,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 30,
+          "hint": "1平勺约30g"
+        }
+      ]
     },
     {
       "food_code": "C118",
@@ -5883,7 +6674,14 @@
       "sodium_mg": 45.0,
       "is_core": true,
       "icon_key": "hot_beverage",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C119",
@@ -5904,7 +6702,14 @@
       "sodium_mg": 40.0,
       "is_core": true,
       "icon_key": "hot_beverage",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C129",
@@ -5924,7 +6729,14 @@
       "sodium_mg": 200.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C132",
@@ -5944,7 +6756,14 @@
       "sodium_mg": 0.0,
       "is_core": true,
       "icon_key": "cup_with_straw",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C131",
@@ -5964,7 +6783,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "wine_glass",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C012",
@@ -5984,7 +6810,14 @@
       "sodium_mg": 280.0,
       "is_core": true,
       "icon_key": "chocolate_bar",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C020",
@@ -6004,7 +6837,14 @@
       "sodium_mg": 220.0,
       "is_core": true,
       "icon_key": "glass_of_milk",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 30,
+          "hint": "1平勺约30g"
+        }
+      ]
     },
     {
       "food_code": "C135",
@@ -6024,7 +6864,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "tangerine",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "C133",
@@ -6044,7 +6891,14 @@
       "sodium_mg": 5.0,
       "is_core": true,
       "icon_key": "hot_beverage",
-      "source": "custom_core"
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 350,
+          "hint": "中杯约350ml"
+        }
+      ]
     },
     {
       "food_code": "011102",
@@ -6543,7 +7397,14 @@
       "sodium_mg": 8.2,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011409",
@@ -6696,7 +7557,14 @@
       "sodium_mg": 62.5,
       "is_core": false,
       "icon_key": "flatbread",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "022112",
@@ -6747,7 +7615,14 @@
       "sodium_mg": 170.9,
       "is_core": false,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "013108",
@@ -6764,7 +7639,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "013110",
@@ -6781,7 +7663,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "013202",
@@ -6798,7 +7687,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "013106",
@@ -6866,7 +7762,14 @@
       "sodium_mg": 2.5,
       "is_core": false,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "013103",
@@ -6883,7 +7786,14 @@
       "sodium_mg": 3.3,
       "is_core": false,
       "icon_key": "ear_of_corn",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 180,
+          "hint": "1根可食部约180g"
+        }
+      ]
     },
     {
       "food_code": "021203",
@@ -7061,7 +7971,14 @@
       "sodium_mg": 2.8,
       "is_core": false,
       "icon_key": "bowl_with_spoon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "012408",
@@ -7078,7 +7995,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 150,
+          "hint": "1小碗约150g"
+        }
+      ]
     },
     {
       "food_code": "012203",
@@ -7148,7 +8072,14 @@
       "sodium_mg": 2.8,
       "is_core": false,
       "icon_key": "bowl_with_spoon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "012402",
@@ -7165,7 +8096,14 @@
       "sodium_mg": 3.3,
       "is_core": false,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 150,
+          "hint": "1小碗约150g"
+        }
+      ]
     },
     {
       "food_code": "012108",
@@ -7407,7 +8345,14 @@
       "sodium_mg": 95.0,
       "is_core": false,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "011410",
@@ -7424,7 +8369,14 @@
       "sodium_mg": 97.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "019004",
@@ -7614,7 +8566,14 @@
       "sodium_mg": 5.0,
       "is_core": false,
       "icon_key": "cooked_rice",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011312",
@@ -7667,7 +8626,14 @@
       "sodium_mg": 11.5,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011317",
@@ -7684,7 +8650,14 @@
       "sodium_mg": 26.9,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011310",
@@ -7701,7 +8674,14 @@
       "sodium_mg": 60.9,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011306",
@@ -7718,7 +8698,14 @@
       "sodium_mg": 3.4,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011308",
@@ -7735,7 +8722,14 @@
       "sodium_mg": 9.7,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011311",
@@ -7752,7 +8746,14 @@
       "sodium_mg": 304.2,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "011503",
@@ -7786,7 +8787,14 @@
       "sodium_mg": 165.0,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "011405",
@@ -7803,7 +8811,14 @@
       "sodium_mg": 165.2,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 100,
+          "hint": "1个约100g"
+        }
+      ]
     },
     {
       "food_code": "012213",
@@ -7854,7 +8869,14 @@
       "sodium_mg": 22.6,
       "is_core": false,
       "icon_key": "potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "021108",
@@ -7888,7 +8910,14 @@
       "sodium_mg": 6.0,
       "is_core": false,
       "icon_key": "potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "021106",
@@ -7905,7 +8934,14 @@
       "sodium_mg": 3.0,
       "is_core": false,
       "icon_key": "potato",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "019001",
@@ -7939,7 +8975,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "steaming_bowl",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "012407",
@@ -8075,7 +9118,14 @@
       "sodium_mg": 20.6,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072011",
@@ -8094,7 +9144,14 @@
       "sodium_mg": 15.8,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072025",
@@ -8113,7 +9170,14 @@
       "sodium_mg": 145.1,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192003",
@@ -8132,7 +9196,14 @@
       "sodium_mg": 1.5,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "071006",
@@ -8149,7 +9220,14 @@
       "sodium_mg": 250.7,
       "is_core": false,
       "icon_key": "chestnut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "071026",
@@ -8168,7 +9246,14 @@
       "sodium_mg": 855.5,
       "is_core": false,
       "icon_key": "chestnut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "071017",
@@ -8185,7 +9270,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071015",
@@ -8202,7 +9294,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071018",
@@ -8219,7 +9318,14 @@
       "sodium_mg": 28.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071016",
@@ -8236,7 +9342,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071020",
@@ -8253,7 +9366,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071021",
@@ -8270,7 +9390,14 @@
       "sodium_mg": 339.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071035",
@@ -8287,7 +9414,14 @@
       "sodium_mg": 342.2,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071034",
@@ -8304,7 +9438,14 @@
       "sodium_mg": 195.8,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071019",
@@ -8321,7 +9462,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "071013",
@@ -8338,7 +9486,14 @@
       "sodium_mg": 10.1,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071012",
@@ -8355,7 +9510,14 @@
       "sodium_mg": 3.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071033",
@@ -8372,7 +9534,14 @@
       "sodium_mg": 666.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071011",
@@ -8389,7 +9558,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071027",
@@ -8408,7 +9584,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071028",
@@ -8427,7 +9610,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071029",
@@ -8446,7 +9636,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071030",
@@ -8465,7 +9662,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071031",
@@ -8484,7 +9688,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071032",
@@ -8501,7 +9712,14 @@
       "sodium_mg": 8.7,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071009",
@@ -8520,7 +9738,14 @@
       "sodium_mg": 8.5,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071010",
@@ -8539,7 +9764,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071008",
@@ -8558,7 +9790,14 @@
       "sodium_mg": 13.9,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071003",
@@ -8575,7 +9814,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "chestnut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "192013",
@@ -8592,7 +9838,14 @@
       "sodium_mg": 4.5,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192018",
@@ -8609,7 +9862,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192015",
@@ -8626,7 +9886,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "coconut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "071038",
@@ -8643,7 +9910,14 @@
       "sodium_mg": 153.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071024",
@@ -8660,7 +9934,14 @@
       "sodium_mg": 4.7,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071025",
@@ -8677,7 +9958,14 @@
       "sodium_mg": 153.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071037",
@@ -8694,7 +9982,14 @@
       "sodium_mg": 9.4,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071022",
@@ -8714,7 +10009,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071005",
@@ -8731,7 +10033,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "chestnut",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "192008",
@@ -8748,7 +10057,14 @@
       "sodium_mg": 10.5,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191001",
@@ -8765,7 +10081,14 @@
       "sodium_mg": 9.4,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191002",
@@ -8782,7 +10105,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191006",
@@ -8799,7 +10129,14 @@
       "sodium_mg": 138.5,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191007",
@@ -8816,7 +10153,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "071001",
@@ -8835,7 +10179,14 @@
       "sodium_mg": 17.5,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192005",
@@ -8852,7 +10203,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191004",
@@ -8869,7 +10227,14 @@
       "sodium_mg": 13.2,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "191005",
@@ -8886,7 +10251,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192006",
@@ -8903,7 +10275,14 @@
       "sodium_mg": 0.6,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072017",
@@ -8920,7 +10299,14 @@
       "sodium_mg": 8.3,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072019",
@@ -8939,7 +10325,14 @@
       "sodium_mg": 28.4,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072018",
@@ -8958,7 +10351,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072022",
@@ -8975,7 +10375,14 @@
       "sodium_mg": 207.8,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072005",
@@ -8992,7 +10399,14 @@
       "sodium_mg": 445.1,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072004",
@@ -9009,7 +10423,14 @@
       "sodium_mg": 3.6,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072003",
@@ -9026,7 +10447,14 @@
       "sodium_mg": 34.8,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072020",
@@ -9043,7 +10471,14 @@
       "sodium_mg": 79.4,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072021",
@@ -9060,7 +10495,14 @@
       "sodium_mg": 171.1,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072002",
@@ -9080,7 +10522,14 @@
       "sodium_mg": 3.7,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192002",
@@ -9097,7 +10546,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "teacup_without_handle",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072009",
@@ -9114,7 +10570,14 @@
       "sodium_mg": 5.1,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072010",
@@ -9131,7 +10594,14 @@
       "sodium_mg": 8.7,
       "is_core": false,
       "icon_key": "candy",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "071002",
@@ -9148,7 +10618,14 @@
       "sodium_mg": 11.5,
       "is_core": false,
       "icon_key": "pineapple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072008",
@@ -9165,7 +10642,14 @@
       "sodium_mg": 5.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192009",
@@ -9182,7 +10666,14 @@
       "sodium_mg": 2.8,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072007",
@@ -9199,7 +10690,14 @@
       "sodium_mg": 1322.0,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072024",
@@ -9216,7 +10714,14 @@
       "sodium_mg": 634.7,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072023",
@@ -9233,7 +10738,14 @@
       "sodium_mg": 604.3,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072006",
@@ -9250,7 +10762,14 @@
       "sodium_mg": 5.5,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "219038",
@@ -9267,7 +10786,14 @@
       "sodium_mg": 251.6,
       "is_core": false,
       "icon_key": "oyster",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "219015",
@@ -9284,7 +10810,14 @@
       "sodium_mg": 299.3,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "072014",
@@ -9301,7 +10834,14 @@
       "sodium_mg": 133.7,
       "is_core": false,
       "icon_key": "watermelon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072015",
@@ -9318,7 +10858,14 @@
       "sodium_mg": 9.4,
       "is_core": false,
       "icon_key": "watermelon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072013",
@@ -9335,7 +10882,14 @@
       "sodium_mg": 187.7,
       "is_core": false,
       "icon_key": "watermelon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "072026",
@@ -9354,7 +10908,14 @@
       "sodium_mg": 599.4,
       "is_core": false,
       "icon_key": "watermelon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "192004",
@@ -9371,7 +10932,14 @@
       "sodium_mg": 4.9,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192010",
@@ -9388,7 +10956,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "hot_pepper",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "071040",
@@ -9405,7 +10980,14 @@
       "sodium_mg": 215.6,
       "is_core": false,
       "icon_key": "peanuts",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
     },
     {
       "food_code": "191003",
@@ -9422,7 +11004,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "192012",
@@ -9439,7 +11028,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "butter",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
     },
     {
       "food_code": "219029",
@@ -9782,7 +11378,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061208",
@@ -9799,7 +11402,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065013",
@@ -9833,7 +11443,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065020",
@@ -9852,7 +11469,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "中等1个约120g"
+        }
+      ]
     },
     {
       "food_code": "061118",
@@ -9869,7 +11493,14 @@
       "sodium_mg": 0.6,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061204",
@@ -9886,7 +11517,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061228",
@@ -9903,7 +11541,14 @@
       "sodium_mg": 2.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062312",
@@ -9940,7 +11585,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061116",
@@ -9957,7 +11609,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061904",
@@ -10008,7 +11667,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066205",
@@ -10146,7 +11812,14 @@
       "sodium_mg": 2.1,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061209",
@@ -10163,7 +11836,14 @@
       "sodium_mg": 3.7,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063908",
@@ -10180,7 +11860,14 @@
       "sodium_mg": 5.5,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "063912",
@@ -10197,7 +11884,14 @@
       "sodium_mg": 10.0,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "062113",
@@ -10214,7 +11908,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "064210",
@@ -10248,7 +11949,14 @@
       "sodium_mg": 0.2,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062104",
@@ -10265,7 +11973,14 @@
       "sodium_mg": 1.8,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061104",
@@ -10282,7 +11997,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061212",
@@ -10299,7 +12021,14 @@
       "sodium_mg": 1.4,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062111",
@@ -10316,7 +12045,14 @@
       "sodium_mg": 0.5,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061213",
@@ -10333,7 +12069,14 @@
       "sodium_mg": 3.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065012",
@@ -10388,7 +12131,14 @@
       "sodium_mg": 1.5,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "062204",
@@ -10405,7 +12155,14 @@
       "sodium_mg": 2.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "062206",
@@ -10422,7 +12179,14 @@
       "sodium_mg": 40.4,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "062205",
@@ -10439,7 +12203,14 @@
       "sodium_mg": 22.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "065016",
@@ -10456,7 +12227,14 @@
       "sodium_mg": 1.4,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065015",
@@ -10646,7 +12424,14 @@
       "sodium_mg": 2.0,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062116",
@@ -10663,7 +12448,14 @@
       "sodium_mg": 2.7,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062105",
@@ -10680,7 +12472,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063901x",
@@ -10784,7 +12583,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061229",
@@ -10801,7 +12607,14 @@
       "sodium_mg": 2.1,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065025",
@@ -10835,7 +12648,14 @@
       "sodium_mg": 98.5,
       "is_core": false,
       "icon_key": "cherries",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065019",
@@ -10871,7 +12691,14 @@
       "sodium_mg": 0.8,
       "is_core": false,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "中等1个约120g"
+        }
+      ]
     },
     {
       "food_code": "064211",
@@ -11050,7 +12877,14 @@
       "sodium_mg": 3.3,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066102",
@@ -11084,7 +12918,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066101",
@@ -11118,7 +12959,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063202",
@@ -11135,7 +12983,14 @@
       "sodium_mg": 0.8,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063204",
@@ -11152,7 +13007,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063303",
@@ -11186,7 +13048,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "064202",
@@ -11220,7 +13089,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063106",
@@ -11237,7 +13113,14 @@
       "sodium_mg": 1.8,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "061226",
@@ -11254,7 +13137,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061109",
@@ -11271,7 +13161,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061105",
@@ -11288,7 +13185,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063911",
@@ -11305,7 +13209,14 @@
       "sodium_mg": 4.4,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "061107",
@@ -11322,7 +13233,14 @@
       "sodium_mg": 2.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061301",
@@ -11393,7 +13311,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063102",
@@ -11410,7 +13335,14 @@
       "sodium_mg": 1.5,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "061206",
@@ -11427,7 +13359,14 @@
       "sodium_mg": 3.4,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061106",
@@ -11444,7 +13383,14 @@
       "sodium_mg": 2.0,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065026",
@@ -11516,7 +13462,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061216",
@@ -11533,7 +13486,14 @@
       "sodium_mg": 0.9,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061214",
@@ -11550,7 +13510,14 @@
       "sodium_mg": 2.4,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061119",
@@ -11569,7 +13536,14 @@
       "sodium_mg": 6.2,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065024",
@@ -11620,7 +13594,14 @@
       "sodium_mg": 1.8,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065003",
@@ -11656,7 +13637,14 @@
       "sodium_mg": 19.1,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "064304",
@@ -11675,7 +13663,14 @@
       "sodium_mg": 4.1,
       "is_core": false,
       "icon_key": "tangerine",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "063103",
@@ -11692,7 +13687,14 @@
       "sodium_mg": 2.0,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "063105",
@@ -11709,7 +13711,14 @@
       "sodium_mg": 2.4,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "063104",
@@ -11726,7 +13735,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "grapes",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "062109",
@@ -11743,7 +13759,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065029",
@@ -11763,7 +13786,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061907",
@@ -11816,7 +13846,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "064206",
@@ -11918,7 +13955,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062309",
@@ -11952,7 +13996,14 @@
       "sodium_mg": 2.3,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061906",
@@ -12020,7 +14071,14 @@
       "sodium_mg": 8.5,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "063905",
@@ -12056,7 +14114,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066105",
@@ -12090,7 +14155,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061207",
@@ -12107,7 +14179,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061203",
@@ -12124,7 +14203,14 @@
       "sodium_mg": 3.2,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061222",
@@ -12141,7 +14227,14 @@
       "sodium_mg": 1.4,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061221",
@@ -12158,7 +14251,14 @@
       "sodium_mg": 0.6,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061113",
@@ -12175,7 +14275,14 @@
       "sodium_mg": 1.3,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061905",
@@ -12209,7 +14316,14 @@
       "sodium_mg": 0.8,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061115",
@@ -12226,7 +14340,14 @@
       "sodium_mg": 2.6,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "065031",
@@ -12245,7 +14366,14 @@
       "sodium_mg": 3.2,
       "is_core": false,
       "icon_key": "banana",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 100,
+          "hint": "中等1根去皮约100g"
+        }
+      ]
     },
     {
       "food_code": "065032",
@@ -12264,7 +14392,14 @@
       "sodium_mg": 3.1,
       "is_core": false,
       "icon_key": "banana",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 100,
+          "hint": "中等1根去皮约100g"
+        }
+      ]
     },
     {
       "food_code": "061211",
@@ -12281,7 +14416,14 @@
       "sodium_mg": 3.3,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062103",
@@ -12298,7 +14440,14 @@
       "sodium_mg": 0.7,
       "is_core": false,
       "icon_key": "peach",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061227",
@@ -12315,7 +14464,14 @@
       "sodium_mg": 10.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061223",
@@ -12332,7 +14488,14 @@
       "sodium_mg": 1.0,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061224",
@@ -12349,7 +14512,14 @@
       "sodium_mg": 1.5,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "061205",
@@ -12366,7 +14536,14 @@
       "sodium_mg": 1.7,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066107",
@@ -12400,7 +14577,14 @@
       "sodium_mg": 0.6,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "066104",
@@ -12451,7 +14635,14 @@
       "sodium_mg": 0.8,
       "is_core": false,
       "icon_key": "red_apple",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "062307",
@@ -12574,7 +14765,14 @@
       "sodium_mg": 898.6,
       "is_core": false,
       "icon_key": "sandwich",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "1个约180g"
+        }
+      ]
     },
     {
       "food_code": "122105",
@@ -13493,7 +15691,14 @@
       "sodium_mg": 1477.9,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "124112",
@@ -13720,7 +15925,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "121216",
@@ -14441,7 +16653,14 @@
       "sodium_mg": 105.1,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 65,
+          "hint": "1个约65g"
+        }
+      ]
     },
     {
       "food_code": "121118",
@@ -14566,7 +16785,14 @@
       "sodium_mg": 771.2,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081425",
@@ -14583,7 +16809,14 @@
       "sodium_mg": 1119.5,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081422",
@@ -14600,7 +16833,14 @@
       "sodium_mg": 373.4,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081416",
@@ -14617,7 +16857,14 @@
       "sodium_mg": 648.2,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081415",
@@ -14634,7 +16881,14 @@
       "sodium_mg": 682.2,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081427",
@@ -14719,7 +16973,14 @@
       "sodium_mg": 168.4,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "094301",
@@ -14736,7 +16997,14 @@
       "sodium_mg": 1071.0,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "091303",
@@ -16426,7 +18694,14 @@
       "sodium_mg": 251.4,
       "is_core": false,
       "icon_key": "pot_of_food",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "091305",
@@ -16443,7 +18718,14 @@
       "sodium_mg": 201.2,
       "is_core": false,
       "icon_key": "pot_of_food",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "124109",
@@ -17853,7 +20135,14 @@
       "sodium_mg": 353.0,
       "is_core": false,
       "icon_key": "cooking",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111207",
@@ -17870,7 +20159,14 @@
       "sodium_mg": 110.0,
       "is_core": false,
       "icon_key": "cooking",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "081412",
@@ -18994,7 +21290,14 @@
       "sodium_mg": 2309.2,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "081414",
@@ -19011,7 +21314,14 @@
       "sodium_mg": 874.3,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "根",
+          "grams": 50,
+          "hint": "1根约50g"
+        }
+      ]
     },
     {
       "food_code": "085201",
@@ -20138,7 +22448,14 @@
       "sodium_mg": 480.0,
       "is_core": false,
       "icon_key": "fish",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "121421",
@@ -20155,7 +22472,14 @@
       "sodium_mg": 340.0,
       "is_core": false,
       "icon_key": "fish",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "块",
+          "grams": 150,
+          "hint": "1块约150g"
+        }
+      ]
     },
     {
       "food_code": "121408",
@@ -20409,7 +22733,14 @@
       "sodium_mg": 165.1,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 33,
+          "hint": "1个蛋白约33g"
+        }
+      ]
     },
     {
       "food_code": "111201",
@@ -20428,7 +22759,14 @@
       "sodium_mg": 393.2,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111202",
@@ -20445,7 +22783,14 @@
       "sodium_mg": 89.8,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 17,
+          "hint": "1个蛋黄约17g"
+        }
+      ]
     },
     {
       "food_code": "111108",
@@ -20462,7 +22807,14 @@
       "sodium_mg": 57.2,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 17,
+          "hint": "1个蛋黄约17g"
+        }
+      ]
     },
     {
       "food_code": "111111",
@@ -20481,7 +22833,14 @@
       "sodium_mg": 106.7,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111104",
@@ -20500,7 +22859,14 @@
       "sodium_mg": 174.0,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111204",
@@ -20519,7 +22885,14 @@
       "sodium_mg": 130.0,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111102",
@@ -20539,7 +22912,14 @@
       "sodium_mg": 94.7,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111109",
@@ -20558,7 +22938,14 @@
       "sodium_mg": 125.7,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "111110",
@@ -20577,7 +22964,14 @@
       "sodium_mg": 119.2,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "091204",
@@ -20902,7 +23296,14 @@
       "sodium_mg": 71.2,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 65,
+          "hint": "1个约65g"
+        }
+      ]
     },
     {
       "food_code": "112103",
@@ -20919,7 +23320,14 @@
       "sodium_mg": 30.1,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 17,
+          "hint": "1个蛋黄约17g"
+        }
+      ]
     },
     {
       "food_code": "112203",
@@ -20936,7 +23344,14 @@
       "sodium_mg": 1131.0,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 65,
+          "hint": "1个约65g"
+        }
+      ]
     },
     {
       "food_code": "112202",
@@ -20953,7 +23368,14 @@
       "sodium_mg": 2706.1,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 65,
+          "hint": "1个约65g"
+        }
+      ]
     },
     {
       "food_code": "092208",
@@ -21106,7 +23528,14 @@
       "sodium_mg": 90.6,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "113102",
@@ -21123,7 +23552,14 @@
       "sodium_mg": 77.3,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "113103",
@@ -21140,7 +23576,14 @@
       "sodium_mg": 24.4,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 17,
+          "hint": "1个蛋黄约17g"
+        }
+      ]
     },
     {
       "food_code": "113104",
@@ -21157,7 +23600,14 @@
       "sodium_mg": 45.0,
       "is_core": false,
       "icon_key": "cut_of_meat",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
     },
     {
       "food_code": "093203",
@@ -21208,7 +23658,14 @@
       "sodium_mg": 711.5,
       "is_core": false,
       "icon_key": "egg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 10,
+          "hint": "1个约10g"
+        }
+      ]
     },
     {
       "food_code": "089006",
@@ -22721,7 +25178,14 @@
       "sodium_mg": 300.0,
       "is_core": false,
       "icon_key": "pear",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "048065",
@@ -22849,7 +25313,14 @@
       "sodium_mg": 10.0,
       "is_core": false,
       "icon_key": "cherries",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "041115",
@@ -22866,7 +25337,14 @@
       "sodium_mg": 82.6,
       "is_core": false,
       "icon_key": "cherries",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "045328",
@@ -22883,7 +25361,14 @@
       "sodium_mg": 111.3,
       "is_core": false,
       "icon_key": "cherries",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 180,
+          "hint": "中等1个约180g"
+        }
+      ]
     },
     {
       "food_code": "048052",
@@ -22975,7 +25460,14 @@
       "sodium_mg": 28.0,
       "is_core": false,
       "icon_key": "pot_of_food",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "048044",
@@ -23632,7 +26124,14 @@
       "sodium_mg": 445.2,
       "is_core": false,
       "icon_key": "leafy_green",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "043106",
@@ -24220,7 +26719,14 @@
       "sodium_mg": 44.0,
       "is_core": false,
       "icon_key": "leafy_green",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
     },
     {
       "food_code": "044207",
@@ -26493,7 +28999,14 @@
       "sodium_mg": 43.4,
       "is_core": false,
       "icon_key": "leafy_green",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "051022",
@@ -26510,7 +29023,14 @@
       "sodium_mg": 21.0,
       "is_core": false,
       "icon_key": "leafy_green",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 80,
+          "hint": "1个约80g"
+        }
+      ]
     },
     {
       "food_code": "048055",
@@ -26788,7 +29308,14 @@
       "sodium_mg": 68.2,
       "is_core": false,
       "icon_key": "poultry_leg",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "1个约120g"
+        }
+      ]
     },
     {
       "food_code": "048058",
@@ -27327,7 +29854,14 @@
       "sodium_mg": 378.5,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102152",
@@ -27344,7 +29878,14 @@
       "sodium_mg": 406.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102153",
@@ -27361,7 +29902,14 @@
       "sodium_mg": 350.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102151",
@@ -27378,7 +29926,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102301x",
@@ -27820,7 +30375,14 @@
       "sodium_mg": 260.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102107",
@@ -27837,7 +30399,14 @@
       "sodium_mg": 220.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102201",
@@ -27854,7 +30423,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102101",
@@ -27871,7 +30447,14 @@
       "sodium_mg": 567.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102126",
@@ -27888,7 +30471,14 @@
       "sodium_mg": 280.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102125",
@@ -27905,7 +30495,14 @@
       "sodium_mg": 500.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102104",
@@ -27922,7 +30519,14 @@
       "sodium_mg": 247.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102105",
@@ -27939,7 +30543,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102127",
@@ -27956,7 +30567,14 @@
       "sodium_mg": 350.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102128",
@@ -27973,7 +30591,14 @@
       "sodium_mg": 390.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "102130x",
@@ -28792,7 +31417,14 @@
       "sodium_mg": 2.3,
       "is_core": false,
       "icon_key": "bowl_with_spoon",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "碗",
+          "grams": 250,
+          "hint": "1碗约250g"
+        }
+      ]
     },
     {
       "food_code": "039101",
@@ -29140,7 +31772,14 @@
       "sodium_mg": 27.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101152",
@@ -29157,7 +31796,14 @@
       "sodium_mg": 279.5,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101154",
@@ -29174,7 +31820,14 @@
       "sodium_mg": 91.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101160",
@@ -29191,7 +31844,14 @@
       "sodium_mg": 91.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101157",
@@ -29208,7 +31868,14 @@
       "sodium_mg": 18.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101158",
@@ -29225,7 +31892,14 @@
       "sodium_mg": 41.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101156",
@@ -29242,7 +31916,14 @@
       "sodium_mg": 108.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101153",
@@ -29259,7 +31940,14 @@
       "sodium_mg": 26.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101155",
@@ -29276,7 +31964,14 @@
       "sodium_mg": 35.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101108",
@@ -29293,7 +31988,14 @@
       "sodium_mg": 35.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101126",
@@ -29310,7 +32012,14 @@
       "sodium_mg": 18.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101106",
@@ -29327,7 +32036,14 @@
       "sodium_mg": 38.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101114",
@@ -29344,7 +32060,14 @@
       "sodium_mg": 49.5,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101149",
@@ -29361,7 +32084,14 @@
       "sodium_mg": 23.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101150",
@@ -29378,7 +32108,14 @@
       "sodium_mg": 14.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101131",
@@ -29395,7 +32132,14 @@
       "sodium_mg": 20.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101105",
@@ -29412,7 +32156,14 @@
       "sodium_mg": 24.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101130",
@@ -29429,7 +32180,14 @@
       "sodium_mg": 30.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101141",
@@ -29446,7 +32204,14 @@
       "sodium_mg": 17.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101145",
@@ -29463,7 +32228,14 @@
       "sodium_mg": 190.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101142",
@@ -29480,7 +32252,14 @@
       "sodium_mg": 26.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101109",
@@ -29497,7 +32276,14 @@
       "sodium_mg": 292.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101143",
@@ -29514,7 +32300,14 @@
       "sodium_mg": 183.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101107",
@@ -29531,7 +32324,14 @@
       "sodium_mg": 68.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101113",
@@ -29548,7 +32348,14 @@
       "sodium_mg": 62.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101132",
@@ -29565,7 +32372,14 @@
       "sodium_mg": 185.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101127",
@@ -29582,7 +32396,14 @@
       "sodium_mg": 16.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101104",
@@ -29599,7 +32420,14 @@
       "sodium_mg": 45.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101128",
@@ -29616,7 +32444,14 @@
       "sodium_mg": 19.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101151",
@@ -29633,7 +32468,14 @@
       "sodium_mg": 91.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101112",
@@ -29650,7 +32492,14 @@
       "sodium_mg": 46.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101148",
@@ -29667,7 +32516,14 @@
       "sodium_mg": 31.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101147",
@@ -29684,7 +32540,14 @@
       "sodium_mg": 32.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101139",
@@ -29701,7 +32564,14 @@
       "sodium_mg": 111.5,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101124",
@@ -29718,7 +32588,14 @@
       "sodium_mg": 23.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101129",
@@ -29735,7 +32612,14 @@
       "sodium_mg": 93.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101125",
@@ -29752,7 +32636,14 @@
       "sodium_mg": 92.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101123",
@@ -29769,7 +32660,14 @@
       "sodium_mg": 20.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101122",
@@ -29786,7 +32684,14 @@
       "sodium_mg": 21.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101146",
@@ -29803,7 +32708,14 @@
       "sodium_mg": 93.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101140",
@@ -29820,7 +32732,14 @@
       "sodium_mg": 19.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101102",
@@ -29837,7 +32756,14 @@
       "sodium_mg": 40.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101133",
@@ -29854,7 +32780,14 @@
       "sodium_mg": 25.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101111",
@@ -29871,7 +32804,14 @@
       "sodium_mg": 48.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101138",
@@ -29888,7 +32828,14 @@
       "sodium_mg": 40.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101137",
@@ -29905,7 +32852,14 @@
       "sodium_mg": 18.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101144",
@@ -29922,7 +32876,14 @@
       "sodium_mg": 24.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101134",
@@ -29939,7 +32900,14 @@
       "sodium_mg": 179.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101136",
@@ -29956,7 +32924,14 @@
       "sodium_mg": 22.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101135",
@@ -29973,7 +32948,14 @@
       "sodium_mg": 193.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101110",
@@ -29990,7 +32972,14 @@
       "sodium_mg": 41.5,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101163",
@@ -30007,7 +32996,14 @@
       "sodium_mg": 36.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101161",
@@ -30024,7 +33020,14 @@
       "sodium_mg": 117.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101164",
@@ -30041,7 +33044,14 @@
       "sodium_mg": 200.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101165",
@@ -30058,7 +33068,14 @@
       "sodium_mg": 92.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101162",
@@ -30075,7 +33092,14 @@
       "sodium_mg": 188.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "032102",
@@ -30417,7 +33441,14 @@
       "sodium_mg": 129.0,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 30,
+          "hint": "1平勺约30g"
+        }
+      ]
     },
     {
       "food_code": "101183",
@@ -30451,7 +33482,14 @@
       "sodium_mg": 35.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101181",
@@ -30485,7 +33523,14 @@
       "sodium_mg": 17.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101180",
@@ -30536,7 +33581,14 @@
       "sodium_mg": 154.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101170",
@@ -30570,7 +33622,14 @@
       "sodium_mg": 193.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101169",
@@ -30638,7 +33697,14 @@
       "sodium_mg": 21.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101177",
@@ -30655,7 +33721,14 @@
       "sodium_mg": 22.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101175",
@@ -30672,7 +33745,14 @@
       "sodium_mg": 22.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101167",
@@ -30689,7 +33769,14 @@
       "sodium_mg": 28.3,
       "is_core": false,
       "icon_key": "strawberry",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     },
     {
       "food_code": "101172",
@@ -30706,7 +33793,14 @@
       "sodium_mg": 25.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101173",
@@ -30723,7 +33817,14 @@
       "sodium_mg": 90.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101171",
@@ -30740,7 +33841,14 @@
       "sodium_mg": 158.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101186",
@@ -30757,7 +33865,14 @@
       "sodium_mg": 28.9,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101185",
@@ -30774,7 +33889,14 @@
       "sodium_mg": 23.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031402",
@@ -30793,7 +33915,14 @@
       "sodium_mg": 3.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031207",
@@ -30810,7 +33939,14 @@
       "sodium_mg": 151.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031208",
@@ -30827,7 +33963,14 @@
       "sodium_mg": 99.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031206",
@@ -30844,7 +33987,14 @@
       "sodium_mg": 221.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031403",
@@ -30878,7 +34028,14 @@
       "sodium_mg": 26.4,
       "is_core": false,
       "icon_key": "beverage_box",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031406",
@@ -30895,7 +34052,14 @@
       "sodium_mg": null,
       "is_core": false,
       "icon_key": "beverage_box",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "031519",
@@ -31339,7 +34503,14 @@
       "sodium_mg": 32.5,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "104020",
@@ -31356,7 +34527,14 @@
       "sodium_mg": 248.0,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "104021",
@@ -31373,7 +34551,14 @@
       "sodium_mg": 383.0,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "104022",
@@ -31390,7 +34575,14 @@
       "sodium_mg": 1933.0,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "104024",
@@ -31407,7 +34599,14 @@
       "sodium_mg": 108.0,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "104023",
@@ -31424,7 +34623,14 @@
       "sodium_mg": 80.7,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103004",
@@ -31443,7 +34649,14 @@
       "sodium_mg": 13.0,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103015",
@@ -31462,7 +34675,14 @@
       "sodium_mg": 35.8,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103012",
@@ -31481,7 +34701,14 @@
       "sodium_mg": 34.5,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103009",
@@ -31500,7 +34727,14 @@
       "sodium_mg": 37.8,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103013",
@@ -31519,7 +34753,14 @@
       "sodium_mg": 30.5,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103010",
@@ -31538,7 +34779,14 @@
       "sodium_mg": 26.9,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103011",
@@ -31557,7 +34805,14 @@
       "sodium_mg": 26.1,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103014",
@@ -31576,7 +34831,14 @@
       "sodium_mg": 27.8,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103005",
@@ -31595,7 +34857,14 @@
       "sodium_mg": 32.5,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103008",
@@ -31614,7 +34883,14 @@
       "sodium_mg": 53.8,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103006",
@@ -31633,7 +34909,14 @@
       "sodium_mg": 2.6,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103003",
@@ -31652,7 +34935,14 @@
       "sodium_mg": 27.7,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "103007",
@@ -31671,7 +34961,14 @@
       "sodium_mg": 69.6,
       "is_core": false,
       "icon_key": "custard",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "杯",
+          "grams": 150,
+          "hint": "1小杯约150g"
+        }
+      ]
     },
     {
       "food_code": "031404",
@@ -31688,7 +34985,14 @@
       "sodium_mg": 18.6,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "104009",
@@ -31877,7 +35181,14 @@
       "sodium_mg": 120.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101193",
@@ -31894,7 +35205,14 @@
       "sodium_mg": 101.3,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101187",
@@ -31911,7 +35229,14 @@
       "sodium_mg": 106.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101189",
@@ -31928,7 +35253,14 @@
       "sodium_mg": 192.4,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101192",
@@ -31945,7 +35277,14 @@
       "sodium_mg": 108.2,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101191",
@@ -31962,7 +35301,14 @@
       "sodium_mg": 108.7,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101190",
@@ -31979,7 +35325,14 @@
       "sodium_mg": 34.8,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101188",
@@ -31996,7 +35349,14 @@
       "sodium_mg": 190.1,
       "is_core": false,
       "icon_key": "glass_of_milk",
-      "source": "cn_v6"
+      "source": "cn_v6",
+      "servings": [
+        {
+          "unit": "盒",
+          "grams": 250,
+          "hint": "1盒约250ml"
+        }
+      ]
     },
     {
       "food_code": "101401",
@@ -32152,6 +35512,280 @@
       "is_core": false,
       "icon_key": "peanuts",
       "source": "cn_v6"
+    },
+    {
+      "food_code": "C136",
+      "name_zh": "蓝莓",
+      "aliases": [
+        "新鲜蓝莓",
+        "蓝莓果"
+      ],
+      "category": "水果",
+      "cook_state": "raw",
+      "kcal": 57.0,
+      "protein_g": 0.7,
+      "carb_g": 14.5,
+      "fat_g": 0.3,
+      "fiber_g": 2.4,
+      "gi": 53,
+      "sodium_mg": 1.0,
+      "is_core": true,
+      "icon_key": "blueberries",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
+    },
+    {
+      "food_code": "C137",
+      "name_zh": "牛油果",
+      "aliases": [
+        "鳄梨",
+        "酪梨"
+      ],
+      "category": "水果",
+      "cook_state": "raw",
+      "kcal": 160.0,
+      "protein_g": 2.0,
+      "carb_g": 8.5,
+      "fat_g": 14.7,
+      "fiber_g": 6.7,
+      "gi": 15,
+      "sodium_mg": 7.0,
+      "is_core": true,
+      "icon_key": "avocado",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 120,
+          "hint": "中等1个约120g"
+        }
+      ]
+    },
+    {
+      "food_code": "C138",
+      "name_zh": "水煮鸡蛋",
+      "aliases": [
+        "水煮蛋",
+        "煮鸡蛋",
+        "白煮蛋"
+      ],
+      "category": "肉蛋水产",
+      "cook_state": "cooked",
+      "kcal": 144.0,
+      "protein_g": 12.6,
+      "carb_g": 1.1,
+      "fat_g": 9.5,
+      "fiber_g": 0.0,
+      "gi": 30,
+      "sodium_mg": 124.0,
+      "is_core": true,
+      "icon_key": "egg",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 50,
+          "hint": "中等1个约50g"
+        }
+      ]
+    },
+    {
+      "food_code": "C139",
+      "name_zh": "即食燕麦片",
+      "aliases": [
+        "燕麦片",
+        "生燕麦",
+        "快熟燕麦"
+      ],
+      "category": "主食谷薯",
+      "cook_state": "ready",
+      "kcal": 376.0,
+      "protein_g": 13.5,
+      "carb_g": 67.0,
+      "fat_g": 6.8,
+      "fiber_g": 10.1,
+      "gi": 55,
+      "sodium_mg": 4.0,
+      "is_core": true,
+      "icon_key": "bowl_with_spoon",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 20,
+          "hint": "1大勺约20g"
+        }
+      ]
+    },
+    {
+      "food_code": "C140",
+      "name_zh": "奇亚籽",
+      "aliases": [
+        "鼠尾草籽"
+      ],
+      "category": "坚果油脂",
+      "cook_state": "ready",
+      "kcal": 486.0,
+      "protein_g": 16.5,
+      "carb_g": 42.1,
+      "fat_g": 30.7,
+      "fiber_g": 34.4,
+      "gi": 30,
+      "sodium_mg": 16.0,
+      "is_core": true,
+      "icon_key": "peanuts",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
+    },
+    {
+      "food_code": "C141",
+      "name_zh": "花生酱（无糖）",
+      "aliases": [
+        "花生酱",
+        "纯花生酱",
+        "无糖花生酱"
+      ],
+      "category": "坚果油脂",
+      "cook_state": "ready",
+      "kcal": 588.0,
+      "protein_g": 25.0,
+      "carb_g": 20.0,
+      "fat_g": 50.0,
+      "fiber_g": 6.0,
+      "gi": 14,
+      "sodium_mg": 17.0,
+      "is_core": true,
+      "icon_key": "butter",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "勺",
+          "grams": 10,
+          "hint": "1汤匙约10g"
+        }
+      ]
+    },
+    {
+      "food_code": "C142",
+      "name_zh": "紫薯（蒸）",
+      "aliases": [
+        "紫薯",
+        "蒸紫薯"
+      ],
+      "category": "主食谷薯",
+      "cook_state": "cooked",
+      "kcal": 82.0,
+      "protein_g": 1.5,
+      "carb_g": 19.0,
+      "fat_g": 0.2,
+      "fiber_g": 2.6,
+      "gi": 54,
+      "sodium_mg": 24.0,
+      "is_core": true,
+      "icon_key": "roasted_sweet_potato",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "个",
+          "grams": 150,
+          "hint": "中等1个约150g"
+        }
+      ]
+    },
+    {
+      "food_code": "C143",
+      "name_zh": "巴旦木（原味）",
+      "aliases": [
+        "巴旦木",
+        "扁桃仁",
+        "美国大杏仁"
+      ],
+      "category": "坚果油脂",
+      "cook_state": "ready",
+      "kcal": 579.0,
+      "protein_g": 21.2,
+      "carb_g": 21.6,
+      "fat_g": 49.9,
+      "fiber_g": 12.5,
+      "gi": 15,
+      "sodium_mg": 1.0,
+      "is_core": true,
+      "icon_key": "peanuts",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 15,
+          "hint": "1小把约15g"
+        }
+      ]
+    },
+    {
+      "food_code": "C144",
+      "name_zh": "圣女果",
+      "aliases": [
+        "小番茄",
+        "樱桃番茄",
+        "千禧果"
+      ],
+      "category": "水果",
+      "cook_state": "raw",
+      "kcal": 22.0,
+      "protein_g": 0.9,
+      "carb_g": 4.5,
+      "fat_g": 0.2,
+      "fiber_g": 1.2,
+      "gi": 15,
+      "sodium_mg": 5.0,
+      "is_core": true,
+      "icon_key": "tomato",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
+    },
+    {
+      "food_code": "C145",
+      "name_zh": "车厘子",
+      "aliases": [
+        "大樱桃",
+        "樱桃"
+      ],
+      "category": "水果",
+      "cook_state": "raw",
+      "kcal": 63.0,
+      "protein_g": 1.1,
+      "carb_g": 16.0,
+      "fat_g": 0.2,
+      "fiber_g": 2.1,
+      "gi": 22,
+      "sodium_mg": 0.0,
+      "is_core": true,
+      "icon_key": "cherries",
+      "source": "custom_core",
+      "servings": [
+        {
+          "unit": "把",
+          "grams": 50,
+          "hint": "1小把约50g"
+        }
+      ]
     }
   ]
 }

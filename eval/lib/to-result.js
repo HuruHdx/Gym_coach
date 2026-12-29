@@ -47,6 +47,75 @@ function hasDraftStructFields(items) {
   );
 }
 
+const MEAL_LABELS = {
+  breakfast: '早餐',
+  lunch: '午餐',
+  dinner: '晚餐',
+  snack: '加餐',
+};
+
+function formatOffsetTag(rawOffset) {
+  const n = Number(rawOffset || 0);
+  if (!Number.isFinite(n) || n === 0) return '';
+  if (n === -1) return ' [昨日 offset=-1]';
+  if (n === 1) return ' [明日 offset=1]';
+  return ` [offset=${n}]`;
+}
+
+function formatNutritionItem(it, cardMealType = '') {
+  if (!it || typeof it !== 'object') return '';
+  const meta = it.meta && typeof it.meta === 'object' ? it.meta : {};
+  const name = String(it.food_name || it.title || meta.food_name || '').trim();
+  if (!name) return '';
+  const mtRaw = String(it.meal_type || meta.meal_type || cardMealType || '').trim();
+  const mtLabel = MEAL_LABELS[mtRaw] || mtRaw;
+  const grams = it.grams != null ? it.grams : meta.grams;
+  const kcal = it.kcal != null ? it.kcal : meta.kcal;
+  const p = it.protein_g != null ? it.protein_g : meta.protein_g;
+  const est = Boolean(it.is_estimated ?? meta.is_estimated);
+  const bits = [];
+  if (grams != null && grams !== '') bits.push(`${Math.round(Number(grams) * 10) / 10}g`);
+  if (kcal != null && kcal !== '') bits.push(`${Math.round(Number(kcal))}kcal`);
+  if (p != null && p !== '') bits.push(`蛋${Math.round(Number(p) * 10) / 10}g`);
+  if (est) bits.push('约估');
+  const prefix = mtLabel ? `${mtLabel}·` : '';
+  return bits.length ? `${prefix}${name}(${bits.join(' ')})` : `${prefix}${name}`;
+}
+
+function formatNutritionCardTotals(card, items) {
+  const meta = (card && card.meta && typeof card.meta === 'object') ? card.meta : {};
+  let kcal = Number(card.total_kcal ?? meta.total_kcal);
+  let p = Number(card.total_protein_g ?? meta.total_protein_g);
+  if (!Number.isFinite(kcal) && items.length) {
+    let sumK = 0;
+    let hasK = false;
+    for (const it of items) {
+      const k = Number(it.kcal ?? (it.meta && it.meta.kcal));
+      if (Number.isFinite(k)) {
+        sumK += k;
+        hasK = true;
+      }
+    }
+    if (hasK) kcal = sumK;
+  }
+  if (!Number.isFinite(p) && items.length) {
+    let sumP = 0;
+    let hasP = false;
+    for (const it of items) {
+      const v = Number(it.protein_g ?? (it.meta && it.meta.protein_g));
+      if (Number.isFinite(v)) {
+        sumP += v;
+        hasP = true;
+      }
+    }
+    if (hasP) p = sumP;
+  }
+  const parts = [];
+  if (Number.isFinite(kcal)) parts.push(`共${Math.round(kcal)}kcal`);
+  if (Number.isFinite(p)) parts.push(`蛋白${Math.round(p * 10) / 10}g`);
+  return parts.length ? ` [${parts.join('·')}]` : '';
+}
+
 function toResult(data, options = {}) {
   const body = data || {};
   const mode = options.mode || null;
@@ -58,6 +127,11 @@ function toResult(data, options = {}) {
       const ctype = card.card_type || 'training_draft';
       const title = card.title ? `《${card.title}》` : '';
       const items = Array.isArray(card.items) ? card.items : [];
+      const rawOffset =
+        card.target_date_offset != null
+          ? card.target_date_offset
+          : card.meta && card.meta.target_date_offset;
+      const offset = formatOffsetTag(rawOffset);
       if (ctype === 'exercise_ref') {
         const names = items
           .map((it) => `${it.title}${it.exercise_id ? `(id=${it.exercise_id}${it.has_video ? '·含视频' : ''})` : ''}`)
@@ -68,13 +142,19 @@ function toResult(data, options = {}) {
         const names = items.map((it) => it.title).filter(Boolean).join('、');
         return `[附荐计划卡] ${title}${names ? '：' + names : ''}`;
       }
+      if (ctype === 'meal_draft' || ctype === 'meal_plan') {
+        const tag = ctype === 'meal_draft' ? '[附记餐确认卡]' : '[附餐食搭配卡]';
+        const cardMt = String(card.meal_type || (card.meta && card.meta.meal_type) || '').trim();
+        const names = items.map((it) => formatNutritionItem(it, cardMt)).filter(Boolean).join('、');
+        const cnt = card.item_count || items.length;
+        const totals = formatNutritionCardTotals(card, items);
+        const logDate = card.log_date || (card.meta && card.meta.log_date);
+        const dateTag = offset || (logDate ? ` [date=${logDate}]` : '');
+        return `${tag} ${title}${dateTag}${totals}(${cnt}项)${names ? '：' + names : ''}`;
+      }
       const withStruct = hasDraftStructFields(items);
       const names = items.map((it) => formatDraftItem(it, withStruct)).filter(Boolean).join('、');
       const cnt = card.item_count || items.length;
-      const offset =
-        card.meta && card.meta.target_date_offset
-          ? ` [明日 offset=${card.meta.target_date_offset}]`
-          : '';
       return `[附训练草稿卡] ${title}${offset}(${cnt}项)${names ? '：' + names : ''}`;
     })
     .join('\n');

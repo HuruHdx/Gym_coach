@@ -1,10 +1,11 @@
-"""计划模板：列表 / 详情 / 按板块展开成今日草稿。"""
+"""计划模板：列表 / 详情 / 按板块展开成今日草稿；用户自建「我的计划」CRUD。"""
 
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import or_
@@ -145,6 +146,38 @@ def _scene_tag_of(session: Session, tpl: PlanTemplate, block_count: int | None =
     return "热门计划"
 
 
+def _is_custom_plan(tpl: PlanTemplate) -> bool:
+    return getattr(tpl, "owner_user_id", None) is not None
+
+
+def _require_visible_plan(session: Session, plan_id: str) -> PlanTemplate:
+    """官方已发布可看；个人计划仅 owner 本人可见。跨用户一律 404（防 IDOR）。"""
+    tpl = session.get(PlanTemplate, plan_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    owner = getattr(tpl, "owner_user_id", None)
+    if owner is None:
+        if not tpl.is_published:
+            raise HTTPException(status_code=404, detail="计划不存在或未发布")
+        return tpl
+    uid = current_user_id()
+    if uid is None or int(owner) != int(uid):
+        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    return tpl
+
+
+def _require_owned_custom_plan(session: Session, plan_id: str) -> PlanTemplate:
+    """个人计划写操作：必须归属当前用户。"""
+    uid = current_user_id()
+    if uid is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    tpl = session.get(PlanTemplate, plan_id)
+    owner = getattr(tpl, "owner_user_id", None) if tpl else None
+    if not tpl or owner is None or int(owner) != int(uid):
+        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    return tpl
+
+
 def _template_card(
     session: Session, tpl: PlanTemplate, *, block_count: int | None = None
 ) -> dict[str, Any]:
@@ -170,6 +203,7 @@ def _template_card(
         "cover_url": tpl.cover_url,
         "description": tpl.description,
         "is_published": tpl.is_published,
+        "is_custom": _is_custom_plan(tpl),
         "sort_order": tpl.sort_order,
     }
 
@@ -181,13 +215,31 @@ def list_published_plans(
     scene_tag: str | None = None,
     muscle: str | None = None,
     level: str | None = None,
+    scope: Literal["official", "mine"] = "official",
+    where_extra: tuple[Any, ...] | list[Any] | None = None,
 ) -> list[dict[str, Any]]:
     q = select(PlanTemplate).where(PlanTemplate.is_published == True)  # noqa: E712
+    if scope == "mine":
+        uid = current_user_id()
+        if uid is None:
+            return []
+        q = q.where(PlanTemplate.owner_user_id == int(uid))
+    else:
+        # 官方模板：owner_user_id IS NULL（个人计划不进默认列表）
+        q = q.where(PlanTemplate.owner_user_id.is_(None))
+    if where_extra:
+        for clause in where_extra:
+            if clause is not None:
+                q = q.where(clause)
     if template_type in ("framework", "fixed"):
         q = q.where(PlanTemplate.template_type == template_type)
     if level:
         q = q.where(PlanTemplate.level == level)
-    rows = list(session.exec(q.order_by(col(PlanTemplate.sort_order), col(PlanTemplate.id))).all())
+    if scope == "mine":
+        order = (col(PlanTemplate.updated_at).desc(), col(PlanTemplate.id))
+    else:
+        order = (col(PlanTemplate.sort_order), col(PlanTemplate.id))
+    rows = list(session.exec(q.order_by(*order)).all())
     out: list[dict[str, Any]] = []
     for tpl in rows:
         if muscle:
@@ -211,9 +263,7 @@ def list_published_plans(
 
 def get_plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     """详情预览：空槽位当场按部位+角色配好动作名，不把「槽位·主项」甩给用户。"""
-    tpl = session.get(PlanTemplate, plan_id)
-    if not tpl or not tpl.is_published:
-        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    tpl = _require_visible_plan(session, plan_id)
     detail = _template_card(session, tpl)
     profile = get_current_profile(session)
     injuries = _as_str_list(getattr(profile, "injuries", None)) if profile else []
@@ -326,9 +376,10 @@ def get_plan_exercise_public(session: Session, row_id: int) -> dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail="动作不存在")
     block = session.get(PlanBlock, row.block_id)
-    tpl = session.get(PlanTemplate, block.template_id) if block else None
-    if not block or not tpl or not tpl.is_published:
+    if not block:
         raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    # 可见性与详情同口径（个人计划防 IDOR）
+    _require_visible_plan(session, block.template_id)
     return {
         "id": row.id,
         "exercise_id": row.exercise_id,
@@ -355,9 +406,7 @@ def _sessions_for_user():
 
 
 def follow_plan(session: Session, plan_id: str) -> dict[str, Any]:
-    tpl = session.get(PlanTemplate, plan_id)
-    if not tpl or not tpl.is_published:
-        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    _require_visible_plan(session, plan_id)
     profile = get_current_profile(session)
     if not profile:
         raise HTTPException(status_code=400, detail="请先完善个人资料")
@@ -410,8 +459,11 @@ def get_following_progress(session: Session, day: date | None = None) -> dict[st
         return empty
 
     tpl = session.get(PlanTemplate, active_id)
-    if not tpl or not tpl.is_published:
-        # 计划被下架：清空跟练，避免脏指针
+    owner = getattr(tpl, "owner_user_id", None) if tpl else None
+    uid = current_user_id()
+    orphan_custom = owner is not None and (uid is None or int(owner) != int(uid))
+    if not tpl or not tpl.is_published or orphan_custom:
+        # 计划被下架 / 非本人个人计划：清空跟练，避免脏指针
         if profile:
             profile.active_plan_id = None
             profile.active_plan_started_at = None
@@ -639,9 +691,7 @@ def _thumb_url(
 
 
 def expand_plan_block(session: Session, plan_id: str, block_id: int) -> dict[str, Any]:
-    tpl = session.get(PlanTemplate, plan_id)
-    if not tpl or not tpl.is_published:
-        raise HTTPException(status_code=404, detail="计划不存在或未发布")
+    tpl = _require_visible_plan(session, plan_id)
     block = session.get(PlanBlock, block_id)
     if not block or block.template_id != plan_id:
         raise HTTPException(status_code=404, detail="板块不存在")
@@ -1107,3 +1157,295 @@ def _retrieve_for_slot(
         else:
             out = matched + [c for c in out if c.get("_arm_mismatch")]
     return out
+
+
+# ---------------------------------------------------------------------------
+# 用户自建「我的计划」CRUD（复用 plan_templates / blocks / exercises）
+# ---------------------------------------------------------------------------
+
+
+def _new_custom_plan_id() -> str:
+    """生成 ≤32 字符的个人计划 id。"""
+    return f"mine-{uuid.uuid4().hex[:12]}"
+
+
+def _resolve_custom_exercise_row(
+    session: Session, raw: dict[str, Any]
+) -> tuple[str | None, str, str | None]:
+    """绑定库内动作则回填标准 name_zh/muscle；未传 exercise_id 则按手写名落库。"""
+    eid_raw = raw.get("exercise_id")
+    eid = str(eid_raw).strip() if eid_raw is not None and str(eid_raw).strip() else None
+    name = str(raw.get("exercise_name") or "").strip()
+    muscle_in = raw.get("target_muscle")
+    muscle = str(muscle_in).strip() if muscle_in is not None and str(muscle_in).strip() else None
+    if eid:
+        sku = session.get(Exercise, eid)
+        if not sku or not bool(getattr(sku, "is_valid_exercise", True)):
+            raise HTTPException(status_code=400, detail=f"动作不存在: {eid}")
+        return sku.id, str(sku.name_zh), str(sku.muscle) if sku.muscle else muscle
+    if not name:
+        raise HTTPException(status_code=400, detail="手写动作须填写 exercise_name")
+    return None, name[:60], muscle
+
+
+def _summarize_custom_blocks(
+    blocks_payload: list[dict[str, Any]],
+) -> tuple[list[str], str]:
+    """从板块汇总 muscle_tags（去重保序）与 split_summary。"""
+    tags: list[str] = []
+    seen: set[str] = set()
+    titles: list[str] = []
+    for block in blocks_payload:
+        titles.append(str(block.get("title") or "").strip())
+        for ex in block.get("exercises") or []:
+            m = ex.get("target_muscle")
+            text = str(m).strip() if m is not None else ""
+            if text and text not in seen:
+                seen.add(text)
+                tags.append(text)
+        for m in block.get("muscles") or []:
+            text = str(m).strip()
+            if text and text not in seen:
+                seen.add(text)
+                tags.append(text)
+    split = " · ".join(t for t in titles if t)[:80]
+    return tags, split
+
+
+def _replace_block_exercises(
+    session: Session, block: PlanBlock, exercises_payload: list[dict[str, Any]]
+) -> None:
+    """整块替换动作行（编辑时板块 id 可保留，组内顺序重建）。"""
+    old_rows = list(
+        session.exec(select(PlanExercise).where(PlanExercise.block_id == block.id)).all()
+    )
+    for row in old_rows:
+        session.delete(row)
+    session.flush()
+    muscles: list[str] = []
+    seen_m: set[str] = set()
+    for idx, raw in enumerate(exercises_payload):
+        eid, name, muscle = _resolve_custom_exercise_row(session, raw)
+        if muscle and muscle not in seen_m:
+            seen_m.add(muscle)
+            muscles.append(muscle)
+        sets = int(raw.get("target_sets") or 3)
+        reps = str(raw.get("target_reps") or "8-12").strip()[:32] or "8-12"
+        session.add(
+            PlanExercise(
+                block_id=int(block.id),
+                order_index=idx,
+                exercise_id=eid,
+                exercise_name=name,
+                role="main",
+                lock_level="fixed",
+                target_sets=max(1, min(10, sets)),
+                target_reps=reps,
+                target_muscle=muscle,
+                warmup_sets=0,
+                rest_sec=90,
+            )
+        )
+    block.muscles = muscles
+
+
+def _apply_custom_blocks(
+    session: Session,
+    tpl: PlanTemplate,
+    blocks_payload: list[dict[str, Any]],
+    *,
+    keep_existing: bool,
+) -> None:
+    """创建：全量插入；更新：有 block.id 且属本计划则原地更新，缺失删除，新增插入。"""
+    existing: dict[int, PlanBlock] = {}
+    if keep_existing:
+        for b in session.exec(
+            select(PlanBlock).where(PlanBlock.template_id == tpl.id)
+        ).all():
+            if b.id is not None:
+                existing[int(b.id)] = b
+
+    kept_ids: set[int] = set()
+    for idx, raw in enumerate(blocks_payload):
+        title = str(raw.get("title") or "").strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="板块标题不能为空")
+        exercises = list(raw.get("exercises") or [])
+        if not (1 <= len(exercises) <= 20):
+            raise HTTPException(status_code=400, detail="每个板块须含 1～20 个动作")
+
+        bid_raw = raw.get("id")
+        block: PlanBlock | None = None
+        if keep_existing and bid_raw is not None:
+            try:
+                bid = int(bid_raw)
+            except (TypeError, ValueError):
+                bid = -1
+            block = existing.get(bid)
+            # 同一请求重复传同一 block.id 时只保留首次，避免互相覆盖
+            if block is not None and bid not in kept_ids:
+                kept_ids.add(bid)
+                block.order_index = idx
+                block.title = title[:40]
+                _replace_block_exercises(session, block, exercises)
+                session.add(block)
+                continue
+
+        block = PlanBlock(
+            template_id=tpl.id,
+            order_index=idx,
+            title=title[:40],
+            muscles=[],
+        )
+        session.add(block)
+        session.flush()
+        _replace_block_exercises(session, block, exercises)
+        session.add(block)
+
+    if keep_existing:
+        for bid, block in existing.items():
+            if bid not in kept_ids:
+                # 显式删子行：内存 SQLite 未必开 FK CASCADE，PG 也可能因外键拦删
+                for row in session.exec(
+                    select(PlanExercise).where(PlanExercise.block_id == block.id)
+                ).all():
+                    session.delete(row)
+                session.delete(block)
+
+
+def create_custom_plan(session: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    uid = current_user_id()
+    if uid is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    title = str(payload.get("title") or "").strip()
+    if not (1 <= len(title) <= 60):
+        raise HTTPException(status_code=400, detail="标题须 1～60 字")
+    blocks = list(payload.get("blocks") or [])
+    if not (1 <= len(blocks) <= 7):
+        raise HTTPException(status_code=400, detail="板块数须 1～7 个")
+
+    resolved_blocks = _resolve_custom_blocks_payload(session, blocks)
+    muscle_tags, split_summary = _summarize_custom_blocks(resolved_blocks)
+    now = utcnow()
+    plan_id = _new_custom_plan_id()
+    # 极低概率碰撞时再试一次
+    if session.get(PlanTemplate, plan_id):
+        plan_id = _new_custom_plan_id()
+
+    subtitle = payload.get("subtitle")
+    subtitle_s = str(subtitle).strip()[:160] if subtitle is not None and str(subtitle).strip() else None
+
+    tpl = PlanTemplate(
+        id=plan_id,
+        title=title[:60],
+        subtitle=subtitle_s,
+        author=None,
+        badge_label=None,
+        template_type="fixed",
+        level=None,
+        days_per_week=len(resolved_blocks),
+        muscle_tags=muscle_tags,
+        split_summary=split_summary or None,
+        gear_tags=[],
+        goal_tags=[],
+        audience="通用",
+        description=None,
+        cover_url=None,
+        scene_tag=None,
+        owner_user_id=int(uid),
+        is_published=True,
+        sort_order=0,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(tpl)
+    session.flush()
+    _apply_custom_blocks(session, tpl, resolved_blocks, keep_existing=False)
+    session.commit()
+    return get_plan_detail(session, plan_id)
+
+
+def _resolve_custom_blocks_payload(
+    session: Session, blocks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    resolved: list[dict[str, Any]] = []
+    for raw_block in blocks:
+        ex_out: list[dict[str, Any]] = []
+        for raw_ex in raw_block.get("exercises") or []:
+            eid, name, muscle = _resolve_custom_exercise_row(session, raw_ex)
+            ex_out.append(
+                {
+                    **raw_ex,
+                    "exercise_id": eid,
+                    "exercise_name": name,
+                    "target_muscle": muscle,
+                }
+            )
+        resolved.append(
+            {
+                "id": raw_block.get("id"),
+                "title": raw_block.get("title"),
+                "exercises": ex_out,
+            }
+        )
+    return resolved
+
+
+def update_custom_plan(
+    session: Session, plan_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    tpl = _require_owned_custom_plan(session, plan_id)
+    title = str(payload.get("title") or "").strip()
+    if not (1 <= len(title) <= 60):
+        raise HTTPException(status_code=400, detail="标题须 1～60 字")
+    blocks = list(payload.get("blocks") or [])
+    if not (1 <= len(blocks) <= 7):
+        raise HTTPException(status_code=400, detail="板块数须 1～7 个")
+
+    resolved_blocks = _resolve_custom_blocks_payload(session, blocks)
+    muscle_tags, split_summary = _summarize_custom_blocks(resolved_blocks)
+    subtitle = payload.get("subtitle")
+    if "subtitle" in payload:
+        tpl.subtitle = (
+            str(subtitle).strip()[:160] if subtitle is not None and str(subtitle).strip() else None
+        )
+    tpl.title = title[:60]
+    tpl.days_per_week = len(resolved_blocks)
+    tpl.muscle_tags = muscle_tags
+    tpl.split_summary = split_summary or None
+    tpl.updated_at = utcnow()
+    session.add(tpl)
+    _apply_custom_blocks(session, tpl, resolved_blocks, keep_existing=True)
+    session.commit()
+    return get_plan_detail(session, plan_id)
+
+
+def delete_custom_plan(session: Session, plan_id: str) -> dict[str, Any]:
+    tpl = _require_owned_custom_plan(session, plan_id)
+    uid = current_user_id()
+    profile = get_current_profile(session)
+    cleared_follow = False
+    if profile and profile.active_plan_id == plan_id:
+        profile.active_plan_id = None
+        profile.active_plan_started_at = None
+        profile.updated_at = utcnow()
+        session.add(profile)
+        cleared_follow = True
+    # 显式删子行：内存 SQLite 单测未必开 FK CASCADE
+    blocks = list(
+        session.exec(select(PlanBlock).where(PlanBlock.template_id == plan_id)).all()
+    )
+    for block in blocks:
+        for row in session.exec(
+            select(PlanExercise).where(PlanExercise.block_id == block.id)
+        ).all():
+            session.delete(row)
+        session.delete(block)
+    session.delete(tpl)
+    session.commit()
+    return {
+        "ok": True,
+        "id": plan_id,
+        "cleared_follow": cleared_follow,
+        "user_id": uid,
+    }

@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlmodel import Session
 
+from app.models import PlanTemplate
 from app.services.plan_service import list_published_plans
 
 LEVEL_LABEL = {
@@ -159,7 +160,12 @@ def _plan_matches_fat_loss(card: dict[str, Any]) -> bool:
 
 def aggregate_plan_facets(session: Session) -> dict[str, Any]:
     """当前已发布计划的真实筛选项分布（含展示栏目与实质维度）。"""
-    cards = list_published_plans(session)
+    # 仅官方模板；个人自建计划不进筛选项统计
+    cards = list_published_plans(
+        session,
+        scope="official",
+        where_extra=(PlanTemplate.owner_user_id.is_(None),),
+    )
     scenes: dict[str, int] = {}
     levels: dict[str, int] = {}
     days: dict[int, int] = {}
@@ -276,6 +282,9 @@ def retrieve_plans(
         # 刻意不传 scene_tag：AI 绝不拿展示栏目硬过滤
         level=level or None,
         muscle=(muscles or [None])[0] if muscles and len(muscles) == 1 else None,
+        scope="official",
+        # 强隔离：个人自建计划永不进入 AI 荐模板检索
+        where_extra=(PlanTemplate.owner_user_id.is_(None),),
     )
     q_norm = (q or "").strip().lower()
     muscle_set = {str(m).strip() for m in (muscles or []) if m and m != "全身"}

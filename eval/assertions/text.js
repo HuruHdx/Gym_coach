@@ -36,7 +36,7 @@ module.exports = (output, context) => {
   }
   // 剥离 provider / judge_view 附加的卡片摘要行，避免误伤字数与格式断言
   const text = rawText
-    .replace(/\n?\[附(?:动作|荐计划|训练草稿)卡\][^\n]*/g, '')
+    .replace(/\n?\[附(?:动作|荐计划|训练草稿|记餐确认|餐食搭配)卡\][^\n]*/g, '')
     .replace(/\n?\[卡片明细[^\n]*/g, '')
     .trim();
   const errs = [];
