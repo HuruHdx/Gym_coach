@@ -1015,7 +1015,7 @@
       <div class="brand-text">
         <h1>
           GymCoach · AI 整体架构与全链路 Harness 蓝图
-          <span class="ver-pill num">v3.0 · 营养联动 B-2 落地</span>
+          <span class="ver-pill num">v3.1 · 二期营养全栈收口</span>
         </h1>
         <p class="brand-sub">实时对话 Agent 主轨 × 离线动作视频 CV 旁轨 × 异构校秤与生产容器底座（点任意节点查看工程细则）</p>
       </div>
@@ -1600,13 +1600,13 @@
           <div class="t-card draft" data-tool="nutrition_create_meal_plan">
             <div class="t-card-top"><span class="t-card-title">当日搭配卡交卷</span><span class="badge-mini bm-draft">草稿互斥</span></div>
             <div class="t-card-id">nutrition_create_meal_plan</div>
-            <div class="t-card-duty">仅 plan_meal 开放；3A 硬拦长期忌口/已吃餐次/极端赤字，支持一键记账或存食谱。</div>
+            <div class="t-card-duty">仅 plan_meal 开放；3A 硬拦长期忌口/极端赤字（已吃餐次改 Prompt 引导）；item 透出 category/display_unit；支持一键记账或存食谱。</div>
           </div>
         </div>
 
         <div class="panel-head" style="margin-top:4px;">
           <h2>B. 动态最小权限裁剪矩阵（按场景物理白名单发包）</h2>
-          <span>B-2 已落地：<code>nutrition_get_day_overview</code> / <code>lookup_foods</code> / <code>create_meal_draft</code> / <code>create_meal_plan</code></span>
+          <span>二期营养全栈已收口：营养 4 工具 + Admin <code>/foods</code> + 周期报告饮食 &lt;3 天静默融合</span>
         </div>
         <table class="perm-table">
           <thead>
@@ -1879,7 +1879,7 @@
       metrics: ["单轮最多 1 主卡", "附属确认卡共存", "reset_text 自修清屏", "大部位微调胶囊"],
       bullets: [
         "<strong>主卡优先级仲裁</strong>：单轮严格按 <code>training_draft &gt; plan_recommend &gt; exercise_ref</code> 保留唯一主卡，彻底告别多卡叠罗汉；<code>profile_confirm</code> 档案确认卡作为附属卡嵌于文字气泡底部共存。",
-        "<strong>零污染流式协议</strong>：<code>StreamEmitter</code> + <code>JsonStringFieldStreamer</code> 实时推送 <code>stage</code> / <code>delta</code> / <code>done</code>；若交卷后触发 3B 黑话自修或乱码重试，立即下发 <code>reset_text</code> 清空前端半成品重写，非流式评测零额外开销。",
+        "<strong>零污染流式协议</strong>：<code>StreamEmitter</code> + <code>JsonStringFieldStreamer</code>（complete_json）+ <code>ChatTextStreamer</code>（chat_turn 自适应净化，防 JSON/围栏外壳泄露）实时推送 <code>stage</code> / <code>delta</code> / <code>done</code>；若交卷后触发 3B 黑话自修或乱码重试，立即下发 <code>reset_text</code> 清空前端半成品重写，非流式评测零额外开销。",
         "<strong>草稿生命周期管理</strong>：新草稿产出或采纳后，同会话更早未采纳草稿自动置为 <code>expired</code> 折叠置灰；单部位首次直排自动附带 2～3 颗部位侧重改稿胶囊（如上胸/中缝/力量）。"
       ],
       code: "api/app/brain/stream_events.py · api/app/brain/harness.py (arbitrate_main_cards)\nweb/src/components/ChatRichText.tsx · web/src/components/DraftCard.tsx"

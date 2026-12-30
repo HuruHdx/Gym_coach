@@ -639,6 +639,7 @@ def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
         patch_back_isolation_slot_roles,
         patch_chest_slot_roles,
         patch_lower_isolation_slot_roles,
+        patch_shoulder_accessory_slot_roles,
     )
 
     # 1) 胸部夹胸/飞鸟 -> isolation；胸部双杠臂屈伸 -> main/assist + 水平推
@@ -697,6 +698,42 @@ def test_l0_table12_chest_slot_roles_and_multi_nutrition_routing():
             zh, en, muscle, "深蹲", ["main"]
         )
         assert not dirty_compound and roles_compound == ["main"]
+
+    # 1d) 肩/上背辅助孤立：面拉/耸肩/反向飞鸟/肩外旋/Y字上举清洗；复合推举/划船不动
+    _, roles_fp, dirty_fp = patch_shoulder_accessory_slot_roles(
+        "绳索站姿面拉", "cable standing face pull", "肩", "水平拉", ["main", "assist"]
+    )
+    assert dirty_fp and roles_fp == ["assist", "isolation"]
+    _, roles_shrug, dirty_shrug = patch_shoulder_accessory_slot_roles(
+        "哑铃耸肩", "dumbbell shrug", "背", "", ["main", "assist"]
+    )
+    assert dirty_shrug and roles_shrug == ["isolation"]
+    _, roles_fly, dirty_fly = patch_shoulder_accessory_slot_roles(
+        "哑铃反向飞鸟", "dumbbell reverse fly", "肩", "", ["main", "assist"]
+    )
+    assert dirty_fly and roles_fly == ["isolation"]
+    _, roles_rot, dirty_rot = patch_shoulder_accessory_slot_roles(
+        "绳索站姿肩外旋", "cable standing shoulder external rotation", "肩", "", ["assist", "main"]
+    )
+    assert dirty_rot and roles_rot == ["isolation"]
+    _, roles_y, dirty_y = patch_shoulder_accessory_slot_roles(
+        "弹力带Y字上举", "band y-raise", "肩", "", ["assist", "main"]
+    )
+    assert dirty_y and roles_y == ["isolation"]
+    _, roles_done_fp, dirty_done_fp = patch_shoulder_accessory_slot_roles(
+        "绳索站姿面拉", "cable standing face pull", "肩", "水平拉", ["assist", "isolation"]
+    )
+    assert not dirty_done_fp and roles_done_fp == ["assist", "isolation"]
+    for zh, en, muscle in (
+        ("哑铃肩推举", "dumbbell shoulder press", "肩"),
+        ("俯身杠铃划船", "barbell bent over row", "背"),
+        ("双杠臂屈伸(偏胸)", "chest dip", "胸"),
+        ("杠铃深蹲", "barbell squat", "腿"),
+    ):
+        _, roles_keep, dirty_keep = patch_shoulder_accessory_slot_roles(
+            zh, en, muscle, "", ["main", "assist"]
+        )
+        assert not dirty_keep and roles_keep == ["main", "assist"]
 
     # 2) 纯饮食计划收回 recommend；跨能力算热量+荐减脂计划保留 recommend 进 multi
     pure_diet = Intent(

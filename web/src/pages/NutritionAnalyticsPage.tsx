@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
-import { Droplets, Flame, Target } from "lucide-react";
+import { ChevronLeft, ChevronRight, Droplets, Flame, Sparkles, Target } from "lucide-react";
 import { BackButton } from "../components/BackButton";
 import {
   MACRO_COLOR_CARBS,
@@ -16,6 +16,7 @@ import { hapticLight } from "../lib/native";
 import {
   fetchNutritionSummary,
   formatDateKeyShort,
+  shiftDateKey,
   todayCnDateKey,
 } from "../lib/nutritionApi";
 import type { NutritionDailyPoint, NutritionSummaryPeriod } from "../types";
@@ -51,15 +52,19 @@ function metricValue(point: NutritionDailyPoint, metric: TrendMetric): number {
 }
 
 export function NutritionAnalyticsPage() {
+  const navigate = useNavigate();
   const today = todayCnDateKey();
   const [period, setPeriod] = useState<NutritionSummaryPeriod>("day");
+  // 按天模式固定展示 [windowEnd-6 .. windowEnd] 7 天窗口；点击窗内日期不整体左移
+  const [windowEnd, setWindowEnd] = useState(today);
   const [focusDate, setFocusDate] = useState(today);
   const [metric, setMetric] = useState<TrendMetric>("kcal");
-  const [pickedBarDate, setPickedBarDate] = useState<string | null>(null);
+  const [pickedBarDate, setPickedBarDate] = useState<string | null>(today);
 
+  const queryAnchor = period === "day" ? windowEnd : today;
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["nutrition-summary", period, period === "day" ? focusDate : today],
-    queryFn: () => fetchNutritionSummary(period, period === "day" ? focusDate : today),
+    queryKey: ["nutrition-summary", period, queryAnchor],
+    queryFn: () => fetchNutritionSummary(period, queryAnchor),
     placeholderData: (prev) => prev,
   });
 
@@ -67,15 +72,50 @@ export function NutritionAnalyticsPage() {
   const targets = data?.targets;
   const activeMetric = METRIC_TABS.find((m) => m.key === metric) ?? METRIC_TABS[0];
 
-  // 概览主数字：按天看焦点日，按周/按月看有效记录日均
+  function shiftDayWindow(deltaDays: number) {
+    void hapticLight();
+    const raw = shiftDateKey(windowEnd, deltaDays);
+    const nextEnd = raw > today ? today : raw;
+    setWindowEnd(nextEnd);
+    setFocusDate(nextEnd);
+    setPickedBarDate(nextEnd);
+  }
+
+  function backToToday() {
+    void hapticLight();
+    setWindowEnd(today);
+    setFocusDate(today);
+    setPickedBarDate(today);
+  }
+
+  function askCoachNutrition() {
+    void hapticLight();
+    const prompt =
+      period === "day"
+        ? focusDate === today
+          ? "帮我看看今天目前的饮食摄入和还剩多少热量、蛋白质，接下来怎么吃更合适？"
+          : `帮我看看我 ${formatDateKeyShort(focusDate)} 和最近几天的饮食摄入情况，给点调整建议。`
+        : period === "week"
+          ? "帮我结合训练目标，分析一下我近 7 天的饮食热量和蛋白质达标情况，给点具体调整建议。"
+          : "帮我结合训练目标，分析一下我近 30 天的饮食热量和蛋白质执行情况，给点下阶段建议。";
+    try {
+      sessionStorage.setItem("coach_prefill", `__INPUT__:${prompt}`);
+    } catch {
+      /* ignore */
+    }
+    navigate("/coach");
+  }
+
+  // 概览主数字：按天看焦点日（从 7 天 daily 中直接命中，0 额外请求不跳窗），按周/按月看有效记录日均
   const primaryStats = useMemo(() => {
     if (!data) return { kcal: 0, protein: 0, carbs: 0, fat: 0 };
     if (period === "day") {
+      const hit = daily.find((d) => d.date === focusDate) ?? data.selected_day;
       return {
-        kcal: data.selected_day.kcal,
-        protein: data.selected_day.protein_g,
-        carbs: data.selected_day.carb_g,
-        fat: data.selected_day.fat_g,
+        kcal: hit.kcal,
+        protein: hit.protein_g,
+        carbs: hit.carb_g,
+        fat: hit.fat_g,
       };
     }
     return {
@@ -84,7 +124,7 @@ export function NutritionAnalyticsPage() {
       carbs: data.averages.carb_g,
       fat: data.averages.fat_g,
     };
-  }, [data, period]);
+  }, [data, daily, period, focusDate]);
 
   const targetForMetric = useMemo(() => {
     if (!targets) return null;
@@ -103,11 +143,24 @@ export function NutritionAnalyticsPage() {
     return daily[daily.length - 1];
   }, [daily, pickedBarDate]);
 
-  // 热量缺口 / 盈余（对比 TDEE 优先，无 TDEE 对比目标热量）
+  // 热量缺口 / 盈余（对比日消耗 TDEE 优先，无则对比目标热量）；无记录日不虚报满额缺口
   const tdee = targets?.formula_reference?.tdee ?? null;
   const baseEnergy = tdee ?? targets?.calorie_target ?? null;
-  const baseLabel = tdee ? "TDEE" : "目标";
-  const deficitVal = baseEnergy != null ? Math.round(baseEnergy - primaryStats.kcal) : null;
+  const baseLabel = tdee ? "日消耗" : "目标";
+  const selectedDayPoint = useMemo(
+    () => (data ? (daily.find((d) => d.date === focusDate) ?? data.selected_day) : null),
+    [data, daily, focusDate],
+  );
+  const hasEnergyLog =
+    period === "day"
+      ? Boolean(selectedDayPoint && selectedDayPoint.entry_count > 0)
+      : Boolean(data && data.logged_days > 0);
+  const deficitVal =
+    baseEnergy != null && hasEnergyLog ? Math.round(baseEnergy - primaryStats.kcal) : null;
+  const cumulativeDeficitVal =
+    baseEnergy != null && period !== "day" && data && data.logged_days > 0
+      ? Math.round(baseEnergy * data.logged_days - data.totals.kcal)
+      : null;
 
   return (
     <div className="flex min-h-full flex-col pb-[max(24px,env(safe-area-inset-bottom))]">
@@ -131,7 +184,7 @@ export function NutritionAnalyticsPage() {
                 onClick={() => {
                   void hapticLight();
                   setPeriod(t.key);
-                  setPickedBarDate(null);
+                  setPickedBarDate(t.key === "day" ? focusDate : null);
                 }}
                 className={`relative rounded-full px-3 py-1 text-[11.5px] font-bold ${
                   active ? "text-accent-text" : "text-[var(--text-secondary)]"
@@ -171,64 +224,99 @@ export function NutritionAnalyticsPage() {
         ) : data ? (
           <AnimatePresence mode="wait">
             <motion.div
-              key={`${period}-${period === "day" ? focusDate : "range"}`}
+              key={period}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18 }}
               className="space-y-3.5"
             >
-              {/* 按天模式：7 日点选条；按周/按月：区间说明 */}
+              {/* 按天模式：固定 7 日窗 + 左右翻周；按周/按月：区间说明 */}
               {period === "day" && daily.length > 0 ? (
-                <div className="grid grid-cols-7 gap-1 py-1">
-                  {daily.map((d) => {
-                    const active = d.date === focusDate;
-                    const hasLog = d.entry_count > 0;
-                    return (
-                      <button
-                        key={d.date}
-                        type="button"
-                        onClick={() => {
-                          void hapticLight();
-                          setFocusDate(d.date);
-                          setPickedBarDate(d.date);
-                        }}
-                        className="pressable relative flex flex-col items-center py-1.5"
-                      >
-                        {active ? (
-                          <motion.span
-                            layoutId="nut-analytics-day"
-                            transition={SPRING}
-                            className="smoked-glass absolute inset-x-0.5 inset-y-0 rounded-2xl"
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-1">
+                    <button
+                      type="button"
+                      onClick={() => shiftDayWindow(-7)}
+                      className="pressable inline-flex items-center gap-0.5 text-[11.5px] font-bold text-muted"
+                    >
+                      <ChevronLeft size={14} />
+                      前 7 天
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <span className="num text-[11.5px] font-bold text-[var(--text-secondary)]">
+                        {formatDateKeyShort(data.start_date)} – {formatDateKeyShort(data.end_date)}
+                      </span>
+                      {windowEnd < today ? (
+                        <button
+                          type="button"
+                          onClick={backToToday}
+                          className="pressable rounded-full bg-tint px-2 py-0.5 text-[10px] font-bold text-accent-text"
+                        >
+                          回今天
+                        </button>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={windowEnd >= today}
+                      onClick={() => shiftDayWindow(7)}
+                      className="pressable inline-flex items-center gap-0.5 text-[11.5px] font-bold text-muted disabled:opacity-30"
+                    >
+                      后 7 天
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1 py-0.5">
+                    {daily.map((d) => {
+                      const active = d.date === focusDate;
+                      const hasLog = d.entry_count > 0;
+                      return (
+                        <button
+                          key={d.date}
+                          type="button"
+                          onClick={() => {
+                            void hapticLight();
+                            setFocusDate(d.date);
+                            setPickedBarDate(d.date);
+                          }}
+                          className="pressable relative flex flex-col items-center py-1.5"
+                        >
+                          {active ? (
+                            <motion.span
+                              layoutId="nut-analytics-day"
+                              transition={SPRING}
+                              className="smoked-glass absolute inset-x-0.5 inset-y-0 rounded-2xl"
+                            />
+                          ) : null}
+                          <span
+                            className={`relative z-10 text-[10px] font-semibold ${
+                              active ? "text-accent-text" : "text-muted"
+                            }`}
+                          >
+                            {d.date === today ? "今" : weekdayOf(d.date)}
+                          </span>
+                          <span
+                            className={`num relative z-10 mt-0.5 text-[13px] font-extrabold ${
+                              active ? "text-ink" : "text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {dayNumOf(d.date)}
+                          </span>
+                          <span
+                            aria-hidden
+                            className={`relative z-10 mt-1 h-1 w-1 rounded-full ${
+                              active
+                                ? "bg-[var(--accent-primary)]"
+                                : hasLog
+                                  ? "bg-[var(--line-strong)]"
+                                  : "bg-transparent"
+                            }`}
                           />
-                        ) : null}
-                        <span
-                          className={`relative z-10 text-[10px] font-semibold ${
-                            active ? "text-accent-text" : "text-muted"
-                          }`}
-                        >
-                          {d.date === today ? "今" : weekdayOf(d.date)}
-                        </span>
-                        <span
-                          className={`num relative z-10 mt-0.5 text-[13px] font-extrabold ${
-                            active ? "text-ink" : "text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {dayNumOf(d.date)}
-                        </span>
-                        <span
-                          aria-hidden
-                          className={`relative z-10 mt-1 h-1 w-1 rounded-full ${
-                            active
-                              ? "bg-[var(--accent-primary)]"
-                              : hasLog
-                                ? "bg-[var(--line-strong)]"
-                                : "bg-transparent"
-                          }`}
-                        />
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center justify-between px-1 text-[11.5px] font-semibold text-muted">
@@ -362,34 +450,27 @@ export function NutritionAnalyticsPage() {
                   onSelect={(d) => {
                     void hapticLight();
                     setPickedBarDate(d);
+                    if (period === "day") setFocusDate(d);
                   }}
                 />
               </section>
 
-              {/* 热量缺口 & 达标概览（对标视频 00:23） */}
+              {/* 热量缺口 & 达标概览 */}
               <section className="grid grid-cols-2 gap-2.5">
                 <div className="smoked-glass flex flex-col justify-between rounded-[22px] p-3.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold text-muted">
-                      {deficitVal != null && deficitVal < 0 ? "热量盈余" : "热量缺口"}
+                      {period === "day"
+                        ? deficitVal != null && deficitVal < 0
+                          ? "当日热量盈余"
+                          : "当日热量缺口"
+                        : deficitVal != null && deficitVal < 0
+                          ? "日均热量盈余"
+                          : "日均热量缺口"}
                     </span>
                     <Flame size={14} className="text-accent-text" />
                   </div>
-                  {deficitVal != null ? (
-                    <>
-                      <p
-                        className={`num mt-2 font-display text-[22px] font-extrabold leading-none ${
-                          deficitVal < 0 ? "text-danger" : "text-[var(--text-primary)]"
-                        }`}
-                      >
-                        <NumberFlow value={Math.abs(deficitVal)} />
-                        <span className="ml-1 text-[11px] font-semibold text-muted">kcal</span>
-                      </p>
-                      <p className="num mt-2 text-[10.5px] text-muted">
-                        {baseLabel} {Math.round(baseEnergy!)} · 摄入 {Math.round(primaryStats.kcal)}
-                      </p>
-                    </>
-                  ) : (
+                  {baseEnergy == null ? (
                     <>
                       <p className="mt-2 text-[13px] font-bold text-ink">待计算</p>
                       <Link
@@ -398,6 +479,37 @@ export function NutritionAnalyticsPage() {
                       >
                         补全资料解锁 ›
                       </Link>
+                    </>
+                  ) : !hasEnergyLog ? (
+                    <>
+                      <p className="mt-2 text-[15px] font-bold text-muted">暂无记录</p>
+                      <p className="mt-2 text-[10.5px] text-muted">
+                        {period === "day" ? "当日记餐后自动计算" : "记录饮食后自动统计"}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p
+                        className={`num mt-2 font-display text-[22px] font-extrabold leading-none ${
+                          deficitVal! < 0 ? "text-danger" : "text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <NumberFlow value={Math.abs(deficitVal!)} />
+                        <span className="ml-1 text-[11px] font-semibold text-muted">
+                          {period === "day" ? "kcal" : "kcal/天"}
+                        </span>
+                      </p>
+                      {period === "day" ? (
+                        <p className="num mt-2 text-[10.5px] text-muted">
+                          {baseLabel} {Math.round(baseEnergy)} · 摄入 {Math.round(primaryStats.kcal)}
+                        </p>
+                      ) : (
+                        <p className="num mt-2 text-[10.5px] text-muted">
+                          已记 {data.logged_days} 天 · 累计
+                          {cumulativeDeficitVal != null && cumulativeDeficitVal < 0 ? "盈余 " : "缺口 "}
+                          {Math.abs(cumulativeDeficitVal ?? 0)} kcal
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
@@ -427,6 +539,27 @@ export function NutritionAnalyticsPage() {
                   </p>
                 </div>
               </section>
+              {/* AI 教练饮食复盘（纯饮食语境，不跨跳训练周报） */}
+              <button
+                type="button"
+                onClick={askCoachNutrition}
+                className="smoked-glass pressable flex w-full items-center justify-between gap-3 rounded-[22px] p-3.5 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-tint text-accent-text">
+                    <Sparkles size={17} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-extrabold text-ink">
+                      让 AI 教练分析近期饮食
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-muted">
+                      结合训练目标看热量、蛋白缺口与下餐搭配
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={16} className="shrink-0 text-muted" />
+              </button>
             </motion.div>
           </AnimatePresence>
         ) : null}

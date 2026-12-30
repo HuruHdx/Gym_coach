@@ -12,7 +12,16 @@ from sqlmodel import Session, col, or_, select
 
 from app import cache
 from app.brain.llm import TEMPERATURE_COPY, get_llm
-from app.models import ExerciseStats, MyExercise, Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog, utcnow
+from app.models import (
+    ExerciseStats,
+    MealEntry,
+    MyExercise,
+    Profile,
+    TrainingPeriodReport,
+    TrainingSession,
+    TrainingSetLog,
+    utcnow,
+)
 from app.services.analytics_service import (
     MUSCLES,
     SessionSnap,
@@ -22,8 +31,13 @@ from app.services.analytics_service import (
     build_muscle_pulse,
     muscles_from_session,
 )
+from app.services.nutrition_calc import compute_nutrition_targets
 from app.tenancy import current_user_id, get_current_profile
 from app.time_utils import today_cn
+
+# 周期饮食记录天数硬边界：不足则报告与 Prompt 彻底静默
+_NUTRITION_MIN_RECORDED_DAYS = 3
+_NUTRITION_TARGET_TOLERANCE = 0.15  # 热量目标 ±15%
 
 log = logging.getLogger("gym.report")
 
@@ -100,14 +114,16 @@ REPORT_SYSTEM_PROMPT = """你是一位专业、克制的私人健身教练，正
   "volume_comment": "不超过42字，点评本周期练了几天/几场、时长或重点部位投入",
   "balance_comment": "不超过42字，结合部位分布指出练得足与偏少的肌群（无偏科就夸平衡）",
   "progress_comment": "不超过52字，结合体重、训练目标与动作次数区间客观评估当前主力负荷表现（相对水平/简明专业评估），自然带出1~2个关键动作具体重量（无历史对比时不武断贴空洞等级标签；无主力数据时写负荷起步稳妥，严禁编造）",
-  "next_period_focus": "不超过48字，给下周 1～2 个可执行观察锚点（如记录每组体感、动作稳且留有余力再尝试小幅递增）"
+  "next_period_focus": "不超过48字，给下周 1～2 个可执行观察锚点（如记录每组体感、动作稳且留有余力再尝试小幅递增）",
+  "nutrition_comment": "可选；仅当用户上下文含【本周期饮食概况】时输出，40～70字，结合训练量与目标自然点评热量与蛋白执行度；无该区块时不要输出本字段"
 }
 
 硬性规则：
-1. 只能基于输入数据点评，严禁编造动作、重量或场次；
+1. 只能基于输入数据点评，严禁编造动作、重量、场次或饮食数字；
 2. 禁止“系统综合评估…”等模板腔，称呼一律用「你」，严禁把档案经验档位（如「老炮」「新手」）当称呼。
 3. 复合动作已覆盖协同肌（推带前束三头、拉带后束二头、蹲拉带臀核心），三大主项覆盖均衡时不因小肌群没单练就判「偏科」，建议在补齐频次或主项末尾顺带加入辅助即可。
-4. 结合体重、训练目标与动作次数区间客观评估当前主力负荷；无体感/无连续趋势时不盲目硬催加重。增肌目标（6～12 次区间）下周重点围绕动作质量、有效容量/次数推进或小幅负荷渐进，不要动辄叫增肌学员「冲 PR」（仅力量目标或已有明确突破趋势时才提 PR）；无体感数据时提醒下周记录每组体感作为调重依据。next_period_focus 给出可执行观察锚点。"""
+4. 结合体重、训练目标与动作次数区间客观评估当前主力负荷；无体感/无连续趋势时不盲目硬催加重。增肌目标（6～12 次区间）下周重点围绕动作质量、有效容量/次数推进或小幅负荷渐进，不要动辄叫增肌学员「冲 PR」（仅力量目标或已有明确突破趋势时才提 PR）；无体感数据时提醒下周记录每组体感作为调重依据。next_period_focus 给出可执行观察锚点。
+5. 仅当上下文含【本周期饮食概况】时才输出 nutrition_comment（40～70 字，结合训练量/目标自然点评热量与蛋白执行度，禁黑话、禁复读「未记录饮食」等反例词）；无该区块时绝不输出 nutrition_comment，也不在其他字段里提饮食。"""
 
 
 def _shifted_anchor(today: date, period: str, offset: int) -> date:
@@ -140,6 +156,109 @@ def _period_label(start: date, end: date, period: str, offset: int) -> str:
     if offset == -1:
         return f"上周（{span}）"
     return span
+
+
+def build_period_nutrition(
+    session: Session,
+    *,
+    user_id: int | None,
+    start: date,
+    end: date,
+    profile: Profile | None,
+) -> dict[str, Any] | None:
+    """按 user_id 聚合 [start, end] 饮食；recorded_days < 3 返回 None（彻底静默）。"""
+    if user_id is None:
+        return None
+    start_s = start.isoformat()
+    end_s = end.isoformat()
+    period_days = (end - start).days + 1
+
+    from sqlalchemy import func
+
+    rows = session.exec(
+        select(
+            MealEntry.log_date,
+            func.count(MealEntry.id),
+            func.coalesce(func.sum(MealEntry.kcal), 0),
+            func.coalesce(func.sum(MealEntry.protein_g), 0),
+            func.coalesce(func.sum(MealEntry.carb_g), 0),
+            func.coalesce(func.sum(MealEntry.fat_g), 0),
+        )
+        .where(
+            MealEntry.user_id == user_id,
+            MealEntry.log_date >= start_s,
+            MealEntry.log_date <= end_s,
+        )
+        .group_by(MealEntry.log_date)
+    ).all()
+
+    daily: list[dict[str, float]] = []
+    for log_date, cnt, kcal, protein_g, carb_g, fat_g in rows:
+        if int(cnt or 0) < 1:
+            continue
+        daily.append(
+            {
+                "kcal": float(kcal or 0),
+                "protein_g": float(protein_g or 0),
+                "carb_g": float(carb_g or 0),
+                "fat_g": float(fat_g or 0),
+            }
+        )
+
+    recorded_days = len(daily)
+    if recorded_days < _NUTRITION_MIN_RECORDED_DAYS:
+        return None
+
+    avg_kcal = int(round(sum(d["kcal"] for d in daily) / recorded_days))
+    avg_protein_g = round(sum(d["protein_g"] for d in daily) / recorded_days, 1)
+    avg_carb_g = round(sum(d["carb_g"] for d in daily) / recorded_days, 1)
+    avg_fat_g = round(sum(d["fat_g"] for d in daily) / recorded_days, 1)
+
+    targets = compute_nutrition_targets(profile)
+    calorie_target = targets.get("calorie_target")
+    protein_target_g = targets.get("protein_target_g")
+    calorie_target_i = int(calorie_target) if calorie_target is not None else None
+    protein_target_f = float(protein_target_g) if protein_target_g is not None else None
+
+    hit_rate: int | None = None
+    if calorie_target_i is not None and calorie_target_i > 0:
+        lo = float(calorie_target_i) * (1.0 - _NUTRITION_TARGET_TOLERANCE)
+        hi = float(calorie_target_i) * (1.0 + _NUTRITION_TARGET_TOLERANCE)
+        hits = sum(1 for d in daily if lo <= d["kcal"] <= hi)
+        hit_rate = int(round(100.0 * hits / recorded_days))
+
+    return {
+        "recorded_days": recorded_days,
+        "period_days": period_days,
+        "avg_kcal": avg_kcal,
+        "avg_protein_g": avg_protein_g,
+        "avg_carb_g": avg_carb_g,
+        "avg_fat_g": avg_fat_g,
+        "calorie_target": calorie_target_i,
+        "protein_target_g": protein_target_f,
+        "target_hit_rate_pct": hit_rate,
+    }
+
+
+def _format_nutrition_facts_line(nutrition: dict[str, Any]) -> str:
+    """纯客观饮食事实行，严禁夹带行为禁令。"""
+    bits = [
+        f"记录 {int(nutrition.get('recorded_days') or 0)}/{int(nutrition.get('period_days') or 0)} 天",
+        f"日均热量 {int(nutrition.get('avg_kcal') or 0)} kcal",
+        f"日均蛋白 {float(nutrition.get('avg_protein_g') or 0):g} g",
+        f"日均碳水 {float(nutrition.get('avg_carb_g') or 0):g} g",
+        f"日均脂肪 {float(nutrition.get('avg_fat_g') or 0):g} g",
+    ]
+    cal_t = nutrition.get("calorie_target")
+    if cal_t is not None:
+        bits.append(f"热量目标 {int(cal_t)} kcal")
+    pro_t = nutrition.get("protein_target_g")
+    if pro_t is not None:
+        bits.append(f"蛋白目标 {float(pro_t):g} g")
+    hit = nutrition.get("target_hit_rate_pct")
+    if hit is not None:
+        bits.append(f"热量达标率 {int(hit)}%")
+    return "【本周期饮食概况】" + "；".join(bits)
 
 
 def _rule_period_summary(
@@ -189,7 +308,7 @@ def _rule_period_summary(
     else:
         next_focus = "延续当前分化节奏，主力动作达标后小幅递增负荷或次数。"
 
-    return {
+    out = {
         "headline": headline,
         "volume_comment": vol_comment,
         "balance_comment": balance_comment,
@@ -197,6 +316,9 @@ def _rule_period_summary(
         "next_period_focus": next_focus,
         "source": "rule",
     }
+    # 规则兜底不造饮食点评；兼容旧缓存缺字段
+    out["nutrition_comment"] = None
+    return out
 
 
 async def _generate_ai_summary(
@@ -207,6 +329,7 @@ async def _generate_ai_summary(
     stats: dict[str, Any],
     pulse: list[dict[str, Any]],
     key_lifts: list[dict[str, Any]],
+    nutrition: dict[str, Any] | None = None,
     raise_on_error: bool = False,
 ) -> dict[str, Any]:
     fallback = _rule_period_summary(
@@ -265,6 +388,9 @@ async def _generate_ai_summary(
         f"部位分布：{pulse_line}\n"
         f"主力动作：{lift_line or '暂无对比'}"
     )
+    # <3 天彻底静默：零营养字段，绝不提「未记录饮食」
+    if nutrition is not None:
+        prompt = f"{prompt}\n{_format_nutrition_facts_line(nutrition)}"
     try:
         raw = await llm.complete_json(REPORT_SYSTEM_PROMPT, prompt, temperature=TEMPERATURE_COPY)
         headline = str(raw.get("headline") or "").strip()
@@ -273,7 +399,7 @@ async def _generate_ai_summary(
         prog_c = str(raw.get("progress_comment") or "").strip() or fallback["progress_comment"]
         nxt_c = str(raw.get("next_period_focus") or "").strip()
         if headline and vol_c and bal_c and nxt_c:
-            return {
+            result: dict[str, Any] = {
                 "headline": headline[:24],
                 "volume_comment": vol_c[:64],
                 "balance_comment": bal_c[:64],
@@ -281,6 +407,12 @@ async def _generate_ai_summary(
                 "next_period_focus": nxt_c[:64],
                 "source": "llm",
             }
+            if nutrition is not None:
+                nutri_c = str(raw.get("nutrition_comment") or "").strip()
+                result["nutrition_comment"] = nutri_c[:90] if nutri_c else None
+            else:
+                result["nutrition_comment"] = None
+            return result
     except Exception as exc:  # noqa: BLE001
         log.warning("period report llm failed: %s", exc)
         if raise_on_error:
@@ -368,6 +500,16 @@ async def get_or_build_period_report(
             payload["offset"] = clean_offset
             payload["period_label"] = plabel
             payload["is_sealed"] = bool(is_sealed)
+            # 未封板：刷新最新饮食事实；封板保留缓存中的 nutrition（兼容旧缓存缺字段）
+            if not cached.is_sealed:
+                payload["nutrition"] = build_period_nutrition(
+                    session, user_id=uid, start=start, end=end, profile=profile
+                )
+            else:
+                payload.setdefault("nutrition", None)
+            # 兼容旧 ai_summary 缺少 nutrition_comment
+            if "nutrition_comment" not in summary:
+                summary["nutrition_comment"] = None
             if summary.get("headline") and status != "failed":
                 if not (effective_retry and summary.get("source") == "rule"):
                     payload["ai_summary"] = summary
@@ -420,6 +562,9 @@ async def get_or_build_period_report(
         "total_sets": total_sets,
         "pr_count": pr_count,
     }
+    nutrition = build_period_nutrition(
+        session, user_id=uid, start=start, end=end, profile=profile
+    )
 
     if locked:
         return {
@@ -436,6 +581,7 @@ async def get_or_build_period_report(
             "stats": stats,
             "muscle_pulse": pulse_30d,
             "key_lifts": lifts[:4],
+            "nutrition": nutrition,
             "ai_summary": None,
             "ai_status": "locked",
         }
@@ -458,6 +604,7 @@ async def get_or_build_period_report(
         "stats": stats,
         "muscle_pulse": pulse_30d,
         "key_lifts": lifts[:4],
+        "nutrition": nutrition,
     }
     # 无真实模型时仍同步落规则摘要。有模型时 H5 先回 pending；评测等直调传 sync_ai 同步出文案。
     defer = (
@@ -480,6 +627,7 @@ async def get_or_build_period_report(
         stats=stats,
         pulse=pulse_30d,
         key_lifts=lifts,
+        nutrition=nutrition,
     )
     _save_period_cache(
         session,
@@ -551,6 +699,7 @@ async def run_period_report_background(
                 report.pop("_kick", None)
                 profile = get_current_profile(db)
                 try:
+                    nutri = report.get("nutrition")
                     summary = await _generate_ai_summary(
                         session=db,
                         profile=profile,
@@ -558,6 +707,7 @@ async def run_period_report_background(
                         stats=dict(report.get("stats") or {}),
                         pulse=list(report.get("muscle_pulse") or []),
                         key_lifts=list(report.get("key_lifts") or []),
+                        nutrition=nutri if isinstance(nutri, dict) else None,
                         raise_on_error=True,
                     )
                 except Exception:

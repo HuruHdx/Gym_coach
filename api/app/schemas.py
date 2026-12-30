@@ -57,6 +57,20 @@ class NutritionTargetsOut(BaseModel):
     formula_note: str
 
 
+class PeriodReportNutritionOut(BaseModel):
+    """周期训练报告饮食概况（recorded_days < 3 时整段为 None，不出现本结构）。"""
+
+    recorded_days: int
+    period_days: int
+    avg_kcal: int
+    avg_protein_g: float
+    avg_carb_g: float
+    avg_fat_g: float
+    calorie_target: Optional[int] = None
+    protein_target_g: Optional[float] = None
+    target_hit_rate_pct: Optional[int] = None
+
+
 class ProfileCreate(BaseModel):
     goal: Goal = Goal.BULK
     experience: Experience = Experience.NOVICE

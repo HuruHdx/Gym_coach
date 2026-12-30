@@ -1,9 +1,9 @@
-# GymCoach 二期营养 · AI 教练训饮联动专项评测入口（12 题）
+# GymCoach 二期营养 · AI 教练训饮联动专项评测入口（16 题）
 #
 #   cd eval && $env:PROMPTFOO_CONFIG_DIR="$PWD\.pf"
 #   npx promptfoo eval -c promptfooconfig-nutrition-v2.yaml --no-cache -o out/nutrition-v2.json
 
-description: "gym-coach · 二期营养 AI 教练训饮联动专项评测（12 题）"
+description: "gym-coach · 二期营养 AI 教练训饮联动专项评测（16 题）"
 
 prompts:
   - "{{question}}"

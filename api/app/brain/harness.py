@@ -99,9 +99,9 @@ class HarnessConfig:
     read_tool_timeout_sec: float = DEFAULT_READ_TOOL_TIMEOUT_SEC
     max_expression_repairs: int = 1
     check_expression: bool = True
-    # 多意图含排课：draft_create 文案过短时，剥离交卷工具再要 1 步完整合并回复
+    # 多意图含排课：交卷后剥离工具再要 1 步完整合并回复；min_finish_text_len<=0 时无条件触发
     continue_for_text_after_finish: bool = False
-    min_finish_text_len: int = 80
+    min_finish_text_len: int = 0
     extract_search_cards: bool = True
 
 
@@ -111,7 +111,10 @@ _POST_DRAFT_TEXT_NUDGE = (
     "① 先完整答清前面所有问答 / 查数 / 热量诉求（有历史数字就报真实数字）；"
     "② 再自然引出今天的训练课；"
     "③ 正文对本课结构的说明必须严格忠实于下方【最终卡片动作事实】（名称/部位/课型/组次），"
-    "禁止嘴上说力量打底/杠铃抗阻而卡片全是有氧或 HIIT；也不要把卡片动作与组次逐行再抄一遍。"
+    "禁止嘴上说力量打底/杠铃抗阻而卡片全是有氧或 HIIT；也不要把卡片动作与组次逐行再抄一遍；"
+    "④ 正文提及卡片中的核心动作时，尽量直接写出卡片上的标准动作名"
+    "（必要时括注器械类型，如「杠杆上斜胸推（固定器械）」），"
+    "避免正文换称呼导致用户产生「杠杆/杠铃」等误认。"
 )
 
 # 正文宣称抗阻/力量，但卡片结构化课型全是有氧/HIIT 时触发图文不一致
@@ -483,6 +486,112 @@ def _append_user_nudge(messages: list[dict[str, Any]], text: str) -> None:
             messages[-1] = {"role": "user", "content": f"{prev}\n\n{text}" if prev else text}
         return
     messages.append({"role": "user", "content": text})
+
+
+def _should_run_post_draft_text_pass(cfg: HarnessConfig, plan_body: str) -> bool:
+    """continue_for_text_after_finish 开启时：min_finish_text_len<=0 无条件走合并正文；正整数保留长度门槛。"""
+    if not cfg.continue_for_text_after_finish:
+        return False
+    threshold = int(cfg.min_finish_text_len or 0)
+    if threshold <= 0:
+        return True
+    return len(str(plan_body or "").strip()) < threshold
+
+
+async def _run_post_draft_text_pass(
+    *,
+    llm: LLMClient,
+    messages: list[dict[str, Any]],
+    cfg: HarnessConfig,
+    result: HarnessResult,
+    usage_bucket: dict[str, int],
+    repairs_used: int,
+    forced_last_step: bool,
+) -> int:
+    """交卷后流式纯文本合并回复 + 表达污染 / 图文一致性核对与自修。返回本步手工计入的 token。"""
+    emit_stage("reply", "正在整理回复…")
+    facts = draft_structure_facts(result.submission)
+    nudge = _POST_DRAFT_TEXT_NUDGE
+    if facts:
+        nudge = f"{_POST_DRAFT_TEXT_NUDGE}\n\n{facts}"
+    _append_user_nudge(messages, nudge)
+    text_t0 = time.monotonic()
+    manual_tokens = 0
+    prev_calls = usage_bucket["calls"]
+    try:
+        with stream_chat_turn_text(True):
+            text_turn = await llm.chat_turn(
+                messages,
+                tools=None,
+                temperature=cfg.temperature,
+            )
+        manual_tokens += _extract_manual_tokens(text_turn, usage_bucket, prev_calls)
+        merged = str(text_turn.get("content") or "").strip()
+        expr_hits = expression_pollution_hits(merged) if cfg.check_expression else []
+        struct_hits = (
+            card_text_structure_mismatch(merged, result.submission)
+            if cfg.check_expression
+            else []
+        )
+        if merged and (expr_hits or struct_hits) and result.expression_repairs < cfg.max_expression_repairs:
+            result.expression_repairs += 1
+            emit_reset_text()
+            emit_stage("repair", "正在核对图文一致性…")
+            fix_nudge = (
+                "上一稿图文不一致或含内部黑话，请只输出修正后的完整中文回复："
+                + "、".join(list(expr_hits) + list(struct_hits))
+            )
+            if facts:
+                fix_nudge = f"{fix_nudge}\n\n{facts}"
+            if merged:
+                messages.append({"role": "assistant", "content": merged})
+            _append_user_nudge(messages, fix_nudge)
+            retry_prev_calls = usage_bucket["calls"]
+            with stream_chat_turn_text(True):
+                retry_turn = await llm.chat_turn(
+                    messages,
+                    tools=None,
+                    temperature=cfg.temperature,
+                )
+            manual_tokens += _extract_manual_tokens(retry_turn, usage_bucket, retry_prev_calls)
+            retry_merged = str(retry_turn.get("content") or "").strip()
+            if retry_merged:
+                merged = retry_merged
+                expr_hits = expression_pollution_hits(merged)
+                struct_hits = card_text_structure_mismatch(merged, result.submission)
+        if merged and expr_hits:
+            merged = sanitize_coach_text(merged)
+        result.ok = True
+        if merged:
+            result.text = merged
+            result.stop_reason = "completed_text_pass"
+        else:
+            result.stop_reason = "completed"
+        result.degrade_level = 1 if repairs_used > 0 else (2 if forced_last_step else 0)
+        result.steps.append(
+            {
+                "step": len(result.steps) + 1,
+                "ms": int((time.monotonic() - text_t0) * 1000),
+                "tool_calls": [],
+                "dedup": 0,
+                "blocked": 0,
+                "repair": False,
+                "forced": True,
+                "post_draft_text_pass": True,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        result.ok = True
+        result.stop_reason = "completed"
+        result.degrade_level = 2
+        result.error_kind = classify_llm_error(exc)
+        result.error_detail = str(exc)[:240]
+        log.warning(
+            "harness post-draft text pass error (%s): %s",
+            result.error_kind,
+            exc,
+        )
+    return manual_tokens
 
 
 def _emit_trace(cfg: HarnessConfig, result: HarnessResult) -> None:
@@ -1294,12 +1403,8 @@ async def run_agent_harness(
                                 result.submission = plan
                                 result.best_submission = plan
                                 plan_body = str(plan.get("text") or "").strip()
-                                need_text_pass = (
-                                    cfg.continue_for_text_after_finish
-                                    and len(plan_body) < max(1, int(cfg.min_finish_text_len or 80))
-                                )
-                                if need_text_pass:
-                                    # 多意图：短排课导语不能当最终回复，再要 1 步完整合并正文
+                                if _should_run_post_draft_text_pass(cfg, plan_body):
+                                    # 多意图：交卷后统一再走 1 步完整合并正文
                                     pending_text_pass = True
                                     step_record["post_draft_text_pass"] = True
                                 else:
@@ -1352,94 +1457,15 @@ async def run_agent_harness(
 
             result.steps.append(step_record)
             if pending_text_pass and result.submission is not None:
-                emit_stage("reply", "正在整理回复…")
-                facts = draft_structure_facts(result.submission)
-                nudge = _POST_DRAFT_TEXT_NUDGE
-                if facts:
-                    nudge = f"{_POST_DRAFT_TEXT_NUDGE}\n\n{facts}"
-                _append_user_nudge(messages, nudge)
-                text_t0 = time.monotonic()
-                prev_calls = usage_bucket["calls"]
-                try:
-                    with stream_chat_turn_text(True):
-                        text_turn = await llm.chat_turn(
-                            messages,
-                            tools=None,
-                            temperature=cfg.temperature,
-                        )
-                    manual_tokens += _extract_manual_tokens(text_turn, usage_bucket, prev_calls)
-                    merged = str(text_turn.get("content") or "").strip()
-                    expr_hits = (
-                        expression_pollution_hits(merged) if cfg.check_expression else []
-                    )
-                    struct_hits = (
-                        card_text_structure_mismatch(merged, result.submission)
-                        if cfg.check_expression
-                        else []
-                    )
-                    if merged and (expr_hits or struct_hits) and result.expression_repairs < cfg.max_expression_repairs:
-                        # 合并正文图文不一致：轻推一次自修
-                        result.expression_repairs += 1
-                        emit_reset_text()
-                        emit_stage("repair", "正在核对图文一致性…")
-                        fix_nudge = (
-                            "上一稿图文不一致或含内部黑话，请只输出修正后的完整中文回复："
-                            + "、".join(list(expr_hits) + list(struct_hits))
-                        )
-                        if facts:
-                            fix_nudge = f"{fix_nudge}\n\n{facts}"
-                        # 先落下脏稿再追加 user，保证发给模型时最后一条是 user
-                        if merged:
-                            messages.append({"role": "assistant", "content": merged})
-                        _append_user_nudge(messages, fix_nudge)
-                        retry_prev_calls = usage_bucket["calls"]
-                        with stream_chat_turn_text(True):
-                            retry_turn = await llm.chat_turn(
-                                messages,
-                                tools=None,
-                                temperature=cfg.temperature,
-                            )
-                        manual_tokens += _extract_manual_tokens(
-                            retry_turn, usage_bucket, retry_prev_calls
-                        )
-                        retry_merged = str(retry_turn.get("content") or "").strip()
-                        if retry_merged:
-                            merged = retry_merged
-                            expr_hits = expression_pollution_hits(merged)
-                            struct_hits = card_text_structure_mismatch(merged, result.submission)
-                    if merged and expr_hits:
-                        merged = sanitize_coach_text(merged)
-                    result.ok = True
-                    if merged:
-                        result.text = merged
-                        result.stop_reason = "completed_text_pass"
-                    else:
-                        # 合并正文失败时仍保留草稿卡，退回短导语
-                        result.stop_reason = "completed"
-                    result.degrade_level = 1 if repairs_used > 0 else (2 if forced_last_step else 0)
-                    result.steps.append(
-                        {
-                            "step": len(result.steps) + 1,
-                            "ms": int((time.monotonic() - text_t0) * 1000),
-                            "tool_calls": [],
-                            "dedup": 0,
-                            "blocked": 0,
-                            "repair": False,
-                            "forced": True,
-                            "post_draft_text_pass": True,
-                        }
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    result.ok = True
-                    result.stop_reason = "completed"
-                    result.degrade_level = 2
-                    result.error_kind = classify_llm_error(exc)
-                    result.error_detail = str(exc)[:240]
-                    log.warning(
-                        "harness post-draft text pass error (%s): %s",
-                        result.error_kind,
-                        exc,
-                    )
+                manual_tokens += await _run_post_draft_text_pass(
+                    llm=llm,
+                    messages=messages,
+                    cfg=cfg,
+                    result=result,
+                    usage_bucket=usage_bucket,
+                    repairs_used=repairs_used,
+                    forced_last_step=forced_last_step,
+                )
                 break
             if result.ok or should_break_loop:
                 break
@@ -1538,11 +1564,24 @@ async def run_agent_harness(
                             if violations:
                                 note_verify_reject(ctx, name, violations, result)
                             if not violations:
-                                result.ok = True
                                 result.submission = plan
+                                result.best_submission = plan
                                 result.degrade_level = 2
+                                plan_body = str(plan.get("text") or "").strip()
+                                if _should_run_post_draft_text_pass(cfg, plan_body):
+                                    manual_tokens += await _run_post_draft_text_pass(
+                                        llm=llm,
+                                        messages=messages,
+                                        cfg=cfg,
+                                        result=result,
+                                        usage_bucket=usage_bucket,
+                                        repairs_used=repairs_used,
+                                        forced_last_step=True,
+                                    )
+                                else:
+                                    result.ok = True
                                 break
-                    if not result.ok:
+                    if not result.ok and result.submission is None:
                         parsed = _try_extract_card_json(content)
                         if parsed is not None:
                             result.best_submission = parsed
@@ -1555,9 +1594,22 @@ async def run_agent_harness(
                             if violations:
                                 note_verify_reject(ctx, "raw_json", violations, result)
                             if not violations:
-                                result.ok = True
                                 result.submission = parsed
+                                result.best_submission = parsed
                                 result.degrade_level = 2
+                                plan_body = str(parsed.get("text") or "").strip()
+                                if _should_run_post_draft_text_pass(cfg, plan_body):
+                                    manual_tokens += await _run_post_draft_text_pass(
+                                        llm=llm,
+                                        messages=messages,
+                                        cfg=cfg,
+                                        result=result,
+                                        usage_bucket=usage_bucket,
+                                        repairs_used=repairs_used,
+                                        forced_last_step=True,
+                                    )
+                                else:
+                                    result.ok = True
             except Exception as exc:  # noqa: BLE001
                 result.error_kind = classify_llm_error(exc)
                 result.error_detail = str(exc)[:240]

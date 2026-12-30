@@ -218,6 +218,8 @@ class MockLLM(LLMClient):
                 "summary": "用户上传了训练相关照片",
                 "exercise_name": "",
                 "attach_exercise_card": False,
+                "attach_meal_draft": False,
+                "food_items": [],
             }
         # 意图改写槽：与规则解析对齐，便于本地 hybrid 稳定可测；接真模型后走真实语义
         if "【AI_OPS_MISS_DIAGNOSE】" in system:
@@ -881,7 +883,7 @@ class OpenAICompatibleLLM(LLMClient):
         temperature: float = TEMPERATURE_PLAN,
     ) -> dict[str, Any]:
         from app.brain.observability import observe_generation
-        from app.brain.stream_events import emit_delta, should_stream_chat_text
+        from app.brain.stream_events import ChatTextStreamer, emit_delta, should_stream_chat_text
 
         body: dict[str, Any] = {
             "model": self._model,
@@ -904,11 +906,17 @@ class OpenAICompatibleLLM(LLMClient):
             input={"messages": messages[-8:], "tools": tool_names},
             model_parameters={"temperature": temperature},
         ) as gen:
+            streamer: ChatTextStreamer | None = None
             if use_stream:
-                data = await self._post_stream_collect(body, on_content_delta=emit_delta)
+                streamer = ChatTextStreamer()
+                data = await self._post_stream_collect(
+                    body,
+                    on_content_delta=lambda piece, s=streamer: emit_delta(s.feed(piece)),
+                )
             else:
                 data = await self._post_with_retry(body)
             msg = data["choices"][0]["message"] or {}
+            # 完整原始 content 原样返回，供调用方非流式解析 / 收口兜底；流式净化只影响 SSE delta
             content = msg.get("content") or ""
             tool_calls_out: list[dict[str, Any]] = []
             for tc in msg.get("tool_calls") or []:
@@ -925,6 +933,10 @@ class OpenAICompatibleLLM(LLMClient):
                         "arguments": arguments,
                     }
                 )
+            if streamer is not None and not tool_calls_out:
+                leftover = streamer.flush()
+                if leftover:
+                    emit_delta(leftover)
             out = {"content": content, "tool_calls": tool_calls_out}
             gen.set_usage(data.get("usage") if isinstance(data.get("usage"), dict) else None)
             gen.set_output(out)

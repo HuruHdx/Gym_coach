@@ -552,13 +552,15 @@ def test_equipment_prompt_avoids_self_contradiction():
 
 
 def test_verify_blocks_isolation_before_main(monkeypatch):
-    """纯 isolation 排在含 main 主项前应触发 Verify-and-Repair。"""
+    """同部位 roles[0]==main 排在同部位 isolation 之后仍拦截；跨部位收尾不再误杀。"""
     monkeypatch.setattr(
         "app.brain.plan_loop.EXERCISE_BY_NAME",
         {
             "测试孤立飞鸟": {"slot_roles": ["isolation"], "name": "测试孤立飞鸟", "muscle": "胸"},
             "测试复合卧推": {"slot_roles": ["main"], "name": "测试复合卧推", "muscle": "胸"},
             "测试热身肩绕环": {"slot_roles": ["warmup"], "name": "测试热身肩绕环", "muscle": "肩"},
+            "测试肩面拉": {"slot_roles": ["assist", "isolation"], "name": "测试肩面拉", "muscle": "肩"},
+            "测试肩孤立面拉": {"slot_roles": ["isolation"], "name": "测试肩孤立面拉", "muscle": "肩"},
         },
     )
     db = _session()
@@ -625,6 +627,25 @@ def test_verify_blocks_isolation_before_main(monkeypatch):
         {},
     )
     assert any("动作排序不当" in v for v in sandwich)
+
+    # 跨部位：胸孤立飞鸟后接肩辅助/面拉收尾，不应误杀
+    cross = _verify_plan_submission(
+        {
+            "card": {
+                "title": "胸训",
+                "items": [
+                    {"title": "测试复合卧推", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试孤立飞鸟", "meta": {"sets": 3, "muscle": "胸"}},
+                    {"title": "测试肩面拉", "meta": {"sets": 3, "muscle": "肩"}},
+                    {"title": "测试肩孤立面拉", "meta": {"sets": 2, "muscle": "肩"}},
+                ],
+            }
+        },
+        ctx,
+        "draft_create",
+        {},
+    )
+    assert not any("动作排序不当" in v for v in cross)
     db.close()
 
 

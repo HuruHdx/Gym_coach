@@ -1080,7 +1080,11 @@ export function FoodsLibraryPage() {
                       <img
                         src={resolveFoodImageUrl(picker.icon_url)}
                         alt=""
-                        className="h-10 w-10 object-contain"
+                        className={
+                          picker.icon_url && !picker.icon_url.startsWith("/foods/")
+                            ? "h-full w-full object-cover"
+                            : "h-10 w-10 object-contain"
+                        }
                       />
                     ) : (
                       <span className="text-[11px] font-bold text-muted">食</span>
@@ -1298,7 +1302,14 @@ function FoodRow({
       >
         <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-[var(--surface-control)]">
           {src ? (
-            <img src={src} alt="" className="h-9 w-9 object-contain" loading="lazy" />
+            <img
+              src={src}
+              alt=""
+              className={
+                food.custom_image_url ? "h-full w-full object-cover" : "h-9 w-9 object-contain"
+              }
+              loading="lazy"
+            />
           ) : (
             <span className="text-[11px] font-bold text-muted">食</span>
           )}

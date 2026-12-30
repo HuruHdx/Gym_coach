@@ -492,8 +492,11 @@ async def _finalize_direct_vision_reply(
             )
 
     blocks: list[TextBlock | CardBlock] = [TextBlock(text=text)]
-    # 拍餐食图直出 → 自动组装 meal_draft 确认卡（带首张实拍图 URL + Hybrid Grounding 校准）
-    if direct.category == "food" and getattr(direct, "food_items", None):
+    # 拍餐食图直出 → 仅当 attach_meal_draft 为真时挂 meal_draft（缺省/旧缓存默认 True 向下兼容）
+    attach_meal = getattr(direct, "attach_meal_draft", True)
+    if attach_meal is None:
+        attach_meal = True
+    if direct.category == "food" and getattr(direct, "food_items", None) and attach_meal:
         from app.brain.nutrition_agent import build_meal_draft_card_from_food_items
 
         photo_url = direct.image_urls[0] if direct.image_urls else None
@@ -553,8 +556,9 @@ async def _finalize_direct_vision_reply(
 
         confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
         blocks = list(blocks) + [confirm_card]
-    if effect.note:
-        blocks = _append_memory_note(blocks, effect.note)
+    filtered_note = _dedupe_avoid_foods_note(text, effect.note) if effect.note else ""
+    if filtered_note:
+        blocks = _append_memory_note(blocks, filtered_note)
 
     payload: dict[str, Any] = {
         "graph": {"route": "chat", "steps": ["vision_direct"]},
@@ -573,7 +577,7 @@ async def _finalize_direct_vision_reply(
         "user_id": current_user_id(),
         "tool_calls": [],
         "memory_write": {
-            "note": effect.note,
+            "note": filtered_note or effect.note,
             "applied": effect.applied,
             "proposal_fields": [p.field for p in effect.proposals],
             "confirmed_pending_ids": list(effect.confirmed_pending_ids),
@@ -589,7 +593,7 @@ async def _finalize_direct_vision_reply(
         history=list(history or []),
         chat_meta=chat_meta,
         blocks=payload["blocks"],
-        memory_note=effect.note or None,
+        memory_note=filtered_note or None,
         langfuse=None,
         capture=None,
         vision_facts=direct.facts_text or None,
@@ -859,9 +863,13 @@ async def _run_chat_pipeline_bound(
 
         confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
         blocks = list(blocks) + [confirm_card]
-    # 伤病/避练轻告知与确认卡互不覆盖：同一句可以两样都有
-    if effect.note:
-        blocks = _append_memory_note(blocks, effect.note)
+    # 伤病/避练轻告知与确认卡互不覆盖：同一句可以两样都有；忌口尾巴若正文已提则去重
+    reply_body = ""
+    if blocks and getattr(blocks[0], "kind", None) == "text":
+        reply_body = str(getattr(blocks[0], "text", "") or "")
+    filtered_note = _dedupe_avoid_foods_note(reply_body, effect.note) if effect.note else ""
+    if filtered_note:
+        blocks = _append_memory_note(blocks, filtered_note)
     suggestions = [
         Suggestion.model_validate(item) for item in (state.get("suggestions") or [])
     ]
@@ -875,7 +883,7 @@ async def _run_chat_pipeline_bound(
         "grounding": state.get("grounding"),
         "blocks": [block.model_dump(mode="json") for block in blocks],
         "memory_write": {
-            "note": effect.note,
+            "note": filtered_note or effect.note,
             "applied": effect.applied,
             "proposal_fields": [p.field for p in effect.proposals],
             "confirmed_pending_ids": list(effect.confirmed_pending_ids),
@@ -910,7 +918,7 @@ async def _run_chat_pipeline_bound(
         history=list(history or []),
         chat_meta=chat_meta,
         blocks=payload["blocks"],
-        memory_note=effect.note or None,
+        memory_note=filtered_note or None,
         langfuse=state.get("langfuse") if isinstance(state.get("langfuse"), dict) else None,
         capture=capture,
         vision_facts=vision_res.facts_text if vision_res and vision_res.facts_text else None,
@@ -984,6 +992,28 @@ def _observability_from_state(state: dict[str, Any]) -> tuple[dict[str, Any], li
             "total_steps": len(state.get("steps") or []),
         }
     return summary, list(tokens or []), list(tool_rows)
+
+
+def _dedupe_avoid_foods_note(reply_text: str, note: str) -> str:
+    """正文已明确提及「长期忌口/记住/避开」且含对应忌口词时，去掉重复的「已记下长期忌口：…」尾巴。"""
+    raw = (note or "").strip()
+    if not raw or "已记下长期忌口：" not in raw:
+        return raw
+    body = reply_text or ""
+    acknowledged = any(k in body for k in ("长期忌口", "记住", "避开", "记下"))
+    kept: list[str] = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s.startswith("已记下长期忌口："):
+            if s:
+                kept.append(s)
+            continue
+        foods_part = s[len("已记下长期忌口：") :].rstrip("。").strip()
+        foods = [f.strip() for f in foods_part.split("、") if f.strip()]
+        if acknowledged and foods and all(f in body for f in foods):
+            continue
+        kept.append(s)
+    return "\n".join(kept).strip()
 
 
 def _append_memory_note(blocks: list[Any], note: str) -> list[Any]:

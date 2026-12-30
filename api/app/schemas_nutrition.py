@@ -294,3 +294,59 @@ class NutritionPeriodSummaryOut(BaseModel):
     totals: NutritionConsumed
     target_hit_days: Optional[int] = None
     daily: list[NutritionDailyPoint] = Field(default_factory=list)
+
+
+# ---------- 管理后台食物库 ----------
+
+CookState = Literal["raw", "cooked", "ready"]
+AdminFoodScope = Literal["all", "core", "extended", "custom"]
+
+
+class AdminFoodCreateIn(BaseModel):
+    name_zh: str = Field(..., min_length=1, max_length=120)
+    aliases: list[str] = Field(default_factory=list)
+    category: FoodCategory
+    cook_state: CookState = "raw"
+    kcal: float = Field(..., ge=0, le=1200, allow_inf_nan=False)
+    protein_g: float = Field(..., ge=0, le=100, allow_inf_nan=False)
+    carb_g: float = Field(..., ge=0, le=100, allow_inf_nan=False)
+    fat_g: float = Field(..., ge=0, le=100, allow_inf_nan=False)
+    fiber_g: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    gi: Optional[float] = Field(default=None, ge=0, le=200, allow_inf_nan=False)
+    sodium_mg: Optional[float] = Field(default=None, ge=0, le=50000, allow_inf_nan=False)
+    is_core: bool = True
+    icon_key: Optional[str] = Field(default=None, max_length=64)
+    servings: Optional[list[FoodServingUnit]] = None
+
+
+class AdminFoodPatchIn(BaseModel):
+    name_zh: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    aliases: Optional[list[str]] = None
+    category: Optional[FoodCategory] = None
+    cook_state: Optional[CookState] = None
+    kcal: Optional[float] = Field(default=None, ge=0, le=1200, allow_inf_nan=False)
+    protein_g: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    carb_g: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    fat_g: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    fiber_g: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    gi: Optional[float] = Field(default=None, ge=0, le=200, allow_inf_nan=False)
+    sodium_mg: Optional[float] = Field(default=None, ge=0, le=50000, allow_inf_nan=False)
+    is_core: Optional[bool] = None
+    icon_key: Optional[str] = Field(default=None, max_length=64)
+    servings: Optional[list[FoodServingUnit]] = None
+
+
+class AdminFoodCountsOut(BaseModel):
+    all: int
+    core: int
+    extended: int
+    custom: int
+
+
+class AdminFoodListOut(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    counts: AdminFoodCountsOut
+    categories: list[str]
+    items: list[FoodOut]

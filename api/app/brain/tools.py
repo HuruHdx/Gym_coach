@@ -860,7 +860,18 @@ def tool_nutrition_get_day_overview(ctx: ToolContext, args: dict[str, Any]) -> d
     from app.brain.nutrition_agent import build_day_overview_payload
 
     include_7d = args.get("include_recent_7d", True) is not False
-    return build_day_overview_payload(ctx.session, ctx.profile, include_recent_7d=include_7d)
+    try:
+        range_days = int(args.get("range_days") or 7)
+    except (TypeError, ValueError):
+        range_days = 7
+    if range_days not in (7, 30):
+        range_days = 7
+    return build_day_overview_payload(
+        ctx.session,
+        ctx.profile,
+        include_recent_7d=include_7d,
+        range_days=range_days,
+    )
 
 
 def tool_nutrition_lookup_foods(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -1185,7 +1196,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="nutrition_get_day_overview",
         domain="nutrition",
         risk="read",
-        scenes=frozenset({"nutrition", "multi"}),
+        scenes=frozenset({"nutrition", "multi", "analysis"}),
         handler=tool_nutrition_get_day_overview,
         schema={
             "type": "function",
@@ -1194,16 +1205,22 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "description": (
                     "【聚合读】一次拿齐：生效目标（含手动覆写）、今日已吃明细、后端精确算好的剩余热量/碳蛋脂、"
                     "昨日记录（含 has_records 标记）、饮水、今日训练轻摘要、用户个人常吃/食谱（presets）、"
-                    "最近吃过 Top 10、长期忌口（avoid_foods）与近 7 天均值。"
-                    "【何时调用】回答「今天还能吃多少/蛋白还差多少/昨天吃了多少」、或配今日/剩余餐次前调用 1 次即可。"
-                    "【何时禁用】纯训练问题不要调用；单场运动消耗不叠加回今日可吃热量。"
+                    "最近吃过 Top 10、长期忌口（avoid_foods）与近 7 天均值；查近 30 天时额外返回 recent_30d。"
+                    "【何时调用】回答「今天还能吃多少/蛋白还差多少/昨天吃了多少」、配今日/剩余餐次前，"
+                    "或查近 7 天/30 天饮食热量与蛋白执行情况并结合训练复盘时调用 1 次即可（月度/30 天传 range_days=30）。"
+                    "【何时禁用】纯训练问题不要调用；单场运动消耗不叠加回今日可吃热量；未调用前勿断言「没有饮食记录」。"
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "include_recent_7d": {
                             "type": "boolean",
-                            "description": "是否同时返回近 7 天记录天数与均值，默认 true",
+                            "description": "是否同时返回近 7 天记录天数与均值，默认 true（兼容旧调用）",
+                        },
+                        "range_days": {
+                            "type": "integer",
+                            "description": "汇总窗口：7（默认）或 30；传 30 时额外返回 recent_30d（记录天数/日均宏量/达标天数/总计）",
+                            "enum": [7, 30],
                         },
                     },
                 },
@@ -1279,7 +1296,12 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                                 "properties": {
                                     "food_id": {"type": "integer", "description": "若命中本地食物库则填 food_id"},
                                     "food_name": {"type": "string", "description": "食材/菜品中文名"},
-                                    "grams": {"type": "number", "description": "克重（精确给了就精确填；一碗米饭/两个鸡蛋等按常识折克）"},
+                                    "grams": {"type": "number", "description": "克重（精确给了就精确填；一碗米饭/两个鸡蛋等按常识折克；液态饮品底层仍用此数值，展示单位见 display_unit）"},
+                                    "display_unit": {
+                                        "type": "string",
+                                        "enum": ["g", "ml"],
+                                        "description": "展示单位；库外约估饮品/奶茶/拿铁/果汁/汤填 ml，固体/蛋白粉填 g 或不传",
+                                    },
                                     "kcal": {"type": "number", "description": "该份热量 kcal（库外约估必填）"},
                                     "protein_g": {"type": "number", "description": "该份蛋白质 g"},
                                     "carb_g": {"type": "number", "description": "该份碳水 g"},
@@ -1308,7 +1330,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "description": (
                     "提交 `meal_plan` 当日搭配建议卡（不写库，供用户一键记入今日或存进我的食谱）。"
                     "【何时调用】用户明确要求安排今天的餐食或剩余餐次搭配（如『今天练完背晚上吃啥帮我配』『安排今天减脂一日三餐』）。"
-                    "必须严守：严禁出现用户长期忌口（avoid_foods）、严禁重复排今日已吃餐次、整日三餐总热量严禁显著低于基础代谢。"
+                    "必须严守：严禁出现用户长期忌口（avoid_foods）、整日三餐总热量严禁显著低于基础代谢；"
+                    "优先只排今日未吃/剩余餐次，但用户明确坚持要方案时仍可给清淡收口或轻量加餐（勿因已吃餐次硬拒）。"
                     "【何时禁用】用户说已吃了要记餐、纯问热量/能不能吃、问明天吃啥、或要求极端节食时严禁调用。"
                 ),
                 "parameters": {
@@ -1328,7 +1351,12 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                                     },
                                     "food_id": {"type": "integer", "description": "若命中本地食物库则填 food_id"},
                                     "food_name": {"type": "string", "description": "食材/菜品中文名"},
-                                    "grams": {"type": "number", "description": "克重"},
+                                    "grams": {"type": "number", "description": "克重（液态饮品底层仍用此数值，展示单位见 display_unit）"},
+                                    "display_unit": {
+                                        "type": "string",
+                                        "enum": ["g", "ml"],
+                                        "description": "展示单位；库外约估饮品/奶茶/拿铁/果汁/汤填 ml，固体/蛋白粉填 g 或不传",
+                                    },
                                     "kcal": {"type": "number", "description": "该份热量 kcal"},
                                     "protein_g": {"type": "number", "description": "该份蛋白质 g"},
                                     "carb_g": {"type": "number", "description": "该份碳水 g"},
@@ -1625,6 +1653,20 @@ def specs_for_scene(scene: SceneName, *, ctx: ToolContext | None = None) -> list
     if scene == "analysis":
         # 物理红线：分析模式永不开放草稿工具
         specs = [spec for spec in specs if spec.risk == "read" and spec.domain != "draft"]
+        # 纯训练分析零营养工具；仅当意图含 nutrition 能力或 domain=nutrition 时放行只读 overview
+        allow_nutrition = False
+        if ctx is not None:
+            params = ctx.intent.params or {}
+            caps = set(params.get("capabilities") or [])
+            allow_nutrition = "nutrition" in caps or params.get("domain") == "nutrition"
+        if not allow_nutrition:
+            specs = [spec for spec in specs if spec.domain != "nutrition"]
+        else:
+            specs = [
+                spec
+                for spec in specs
+                if spec.domain != "nutrition" or spec.name == "nutrition_get_day_overview"
+            ]
         return specs
     if scene == "nutrition" and ctx is not None:
         # 意图物理锁：防乱弹卡（纯问热量/查数/问明天/安全劝阻均屏蔽双交卷工具）

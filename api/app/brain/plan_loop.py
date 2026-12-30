@@ -41,7 +41,8 @@ PLAN_TOOL_SYSTEM = f"""【PLAN_TOOLS】
 5) 定负荷（重要）：有历史记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片直接给保守起步重量即可，**正文绝不提「没查到历史重量 / 暂无记录」**，也无需长篇复述试重说明。
 6) 伤病与跟练：只处理与本场部位直接相关的伤病，无关旧伤绝不提；首次点名高危动作不放入卡片并在正文说明原因与替代方向；当结构化意图 `insist=true` 或用户明确坚持加重时，按要求排入并仅提醒不适就停。若有当前跟练且未点其他部位，顺着下一板块排。
 7) 图文一致：正文对本课结构的说明必须严格忠实于最终卡片动作与课型（勿嘴上说力量打底、卡片却全是有氧）。
-8) 看到【今日已练】时，按已完成场次的部位、组数和时长自行判断：已完成 1 场且用户没指定内容，大肌群高负荷后优先考虑拉伸放松、不冲突的小肌群/核心，或留到明天；前序很轻则可以补不冲突部位。已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，否则先肯定今日投入，把下一练排到明天或只排轻度拉伸，不要再默认上高强度。减脂不等于练核心。"""
+8) 看到【今日已练】时，按已完成场次的部位、组数和时长自行判断：已完成 1 场且用户没指定内容，大肌群高负荷后优先考虑拉伸放松、不冲突的小肌群/核心，或留到明天；前序很轻则可以补不冲突部位。已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，否则先肯定今日投入，把下一练排到明天或只排轻度拉伸，不要再默认上高强度。减脂不等于练核心。
+9) 对比选优后排课：用户在做「A vs B 哪个更适合」的二选一对比并顺带要排课时，只把更友好的胜出动作（1 个主推/主拉）排进课表，严禁把两个同模式复合主项同时堆进同一堂课；有伤痛顾虑时同步降载。"""
 
 _RENAME_CUES = ("改名", "改标题", "换标题", "换个标题", "重命名")
 _MULTI_DROP_RE = re.compile(r"(?:和|、|以及|(?<!第)[两三四五六几多]\s*个|都删|全删|都去掉)")
@@ -317,10 +318,11 @@ def _verify_plan_submission(
                 if bad:
                     violations.append(f"用户要求全部改为 {want_sets} 组，仍有动作未更新：{'、'.join(bad)}。")
 
-    # 动作排序：纯 isolation 不得排在含 main 的复合主项之前（跳过热身与显式指定顺序的改稿）
+    # 动作排序：同部位内，纯 isolation 不得排在主角色为 main 的复合主项之前
+    # （按 muscle 分组，避免胸孤立收尾后接肩面拉等跨部位辅助被误杀；跳过热身与显式指定顺序的改稿）
     user_ordered = bool(params.get("exclusive_focus") and params.get("focus_exercises"))
     if scene != "plan_revise" and not user_ordered:
-        order_roles: list[tuple[str, list[str]]] = []
+        order_roles: list[tuple[str, list[str], str]] = []
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -332,14 +334,22 @@ def _verify_plan_submission(
             roles = [str(r) for r in (detail.get("slot_roles") or []) if r]
             if not roles or roles == ["warmup"] or "warmup" in roles:
                 continue
-            order_roles.append((canon or raw_name, roles))
+            meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+            muscle = str(meta.get("muscle") or detail.get("muscle") or "").strip()
+            order_roles.append((canon or raw_name, roles, muscle))
         seen_iso: list[str] = []
         bad_mains: list[str] = []
-        for name, roles in order_roles:
-            if roles == ["isolation"]:
-                seen_iso.append(name)
-            elif "main" in roles and seen_iso:
-                bad_mains.append(name)
+        by_muscle: dict[str, list[tuple[str, list[str]]]] = {}
+        for name, roles, muscle in order_roles:
+            by_muscle.setdefault(muscle or "_", []).append((name, roles))
+        for _muscle, group in by_muscle.items():
+            group_iso: list[str] = []
+            for name, roles in group:
+                if roles == ["isolation"]:
+                    group_iso.append(name)
+                elif roles and roles[0] == "main" and group_iso:
+                    bad_mains.append(name)
+                    seen_iso.extend(group_iso)
         if bad_mains:
             violations.append(
                 f"动作排序不当：孤立项「{'、'.join(dict.fromkeys(seen_iso))}」排在复合主项"

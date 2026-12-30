@@ -5,7 +5,7 @@
 2. `specs_for_scene` 工具权限 RBAC 物理锁（防跨领域越权 & 防乱弹卡）
 3. Hybrid Grounding（DB 命中覆写 / 种子只读兜底 / 库外约估放行 / 4-4-9 校准 / 0 卡豁免）
 4. `avoid_foods` 长期忌口静默抽取、临时不想吃不污染、移除与同族词展开
-5. `verify_nutrition_submission`（Harness 3A 硬校验：忌口、已吃餐次、极端赤字、meal_draft 不拦忌口）
+5. `verify_nutrition_submission`（Harness 3A 硬校验：忌口、极端赤字；已吃餐次交由 LLM 引导不再硬拦）
 6. `meal_draft` 过期顶替、`mark_meal_card_confirmed` 幂等与租户隔离、`/api/chat/turns/{id}/meal-confirmed`
 7. `PATCH /api/profile` 支持 `avoid_foods` 全量覆盖
 8. `_seed_eval_nutrition_fixture` 与 `build_day_overview_payload`（不叠加运动消耗回今日可吃热量）
@@ -181,6 +181,112 @@ def test_specs_for_scene_nutrition_rbac():
     safe_tools = _names("nutrition", mode="safety_block")
     assert "nutrition_create_meal_draft" not in safe_tools
     assert "nutrition_create_meal_plan" not in safe_tools
+
+
+def test_specs_for_scene_analysis_nutrition_gate():
+    """analysis 场景：纯训练零营养工具；带 nutrition 能力/域才放行只读 overview，仍屏蔽写卡。"""
+
+    def _names(*, caps=None, domain: str | None = None) -> set[str]:
+        params: dict = {"capabilities": list(caps or [])}
+        if domain is not None:
+            params["domain"] = domain
+        ctx = SimpleNamespace(
+            nutrition_mode=None,
+            intent=SimpleNamespace(params=params, raw="", muscles=[]),
+            draft_items=[],
+        )
+        return {s.name for s in specs_for_scene("analysis", ctx=ctx)}
+
+    pure = _names(caps=["analysis"], domain="training")
+    assert "nutrition_get_day_overview" not in pure
+    assert not any(n.startswith("nutrition_") for n in pure)
+    assert "history_get_session_detail" in pure
+
+    by_domain = _names(caps=["analysis"], domain="nutrition")
+    assert "nutrition_get_day_overview" in by_domain
+    assert "nutrition_create_meal_draft" not in by_domain
+    assert "nutrition_create_meal_plan" not in by_domain
+    assert "nutrition_lookup_foods" not in by_domain
+
+    by_caps = _names(caps=["analysis", "nutrition"], domain="training")
+    assert "nutrition_get_day_overview" in by_caps
+    assert "nutrition_create_meal_draft" not in by_caps
+    assert "draft_create" not in by_caps
+    assert "draft_patch" not in by_caps
+
+
+def test_build_day_overview_payload_range_days_30():
+    """range_days=30 聚合近 30 天；无记录时 logged_days=0 不编造；默认 7 向下兼容。"""
+    eng = _mem_engine()
+    try:
+        with Session(eng) as s:
+            set_current_user_id(1)
+            profile = Profile(
+                user_id=1,
+                goal=Goal.CUT,
+                experience=Experience.INTERMEDIATE,
+                weight_kg=70,
+                height_cm=175,
+                gender="男",
+                birth_date="1994-06-01",
+                activity_level="moderate",
+                days_per_week=4,
+                custom_calorie_target=2000,
+                custom_protein_target_g=140,
+                custom_carbs_target_g=200,
+                custom_fat_target_g=60,
+            )
+            s.add(profile)
+            s.commit()
+
+            empty = build_day_overview_payload(s, profile, range_days=30)
+            assert "recent_30d" in empty
+            assert empty["recent_30d"]["logged_days"] == 0
+            assert empty["recent_30d"]["total_days"] == 30
+            assert empty["recent_30d"]["avg_kcal"] == 0.0
+            assert empty["recent_30d"]["avg_protein_g"] == 0.0
+            assert empty["recent_30d"]["totals"]["kcal"] == 0.0
+
+            today = today_cn()
+            for days_ago, kcal, protein in ((0, 1800.0, 120.0), (5, 2100.0, 150.0), (12, 1950.0, 130.0)):
+                s.add(
+                    MealEntry(
+                        user_id=1,
+                        log_date=(today - timedelta(days=days_ago)).isoformat(),
+                        meal_type="lunch",
+                        food_name="测试餐",
+                        grams=300.0,
+                        kcal=kcal,
+                        protein_g=protein,
+                        carb_g=180.0,
+                        fat_g=50.0,
+                        source="manual",
+                    )
+                )
+            s.commit()
+
+            ov30 = build_day_overview_payload(s, profile, range_days=30, include_recent_7d=True)
+            r30 = ov30["recent_30d"]
+            assert r30["logged_days"] == 3
+            assert r30["total_days"] == 30
+            assert abs(float(r30["avg_kcal"]) - 1950.0) < 0.01
+            assert abs(float(r30["avg_protein_g"]) - 133.333) < 0.1
+            assert abs(float(r30["totals"]["kcal"]) - 5850.0) < 0.01
+            assert abs(float(r30["totals"]["protein_g"]) - 400.0) < 0.01
+            # 默认仍带 recent_7d（兼容）
+            assert "recent_7d" in ov30
+            assert ov30["recent_7d"]["logged_days"] == 2  # 今天 + 5 天前；12 天前不在 7 日内
+
+            ov7 = build_day_overview_payload(s, profile, range_days=7)
+            assert "recent_30d" not in ov7
+            assert "recent_7d" in ov7
+
+            # 非法 range_days 按 7 兜底
+            ov_bad = build_day_overview_payload(s, profile, range_days=15)
+            assert "recent_30d" not in ov_bad
+    finally:
+        set_current_user_id(None)
+        eng.dispose()
 
 
 # ---------- 3. Hybrid Grounding & 4-4-9 ----------
@@ -372,7 +478,7 @@ def test_verify_nutrition_submission_guardrails():
             )
             assert verify_nutrition_submission({"card": draft_card}, ctx, "nutrition_create_meal_draft", {}) == []
 
-            # meal_plan 硬拦忌口（同族词虾仁）+ 重复排已吃餐次（lunch）
+            # meal_plan 硬拦忌口（同族词虾仁）；已吃餐次不再硬拦 already_eaten_meal
             bad_plan = build_meal_plan_card(
                 [
                     {
@@ -391,7 +497,65 @@ def test_verify_nutrition_submission_guardrails():
             )
             errs = verify_nutrition_submission({"card": bad_plan}, ctx, "nutrition_create_meal_plan", {})
             assert any("[avoid_food_conflict]" in e for e in errs)
-            assert any("[already_eaten_meal]" in e for e in errs)
+            assert not any("[already_eaten_meal]" in e for e in errs)
+
+            # 四餐均已有记录时再排 meal_plan：不再被 already_eaten_meal 打回；仍保留忌口与极端节食底线
+            for mt, fname, kcal in (
+                ("dinner", "米饭", 200),
+                ("snack", "香蕉", 90),
+            ):
+                s.add(
+                    MealEntry(
+                        user_id=0,
+                        log_date=today_s,
+                        meal_type=mt,
+                        food_name=fname,
+                        grams=100,
+                        kcal=kcal,
+                        protein_g=5,
+                        carb_g=20,
+                        fat_g=1,
+                        source="manual",
+                    )
+                )
+            s.commit()
+            ok_reuse = build_meal_plan_card(
+                [
+                    {
+                        "id": "m1",
+                        "title": "鸡胸肉",
+                        "selected": True,
+                        "meta": {
+                            "meal_type": "dinner",
+                            "food_name": "鸡胸肉",
+                            "grams": 150,
+                            "kcal": 200,
+                            "protein_g": 35,
+                            "carb_g": 0,
+                            "fat_g": 4,
+                        },
+                    },
+                    {
+                        "id": "m2",
+                        "title": "米饭",
+                        "selected": True,
+                        "meta": {
+                            "meal_type": "dinner",
+                            "food_name": "米饭",
+                            "grams": 150,
+                            "kcal": 170,
+                            "protein_g": 4,
+                            "carb_g": 38,
+                            "fat_g": 0.5,
+                        },
+                    },
+                ]
+            )
+            errs_reuse = verify_nutrition_submission(
+                {"card": ok_reuse}, ctx, "nutrition_create_meal_plan", {}
+            )
+            assert not any("[already_eaten_meal]" in e for e in errs_reuse)
+            assert not any("[avoid_food_conflict]" in e for e in errs_reuse)
 
             # meal_plan 一日三餐总热量过低（< 0.85 * BMR）硬拦
             low_plan = build_meal_plan_card(
@@ -406,6 +570,93 @@ def test_verify_nutrition_submission_guardrails():
             assert any("[extreme_deficit]" in e for e in errs_low)
     finally:
         _cleanup()
+
+
+def test_nutrition_soft_reply_respects_bulk_goal():
+    """增肌用户兜底绝不再出现写死的「减脂」字样。"""
+    from app.brain.graph import _nutrition_soft_reply
+
+    bulk = _sample_profile(goal=Goal.BULK)
+    text = _nutrition_soft_reply(bulk)
+    assert "增肌" in text
+    assert "减脂" not in text
+
+    cut = _sample_profile(goal=Goal.CUT)
+    cut_text = _nutrition_soft_reply(cut)
+    assert "减脂" in cut_text
+
+
+def test_meal_item_meta_display_unit_and_category():
+    """饮品类 item.meta 透出 display_unit=ml；库外约估可显式传 ml。"""
+    eng = _mem_engine()
+    try:
+        with Session(eng) as s:
+            seed_foods_from_json(s)
+            # 库外约估奶茶显式 ml
+            grounded, errs = ground_nutrition_items(
+                s,
+                [
+                    {
+                        "food_name": "全糖珍珠奶茶",
+                        "grams": 500,
+                        "kcal": 420,
+                        "protein_g": 5,
+                        "carb_g": 70,
+                        "fat_g": 12,
+                        "is_estimated": True,
+                        "display_unit": "ml",
+                        "meal_type": "snack",
+                    },
+                    {
+                        "food_name": "乳清蛋白粉",
+                        "grams": 30,
+                        "kcal": 120,
+                        "protein_g": 24,
+                        "carb_g": 2,
+                        "fat_g": 1,
+                        "is_estimated": True,
+                        "meal_type": "snack",
+                    },
+                ],
+            )
+            assert errs == []
+            tea = next(it for it in grounded if "奶茶" in it["title"])
+            assert tea["meta"]["display_unit"] == "ml"
+            assert "ml" in tea["subtitle"]
+            powder = next(it for it in grounded if "蛋白粉" in it["title"])
+            assert powder["meta"]["display_unit"] == "g"
+
+            # 命中库内饮品/液态奶时带 category + ml
+            milk_hits = lookup_foods_for_agent(s, "纯牛奶", limit=3)
+            if milk_hits:
+                fid = milk_hits[0].get("food_id")
+                g2, e2 = ground_nutrition_items(
+                    s,
+                    [{"food_id": fid, "food_name": "纯牛奶", "grams": 250, "meal_type": "breakfast"}],
+                )
+                assert e2 == []
+                assert g2[0]["meta"]["display_unit"] == "ml"
+                assert g2[0]["meta"].get("category")
+    finally:
+        _cleanup()
+
+
+def test_dedupe_avoid_foods_note():
+    """忌口轻告知：正文已提不重复拼；未提则保留。"""
+    from app.brain.pipeline import _dedupe_avoid_foods_note
+
+    note = "已记下长期忌口：海鲜、香菜。"
+    already = "好的，我记住你长期忌口海鲜和香菜，配餐会避开。"
+    assert _dedupe_avoid_foods_note(already, note) == ""
+
+    silent = "这顿按你的蛋白目标配好了。"
+    assert _dedupe_avoid_foods_note(silent, note) == note
+
+    mixed = "已记下长期忌口：海鲜。\n已记下以后避开：深蹲。"
+    body_partial = "好，长期忌口海鲜我记下了。"
+    out = _dedupe_avoid_foods_note(body_partial, mixed)
+    assert "已记下长期忌口" not in out
+    assert "已记下以后避开：深蹲。" in out
 
 
 # ---------- 6. 同会话 meal_draft 顶替、确认幂等、租户隔离 & Profile PATCH ----------

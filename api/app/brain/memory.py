@@ -943,7 +943,14 @@ def draft_title_for_intent(intent: Intent) -> str | None:
         clean = _clean_single_muscle_title(intent)
         if clean:
             return clean
-        shown = [_display_exercise(name, intent.raw) for name in focus]
+        # 对比决策顺带排课：未锁 exclusive_focus 时优先部位课名，避免「上斜、上斜」僵硬锁动作简称
+        if str(intent.params.get("qa_kind") or "") == "decide" and not intent.params.get("exclusive_focus"):
+            muscles = [m for m in (intent.muscles or []) if m and m != "全身"]
+            if len(muscles) == 1:
+                return f"{muscles[0]}训"
+        shown = list(
+            dict.fromkeys(_display_exercise(name, intent.raw) for name in focus if str(name).strip())
+        )
         if not intent.params.get("exclusive_focus"):
             extra = _addon_label(intent.raw, shown)
             if extra:

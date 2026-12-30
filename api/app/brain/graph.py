@@ -603,14 +603,28 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
                 intent.params["intensity_advice"] = intensity_advice(relevant)
     _route_stage_labels = {
         "plan": "正在读取画像与历史记录…",
-        "chat": "正在检索动作与训练数据…",
         "recommend": "正在匹配训练计划…",
-        "analysis": "正在翻看你的训练记录…",
         "nutrition": "正在核算饮食参考…",
         "multi": "正在综合处理你的请求…",
         "clarify": "正在确认细节…",
     }
-    if route in _route_stage_labels:
+    if route == "chat":
+        # 勿对闲聊/饮食问答一刀切推「检索动作」
+        _chat_params = intent.params or {}
+        if _chat_params.get("topic") == "chitchat":
+            emit_stage("route:chat", "正在组织回复…")
+        elif _chat_params.get("domain") == "nutrition":
+            emit_stage("route:chat", "正在整理饮食建议…")
+        else:
+            emit_stage("route:chat", "正在检索动作与训练数据…")
+    elif route == "analysis":
+        _an_params = intent.params or {}
+        _an_caps = set(_an_params.get("capabilities") or [])
+        if "nutrition" in _an_caps or _an_params.get("domain") == "nutrition":
+            emit_stage("route:analysis", "正在翻看你的饮食与训练记录…")
+        else:
+            emit_stage("route:analysis", "正在翻看你的训练记录…")
+    elif route in _route_stage_labels:
         emit_stage(f"route:{route}", _route_stage_labels[route])
     payload = {
         "expert": intent.expert,
@@ -680,7 +694,7 @@ async def _compose_fat_loss_miss_reply(
                 temperature=TEMPERATURE_COPY,
                 max_steps=4,
                 timeout_sec=30.0,
-                max_tokens=8_000,
+                max_tokens=12_000,
                 finish_tools=frozenset(),
                 check_expression=True,
                 extract_search_cards=False,
@@ -1008,8 +1022,13 @@ def _nutrition_system_prompt(nutrition_mode: str = "qa_or_recall") -> str:
         "plan_meal": """【本轮任务：当日餐食搭配（meal_plan）】
 1) 第一步先调 1 次 `nutrition_get_day_overview` 拿到生效目标、今日已吃餐次、精确剩余热量/碳蛋脂、今日训练轻摘要、个人常吃/食谱（presets）与长期忌口（avoid_foods）。
 2) 需要精确克重时可批量调 `nutrition_lookup_foods`；库外常见菜品允许常识约估并标 `is_estimated=true`。
-3) **严格遵守**：
-   - 只排**今天未吃且剩余的餐次**（绝不重复排已吃餐次；若今日 0 记录且求一日三餐则排齐 breakfast/lunch/dinner）；
+3) **专业私教原则（自主判断，勿机械死拦）**：
+   - 结合今日已吃餐次与热量盈缺：用户问「今天剩下的餐食」时自然跳过已吃正餐；若今日热量已超标或该餐次已有记录，先如实提醒并优先建议清淡收口/少吃；若用户明确饿了或坚持要方案，给保守轻量的低脂高纤维垫肚子或加餐搭配（绝不死拦卡死流程）。
+   - **不限制复用已吃食材**：健身人群一天重复吃鸡胸肉/鸡蛋/米饭完全正常，优先贴合用户常吃与偏好，不要为了“换花样”刻意避开已吃食材。
+   - **热量超标 3 档引导**（严禁惩罚性「吃多了罚你去跑步还债」腔调）：
+     · 轻度超标（约 +100～300 kcal）或增肌期小超：不建议额外加练，提示次日回归正常即可；
+     · 明显超标（如 +500 kcal 以上）且今日尚未训练（today_training 无已完成场次）：正向顺势引导（把多余碳水利用起来，状态允许可做 30～45 分钟力量或快走），可自然建议去排一场训练；
+     · 明显超标但今日已训练：不建议再加高强度训练（保护恢复），建议今晚收口、饭后轻松散步 20 分钟助消化、明天回归正常。
    - **严禁出现用户长期忌口**及其同族食材（如海鲜过敏避开一切鱼虾蟹贝；纯牛奶忌口可用豆浆/无糖酸奶替代）；
    - **不把单场运动消耗叠加回今日可吃热量**，只根据练后恢复微调碳水与蛋白比例；
    - 热量与蛋白质均需贴合剩余预算：若热量还差但蛋白已接近或够量，优先用主食/蔬果补齐热量，不要继续叠加多余的高蛋白加餐导致蛋白大幅溢出；
@@ -1034,14 +1053,57 @@ def _nutrition_system_prompt(nutrition_mode: str = "qa_or_recall") -> str:
 
 【通用约束】
 - 若当前输入附带了餐食/营养成分表识别结果，结合全天目标评估后按上述任务处理。
+- 热量超标时按「轻度 / 明显且未练 / 明显且已练」三档专业引导，严禁惩罚性「吃多了罚你去跑步还债」腔调；不限制复用已吃食材。
 - 严禁把系统字段名、工具名或内部校验规则说给用户听；直接输出自然中文（提交卡片时走对应工具）。
 """
 
 
+def _goal_label_of(profile: Any | None) -> str:
+    raw = getattr(profile, "goal", None) if profile is not None else None
+    label = raw.value if hasattr(raw, "value") else str(raw or "")
+    return label if label in ("增肌", "减脂", "力量", "塑形") else "当前"
+
+
+def _nutrition_goal_tips(goal_label: str, *, target_kcal: int, protein_g: int, burn: int, bmr: int) -> str:
+    """按真实长期目标生成客观热量/蛋白口径（严禁写死减脂话术）。"""
+    if goal_label == "减脂":
+        cut_low = max(bmr, burn - 500)
+        cut_high = max(cut_low, burn - 300)
+        return (
+            f"减脂可以先盯 **{cut_low}～{cut_high} 大卡** 这一档，"
+            f"蛋白目标大约 **{protein_g} 克**（目前建议热量约 {target_kcal} 大卡）。\n\n"
+            "先守两条就够用：温和缺口约 **300～500 大卡**，蛋白大约每公斤体重 **1.6～1.8 克**。"
+        )
+    if goal_label == "增肌":
+        return (
+            f"增肌可以先盯 **{target_kcal} 大卡** 左右这一档（约在消耗上小盈余），"
+            f"蛋白目标大约 **{protein_g} 克**。\n\n"
+            "先守两条就够用：温和盈余约 **200～300 大卡**，蛋白大约每公斤体重 **1.6～2.0 克**。"
+        )
+    if goal_label == "力量":
+        return (
+            f"力量目标可以先盯 **{target_kcal} 大卡** 左右这一档，"
+            f"蛋白目标大约 **{protein_g} 克**。\n\n"
+            "先守两条就够用：热量贴近消耗略盈余，蛋白大约每公斤体重 **1.6～2.0 克**。"
+        )
+    if goal_label == "塑形":
+        return (
+            f"塑形可以先盯 **{target_kcal} 大卡** 左右这一档，"
+            f"蛋白目标大约 **{protein_g} 克**。\n\n"
+            "先守两条就够用：温和缺口或持平，蛋白大约每公斤体重 **1.6～1.8 克**。"
+        )
+    return (
+        f"可以先盯 **{target_kcal} 大卡** 左右这一档，"
+        f"蛋白目标大约 **{protein_g} 克**。\n\n"
+        "先守两条就够用：热量贴近消耗，蛋白大约每公斤体重 **1.6～1.8 克**。"
+    )
+
+
 def _nutrition_soft_reply(profile: Any | None) -> str:
-    """LLM 失败时的无黑话兜底（不再作为主路径硬拼）。"""
+    """LLM 失败时的无黑话兜底：严格按 profile.goal 生成对应目标口径（增肌用户绝不再出现「减脂」）。"""
     from app.services.nutrition_calc import compute_profile_nutrition, nutrition_missing_fields
 
+    goal_label = _goal_label_of(profile)
     nut = compute_profile_nutrition(profile) if profile is not None else None
     if nut is not None and profile is not None:
         stored_kcal = getattr(profile, "calorie_target", None)
@@ -1055,13 +1117,16 @@ def _nutrition_soft_reply(profile: Any | None) -> str:
             else int(nut["protein_g"])
         )
         burn = int(nut["tdee"])
-        cut_low = max(int(nut["bmr"]), burn - 500)
-        cut_high = max(cut_low, burn - 300)
+        tip = _nutrition_goal_tips(
+            goal_label,
+            target_kcal=target_kcal,
+            protein_g=protein_g,
+            burn=burn,
+            bmr=int(nut["bmr"]),
+        )
         return (
             f"按你的身体情况看，每天大概总消耗约 **{burn} 大卡**；"
-            f"减脂可以先盯 **{cut_low}～{cut_high} 大卡** 这一档，"
-            f"蛋白目标大约 **{protein_g} 克**（目前建议热量约 {target_kcal} 大卡）。\n\n"
-            "先守两条就够用：温和缺口约 **300～500 大卡**，蛋白大约每公斤体重 **1.6～1.8 克**。"
+            f"{tip}"
             "想动起来的话，训练这边我也能马上帮你安排。"
         )
     missing = nutrition_missing_fields(profile)
@@ -1069,10 +1134,19 @@ def _nutrition_soft_reply(profile: Any | None) -> str:
         miss_text = "、".join(missing[:-1]) + "和" + missing[-1]
     else:
         miss_text = "、".join(missing) if missing else "性别、出生日期、身高、体重"
+    if goal_label == "增肌":
+        soft_tip = "增肌饮食可以先守两条：温和盈余约 **200～300 大卡**，蛋白大约每公斤体重 **1.6～2.0 克**。"
+    elif goal_label == "力量":
+        soft_tip = "力量饮食可以先守两条：热量贴近消耗略盈余，蛋白大约每公斤体重 **1.6～2.0 克**。"
+    elif goal_label == "塑形":
+        soft_tip = "塑形饮食可以先守两条：温和缺口或持平，蛋白大约每公斤体重 **1.6～1.8 克**。"
+    elif goal_label == "减脂":
+        soft_tip = "减脂饮食可以先守两条：温和缺口约 **300～500 大卡**，蛋白大约每公斤体重 **1.6～1.8 克**。"
+    else:
+        soft_tip = "饮食可以先守两条：热量贴近消耗，蛋白大约每公斤体重 **1.6～1.8 克**。"
     return (
         f"这会儿还缺 **{miss_text}**，精确数字先不算死。"
-        "减脂饮食可以先守两条：温和缺口约 **300～500 大卡**，"
-        "蛋白大约每公斤体重 **1.6～1.8 克**。"
+        f"{soft_tip}"
         "资料补齐后我再给你更准的每日目标；训练这边我现在就能帮你安排。"
     )
 
@@ -1820,6 +1894,7 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
 1) 先简明答清问答/查数/热量部分；跨部位查某动作历史重量时直接传 `names`/`exercise_name` 给 `history_get_exercise_stats`。
 2) 需要排课且开放 `draft_create` 时提交一张草稿卡（单轮最多 1 张主卡；卡片 title 贴合训练主题，勿照抄前半句问答词；正文不逐行抄卡片动作）。
 3) 需要荐模板时先调 `plan_recommend_templates`；无减脂模板时查新手友好动作给方向。
+4) 用户在做「A vs B 哪个更适合」的二选一对比并顺带要排课时，只把更友好的胜出动作（1 个主推/主拉）排进课表，严禁把两个同模式复合主项同时堆进同一堂课；有伤痛顾虑时同步降载。
 无需出卡直接中文回复；要出草稿则调 `draft_create` 提交。
 """
     llm = get_llm()
@@ -1843,12 +1918,12 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
                 temperature=TEMPERATURE_COPY,
                 max_steps=6 if needs_merged_text else 5,
                 timeout_sec=40.0,
-                max_tokens=16_000,
+                max_tokens=32_000,
                 finish_tools=finish,
                 verify_submission=verify_fn,
                 check_expression=True,
                 continue_for_text_after_finish=needs_merged_text,
-                min_finish_text_len=80,
+                min_finish_text_len=0,
             ),
         )
         model_called = res.llm_calls > 0 or bool(res.steps)

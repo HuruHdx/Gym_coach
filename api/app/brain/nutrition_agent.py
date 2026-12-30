@@ -608,6 +608,37 @@ def _reconcile_449(
     return round(k, 1), round(p, 1), round(c, 1), round(f, 1), False
 
 
+def _infer_display_unit(
+    food_name: str,
+    *,
+    category: str | None = None,
+    explicit: str | None = None,
+) -> str:
+    """展示单位：饮品/液态奶/汤粥为 ml，蛋白粉与固体为 g。底层 grams 数值口径不变。"""
+    if explicit in ("ml", "g"):
+        return explicit
+    name = (food_name or "").strip()
+    cat = (category or "").strip()
+    # 干粉 / 固体补剂优先 g（即使分类落在饮品补剂）
+    if re.search(r"蛋白粉|肌酸|代餐粉|奶粉|豆浆粉|豆奶粉|咖啡粉|奶茶粉|可可粉|藕粉|胶囊|软糖", name):
+        return "g"
+    if cat == "饮品补剂":
+        return "ml"
+    # 液态乳品 / 常见饮品 / 汤粥（排除粉剂、奶酪、菜名「汤菜」）
+    if re.search(r"汤菜", name):
+        return "g"
+    if re.search(
+        r"牛奶|脱脂奶|低脂奶|全脂奶|调制乳|豆浆|豆奶|椰奶|燕麦奶|拿铁|美式|咖啡|奶茶|果汁|可乐|雪碧|气泡水|运动饮料|矿泉水|苏打水|纯净水",
+        name,
+    ) and not re.search(r"粉|酪|芝士|干|片|奶糖|糖果|糕|油|饼|酥|球|贝", name):
+        return "ml"
+    if re.search(r"(?:^|[^菜])粥$|粥[（(]|[^菜]汤$|汤[（(]", name) or name.endswith("汤") or name.endswith("粥"):
+        if cat == "蔬菜菌菇":
+            return "g"
+        return "ml"
+    return "g"
+
+
 def ground_nutrition_items(
     db: Session,
     raw_items: list[dict[str, Any]],
@@ -642,6 +673,7 @@ def ground_nutrition_items(
         servings: list[dict[str, Any]] | None = None
         fiber_g: float | None = None
         per_100g: dict[str, float] | None = None
+        food_category: str | None = None
 
         if anchor is not None:
             ratio = grams / 100.0
@@ -651,6 +683,7 @@ def ground_nutrition_items(
             icon_key = str(anchor.get("icon_key") or "cooking").strip() or "cooking"
             icon_url = str(anchor.get("icon_url") or anchor.get("custom_image_url") or f"/foods/3d/{icon_key}.webp")
             servings = normalize_servings(anchor.get("servings"))
+            food_category = str(anchor.get("category") or "").strip() or None
             a_kcal = _safe_float(anchor.get("kcal"))
             a_p = _safe_float(anchor.get("protein_g"))
             a_c = _safe_float(anchor.get("carb_g"))
@@ -697,17 +730,27 @@ def ground_nutrition_items(
             }
             is_estimated = True
 
+        raw_unit = str(raw.get("display_unit") or "").strip().lower()
+        display_unit = _infer_display_unit(
+            name,
+            category=food_category,
+            explicit=raw_unit if raw_unit in ("g", "ml") else None,
+        )
+        unit_label = "ml" if display_unit == "ml" else "g"
+
         out.append(
             {
                 "id": f"m{len(out) + 1}",
                 "title": name[:120],
-                "subtitle": f"{grams:g}g · {round(kcal)} kcal",
+                "subtitle": f"{grams:g}{unit_label} · {round(kcal)} kcal",
                 "selected": True,
                 "meta": {
                     "meal_type": mt,
                     "food_id": food_id,
                     "food_name": name[:120],
                     "grams": round(grams, 1),
+                    "display_unit": display_unit,
+                    **({"category": food_category} if food_category else {}),
                     "kcal": round(kcal, 1),
                     "protein_g": round(protein_g, 1),
                     "carb_g": round(carb_g, 1),
@@ -856,6 +899,7 @@ def build_meal_draft_card_from_food_items(
             # 兼容 portion 字符串里带克数（如 "约150g"）
             m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|克|ml|毫升)", str(it.get("portion") or ""), re.I)
             grams = float(m.group(1)) if m else 100.0
+        raw_unit = str(it.get("display_unit") or "").strip().lower()
         raw_list.append(
             {
                 "meal_type": mt,
@@ -866,6 +910,7 @@ def build_meal_draft_card_from_food_items(
                 "protein_g": it.get("protein_g"),
                 "carb_g": it.get("carb_g") if it.get("carb_g") is not None else it.get("carbs_g"),
                 "fat_g": it.get("fat_g"),
+                **({"display_unit": raw_unit} if raw_unit in ("g", "ml") else {}),
             }
         )
     if not raw_list:
@@ -972,12 +1017,18 @@ def build_day_overview_payload(
     profile: Profile | None,
     *,
     include_recent_7d: bool = True,
+    range_days: int = 7,
 ) -> dict[str, Any]:
-    """聚合读工具 `nutrition_get_day_overview` 唯一实现（1 次调用拿到全部所需客观事实）。"""
+    """聚合读工具 `nutrition_get_day_overview` 唯一实现（1 次调用拿到全部所需客观事实）。
+
+    range_days 仅接受 7 或 30（其余按 7 兜底）；默认 7 时返回结构 100% 向下兼容。
+    range_days=30 时额外附带 recent_30d（复用 get_nutrition_period_summary）。
+    """
     uid = current_user_id()
     today = today_cn()
     today_s = today.isoformat()
     yesterday_s = (today - timedelta(days=1)).isoformat()
+    clean_range = 30 if int(range_days or 7) == 30 else 7
 
     targets_raw = compute_nutrition_targets(profile)
     formula = targets_raw.get("formula_reference")
@@ -1107,7 +1158,33 @@ def build_day_overview_payload(
             "avg_protein_g": round(sum(v["protein_g"] for v in by_day.values()) / days_logged, 1) if days_logged else 0.0,
         }
 
-    return {
+    recent_30d = None
+    if clean_range == 30:
+        from app.services.nutrition_service import get_nutrition_period_summary
+
+        # 离线评测内存库同样走哨兵 user_id=0，不可因 uid=None 报错
+        summary = get_nutrition_period_summary(db, scope_uid, period="month")
+        averages = summary.get("averages") if isinstance(summary.get("averages"), dict) else {}
+        totals = summary.get("totals") if isinstance(summary.get("totals"), dict) else {}
+        recent_30d = {
+            "logged_days": int(summary.get("logged_days") or 0),
+            "total_days": int(summary.get("total_days") or 30),
+            "avg_kcal": float(averages.get("kcal") or 0.0),
+            "avg_protein_g": float(averages.get("protein_g") or 0.0),
+            "avg_carb_g": float(averages.get("carb_g") or 0.0),
+            "avg_fat_g": float(averages.get("fat_g") or 0.0),
+            "avg_water_ml": int(averages.get("avg_water_ml") or 0),
+            "target_hit_days": summary.get("target_hit_days"),
+            "totals": {
+                "kcal": float(totals.get("kcal") or 0.0),
+                "protein_g": float(totals.get("protein_g") or 0.0),
+                "carb_g": float(totals.get("carb_g") or 0.0),
+                "fat_g": float(totals.get("fat_g") or 0.0),
+                "fiber_g": float(totals.get("fiber_g") or 0.0),
+            },
+        }
+
+    out: dict[str, Any] = {
         "ok": True,
         "today_date": today_s,
         "yesterday_date": yesterday_s,
@@ -1120,8 +1197,12 @@ def build_day_overview_payload(
         "presets": presets,
         "recent_foods": recent_foods,
         "avoid_foods": _as_avoid_list(profile),
-        **({"recent_7d": recent_7d} if recent_7d is not None else {}),
     }
+    if recent_7d is not None:
+        out["recent_7d"] = recent_7d
+    if recent_30d is not None:
+        out["recent_30d"] = recent_30d
+    return out
 
 
 def verify_nutrition_submission(
@@ -1163,33 +1244,8 @@ def verify_nutrition_submission(
                     f"[avoid_food_conflict] 搭配项「{name}」触发用户长期忌口（{'、'.join(hits)}），请替换为安全替代食材"
                 )
 
-        # 2) 不重复排已吃餐次（若今天已吃 breakfast/lunch，则搭配卡严禁再塞 breakfast/lunch）
-        db = getattr(ctx, "session", None)
-        if db is not None:
-            scope_uid = _nutrition_scope_uid()
-            today_s = today_cn().isoformat()
-            eaten_rows = list(
-                db.exec(
-                    select(MealEntry.meal_type).where(
-                        MealEntry.user_id == scope_uid,
-                        MealEntry.log_date == today_s,
-                    )
-                ).all()
-            )
-            eaten_set = {str(x) for x in eaten_rows if str(x) in MEAL_TYPES}
-            # 若用户明确要求「重新排今日」且不是补剩餐次，仅在已吃餐次与搭配餐次有交集时拦截
-            raw_text = str(getattr(getattr(ctx, "intent", None), "raw", "") or "")
-            if eaten_set and not any(k in raw_text for k in ("重排", "从头排", "忽略已吃")):
-                for it in items:
-                    meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
-                    mt = str(meta.get("meal_type") or "").strip()
-                    if mt in eaten_set:
-                        violations.append(
-                            f"[already_eaten_meal] 今日{MEAL_TYPE_LABELS.get(mt, mt)}已有记录，请勿重复排入已吃餐次，只排剩余未吃餐次"
-                        )
-                        break
-
-        # 3) 整日方案总热量严禁显著低于 BMR（防极端节食）
+        # 2) 整日方案总热量严禁显著低于 BMR（防极端节食）
+        #    已吃餐次 / 热量超标引导交由 LLM 结合 day_overview 自主判断，代码不再硬拦 already_eaten_meal
         totals = _sum_card_items(items)
         meal_types_present = {
             str((it.get("meta") or {}).get("meal_type") or "") for it in items

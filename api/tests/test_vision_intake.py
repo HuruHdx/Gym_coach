@@ -604,6 +604,88 @@ def test_direct_vision_timeout_refunds_quota(monkeypatch, tmp_path):
     assert quota["v"] == 0  # 扣 1 退 1
 
 
+def test_attach_meal_draft_gate_on_direct_vision_finalize(monkeypatch):
+    """attach_meal_draft=False 时拍餐食问热量不挂卡；True 时正常挂 meal_draft。"""
+    from app.brain.pipeline import _finalize_direct_vision_reply
+    from app.brain.vision_intake import DirectVisionChatResult
+    from app.models import Experience, Goal, Profile
+    from app.tenancy import set_current_user_id
+
+    eng = _mem_engine()
+    food_items = [
+        {"name": "鸡胸肉", "grams": 150, "kcal": 240, "protein_g": 36, "carb_g": 0, "fat_g": 5},
+        {"name": "米饭", "grams": 150, "kcal": 174, "protein_g": 4, "carb_g": 38, "fat_g": 0.5},
+    ]
+
+    def _direct(*, attach_meal: bool) -> DirectVisionChatResult:
+        return DirectVisionChatResult(
+            text="这顿大约 400 大卡，蛋白够用。",
+            category="food",
+            summary="鸡胸米饭约400kcal",
+            exercise_name="",
+            attach_exercise_card=False,
+            attach_meal_draft=attach_meal,
+            image_keys=["chat-images/1/meal.jpg"],
+            image_urls=["http://localhost/meal.jpg"],
+            food_items=food_items,
+        )
+
+    chat_meta = {
+        "mode": "coach",
+        "conversation_id": "conv-meal-gate",
+        "context_session_id": None,
+    }
+
+    try:
+        with Session(eng) as s:
+            set_current_user_id(None)
+            s.add(Profile(goal=Goal.BULK, experience=Experience.NOVICE, weight_kg=70, days_per_week=3))
+            s.commit()
+
+            # False：只答热量，不挂记餐卡
+            reply_off = asyncio.run(
+                _finalize_direct_vision_reply(
+                    s,
+                    user_text="这顿多少热量，减脂期能不能吃",
+                    direct=_direct(attach_meal=False),
+                    chat_meta=chat_meta,
+                    draft_title=None,
+                    draft_items=None,
+                    history=[],
+                    light_intent=None,
+                )
+            )
+            kinds_off = [getattr(b, "kind", None) for b in reply_off.blocks]
+            card_types_off = [
+                (getattr(b, "card_type", None) or (b.model_dump().get("card_type") if hasattr(b, "model_dump") else None))
+                for b in reply_off.blocks
+            ]
+            assert "card" not in kinds_off or "meal_draft" not in card_types_off
+            assert all(ct != "meal_draft" for ct in card_types_off)
+
+            # True：正常挂 meal_draft
+            reply_on = asyncio.run(
+                _finalize_direct_vision_reply(
+                    s,
+                    user_text="刚吃完记一下",
+                    direct=_direct(attach_meal=True),
+                    chat_meta={**chat_meta, "conversation_id": "conv-meal-gate-2"},
+                    draft_title=None,
+                    draft_items=None,
+                    history=[],
+                    light_intent=None,
+                )
+            )
+            card_types_on = [
+                getattr(b, "card_type", None)
+                or (b.model_dump().get("card_type") if hasattr(b, "model_dump") else None)
+                for b in reply_on.blocks
+            ]
+            assert "meal_draft" in card_types_on
+    finally:
+        set_current_user_id(None)
+
+
 def test_analyze_chat_images_forwards_history_context(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "_STATIC_ROOT", tmp_path)
     monkeypatch.setattr(settings, "storage_backend", "local")

@@ -393,6 +393,16 @@ export function TrainingReportPage() {
                         <span className="text-ink">{report.ai_summary.progress_comment}</span>
                       </li>
                     )}
+                    {report.nutrition &&
+                      report.nutrition.recorded_days >= 3 &&
+                      report.ai_summary.nutrition_comment && (
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 shrink-0 rounded bg-done-bg px-1.5 py-0.5 text-[10px] font-extrabold text-ok">
+                            饮食
+                          </span>
+                          <span className="text-ink">{report.ai_summary.nutrition_comment}</span>
+                        </li>
+                      )}
                     <li className="flex items-start gap-2">
                       <span className="mt-0.5 shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] font-extrabold text-muted">
                         下期
@@ -421,6 +431,70 @@ export function TrainingReportPage() {
                   </button>
                 )}
               </div>
+
+              {report.nutrition && report.nutrition.recorded_days >= 3 && (
+                <div className="smoked-glass mt-3 rounded-2xl p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13px] font-extrabold text-ink">本周期饮食概况</p>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/nutrition")}
+                      className="pressable rounded-full bg-tint px-2.5 py-0.5 text-[10.5px] font-bold text-accent-text"
+                    >
+                      已记 {report.nutrition.recorded_days}/{report.nutrition.period_days} 天 ›
+                    </button>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-bg/65 px-2 py-2.5">
+                      <p className="text-[10.5px] font-semibold text-muted">日均热量</p>
+                      <p className="font-num mt-0.5 text-[17px] font-extrabold text-ink">
+                        {report.nutrition.avg_kcal}
+                        <small className="ml-0.5 text-[10px] font-semibold text-muted">kcal</small>
+                      </p>
+                      {report.nutrition.calorie_target != null && (
+                        <p className="mt-0.5 text-[10px] text-muted">
+                          目标 {report.nutrition.calorie_target}
+                        </p>
+                      )}
+                    </div>
+                    <div className="rounded-xl bg-bg/65 px-2 py-2.5">
+                      <p className="text-[10.5px] font-semibold text-muted">日均蛋白</p>
+                      <p className="font-num mt-0.5 text-[17px] font-extrabold text-ink">
+                        {report.nutrition.avg_protein_g}
+                        <small className="ml-0.5 text-[10px] font-semibold text-muted">g</small>
+                      </p>
+                      {report.nutrition.protein_target_g != null && (
+                        <p className="mt-0.5 text-[10px] text-muted">
+                          目标 {report.nutrition.protein_target_g}g
+                        </p>
+                      )}
+                    </div>
+                    <div className="rounded-xl bg-bg/65 px-2 py-2.5">
+                      <p className="text-[10.5px] font-semibold text-muted">热量达标</p>
+                      <p
+                        className={`font-num mt-0.5 text-[17px] font-extrabold ${
+                          report.nutrition.target_hit_rate_pct != null &&
+                          report.nutrition.target_hit_rate_pct >= 70
+                            ? "text-ok"
+                            : "text-ink"
+                        }`}
+                      >
+                        {report.nutrition.target_hit_rate_pct != null
+                          ? `${report.nutrition.target_hit_rate_pct}%`
+                          : "—"}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-muted">
+                        {report.nutrition.target_hit_rate_pct != null ? "±15% 区间" : "未设目标"}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-center text-[11px] font-medium text-muted">
+                    日均碳水 <span className="font-num font-bold text-ink">{report.nutrition.avg_carb_g}g</span>
+                    {" · "}
+                    脂肪 <span className="font-num font-bold text-ink">{report.nutrition.avg_fat_g}g</span>
+                  </p>
+                </div>
+              )}
 
               {report.key_lifts.length > 0 && (
                 <div className="smoked-glass mt-3 rounded-2xl p-4">

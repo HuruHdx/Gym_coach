@@ -336,9 +336,8 @@ async function runChatRequest(entry: ChatPendingEntry, scopeKey: string) {
       };
     });
 
-    if ((reply.confirmed_pending_ids ?? []).length > 0) {
-      void queryClient.invalidateQueries({ queryKey: ["profile"] });
-    }
+    // 每轮对话结束同步失效 profile 缓存：覆盖确认卡更新以及静默写入的长期忌口/伤病/避练
+    void queryClient.invalidateQueries({ queryKey: ["profile"] });
 
     const qk = [...convQueryKey(entry)];
     let refetched = false;

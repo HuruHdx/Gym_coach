@@ -499,6 +499,29 @@ def _migrate_back_isolation_slot_roles() -> None:
             session.commit()
 
 
+def _migrate_shoulder_accessory_slot_roles() -> None:
+    """幂等修正肩/上背面拉、耸肩、反向飞鸟、肩内外旋、YTW 等辅助孤立的倒置 slot_roles。"""
+    from sqlmodel import col
+    from app.exercise_mapping import patch_shoulder_accessory_slot_roles
+    from app.models import Exercise
+
+    with Session(engine) as session:
+        rows = session.exec(select(Exercise).where(col(Exercise.muscle).in_(["肩", "背"]))).all()
+        changed = 0
+        for ex in rows:
+            new_pat, new_roles, dirty = patch_shoulder_accessory_slot_roles(
+                ex.name_zh, ex.name_en, ex.muscle, ex.movement_pattern, ex.slot_roles
+            )
+            if dirty:
+                ex.slot_roles = new_roles
+                if new_pat != ex.movement_pattern:
+                    ex.movement_pattern = new_pat
+                session.add(ex)
+                changed += 1
+        if changed:
+            session.commit()
+
+
 def _align_cross_machine_exercise_names() -> None:
     """按稳定 SKU id 对齐跨机中文名。本地 gym.db 不入仓，另一台已改名时本机仍可能是旧名。
 
@@ -933,6 +956,7 @@ def init_db() -> None:
     _migrate_chest_slot_roles()
     _migrate_back_isolation_slot_roles()
     _migrate_lower_isolation_slot_roles()
+    _migrate_shoulder_accessory_slot_roles()
     _align_cross_machine_exercise_names()
     _migrate_classic_coach_core_labels()
     _backfill_plan_template_substance()

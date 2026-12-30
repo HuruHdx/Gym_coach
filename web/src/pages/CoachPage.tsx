@@ -2,21 +2,20 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Apple,
+  Activity,
   ArrowUp,
   Camera,
   Check,
-  ClipboardList,
   Dumbbell,
   Loader2,
   Mic,
   PersonStanding,
   RefreshCw,
-  Scale,
+  Sparkles,
   StretchHorizontal,
+  Utensils,
   Video,
   X,
-  Zap,
 } from "lucide-react";
 import { api, resetCoachChat, resolveMediaUrl } from "../lib/api";
 import {
@@ -94,12 +93,14 @@ type ChatMessage =
 
 type CoachAction = {
   id: string;
+  tier: "primary" | "secondary";
   title: string;
   sub: string;
   icon: ReactNode;
 } & (
   | { kind: "prompt"; prompt: string }
   | { kind: "nav"; to: string }
+  | { kind: "focus_meal" }
   | { kind: "soon" }
 );
 
@@ -215,11 +216,12 @@ function fromApiMessages(rows: ConversationMessage[]): ChatMessage[] {
   });
 }
 
+// 仅在首条 SSE stage 到达前或非流式降级时兜底展示，保持业务中立避免问答/饮食串戏
 const THINKING_STEPS = [
-  "正在读取你的身体画像与伤痛记录...",
-  "正在检索该部位动作库与历史最佳重量...",
-  "正在规避伤痛动作，匹配个性化动作组合...",
-  "正在生成专属组次、次数与负荷草稿...",
+  "正在理解你的问题…",
+  "正在结合你的档案整理思路…",
+  "正在核对相关数据与建议…",
+  "正在组织回复…",
 ];
 
 function buildActions(injuries: string[]): CoachAction[] {
@@ -232,6 +234,7 @@ function buildActions(injuries: string[]): CoachAction[] {
   return [
     {
       id: "chest",
+      tier: "primary",
       title: "生成胸训",
       sub: "按画像排胸日草稿，可改再采纳",
       icon: <Dumbbell className={iconCls} strokeWidth={1.75} />,
@@ -240,6 +243,7 @@ function buildActions(injuries: string[]): CoachAction[] {
     },
     {
       id: "back",
+      tier: "primary",
       title: "生成背训",
       sub: "强化背部宽度，带上次重量",
       icon: <StretchHorizontal className={iconCls} strokeWidth={1.75} />,
@@ -248,6 +252,7 @@ function buildActions(injuries: string[]): CoachAction[] {
     },
     {
       id: "legs",
+      tier: "primary",
       title: "练腿安排",
       sub: guards.length ? `已避开 ${guards.join("、")}` : "按恢复窗口排腿日",
       icon: <PersonStanding className={iconCls} strokeWidth={1.75} />,
@@ -255,43 +260,48 @@ function buildActions(injuries: string[]): CoachAction[] {
       prompt: legPrompt,
     },
     {
-      id: "full",
-      title: "全身快练",
-      sub: "约 30 分钟循环，赶时间也能练",
-      icon: <Zap className={iconCls} strokeWidth={1.75} />,
+      id: "meal-plan",
+      tier: "primary",
+      title: "今日配餐",
+      sub: "按剩余热量与常吃搭配餐食",
+      icon: <Utensils className={iconCls} strokeWidth={1.75} />,
       kind: "prompt",
-      prompt: "随便来一套全身循环，30分钟",
+      prompt: "帮我看看今天还剩多少热量和蛋白，结合训练安排推荐一下接下来的饮食搭配",
     },
     {
-      id: "plans",
-      title: "浏览计划",
-      sub: "三分化 / 成品课，选板块开练",
-      icon: <ClipboardList className={iconCls} strokeWidth={1.75} />,
-      kind: "nav",
-      to: "/plans",
-    },
-    {
-      id: "weight",
-      title: "记体重",
-      sub: "跳到身体数据记体重与围度",
-      icon: <Scale className={iconCls} strokeWidth={1.75} />,
-      kind: "nav",
-      to: "/me/body",
-    },
-    {
-      id: "food",
-      title: "记饮食",
-      sub: "即将上线",
-      icon: <Apple className={iconCls} strokeWidth={1.75} />,
-      kind: "soon",
+      id: "review-7d",
+      tier: "secondary",
+      title: "训饮复盘",
+      sub: "近 7 天训练与饮食联合复盘",
+      icon: <Sparkles className={iconCls} strokeWidth={1.75} />,
+      kind: "prompt",
+      prompt: "帮我结合目标复盘一下近 7 天的训练和饮食表现，给点下阶段调整建议",
     },
     {
       id: "form-check",
+      tier: "secondary",
       title: "动作分析",
       sub: "上传视频看轨迹与力竭诊断",
       icon: <Video className={iconCls} strokeWidth={1.75} />,
       kind: "nav",
       to: "/training/form-check",
+    },
+    {
+      id: "photo-meal",
+      tier: "secondary",
+      title: "拍照记餐",
+      sub: "发餐食照或语音一键记账",
+      icon: <Camera className={iconCls} strokeWidth={1.75} />,
+      kind: "focus_meal",
+    },
+    {
+      id: "stretch",
+      tier: "secondary",
+      title: "拉伸放松",
+      sub: "10 分钟全身恢复与拉伸",
+      icon: <Activity className={iconCls} strokeWidth={1.75} />,
+      kind: "prompt",
+      prompt: "帮我排一套 10 分钟全身拉伸放松",
     },
   ];
 }
@@ -561,10 +571,11 @@ export function CoachPage({ profile }: Props) {
         : "none";
 
   const actions = buildActions(profile.injuries || []);
-  const primaryActions = actions.filter((item) => item.kind === "prompt");
-  const secondaryActions = actions.filter((item) => item.kind !== "prompt");
+  const primaryActions = actions.filter((item) => item.tier === "primary");
+  const secondaryActions = actions.filter((item) => item.tier === "secondary");
   const promptChips = primaryActions;
   const [inputVal, setInputVal] = useState("");
+  const [mealInputHint, setMealInputHint] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [thinkingTick, setThinkingTick] = useState(0);
@@ -1077,7 +1088,14 @@ export function CoachPage({ profile }: Props) {
   function runAction(action: CoachAction) {
     if (busy || pending?.status === "error") return;
     if (action.kind === "prompt") {
+      setMealInputHint(false);
       void handleSend(action.prompt);
+      return;
+    }
+    if (action.kind === "focus_meal") {
+      setMealInputHint(true);
+      inputRef.current?.focus();
+      flash("点左下角相机拍餐食，或直接打字/语音说吃了什么");
       return;
     }
     if (action.kind === "nav") {
@@ -1229,10 +1247,10 @@ export function CoachPage({ profile }: Props) {
             <div className="rise-in">
               <div className="px-3 py-2 text-center">
                 <p className="font-display text-title font-semibold leading-snug text-[var(--text-primary)]">
-                  我是{COACH_NAME}，今天练什么？
+                  我是{COACH_NAME}，今天怎么安排？
                 </p>
                 <p className="mt-2 text-micro leading-relaxed text-[var(--text-secondary)]">
-                  点入口或直接说想练什么，会落成可改草稿
+                  排课改稿、记餐配餐或拍照估热量，直接说就行
                 </p>
               </div>
 
@@ -1782,11 +1800,16 @@ export function CoachPage({ profile }: Props) {
                         ? "先重发或清除失败消息"
                         : stagedImages.length > 0
                           ? "补充一句问题，或直接发送"
-                          : `问${COACH_NAME}，比如「练背」`
+                          : mealInputHint
+                            ? "拍张餐食照，或直接说你刚才吃了什么…"
+                            : `问${COACH_NAME}，比如「练背」`
                   }
                   value={inputVal}
                   disabled={busy || pending?.status === "error"}
-                  onChange={(e) => setInputVal(e.target.value)}
+                  onChange={(e) => {
+                    if (mealInputHint && !e.target.value) setMealInputHint(false);
+                    setInputVal(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();

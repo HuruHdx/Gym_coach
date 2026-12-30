@@ -5,6 +5,7 @@ import json
 from fastapi.testclient import TestClient
 
 from app.brain.stream_events import (
+    ChatTextStreamer,
     JsonStringFieldStreamer,
     StreamEmitter,
     emit_delta,
@@ -14,6 +15,80 @@ from app.brain.stream_events import (
     stream_scope,
 )
 from app.main import app
+
+
+def _feed_chunks(streamer: ChatTextStreamer, raw: str, size: int = 1) -> str:
+    parts: list[str] = []
+    for i in range(0, len(raw), size):
+        parts.append(streamer.feed(raw[i : i + size]))
+    leftover = streamer.flush()
+    if leftover:
+        parts.append(leftover)
+    return "".join(parts)
+
+
+def test_chat_text_streamer_passthrough_chinese_and_short_flush():
+    """普通中文多 chunk 零延迟透传；极短回复经 flush 完整吐出。"""
+    streamer = ChatTextStreamer()
+    assert streamer.feed("先") == "先"
+    assert streamer.state == "PASSTHROUGH"
+    assert streamer.feed("说实话") == "说实话"
+    assert streamer.flush() == ""
+
+    # 前导空白后极短回复：DETECT 缓冲空白，见字后立即透传；flush 兜底不丢字
+    s2 = ChatTextStreamer()
+    assert s2.feed("  ") == ""
+    assert s2.state == "DETECT"
+    assert s2.feed("好") == "  好"
+    assert s2.state == "PASSTHROUGH"
+    assert s2.flush() == ""
+
+    # 仅空白后结束：flush 吐出短缓冲，避免空吞
+    s3 = ChatTextStreamer()
+    assert s3.feed("\n") == ""
+    assert s3.flush() == "\n"
+
+
+def test_chat_text_streamer_unwraps_json_and_fenced_json():
+    """跨 chunk 的 {"text":...} 与 ```json 围栏 → 只吐纯中文，绝不吐外壳。"""
+    raw = '{"text":"先说实话：\\n1. **蛋白够**"}'
+    out = _feed_chunks(ChatTextStreamer(), raw, size=3)
+    assert out == "先说实话：\n1. **蛋白够**"
+    assert "{" not in out
+    assert '"text"' not in out
+    assert "`" not in out
+
+    fenced = '```json\n{"text":"先说实话：\\n1. **蛋白够**"}\n```'
+    out2 = _feed_chunks(ChatTextStreamer(), fenced, size=2)
+    assert out2 == "先说实话：\n1. **蛋白够**"
+    assert "{" not in out2
+    assert "```" not in out2
+    assert "text" not in out2
+
+
+def test_chat_text_streamer_structural_json_without_text_is_silent():
+    """不含 text 键的纯结构 JSON → 静默不泄露任何 JSON 字符。"""
+    raw = '{"action":"foo","ok":true}'
+    out = _feed_chunks(ChatTextStreamer(), raw, size=1)
+    assert out == ""
+    assert "{" not in out
+    assert "action" not in out
+
+    s = ChatTextStreamer()
+    assert s.feed("{") == ""
+    assert s.state == "JSON_UNWRAP"
+    assert s.flush() == ""
+
+
+def test_chat_text_streamer_plain_markdown_code_block_passthrough():
+    """普通 Markdown 代码块（非 JSON 对象）不被误吞。"""
+    raw = "```\n深蹲 3x8\n```"
+    out = _feed_chunks(ChatTextStreamer(), raw, size=1)
+    assert out == raw
+
+    # 行内反引号 / 非围栏：首字符 ` 后不是 ``` → 透传
+    inline = "`RPE` 到 8 即可"
+    assert _feed_chunks(ChatTextStreamer(), inline, size=2) == inline
 
 
 def test_json_string_field_streamer_basic_and_chunked():

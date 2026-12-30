@@ -471,6 +471,98 @@ def patch_lower_isolation_slot_roles(
     return pat, ["isolation"], True
 
 
+def patch_shoulder_accessory_slot_roles(
+    name_zh: str | None,
+    name_en: str | None,
+    muscle: str | None,
+    movement_pattern: str | None,
+    slot_roles: list[str] | None,
+) -> tuple[str | None, list[str], bool]:
+    """肩/上背辅助孤立（面拉/耸肩/反向飞鸟/肩内外旋/YTW）从含 main 收成 assist/isolation。
+
+    不碰推举/划船/胸部双杠臂屈伸/深蹲等真正多关节复合，也不碰外旋推举类杂糅动作。
+    """
+    zh = (name_zh or "").strip()
+    en = (name_en or "").strip().lower()
+    m = (muscle or "").strip()
+    roles = [str(r).strip() for r in (slot_roles or []) if str(r).strip()]
+    pat = (movement_pattern or "").strip() or None
+    if m not in ("肩", "背") or "warmup" in roles:
+        return pat, roles, False
+    if "main" not in roles:
+        return pat, roles, False
+
+    # 真正复合：推举/划船/深蹲/箭步/硬拉/胸部双杠臂屈伸；外旋推举等杂糅也不碰
+    compound_zh = any(
+        k in zh
+        for k in ("推举", "划船", "深蹲", "箭步", "弓步", "硬拉", "双杠臂屈伸", "腿举", "卧推")
+    )
+    compound_en = any(
+        k in en
+        for k in (
+            " press",
+            "press ",
+            " row",
+            "row ",
+            "squat",
+            "lunge",
+            "deadlift",
+            "chest dip",
+            "leg press",
+            "bench press",
+        )
+    )
+    if compound_zh or compound_en:
+        return pat, roles, False
+    if "plank" in en or "平板" in zh or "侧平板" in zh:
+        return pat, roles, False
+
+    is_face_pull = "面拉" in zh or "face pull" in en
+    is_shrug = "耸肩" in zh or "shrug" in en
+    is_rev_fly = (
+        any(k in zh for k in ("反向飞鸟", "后飞鸟", "后束飞鸟", "后三角肌飞鸟"))
+        or "reverse fly" in en
+        or "rear fly" in en
+        or "rear delt fly" in en
+        or "reverse delt fly" in en
+    )
+    is_rotation = (
+        any(k in zh for k in ("外旋", "内旋"))
+        or "external rotation" in en
+        or "internal rotation" in en
+        or "lateral rotation" in en
+        or "medial rotation" in en
+    )
+    is_ytw = (
+        any(k in zh for k in ("Y字", "T字", "W字", "Y形", "T形", "W形"))
+        or any(
+            k in en
+            for k in (
+                "y-raise",
+                "y raise",
+                "t-raise",
+                "t raise",
+                "w-raise",
+                "w raise",
+                "y elevation",
+                "prone y",
+                "prone t",
+                "prone w",
+                "lying prone y",
+                "lying prone t",
+                "lying prone w",
+            )
+        )
+    )
+    if not (is_face_pull or is_shrug or is_rev_fly or is_rotation or is_ytw):
+        return pat, roles, False
+
+    target = ["assist", "isolation"] if is_face_pull else ["isolation"]
+    if roles == target:
+        return pat, roles, False
+    return pat, target, True
+
+
 def enrich_raw(row: dict[str, Any]) -> dict[str, Any]:
     """Add derived coach fields onto an openGym JSON row (non-destructive copy)."""
     name_en = row.get("name_en") or ""

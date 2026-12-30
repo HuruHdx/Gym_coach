@@ -13,6 +13,7 @@ from app.exercises_catalog import ensure_loaded
 from app.routers import (
     admin,
     admin_ai_ops,
+    admin_foods,
     admin_studio,
     app_meta,
     auth,
@@ -125,6 +126,7 @@ app.include_router(form_check.router)
 app.include_router(catalog.router)
 app.include_router(plan.router)
 app.include_router(admin.router)
+app.include_router(admin_foods.router)
 app.include_router(admin_ai_ops.router)
 app.include_router(admin_studio.router)
 

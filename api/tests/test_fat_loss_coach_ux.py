@@ -118,9 +118,12 @@ def test_format_profile_marks_missing_nutrition_fields():
 def test_nutrition_soft_reply_with_and_without_profile():
     from app.brain.graph import _nutrition_soft_reply
 
+    # _full_profile 默认增肌：兜底话术必须跟目标走，绝不再写死「减脂」
     with_data = _nutrition_soft_reply(_full_profile())
     assert "大卡" in with_data
     assert "每天大概总消耗" in with_data
+    assert "增肌" in with_data
+    assert "减脂" not in with_data
     assert "训练这边" in with_data
     assert "营养师还没上线" not in with_data
     assert "按你档案粗算" not in with_data
@@ -129,6 +132,7 @@ def test_nutrition_soft_reply_with_and_without_profile():
 
     missing = _nutrition_soft_reply(Profile(goal=Goal.CUT, experience=Experience.NOVICE, days_per_week=3))
     assert "1.6～1.8" in missing or "1.6~1.8" in missing
+    assert "减脂" in missing
     assert "暂未填写" in missing or "还缺" in missing
     assert "营养师还没上线" not in missing
     assert "待补全" not in missing

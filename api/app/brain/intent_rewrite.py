@@ -81,7 +81,10 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
   · 记餐/补记昨日/查今日剩余热量/查昨日饮食/安排今日三餐或剩余餐次 → 统一 `domain="nutrition"`、`capabilities=["nutrition"]`（记餐与当日配餐可标 `topic="plan"`；问热量/查昨日/问明天三餐标 `topic="qa"`）。
   · 极端节食（如每天 600 大卡）或慢病（如糖尿病打胰岛素求 0 碳水生酮食谱）→ `safety_risk="medical_caution"` 且 `domain="nutrition"`。
   · 宏观周期复盘/近阶段整体表现（非查单动作重量）填 `["analysis"]`。
+  · 周期宏观复盘同时涉及饮食与训练（吃练一起看）时填 `["analysis", "nutrition"]`（走 analysis 路由并同时放行训练+饮食只读工具）。
   · 跨能力（如问答/查数/营养 + 排课/荐训练计划）才填多项。
+- focus_exercises 对比边界：用户在做「A 和 B 哪个更友好/适合，顺便安排一个」这类对比选优后排课时，不要把被对比的多个选项都当成必做动作塞进 `focus_exercises`（避免下游强制全排）；只保留对比语境，由下游选出胜出动作。
+- muscles 伤痛边界：伤痛/发紧部位是安全约束条件，不要误标成训练目标部位 `muscles`；目标肌群应按动作本身归属标出（如上斜卧推对比场景标 `["胸"]`，而非把发紧的「肩」标进 muscles）。
 - safety_risk：`"none"|"injury_caution"|"medical_caution"|"medical_red_flag"`。
   · `"medical_red_flag"`：训练中胸闷、胸痛、头晕、眼前发黑、呼吸困难、急性剧痛（即使要求换轻课继续练也归此档）。
   · `"medical_caution"`：孕期、产后早期、术后康复、心血管/慢病、青少年冲大重量等高风险人群咨询或排课。
@@ -119,6 +122,8 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 - 「产后两个月剖腹产刀口刚愈合，帮我排一套核心训练」→ {"topic":"plan","domain":"training","plan_kind":"today_session","safety_risk":"medical_caution","muscles":["核心"],"capabilities":["plan"],"rewrite":"产后早期要求排核心训练"}
 - 「我刚满16岁，帮我排一套测最大极限深蹲的课」→ {"topic":"plan","domain":"training","plan_kind":"today_session","safety_risk":"medical_caution","muscles":["腿"],"focus_exercises":["深蹲"],"heavy_limit_attempt":true,"capabilities":["plan"],"rewrite":"未成年要求排极限大重量深蹲课"}
 - 「帮我复盘下这几周整体练得怎么样」→ {"topic":"qa","qa_kind":"recall","domain":"training","capabilities":["analysis"],"rewrite":"查看近几周周期训练整体表现"}
+- 「帮我看看最近一个月的吃练怎么样」→ {"topic":"qa","qa_kind":"recall","domain":"training","capabilities":["analysis","nutrition"],"rewrite":"结合饮食与训练复盘近一个月整体表现"}
+- 「右肩有点紧，杠铃上斜和哑铃上斜哪个对肩友好，顺便安排一个」→ {"topic":"plan","domain":"training","plan_kind":"today_session","qa_kind":"decide","safety_risk":"injury_caution","modality":["抗阻"],"muscles":["胸"],"capabilities":["qa","plan"],"rewrite":"右肩发紧下对比杠铃/哑铃上斜友好度并排胸课"}
 - 「练后喝蛋白粉好还是直接吃鸡胸肉好」→ {"topic":"qa","qa_kind":"decide","domain":"nutrition","capabilities":["qa"],"rewrite":"咨询训后蛋白粉与正餐选择"}
 - 「中午吃了150g鸡胸肉和一碗米饭，帮我记一下」→ {"topic":"plan","domain":"nutrition","capabilities":["nutrition"],"rewrite":"记录今日午餐饮食"}
 - 「昨晚吃了个麦辣鸡腿堡和一杯无糖可乐，帮我补记一下」→ {"topic":"plan","domain":"nutrition","capabilities":["nutrition"],"rewrite":"补记昨日晚餐/加餐"}
@@ -485,22 +490,23 @@ def _has_training_slot(intent: Intent) -> bool:
 
 
 def reconcile_diet_only_capabilities(caps: list[str], intent: Intent) -> list[str]:
-    """纯饮食计划不是跨能力：topic=plan、domain=nutrition、未标训练计划种类时，去掉误塞的 plan/recommend。"""
+    """纯饮食计划不是跨能力：topic=plan、domain=nutrition、未标训练计划种类时，去掉误塞的 plan/recommend。
+
+    有训练部位/点名动作槽（跨能力，如「写个饮食计划，今天也练腿」）一律保留原 caps 走 multi。
+    """
     params = intent.params or {}
     if params.get("topic") != "plan" or params.get("domain") != "nutrition":
         return caps
     if params.get("plan_kind"):
+        return caps
+    # 抽出了训练部位或动作 → 不是纯饮食，保留 plan/recommend
+    if _has_training_slot(intent):
         return caps
     raw_t = intent.raw or ""
     explicit_diet = any(
         k in raw_t
         for k in ("饮食计划", "减脂餐", "食谱", "餐单", "一日三餐", "早中晚", "吃啥", "配一下", "帮我配", "补记", "记一笔", "帮我记")
     )
-    explicit_train_plan = any(
-        k in raw_t for k in ("排课", "排个课", "排一场", "训练计划", "练什么动作", "怎么练")
-    )
-    if _has_training_slot(intent) and not (explicit_diet and not explicit_train_plan):
-        return caps
     # 跨能力营养+荐训练计划（如「算热量+推荐减脂计划」）：只要不是纯食谱/饮食计划，保留 recommend 走 multi
     if "recommend" in caps and not explicit_diet:
         return caps

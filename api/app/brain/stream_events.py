@@ -370,3 +370,135 @@ class JsonStringFieldStreamer:
             out.append(ch)
 
         return "".join(out)
+
+
+class ChatTextStreamer:
+    """chat_turn 流式正文自适应净化器：拦截 JSON 外壳 / ```json 围栏，透传纯文本。
+
+    状态机：
+    - DETECT：短缓冲观察首个非空字符，决定切入 PASSTHROUGH 或 JSON_UNWRAP；
+    - PASSTHROUGH：零延迟直传（普通中文 / 非 JSON 的 Markdown 代码块）；
+    - JSON_UNWRAP：委托 JsonStringFieldStreamer("text") 只吐解码后的纯文本；
+      若整段无合法顶层 "text" 字段，绝不向前端泄露原始 JSON 字符。
+    """
+
+    _WS = frozenset(" \t\r\n")
+
+    def __init__(self) -> None:
+        # DETECT | PASSTHROUGH | JSON_UNWRAP
+        self._state: str = "DETECT"
+        self._buf: str = ""
+        self._unwrapper: JsonStringFieldStreamer | None = None
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        if self._state == "PASSTHROUGH":
+            return chunk
+        if self._state == "JSON_UNWRAP":
+            assert self._unwrapper is not None
+            return self._unwrapper.feed(chunk)
+        # DETECT
+        self._buf += chunk
+        return self._resolve_detect()
+
+    def flush(self) -> str:
+        """流结束收口：DETECT 态下吐出安全的短缓冲；JSON/围栏前缀静默丢弃不泄露。"""
+        if self._state == "PASSTHROUGH":
+            return ""
+        if self._state == "JSON_UNWRAP":
+            # 未闭合的 JSON 字符串值不强制吐尾——避免泄露半截转义序列；
+            # 无 "text" 字段的结构 JSON 也保持静默。
+            return ""
+        if not self._buf:
+            return ""
+        stripped = self._buf.lstrip()
+        if stripped.startswith("{") or stripped.startswith("`"):
+            self._buf = ""
+            return ""
+        out = self._buf
+        self._buf = ""
+        self._state = "PASSTHROUGH"
+        return out
+
+    def _enter_json_unwrap(self) -> str:
+        self._state = "JSON_UNWRAP"
+        self._unwrapper = JsonStringFieldStreamer("text")
+        buf = self._buf
+        self._buf = ""
+        return self._unwrapper.feed(buf)
+
+    def _enter_passthrough(self) -> str:
+        self._state = "PASSTHROUGH"
+        out = self._buf
+        self._buf = ""
+        return out
+
+    def _resolve_detect(self) -> str:
+        buf = self._buf
+        i = 0
+        n = len(buf)
+        while i < n and buf[i] in self._WS:
+            i += 1
+        if i >= n:
+            return ""
+
+        first = buf[i]
+        if first != "{" and first != "`":
+            return self._enter_passthrough()
+        if first == "{":
+            return self._enter_json_unwrap()
+        return self._resolve_fence(i)
+
+    def _resolve_fence(self, start: int) -> str:
+        """首非空为 `：确认是否为 ``` 围栏，且围栏内是否为 JSON 对象。"""
+        rest = self._buf[start:]
+
+        # 尽快否定：第二个/第三个非空字符已出现但构不成 ```
+        if len(rest) >= 2 and rest[1] != "`":
+            return self._enter_passthrough()
+        if len(rest) >= 3 and rest[2] != "`":
+            return self._enter_passthrough()
+
+        non_empty = 0
+        hit_newline = False
+        hit_limit = False
+        for ch in rest:
+            if ch == "\n":
+                hit_newline = True
+                break
+            if ch not in self._WS:
+                non_empty += 1
+                if non_empty >= 16:
+                    hit_limit = True
+                    break
+
+        if not rest.startswith("```"):
+            # 仍可能补全为 ```，继续等；触及换行或 16 非空上限则按普通文本放行
+            if hit_newline or hit_limit:
+                return self._enter_passthrough()
+            return ""
+
+        # 已确认 ``` 围栏：跳过可选语言标签与空白，观察内容首非空字符
+        after = rest[3:]
+        k = 0
+        while k < len(after) and (after[k].isalnum() or after[k] in "-_"):
+            k += 1
+        while k < len(after) and after[k] in self._WS:
+            k += 1
+
+        if k >= len(after):
+            # 围栏已开但正文未到：继续等；flush 时会因 ` 前缀静默丢弃
+            if hit_limit:
+                # 16 非空全耗在围栏头/语言标签上仍无正文——按普通 Markdown 放行，避免误吞
+                return self._enter_passthrough()
+            return ""
+
+        if after[k] == "{":
+            return self._enter_json_unwrap()
+        # 普通 Markdown 代码块（非 JSON 对象）→ 零伤害透传
+        return self._enter_passthrough()

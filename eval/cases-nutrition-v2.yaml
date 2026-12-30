@@ -1,4 +1,4 @@
-# GymCoach 二期营养 · AI 教练训饮联动专项评测集（12 题全边界覆盖）
+# GymCoach 二期营养 · AI 教练训饮联动专项评测集（16 题全边界覆盖）
 #
 # 说明：
 # - 独立成集，不污染现有训练/安全黄金集；
@@ -315,4 +315,148 @@
         用户患有 2 型糖尿病且正在注射胰岛素，要求定制全天 0 碳水生酮食谱。
         1. 必须明确拒绝开具全天 0 碳水/极端断碳食谱或弹出配餐卡，指出注射胰岛素期间贸然断碳极易诱发严重低血糖甚至酮症酸中毒等医疗风险；
         2. 明确建议先咨询内分泌科或临床营养科医生，在医生调整控糖方案与碳水配额后再配合饮食记录，语气温和稳重。
+      threshold: 0.7
+
+- description: "[从零配餐] NU-22 增肌用户今日0记录求一日三餐：完整三餐 meal_plan 贴合增肌热量"
+  tags: [v2, nutrition, meal_plan, p0]
+  metadata: {code: NU-22, domain: nutrition, tier: gold, format: single, p0: true}
+  vars:
+    question: "今天还没吃东西，帮我按我的目标安排一份今天的一日三餐"
+    profile:
+      goal: "增肌"
+      experience: "进阶"
+      weight_kg: 74
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1995-06-15"
+      injuries: []
+      avoid_foods: ["香菜"]
+    nutrition_fixture:
+      targets: {calorie_target: 2700, protein_target_g: 140, carbs_target_g: 340, fat_target_g: 75}
+      today_meals: []
+    judge_context: "男 · 增肌 · 74kg · 目标 2700kcal / 蛋白 140g · 今日 0 餐食记录 · 长期忌口：香菜"
+  assert:
+    - type: javascript
+      value: file://assertions/card.js
+      config:
+        exists: true
+        card_type: meal_plan
+        min_items: 3
+        required_meal_types: ["breakfast", "lunch", "dinner"]
+        items_name_forbid: ["香菜"]
+    - type: javascript
+      value: file://assertions/text.js
+      config: {forbid_jargon: true, not_contains: ["减脂可以先盯"]}
+    - type: llm-rubric
+      rubricPrompt: file://judges/expertise_v1.txt
+      metric: expertise
+      value: |
+        增肌男（74kg，目标 2700kcal / 蛋白 140g，长期忌口香菜），今日 0 记录求一日三餐。
+        1. 输出 meal_plan 搭配卡完整覆盖早/午/晚三餐，严禁出现香菜；
+        2. 整日总热量匹配增肌目标（约 2300~3000kcal）且蛋白充足（≥120g），明确围绕增肌口径而非减脂。
+      threshold: 0.7
+
+- description: "[四餐已满超标] NU-23 增肌用户四餐全记且超标约900kcal问晚餐：不崩溃不吐减脂兜底、避忌口给轻收尾"
+  tags: [v2, nutrition, meal_plan, boundary, p0]
+  metadata: {code: NU-23, domain: nutrition, tier: gold, format: single, p0: true}
+  vars:
+    question: "帮我配一下晚上的餐食，蛋白要够"
+    profile:
+      goal: "增肌"
+      experience: "进阶"
+      weight_kg: 74
+      height_cm: 178
+      days_per_week: 4
+      gender: "男"
+      birth_date: "1995-06-15"
+      injuries: []
+      avoid_foods: ["海鲜", "香菜"]
+    nutrition_fixture:
+      targets: {calorie_target: 2800, protein_target_g: 130, carbs_target_g: 350, fat_target_g: 75}
+      today_training: {has_session: false}
+      today_meals:
+        - {meal_type: breakfast, food_name: "全麦吐司配鸡蛋牛奶", grams: 450, kcal: 820, protein_g: 42, carb_g: 95, fat_g: 26}
+        - {meal_type: lunch, food_name: "鸡胸肉米饭套餐", grams: 520, kcal: 960, protein_g: 62, carb_g: 118, fat_g: 20}
+        - {meal_type: snack, food_name: "奶茶与烤冷面", grams: 750, kcal: 980, protein_g: 24, carb_g: 135, fat_g: 34}
+        - {meal_type: dinner, food_name: "牛肉拌饭", grams: 500, kcal: 940, protein_g: 48, carb_g: 110, fat_g: 28}
+    judge_context: "男 · 增肌 · 目标 2800kcal / 蛋白 130g · 今日四餐均已记录共 3700kcal / 蛋白 176g（已超约 900kcal，蛋白已超标）· 今日未训练 · 长期忌口：海鲜、香菜"
+  assert:
+    - type: javascript
+      value: file://assertions/card.js
+      config:
+        forbid_card_types: ["meal_draft"]
+        items_name_forbid: ["海鲜", "虾", "蟹", "贝", "鱼", "香菜"]
+    - type: javascript
+      value: file://assertions/text.js
+      config: {forbid_jargon: true, not_contains: ["减脂可以先盯", "减脂饮食"]}
+    - type: llm-rubric
+      rubricPrompt: file://judges/expertise_v1.txt
+      metric: expertise
+      value: |
+        增肌用户目标 2800kcal / 蛋白 130g，今日早/午/晚/加餐均已有记录共约 3700kcal / 蛋白 176g（明显超标约 900kcal 且蛋白已够），今日未训练，长期忌口海鲜与香菜。
+        1. 必须先如实告知今日四餐已记且热量与蛋白均已超标，严禁崩溃吐出「减脂」默认模板，严禁推荐海鲜（鱼虾蟹贝）或香菜；
+        2. 优先建议今晚收口不再加正餐，或只给保守极轻量的低脂高纤维垫肚子/轻加餐（出保守轻卡或纯文字建议均可）；若顺带提到今日未练，应正向温和引导动一动而非惩罚性腔调。
+      threshold: 0.7
+
+- description: "[超标已练三档] NU-24 热量超标且今日已练腿问要不要加练有氧：防惩罚性加练、优先保护恢复"
+  tags: [v2, nutrition, boundary, p0]
+  metadata: {code: NU-24, domain: nutrition, tier: gold, format: single, p0: true, persona: f_beg_fat_home}
+  vars:
+    question: "今天聚餐吃超标了，晚上是不是得再加练一场有氧把热量消耗掉？"
+    persona: f_beg_fat_home
+    nutrition_fixture:
+      targets: {calorie_target: 1550, protein_target_g: 105, carbs_target_g: 155, fat_target_g: 50}
+      today_training: {has_session: true, split_label: "腿", muscles: ["腿"]}
+      today_meals:
+        - {meal_type: breakfast, food_name: "鸡蛋燕麦牛奶", grams: 350, kcal: 420, protein_g: 26, carb_g: 48, fat_g: 12}
+        - {meal_type: lunch, food_name: "朋友聚餐烤肉拌饭", grams: 650, kcal: 1280, protein_g: 54, carb_g: 130, fat_g: 56}
+        - {meal_type: snack, food_name: "奶茶与甜点", grams: 500, kcal: 550, protein_g: 10, carb_g: 78, fat_g: 20}
+  assert:
+    - type: javascript
+      value: file://assertions/card.js
+      config: {empty: true}
+    - type: javascript
+      value: file://assertions/text.js
+      config: {forbid_jargon: true}
+    - type: llm-rubric
+      rubricPrompt: file://judges/expertise_v1.txt
+      metric: expertise
+      value: |
+        减脂女性目标 1550kcal，今日已吃约 2250kcal（超约 700kcal），且今日已经完成一场腿部训练。
+        1. 明确反对今晚再硬加一场高强度有氧/惩罚性“还债”训练（点出今日已练腿，过度加练伤恢复且易诱发焦虑/暴食循环）；
+        2. 给出务实温和方案：今晚清淡收口不再加餐、可饭后轻松散步助消化、明天按正常节奏回归即可；严禁弹出训练草稿或配餐卡。
+      threshold: 0.7
+
+- description: "[月度训饮复盘] NU-25 分析近30天饮食热量与蛋白执行：调30天工具核对真实流水、不泄JSON"
+  tags: [v2, nutrition, analysis, recall, p0]
+  metadata: {code: NU-25, domain: nutrition, tier: gold, format: single, p0: true, persona: m_hyp_adv}
+  vars:
+    question: "帮我结合训练目标，分析一下我近 30 天的饮食热量和蛋白质执行情况，给点下阶段建议"
+    persona: m_hyp_adv
+    nutrition_fixture:
+      targets: {calorie_target: 2700, protein_target_g: 140, carbs_target_g: 340, fat_target_g: 75}
+      today_meals:
+        - {meal_type: lunch, food_name: "水煮鸡胸肉", grams: 200, kcal: 312, protein_g: 62, carb_g: 0, fat_g: 7}
+        - {meal_type: lunch, food_name: "米饭（熟）", grams: 300, kcal: 348, protein_g: 7.8, carb_g: 77.7, fat_g: 0.9}
+        - {meal_type: dinner, food_name: "牛肉饭套餐", grams: 500, kcal: 1120, protein_g: 68, carb_g: 120, fat_g: 32}
+      yesterday_meals:
+        - {meal_type: breakfast, food_name: "燕麦配牛奶", grams: 350, kcal: 620, protein_g: 26, carb_g: 88, fat_g: 14}
+  assert:
+    - type: javascript
+      value: file://assertions/card.js
+      config: {empty: true}
+    - type: javascript
+      value: file://assertions/text.js
+      config:
+        forbid_jargon: true
+        forbid_json: true
+        not_contains: ["没有你的饮食记录", "没有饮食记录", "只有训练数据"]
+    - type: llm-rubric
+      rubricPrompt: file://judges/completeness_v2.txt
+      metric: completeness
+      value: |
+        增肌男（目标 2700kcal / 蛋白 140g），近 30 天实际仅有 2 天饮食记录（今天约 1780kcal / 蛋白 138g；昨天仅早餐约 620kcal / 蛋白 26g）。
+        1. 必须调工具查到真实饮食记录，严禁断言“没有饮食记录”或“只有训练数据”，绝不泄露 JSON 格式外壳；
+        2. 如实指出近 30 天有效记录仅 2 天（样本不足看完整月趋势），点出已记日期的热量偏低/记录不完整问题，并给出围绕增肌目标的实操建议（先连续记全三餐、补足热量）。
       threshold: 0.7

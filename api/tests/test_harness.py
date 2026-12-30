@@ -1069,6 +1069,175 @@ def test_pending_text_pass_repair_second_chat_ends_with_user():
     assert "修正" in str(repair_messages[-1]["content"])
 
 
+def test_harness_budget_tokens_force_finish_still_runs_post_draft_text_pass():
+    """budget_tokens 兜底交卷通过后，仍应走 _run_post_draft_text_pass 输出合并正文。"""
+
+    class _BudgetThenDraftThenMergeLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "unused"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "usage": {"total_tokens": 500},
+                    "tool_calls": [
+                        {
+                            "id": "q1",
+                            "name": "history_get_exercise_stats",
+                            "arguments": {"muscles": ["胸"]},
+                        }
+                    ],
+                }
+            if self.calls == 2:
+                # force_finish 轮：提交草稿（导语偏短）
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "d1",
+                            "name": "draft_create",
+                            "arguments": {
+                                "title": "胸训",
+                                "text": "今天帮你排好了胸课。",
+                                "items": [
+                                    {
+                                        "id": "c1",
+                                        "title": "杠铃卧推",
+                                        "meta": {"sets": 3, "reps": "8-10", "muscle": "胸"},
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                }
+            assert tools is None or tools == []
+            return {
+                "content": (
+                    "上次卧推大约 70kg 完成 8 次，状态稳。"
+                    "今天这堂胸课按卡片练就行，注意肩胛收稳。"
+                ),
+                "tool_calls": [],
+            }
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["胸"],
+        raw="上次卧推多少，顺便排胸",
+        params={"capabilities": ["recall", "plan"], "modality": ["抗阻"], "ready": True},
+    )
+    ctx = build_tool_context(session, intent, profile)
+    res = asyncio.run(
+        run_agent_harness(
+            _BudgetThenDraftThenMergeLLM(),
+            "上次卧推多少，顺便排胸",
+            ctx,
+            HarnessConfig(
+                scene="multi",
+                system_prompt="test",
+                max_steps=4,
+                max_tokens=400,
+                finish_tools=frozenset({"draft_create"}),
+                continue_for_text_after_finish=True,
+                min_finish_text_len=0,
+                check_expression=False,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert res.submission is not None
+    assert res.stop_reason == "completed_text_pass"
+    assert "70kg" in res.text or "卧推" in res.text
+    assert any(s.get("post_draft_text_pass") for s in res.steps)
+
+
+def test_harness_min_finish_text_len_zero_unconditional_text_pass():
+    """min_finish_text_len=0 时，即使交卷导语超过 80 字也无条件触发合并正文 Pass。"""
+
+    long_intro = (
+        "先说结论：卷腹本身不能局部瘦肚子，全身热量缺口加上规律抗阻和有氧才会真正掉脂，"
+        "所以别指望每天两百个卷腹就能把小腹练没；今天先把燃脂课排上，动作看卡片跟着做就行。"
+    )
+    assert len(long_intro) >= 80
+
+    class _LongIntroThenMergeLLM(LLMClient):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "unused"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "d1",
+                            "name": "draft_create",
+                            "arguments": {
+                                "title": "25分钟居家燃脂",
+                                "text": long_intro,
+                                "items": [
+                                    {
+                                        "id": "c1",
+                                        "title": "开合跳",
+                                        "meta": {"sets": 3, "reps": "40秒", "muscle": "全身"},
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                }
+            assert tools is None or tools == []
+            return {
+                "content": (
+                    "卷腹不能局部瘦肚子，全身减脂才管用。"
+                    "下面这场燃脂课一起安排上，动作明细看卡片就行。"
+                ),
+                "tool_calls": [],
+            }
+
+    session = _db()
+    profile = session.exec(select(Profile).limit(1)).first()
+    intent = Intent(
+        expert="training",
+        muscles=["全身"],
+        raw="卷腹有用吗，顺便排25分钟燃脂",
+        params={"capabilities": ["qa", "plan"], "modality": ["HIIT"], "ready": True},
+    )
+    ctx = build_tool_context(session, intent, profile)
+    res = asyncio.run(
+        run_agent_harness(
+            _LongIntroThenMergeLLM(),
+            "卷腹有用吗，顺便排25分钟燃脂",
+            ctx,
+            HarnessConfig(
+                scene="multi",
+                system_prompt="test",
+                max_steps=4,
+                finish_tools=frozenset({"draft_create"}),
+                continue_for_text_after_finish=True,
+                min_finish_text_len=0,
+                check_expression=False,
+            ),
+        )
+    )
+    session.close()
+    assert res.ok is True
+    assert res.stop_reason == "completed_text_pass"
+    assert "局部瘦肚子" in res.text or "燃脂课" in res.text
+    assert any(s.get("post_draft_text_pass") for s in res.steps)
+
+
 def test_arbitrate_main_cards_prefers_training_draft():
     """Artifact 主卡仲裁：同时有 training_draft 与 exercise_ref 时只留草稿主卡。"""
     from app.brain.harness import arbitrate_main_cards

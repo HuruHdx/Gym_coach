@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
   Camera,
@@ -17,11 +17,15 @@ import { feedbackError, toast } from "../../feedback";
 import { hapticLight } from "../../lib/native";
 import {
   defaultMealTypeByHour,
+  fetchNutritionDay,
+  formatDateKeyLabel,
   invalidateNutritionKeys,
+  patchNutritionTargets,
   todayCnDateKey,
   updateWater,
 } from "../../lib/nutritionApi";
 import { CustomMealDrawer } from "./CustomMealDrawer";
+import { WaterLogDrawer } from "./WaterLogDrawer";
 
 type Props = {
   open: boolean;
@@ -57,6 +61,13 @@ export function QuickRecordDrawer({
   const qc = useQueryClient();
   const dateKey = logDate || todayCnDateKey();
   const [customOpen, setCustomOpen] = useState(false);
+  const [waterOpen, setWaterOpen] = useState(false);
+
+  const { data: waterDay } = useQuery({
+    queryKey: ["nutrition-day", dateKey],
+    queryFn: () => fetchNutritionDay(dateKey),
+    enabled: waterOpen,
+  });
 
   // mounted 控制 DOM 存在，visible 在双 rAF 后置 true 驱动原生 CSS 渐变虚化
   const [mounted, setMounted] = useState(open);
@@ -84,12 +95,22 @@ export function QuickRecordDrawer({
   }, [open]);
 
   const waterMut = useMutation({
-    mutationFn: () => updateWater({ log_date: dateKey, delta_ml: 250 }),
+    mutationFn: (payload: { delta_ml?: number; set_ml?: number }) =>
+      updateWater({ log_date: dateKey, ...payload }),
     onSuccess: () => {
       void hapticLight();
-      toast.ok("已喝一杯水 +250ml");
       invalidateNutritionKeys(qc, dateKey);
-      onOpenChange(false);
+    },
+    onError: (e) => toast.err(feedbackError(e)),
+  });
+
+  const waterTargetMut = useMutation({
+    mutationFn: (waterTargetMl: number) => patchNutritionTargets({ water_target_ml: waterTargetMl }),
+    onSuccess: () => {
+      void hapticLight();
+      toast.ok("饮水目标已更新");
+      invalidateNutritionKeys(qc, dateKey);
+      void qc.invalidateQueries({ queryKey: ["profile"] });
     },
     onError: (e) => toast.err(feedbackError(e)),
   });
@@ -131,12 +152,10 @@ export function QuickRecordDrawer({
     },
     {
       key: "water",
-      label: "喝一杯水",
-      sublabel: "+250ml",
+      label: "记录饮水",
       icon: <Droplets size={24} strokeWidth={2} />,
       bgGradient: "linear-gradient(145deg, #45B8F5 0%, #2492D8 100%)",
-      disabled: waterMut.isPending,
-      onClick: () => waterMut.mutate(),
+      onClick: () => closeAnd(() => setWaterOpen(true)),
     },
     {
       key: "weight",
@@ -263,6 +282,18 @@ export function QuickRecordDrawer({
         onOpenChange={setCustomOpen}
         logDate={dateKey}
         defaultMealType={defaultMealTypeByHour()}
+      />
+      <WaterLogDrawer
+        open={waterOpen}
+        onOpenChange={setWaterOpen}
+        dateLabel={dateKey === todayCnDateKey() ? "今日" : formatDateKeyLabel(dateKey)}
+        currentMl={waterDay?.water.ml ?? 0}
+        targetMl={waterDay?.water.target_ml ?? 2000}
+        busy={waterMut.isPending}
+        targetBusy={waterTargetMut.isPending}
+        onDelta={(deltaMl) => waterMut.mutate({ delta_ml: deltaMl })}
+        onSetTotal={(setMl) => waterMut.mutate({ set_ml: setMl })}
+        onChangeTarget={(ml) => waterTargetMut.mutate(ml)}
       />
     </>
   );

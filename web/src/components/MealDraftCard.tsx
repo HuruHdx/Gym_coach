@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
 import { api } from "../lib/api";
+import { formatFoodPortionLabel } from "../lib/foodDisplayUnit";
 import {
   batchCreateMeals,
   invalidateNutritionKeys,
@@ -155,11 +156,12 @@ export function MealDraftCard({ card, turnId, onChange, onConfirmed }: Props) {
             <Check className="h-3 w-3" strokeWidth={3} />
           </span>
           <span className="truncate text-meta font-semibold text-[var(--text-primary)]">
-            已记入{dayText}{MEAL_TYPE_LABELS[mealType]} · {Math.round(confirmedKcal)} kcal
+            已记入{dayText}{MEAL_TYPE_LABELS[mealType]} ·{" "}
+            <strong className="font-num text-accent-text">{Math.round(confirmedKcal)} 大卡</strong>
           </span>
         </div>
         <span className="shrink-0 text-micro font-medium text-[var(--text-secondary)]">
-          P {Math.round(confirmedProtein)}g
+          蛋白 {Math.round(confirmedProtein)}g
         </span>
       </div>
     );
@@ -359,9 +361,9 @@ export function MealDraftCard({ card, turnId, onChange, onConfirmed }: Props) {
             )}
           </div>
           <div className="font-num mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-micro text-[var(--text-secondary)]">
-            <span className="text-[16px] font-bold text-[var(--text-primary)]">
+            <span className="text-[17px] font-extrabold text-accent-text">
               {Math.round(totals.total_kcal)}
-              <span className="ml-0.5 text-[11px] font-medium text-[var(--text-secondary)]">kcal</span>
+              <span className="ml-0.5 text-[11px] font-bold">大卡</span>
             </span>
             <span>蛋白 {round1(totals.total_protein_g)}g</span>
             <span>碳水 {round1(totals.total_carb_g)}g</span>
@@ -411,6 +413,17 @@ export function MealDraftCard({ card, turnId, onChange, onConfirmed }: Props) {
           const isEditing = editingId === item.id;
           const servings = readServings(item);
           const isEst = Boolean(item.meta?.is_estimated);
+          const isGrounded = Boolean(item.meta?.grounded) && !isEst;
+          const displayUnit =
+            typeof item.meta?.display_unit === "string" ? item.meta.display_unit : undefined;
+          const category =
+            typeof item.meta?.category === "string" ? item.meta.category : undefined;
+          const portionLabel = formatFoodPortionLabel(m.grams, {
+            displayUnit,
+            category,
+            servings,
+            foodName: String(item.meta?.food_name || item.title || ""),
+          });
           const iconRaw = typeof item.meta?.icon_url === "string" ? item.meta.icon_url : "";
           const iconSrc = iconRaw ? resolveFoodImageUrl(iconRaw) : "";
 
@@ -445,9 +458,15 @@ export function MealDraftCard({ card, turnId, onChange, onConfirmed }: Props) {
                     <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
                       {item.title}
                     </span>
-                    {isEst && (
-                      <span className="shrink-0 text-[10px] text-[var(--text-secondary)]">约</span>
-                    )}
+                    {isEst ? (
+                      <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-1 py-0.5 text-[9.5px] font-semibold text-[var(--text-secondary)]">
+                        AI约估
+                      </span>
+                    ) : isGrounded ? (
+                      <span className="shrink-0 rounded bg-[rgb(var(--done-rgb)/0.14)] px-1 py-0.5 text-[9.5px] font-semibold text-[var(--done-text)]">
+                        国标库
+                      </span>
+                    ) : null}
                     {isEditing ? (
                       <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
                     ) : (
@@ -455,12 +474,13 @@ export function MealDraftCard({ card, turnId, onChange, onConfirmed }: Props) {
                     )}
                   </div>
                   <p className="font-num mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                    {Math.round(m.grams)}g · P {round1(m.protein_g)} · C {round1(m.carb_g)} · F {round1(m.fat_g)}
+                    {portionLabel} · 蛋白 {round1(m.protein_g)} · 碳水 {round1(m.carb_g)} · 脂肪 {round1(m.fat_g)}
                   </p>
                 </button>
 
-                <span className="font-num shrink-0 text-[13px] font-bold text-[var(--text-primary)]">
+                <span className="font-num shrink-0 text-[13.5px] font-extrabold text-accent-text">
                   {Math.round(m.kcal)}
+                  <span className="ml-0.5 text-[10px] font-bold">大卡</span>
                 </span>
 
                 {card.items.length > 1 && (

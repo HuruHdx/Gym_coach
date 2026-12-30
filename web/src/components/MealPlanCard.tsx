@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus, Check } from "lucide-react";
 import { api } from "../lib/api";
+import { formatFoodPortionLabel } from "../lib/foodDisplayUnit";
 import {
   batchCreateMeals,
   createPreset,
@@ -38,6 +39,15 @@ function normalizeMealType(raw: unknown): MealType {
 
 function readItem(it: CardItem) {
   const meta = it.meta || {};
+  const rawServings = Array.isArray(meta.servings)
+    ? (meta.servings as Array<{ unit?: unknown; grams?: unknown; hint?: unknown }>)
+        .filter((s) => s && typeof s.unit === "string" && Number(s.grams) > 0)
+        .map((s) => ({
+          unit: String(s.unit),
+          grams: Number(s.grams),
+          hint: typeof s.hint === "string" ? s.hint : undefined,
+        }))
+    : undefined;
   return {
     meal_type: normalizeMealType(meta.meal_type),
     food_id: typeof meta.food_id === "number" && meta.food_id > 0 ? meta.food_id : null,
@@ -49,6 +59,9 @@ function readItem(it: CardItem) {
     fat_g: Math.max(0, num(meta.fat_g, 0)),
     fiber_g: meta.fiber_g != null ? Math.max(0, num(meta.fiber_g, 0)) : null,
     is_estimated: Boolean(meta.is_estimated),
+    display_unit: typeof meta.display_unit === "string" ? meta.display_unit : undefined,
+    category: typeof meta.category === "string" ? meta.category : undefined,
+    servings: rawServings,
   };
 }
 
@@ -227,9 +240,9 @@ export function MealPlanCard({ card, turnId, onUpdated }: Props) {
       )}
 
       <div className="font-num mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-micro text-[var(--text-secondary)]">
-        <span className="text-[16px] font-bold text-[var(--text-primary)]">
+        <span className="text-[17px] font-extrabold text-accent-text">
           {Math.round(totals.kcal)}
-          <span className="ml-0.5 text-[11px] font-medium text-[var(--text-secondary)]">kcal</span>
+          <span className="ml-0.5 text-[11px] font-bold">大卡</span>
         </span>
         <span>蛋白 {round1(totals.protein_g)}g</span>
         <span>碳水 {round1(totals.carb_g)}g</span>
@@ -247,24 +260,33 @@ export function MealPlanCard({ card, turnId, onUpdated }: Props) {
               <span className="font-bold text-[var(--text-primary)]">
                 {MEAL_TYPE_LABELS[g.mealType]}
               </span>
-              <span className="font-num text-micro font-medium text-[var(--text-secondary)]">
-                {g.subKcal} kcal
+              <span className="font-num text-micro font-bold text-accent-text">
+                {g.subKcal} 大卡
               </span>
             </div>
             <ul className="mt-1.5 space-y-1">
-              {g.rows.map((r) => (
-                <li key={r.id} className="flex items-baseline justify-between gap-2 text-[12.5px]">
-                  <span className="min-w-0 truncate text-[var(--text-primary)]">
-                    {r.food_name || r.title}
-                    <span className="ml-1.5 text-[11px] text-[var(--text-secondary)]">
-                      {Math.round(r.grams)}g
+              {g.rows.map((r) => {
+                const portionText = formatFoodPortionLabel(r.grams, {
+                  displayUnit: r.display_unit,
+                  category: r.category,
+                  servings: r.servings,
+                  foodName: r.food_name || r.title,
+                });
+                return (
+                  <li key={r.id} className="flex items-baseline justify-between gap-2 text-[12.5px]">
+                    <span className="min-w-0 truncate text-[var(--text-primary)]">
+                      {r.food_name || r.title}
+                      <span className="ml-1.5 text-[11px] text-[var(--text-secondary)]">
+                        {portionText}
+                      </span>
                     </span>
-                  </span>
-                  <span className="font-num shrink-0 text-[11.5px] text-[var(--text-secondary)]">
-                    {Math.round(r.kcal)} · P{Math.round(r.protein_g)}
-                  </span>
-                </li>
-              ))}
+                    <span className="font-num shrink-0 text-[11.5px] text-[var(--text-secondary)]">
+                      <strong className="font-bold text-accent-text">{Math.round(r.kcal)} 大卡</strong>
+                      {" · "}蛋白 {Math.round(r.protein_g)}g
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}

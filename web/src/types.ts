@@ -112,6 +112,18 @@ export type ConversationState = {
   messages: ConversationMessage[];
 };
 
+export type PeriodReportNutrition = {
+  recorded_days: number;
+  period_days: number;
+  avg_kcal: number;
+  avg_protein_g: number;
+  avg_carb_g: number;
+  avg_fat_g: number;
+  calorie_target?: number | null;
+  protein_target_g?: number | null;
+  target_hit_rate_pct?: number | null;
+};
+
 export type TrainingPeriodReport = {
   period: "week" | "month";
   offset: number;
@@ -134,6 +146,7 @@ export type TrainingPeriodReport = {
   };
   muscle_pulse: MusclePulse[];
   key_lifts: KeyLift[];
+  nutrition?: PeriodReportNutrition | null;
   ai_status?: "ready" | "pending" | "failed" | "locked";
   ai_summary?: {
     headline: string;
@@ -141,6 +154,7 @@ export type TrainingPeriodReport = {
     balance_comment: string;
     progress_comment?: string;
     next_period_focus: string;
+    nutrition_comment?: string | null;
     source?: string;
   } | null;
 };

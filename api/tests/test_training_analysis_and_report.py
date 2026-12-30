@@ -13,7 +13,7 @@ from app.brain.memory_context import (
     load_conversation_messages,
     start_new_conversation,
 )
-from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool
+from app.brain.tools import ANALYSIS_TOOL_SCHEMAS, build_tool_context, execute_tool, specs_for_scene
 from app.models import Profile, TrainingPeriodReport, TrainingSession, TrainingSetLog
 from app.services.report_service import get_or_build_period_report
 from app.tenancy import set_current_user_id
@@ -95,15 +95,23 @@ def test_session_review_context_isolation_and_read_only_tools():
             exercises=[("杠铃深蹲", "腿", [(150.0, 5, False, "合适", "别人记录")])],
         )
 
-        # 分析工具白名单物理屏蔽排课/改稿工具
+        # 分析工具白名单物理屏蔽排课/改稿；注册表可含只读 nutrition overview，
+        # 但纯训练分析经 specs_for_scene 裁剪后仍仅历史三件套
         tool_names = {s["function"]["name"] for s in ANALYSIS_TOOL_SCHEMAS}
-        assert tool_names == {
+        assert {
+            "history_get_exercise_stats",
+            "history_get_recent_sets",
+            "history_get_session_detail",
+        }.issubset(tool_names)
+        assert "draft_create" not in tool_names
+        assert "draft_patch" not in tool_names
+        assert "nutrition_create_meal_draft" not in tool_names
+        pure_analysis = {s.name for s in specs_for_scene("analysis")}
+        assert pure_analysis == {
             "history_get_exercise_stats",
             "history_get_recent_sets",
             "history_get_session_detail",
         }
-        assert "draft_create" not in tool_names
-        assert "draft_patch" not in tool_names
 
         set_current_user_id(1)
         try:
@@ -434,6 +442,81 @@ def test_run_analysis_reply_tool_loop_uses_chat_turn(monkeypatch):
                 assert res["model_called"] is True
                 assert "70kg" in res["text"]
                 assert res["tool_trace"] and res["tool_trace"][0]["tool"] == "history_get_session_detail"
+            finally:
+                set_current_user_id(None)
+
+    asyncio.run(_run())
+
+
+def test_run_analysis_reply_reads_db_chatturn_when_history_empty(monkeypatch):
+    """history=[] 时仍从 DB chatturn 读出同会话前文并注入【本段分析对话】。"""
+    import asyncio
+
+    from app.brain import analysis as analysis_mod
+    from app.brain.llm import LLMClient
+    from app.models import ActiveChat, ChatTurn
+    from app.time_utils import today_cn
+    from sqlalchemy.pool import StaticPool
+
+    captured: dict[str, str] = {}
+
+    class _CapturePromptLLM(LLMClient):
+        async def complete_json(self, system, user, *, temperature=0.7, max_tokens=None):
+            return {"text": "fallback"}
+
+        async def chat_turn(self, messages, tools=None, *, temperature=0.4):
+            for m in messages:
+                if m.get("role") == "user":
+                    captured["user"] = str(m.get("content") or "")
+            return {
+                "content": "结合前文明细，蛋白摄入补上后训练恢复会更稳。",
+                "tool_calls": [],
+            }
+
+    async def _run() -> None:
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        SQLModel.metadata.create_all(engine)
+        with Session(engine) as db:
+            prof = Profile(user_id=9, weight_kg=70, days_per_week=4)
+            db.add(prof)
+            db.add(ActiveChat(user_id=9, conversation_id="analysis-mem-1", mode="coach"))
+            db.add(
+                ChatTurn(
+                    user_id=9,
+                    conversation_id="analysis-mem-1",
+                    session_day=today_cn(),
+                    role="user",
+                    text="帮我看看最近一个月吃练怎么样",
+                )
+            )
+            db.add(
+                ChatTurn(
+                    user_id=9,
+                    conversation_id="analysis-mem-1",
+                    session_day=today_cn(),
+                    role="assistant",
+                    text="近一个月训练完成度不错，但饮食记录只有 3 天，样本偏少。",
+                )
+            )
+            db.commit()
+            monkeypatch.setattr(analysis_mod, "get_llm", lambda: _CapturePromptLLM())
+            set_current_user_id(9)
+            try:
+                res = await analysis_mod.run_analysis_reply(
+                    db,
+                    user_text="我刚补记了这两周饮食，现在呢？",
+                    profile=prof,
+                    history=[],
+                )
+                assert res["model_called"] is True
+                prompt = captured.get("user") or ""
+                assert "【本段分析对话】" in prompt
+                assert "帮我看看最近一个月吃练怎么样" in prompt
+                assert "饮食记录只有 3 天" in prompt
             finally:
                 set_current_user_id(None)
 

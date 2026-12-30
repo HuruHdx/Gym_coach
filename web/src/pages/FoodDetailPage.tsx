@@ -195,7 +195,15 @@ export function FoodDetailPage() {
           <div className="relative flex items-center gap-3">
             <span className="grid h-[80px] w-[80px] shrink-0 place-items-center overflow-hidden rounded-2xl bg-[var(--surface-control)]">
               {src ? (
-                <img src={src} alt="" className="h-[68px] w-[68px] object-contain" />
+                <img
+                  src={src}
+                  alt=""
+                  className={
+                    food.custom_image_url
+                      ? "h-full w-full object-cover"
+                      : "h-[68px] w-[68px] object-contain"
+                  }
+                />
               ) : (
                 <span className="text-[13px] font-bold text-muted">食</span>
               )}

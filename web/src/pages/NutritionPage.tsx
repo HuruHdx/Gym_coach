@@ -32,6 +32,7 @@ import {
   MACRO_COLOR_PROTEIN,
 } from "../components/nutrition/MacroRing";
 import { PortionInput } from "../components/nutrition/PortionInput";
+import { WaterLogDrawer } from "../components/nutrition/WaterLogDrawer";
 import { feedbackError, PageState, toast } from "../feedback";
 import { api } from "../lib/api";
 import { resolveFoodServings } from "../lib/foodServings";
@@ -253,8 +254,10 @@ export function NutritionPage() {
     setEditMeal(asMealType(editEntry.meal_type));
   }, [editEntry]);
 
+  const [waterDrawerOpen, setWaterDrawerOpen] = useState(false);
   const waterMut = useMutation({
-    mutationFn: (delta: number) => updateWater({ log_date: selectedDate, delta_ml: delta }),
+    mutationFn: (payload: { delta_ml?: number; set_ml?: number }) =>
+      updateWater({ log_date: selectedDate, ...payload }),
     onSuccess: () => {
       void hapticLight();
       invalidateNutritionKeys(qc, selectedDate);
@@ -700,35 +703,47 @@ export function NutritionPage() {
             </button>
           </div>
 
-          {/* 极薄饮水胶囊条 */}
+          {/* 极薄饮水胶囊条：点左侧进饮水仪表盘抽屉（杯型/自定义/目标），右侧留 1 秒快捷 ±250 */}
           <section className="smoked-glass mt-2.5 flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface-control)] text-[var(--done-text)]">
-              <Droplets size={15} strokeWidth={2} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[12px] font-bold text-ink">饮水</span>
-                <span className="num text-[12px] font-extrabold text-ink">
-                  <NumberFlow value={Math.round(day?.water.ml ?? 0)} />
-                  <span className="font-semibold text-muted">
-                    {" "}
-                    / {day?.water.target_ml ?? 2000} ml
+            <button
+              type="button"
+              onClick={() => {
+                void hapticLight();
+                setWaterDrawerOpen(true);
+              }}
+              className="pressable flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface-control)] text-[var(--done-text)]">
+                <Droplets size={15} strokeWidth={2} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="inline-flex items-center gap-0.5 text-[12px] font-bold text-ink">
+                    饮水
+                    <ChevronRight size={12} className="text-muted" />
                   </span>
-                </span>
+                  <span className="num text-[12px] font-extrabold text-ink">
+                    <NumberFlow value={Math.round(day?.water.ml ?? 0)} />
+                    <span className="font-semibold text-muted">
+                      {" "}
+                      / {day?.water.target_ml ?? 2000} ml
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--done)] transition-[width] duration-300"
+                    style={{ width: `${barPct(day?.water.ml ?? 0, day?.water.target_ml)}%` }}
+                  />
+                </div>
               </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
-                <div
-                  className="h-full rounded-full bg-[var(--done)] transition-[width] duration-300"
-                  style={{ width: `${barPct(day?.water.ml ?? 0, day?.water.target_ml)}%` }}
-                />
-              </div>
-            </div>
+            </button>
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 aria-label="减少250毫升"
                 disabled={waterMut.isPending || (day?.water.ml ?? 0) <= 0}
-                onClick={() => waterMut.mutate(-250)}
+                onClick={() => waterMut.mutate({ delta_ml: -250 })}
                 className="pressable rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] px-2 py-1 text-[11px] font-bold text-[var(--text-secondary)] disabled:opacity-35"
               >
                 −250
@@ -737,7 +752,7 @@ export function NutritionPage() {
                 type="button"
                 aria-label="增加250毫升"
                 disabled={waterMut.isPending}
-                onClick={() => waterMut.mutate(250)}
+                onClick={() => waterMut.mutate({ delta_ml: 250 })}
                 className="pressable rounded-full bg-[rgb(var(--done-rgb)/0.16)] px-2.5 py-1 text-[11px] font-bold text-[var(--done-text)] disabled:opacity-35"
               >
                 +250
@@ -1249,6 +1264,20 @@ export function NutritionPage() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+
+      {/* 饮水记录仪表盘抽屉 */}
+      <WaterLogDrawer
+        open={waterDrawerOpen}
+        onOpenChange={setWaterDrawerOpen}
+        dateLabel={isToday ? "今日" : dateLabel}
+        currentMl={day?.water.ml ?? 0}
+        targetMl={day?.water.target_ml ?? 2000}
+        busy={waterMut.isPending}
+        targetBusy={targetsMut.isPending}
+        onDelta={(deltaMl) => waterMut.mutate({ delta_ml: deltaMl })}
+        onSetTotal={(setMl) => waterMut.mutate({ set_ml: setMl })}
+        onChangeTarget={(waterTargetMl) => targetsMut.mutate({ water_target_ml: waterTargetMl })}
+      />
 
       {/* 编辑单条餐食抽屉 */}
       <Drawer.Root

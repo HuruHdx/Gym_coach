@@ -33,10 +33,16 @@ ANALYSIS_SYSTEM = f"""【训练分析专家】
    - 问本场表现、为什么掉力、或问近 30 天宏观趋势/哪几场练得不错时，**直接基于上下文分析**，不要盲目调用 `history_get_session_detail`。
    - 仅当学员追问「上一场深蹲」「某天那场」的**具体逐组细节/备注**而当前上下文没展开时，才按 `session_id` 调用 `history_get_session_detail` 钻取。
    - 若上下文未展开具体重量数字，严禁凭空建议具体加几公斤（如「加 2.5kg」），只给方向性调整建议。
+   - 当学员问到近期（7 天/30 天）饮食热量、蛋白执行或结合训练复盘饮食时，调用 `nutrition_get_day_overview`（查月度/30 天传 `range_days=30`）核对真实饮食记录后再给建议，勿在未调用工具时断言「没有饮食记录」。
 4. **手机端易读**：短段落或 `1. / 2. / 3.` 分点，突出具体数字与可执行调整，总字数一般控制在 100~220 字，答完即收，不加机械邀请套话。
+5. **目标口径以档案为准**：学员训练/营养目标一律以【学员档案】里的「长期目标」为准；对话前文若出现过其他短期话题（如闲聊减脂），不要串戏当成当前周期复盘的主目标。
+6. **吃练综合复盘原则**：
+   - 结合饮食数据时必须核对今日已记录的具体餐次（如早/晚已记、午未记），不对已记录餐次重复建议「晚餐再补」。
+   - 当周期内饮食记录天数很少（如不足 5 天）或某日缺主餐时，先客观说明样本有限/可能存在漏记，区分数据不全与真实吃不够，语气务实，不轻易定性「白练了」。
+   - 多轮追问（如用户补录饮食/训练后问「现在呢」）时，主动衔接前文讨论的训练复盘与阶段安排，给出连贯的吃+练综合结论。
 
 【输出格式】
-严格只输出 JSON：{{"text":"你的中文复盘回复"}}
+直接输出自然中文复盘正文，不要包裹 JSON 或 Markdown 代码块。
 """
 
 
@@ -299,9 +305,12 @@ async def run_analysis_reply(
     overview = build_recent_period_overview(session, uid=uid)
     if overview:
         parts.append(overview)
-    if history:
+    from app.brain.memory_context import split_turns
+
+    today_turns, _past = split_turns(session, user_text, history)
+    if today_turns:
         recent_lines: list[str] = []
-        for turn in list(history)[-6:]:
+        for turn in list(today_turns)[-6:]:
             role = turn.get("role") if isinstance(turn, dict) else getattr(turn, "role", "user")
             text = turn.get("text") if isinstance(turn, dict) else getattr(turn, "text", "")
             if text:
@@ -320,7 +329,17 @@ async def run_analysis_reply(
     error_kind: str | None = None
 
     if llm is not None:
-        safe_intent = intent if intent is not None else Intent(expert="chat", muscles=[], raw=user_text)
+        # 复盘目标口径以长期 profile.goal 为准：剥离对话残留的临时 goal，避免工具/上下文串戏
+        base = intent if intent is not None else Intent(expert="chat", muscles=[], raw=user_text)
+        params = dict(getattr(base, "params", None) or {})
+        params.pop("goal", None)
+        params.pop("goal_source", None)
+        safe_intent = Intent(
+            expert=getattr(base, "expert", None) or "chat",
+            muscles=list(getattr(base, "muscles", None) or []),
+            raw=getattr(base, "raw", None) or user_text,
+            params=params,
+        )
         ctx = build_tool_context(session, safe_intent, profile)
         if supports_tool_loop(llm):
             res = await run_agent_harness(
@@ -347,7 +366,9 @@ async def run_analysis_reply(
                 try:
                     raw = await llm.complete_json(
                         ANALYSIS_SYSTEM,
-                        user_prompt + "\n\n请直接基于以上数据给出中文分析总结。",
+                        user_prompt
+                        + "\n\n请直接基于以上数据给出中文分析总结。"
+                        + '\n请严格只输出 JSON：{"text":"你的中文复盘回复"}',
                         temperature=TEMPERATURE_COPY,
                     )
                     model_called = True
@@ -357,9 +378,10 @@ async def run_analysis_reply(
                     log.warning("analysis_reply fallback complete_json failed: %s", exc)
         else:
             try:
+                # 无 tool_loop 时走 complete_json：协议在用户消息尾部显式要求 JSON，与 SYSTEM 自然中文路径自洽
                 raw = await llm.complete_json(
                     ANALYSIS_SYSTEM,
-                    user_prompt,
+                    user_prompt + '\n\n请严格只输出 JSON：{"text":"你的中文复盘回复"}',
                     temperature=TEMPERATURE_COPY,
                 )
                 model_called = True
