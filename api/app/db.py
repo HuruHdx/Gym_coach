@@ -246,6 +246,7 @@ def _ensure_columns() -> None:
                     )
             _ensure_exercisestats_non_unique(conn, is_sqlite=True)
             _ensure_profile_user_id_unique(conn, is_sqlite=True)
+            _ensure_conv_summary_scope_unique(conn, is_sqlite=True)
             return
         # Postgres：已有库补列；表还不存在时跳过（create_all 会带上新字段）
         for table, column, coltype in patches:
@@ -268,6 +269,7 @@ def _ensure_columns() -> None:
         _promote_text_to_jsonb(conn)
         _ensure_exercisestats_non_unique(conn, is_sqlite=False)
         _ensure_profile_user_id_unique(conn, is_sqlite=False)
+        _ensure_conv_summary_scope_unique(conn, is_sqlite=False)
 
 
 def _ensure_profile_user_id_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]
@@ -290,6 +292,28 @@ def _ensure_profile_user_id_unique(conn, *, is_sqlite: bool) -> None:  # type: i
         )
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("gym.db").warning("create uq_profile_user_id skipped: %s", exc)
+
+
+def _ensure_conv_summary_scope_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]
+    """存量表幂等补齐 conversation_summaries 联合唯一索引。"""
+    import logging
+
+    if is_sqlite:
+        rows = conn.execute(text("PRAGMA table_info(conversation_summaries)")).fetchall()
+        if not rows:
+            return
+    else:
+        if not conn.execute(text("SELECT to_regclass(:name)"), {"name": "conversation_summaries"}).scalar():
+            return
+    try:
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_conv_summary_scope "
+                "ON conversation_summaries(user_id, conversation_id, session_day)"
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("gym.db").warning("create uq_conv_summary_scope skipped: %s", exc)
 
 
 def _ensure_exercisestats_non_unique(conn, *, is_sqlite: bool) -> None:  # type: ignore[no-untyped-def]
@@ -535,10 +559,14 @@ def _align_cross_machine_exercise_names() -> None:
         ("0770", "史密斯深蹲", "史密斯机深蹲"),
         ("0289", "平板哑铃卧推", "哑铃卧推"),
         ("0599", "坐姿腿弯举", "器械坐姿腿弯举"),
-        ("0585", "坐姿腿屈伸", "杠杆腿屈伸"),
+        ("0585", "坐姿腿屈伸", "器械腿屈伸"),
         ("0085", "罗马尼亚硬拉", "杠铃罗马尼亚硬拉"),
         ("0198", "高位下拉", "绳索下拉"),
     )
+    # 0585 历经 坐姿腿屈伸 → 杠杆腿屈伸 → 器械腿屈伸，两档旧名都要保别名兼容
+    extra_aliases: dict[str, tuple[str, ...]] = {
+        "0585": ("坐姿腿屈伸", "杠杆腿屈伸"),
+    }
     with Session(engine) as session:
         changed = 0
         now = utcnow()
@@ -547,7 +575,26 @@ def _align_cross_machine_exercise_names() -> None:
             if ex is None or not bool(ex.is_valid_exercise):
                 continue
             current = str(ex.name_zh or "").strip()
+
+            def _ensure_alias(alias: str) -> bool:
+                if not alias or alias == new_zh:
+                    return False
+                hit = session.exec(
+                    select(ExerciseAlias).where(
+                        ExerciseAlias.exercise_id == eid,
+                        ExerciseAlias.alias == alias,
+                    )
+                ).first()
+                if hit is not None:
+                    return False
+                session.add(ExerciseAlias(exercise_id=eid, alias=alias, status="published"))
+                return True
+
             if current == new_zh:
+                # 已对齐时仍幂等补齐 0585 历史别名（坐姿/杠杆）
+                for alias in extra_aliases.get(eid, ()):
+                    if _ensure_alias(alias):
+                        changed += 1
                 continue
             if current != old_zh:
                 continue
@@ -558,14 +605,9 @@ def _align_cross_machine_exercise_names() -> None:
                 raise RuntimeError(
                     f"_align_cross_machine_exercise_names: {new_zh} 已被 {clash.id} 占用，拒绝改名 {eid}"
                 )
-            alias_hit = session.exec(
-                select(ExerciseAlias).where(
-                    ExerciseAlias.exercise_id == eid,
-                    ExerciseAlias.alias == old_zh,
-                )
-            ).first()
-            if alias_hit is None:
-                session.add(ExerciseAlias(exercise_id=eid, alias=old_zh, status="published"))
+            _ensure_alias(old_zh)
+            for alias in extra_aliases.get(eid, ()):
+                _ensure_alias(alias)
             ex.name_zh = new_zh
             ex.updated_at = now
             session.add(ex)
@@ -626,6 +668,95 @@ def _align_cross_machine_exercise_names() -> None:
             session.commit()
 
 
+def _migrate_leverage_machine_names() -> None:
+    """幂等：固定器械中「杠杆*」→「器械*」，旧名写入别名并同步收藏。
+
+    仅扫 gear==固定器械 且 name_zh 以「杠杆」开头；不改杠铃/自重等同前缀项。
+    规则：杠杆式xxx→器械xxx；其余杠杆xxx→器械xxx。
+    仅跨器械撞名（目标名已被非固定器械占用）才跳过；同为固定器械的同名变体允许一起改。
+    """
+    from sqlmodel import col
+    from app.models import Exercise, ExerciseAlias, MyExercise, utcnow
+
+    with Session(engine) as session:
+        if session.exec(select(Exercise.id).limit(1)).first() is None:
+            return
+        rows = session.exec(
+            select(Exercise).where(
+                Exercise.gear == "固定器械",
+                col(Exercise.name_zh).like("杠杆%"),
+            )
+        ).all()
+        if not rows:
+            return
+        changed = 0
+        now = utcnow()
+        for ex in rows:
+            if not bool(ex.is_valid_exercise):
+                continue
+            old_name = str(ex.name_zh or "").strip()
+            if not old_name.startswith("杠杆"):
+                continue
+            if old_name.startswith("杠杆式"):
+                new_name = "器械" + old_name[len("杠杆式") :]
+            else:
+                new_name = "器械" + old_name[len("杠杆") :]
+            if not new_name or new_name == old_name:
+                continue
+            clash = session.exec(
+                select(Exercise).where(Exercise.name_zh == new_name, Exercise.id != ex.id)
+            ).first()
+            # 同为固定器械的同名变体允许并存改名；仅跨器械撞名才跳过
+            if clash is not None and str(clash.gear or "").strip() != "固定器械":
+                continue
+            alias_hit = session.exec(
+                select(ExerciseAlias).where(
+                    ExerciseAlias.exercise_id == ex.id,
+                    ExerciseAlias.alias == old_name,
+                )
+            ).first()
+            if alias_hit is None:
+                # 与目录/检索 SSOT 一致：仅 published 别名会被加载
+                session.add(
+                    ExerciseAlias(exercise_id=ex.id, alias=old_name, status="published")
+                )
+            for row in session.exec(select(MyExercise).where(MyExercise.name == old_name)).all():
+                exists_new = session.exec(
+                    select(MyExercise).where(MyExercise.name == new_name)
+                ).first()
+                if exists_new is not None:
+                    continue
+                row.name = new_name
+                session.add(row)
+            ex.name_zh = new_name
+            ex.updated_at = now
+            session.add(ex)
+            changed += 1
+        # 0585：无论本轮是否刚改名，幂等补齐坐姿/杠杆两档历史别名
+        ex_0585 = session.get(Exercise, "0585")
+        if ex_0585 is not None and str(ex_0585.name_zh or "").strip() == "器械腿屈伸":
+            for alias in ("坐姿腿屈伸", "杠杆腿屈伸"):
+                hit = session.exec(
+                    select(ExerciseAlias).where(
+                        ExerciseAlias.exercise_id == "0585",
+                        ExerciseAlias.alias == alias,
+                    )
+                ).first()
+                if hit is None:
+                    session.add(
+                        ExerciseAlias(exercise_id="0585", alias=alias, status="published")
+                    )
+                    changed += 1
+        if changed:
+            session.commit()
+            try:
+                from app.exercises_catalog import reload_catalog
+
+                reload_catalog()
+            except Exception:
+                pass
+
+
 def _migrate_classic_coach_core_labels() -> None:
     """幂等修正错标 coach_core / 主部位：脏变式降级，高频常见项补标。
 
@@ -655,7 +786,7 @@ def _migrate_classic_coach_core_labels() -> None:
         "哑铃高脚杯深蹲": (True, "腿", ["腿"]),
         "杠铃罗马尼亚硬拉": (True, "腿", ["腿", "臀", "背"]),
         "器械坐姿腿弯举": (True, "腿", ["腿"]),
-        "杠杆腿屈伸": (True, "腿", ["腿"]),
+        "器械腿屈伸": (True, "腿", ["腿"]),
         "反向卷腹": (True, "核心", ["核心"]),
         "死虫式": (True, "核心", ["核心"]),
         "平板杠铃卧推": (True, "胸", ["胸", "臂"]),
@@ -958,6 +1089,7 @@ def init_db() -> None:
     _migrate_lower_isolation_slot_roles()
     _migrate_shoulder_accessory_slot_roles()
     _align_cross_machine_exercise_names()
+    _migrate_leverage_machine_names()
     _migrate_classic_coach_core_labels()
     _backfill_plan_template_substance()
     with Session(engine) as session:

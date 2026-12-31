@@ -491,6 +491,7 @@ FEEDBACK_TAGS = (
     "multi_turn_lost",
     "multi_intent_miss",
     "tone",
+    "slow",
     "other",
 )
 

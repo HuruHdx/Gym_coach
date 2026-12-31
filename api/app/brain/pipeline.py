@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from typing import Any
@@ -14,6 +15,64 @@ from app.schemas import AgentReply, CardBlock, CardItem, Suggestion, TextBlock
 _DROP_NOISE = re.compile(
     r"[^。！？\n]*?(?:想少练|练少|少点|少练|换成|换上|替代)[^。！？\n]*[。！？]?"
 )
+
+
+def _merged_profile_proposals(
+    effect_proposals: list[Any],
+    intent_proposals: list[Any] | None,
+) -> list[Any]:
+    """规则抽取与意图语义申报按 field 去重，合成一张确认卡。"""
+    from app.brain.memory_write import PendingProposal, proposal_from_dict
+
+    merged: list[Any] = []
+    seen: set[str] = set()
+    for item in list(effect_proposals or []) + list(intent_proposals or []):
+        proposal = item
+        if isinstance(item, dict):
+            proposal = proposal_from_dict(item)
+        if not isinstance(proposal, PendingProposal):
+            continue
+        if proposal.field in seen:
+            continue
+        seen.add(proposal.field)
+        merged.append(proposal)
+    return merged
+
+
+def _schedule_compaction_after_save(session: Session, conversation_id: str | None) -> None:
+    """落库后异步滚动摘要。无事件循环或非真实用户时直接跳过。"""
+    from app.brain.memory_compaction import maybe_schedule_compaction
+    from app.tenancy import current_user_id
+    from app.time_utils import today_cn
+
+    uid = current_user_id()
+    if uid is None or uid <= 0:
+        return
+    cid = (conversation_id or "").strip()
+    if not cid:
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    try:
+        bind = session.get_bind()
+    except Exception:  # noqa: BLE001
+        return
+    today_turns = None
+    try:
+        from app.brain.memory_context import split_turns
+
+        today_turns, _past = split_turns(session, "", None)
+    except Exception:  # noqa: BLE001
+        today_turns = None
+    maybe_schedule_compaction(
+        bind,
+        user_id=uid,
+        conversation_id=cid,
+        session_day=today_cn(),
+        today_turns=today_turns,
+    )
 
 
 CHAT_SYSTEM = f"""【CHAT】
@@ -406,6 +465,7 @@ def _short_circuit_vision_reply(
         trace_id=trace.id,
         attachments=vision_res.attachments_payload,
     )
+    _schedule_compaction_after_save(session, chat_meta.get("conversation_id"))
     return AgentReply(blocks=blocks, suggestions=[], trace_id=trace.id, turn_id=turn_id)
 
 
@@ -615,6 +675,7 @@ async def _finalize_direct_vision_reply(
         trace_id=trace.id,
         attachments=direct.attachments_payload,
     )
+    _schedule_compaction_after_save(session, chat_meta.get("conversation_id"))
     return AgentReply(
         blocks=blocks,
         suggestions=[],
@@ -857,11 +918,28 @@ async def _run_chat_pipeline_bound(
     blocks = _blocks_from_state(state.get("blocks") or [])
     if timeout_notice:
         blocks = _append_memory_note(blocks, timeout_notice.strip())
+    # 图成功后再落语义画像提案，避免中途报错留下孤儿 PendingMemory
+    intent_created: list[Any] = []
+    intent_state = state.get("intent") if isinstance(state.get("intent"), dict) else {}
+    intent_params = intent_state.get("params") if isinstance(intent_state.get("params"), dict) else {}
+    updates = intent_params.get("profile_updates")
+    uid = current_user_id()
+    allow_propose = uid is None or (isinstance(uid, int) and uid > 0)
+    if allow_propose and isinstance(updates, dict) and updates:
+        from app.brain.memory_context import _conversation_id_for_request
+        from app.brain.memory_write import propose_profile_updates
+
+        intent_created = propose_profile_updates(
+            session,
+            updates,
+            conversation_id=_conversation_id_for_request(session) or chat_meta.get("conversation_id"),
+        )
     # 有 profile_confirm 卡时不再把确认句硬拼进正文，避免与正文追问冲突
-    if effect.proposals:
+    merged_proposals = _merged_profile_proposals(effect.proposals, intent_created)
+    if merged_proposals:
         from app.brain.memory_write import build_profile_confirm_card
 
-        confirm_card = CardBlock.model_validate(build_profile_confirm_card(effect.proposals))
+        confirm_card = CardBlock.model_validate(build_profile_confirm_card(merged_proposals))
         blocks = list(blocks) + [confirm_card]
     # 伤病/避练轻告知与确认卡互不覆盖：同一句可以两样都有；忌口尾巴若正文已提则去重
     reply_body = ""
@@ -885,7 +963,7 @@ async def _run_chat_pipeline_bound(
         "memory_write": {
             "note": filtered_note or effect.note,
             "applied": effect.applied,
-            "proposal_fields": [p.field for p in effect.proposals],
+            "proposal_fields": [p.field for p in merged_proposals],
             "confirmed_pending_ids": list(effect.confirmed_pending_ids),
             "dismissed_pending_ids": list(effect.dismissed_pending_ids),
         },
@@ -952,6 +1030,7 @@ async def _run_chat_pipeline_bound(
         trace_id=trace.id,
         attachments=vision_res.attachments_payload if vision_res else None,
     )
+    _schedule_compaction_after_save(session, chat_meta.get("conversation_id"))
     return AgentReply(
         blocks=blocks,
         suggestions=suggestions,

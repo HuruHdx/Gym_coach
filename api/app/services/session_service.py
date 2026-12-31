@@ -842,6 +842,12 @@ def complete_session_checked(
     session.add(sess)
     session.commit()
     session.refresh(sess)
+    try:
+        from app.cache_keys import invalidate_nutrition_day_cache
+
+        invalidate_nutrition_day_cache(owner_uid)
+    except Exception:  # noqa: BLE001
+        pass
     sets = list(session.exec(select(TrainingSetLog).where(TrainingSetLog.session_id == session_id)).all())
     return session_to_out(sess, sets), True
 

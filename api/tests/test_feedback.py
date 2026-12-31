@@ -1,6 +1,5 @@
 from datetime import date
 
-from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.brain.feedback import submit_feedback
@@ -102,19 +101,37 @@ def test_downvote_captures_snapshot_from_trace():
     session.close()
 
 
-def test_downvote_requires_tag():
+def test_downvote_allows_empty_tags_then_inplace_update():
+    """一键点踩可 tags=[] 落库；后续补选标签/备注原地覆盖，不新建重复行。"""
     session = _session()
     session.add(DebugTrace(user_text="你好", payload={"blocks": [{"kind": "text", "text": "你好"}]}))
     session.commit()
     trace = session.exec(select(DebugTrace)).first()
     assert trace is not None and trace.id is not None
-    try:
-        submit_feedback(session, FeedbackRequest(rating="down", tags=[], trace_id=trace.id))
-        raised = False
-    except HTTPException as exc:
-        raised = True
-        assert exc.status_code == 400
-    assert raised
+
+    first = submit_feedback(
+        session, FeedbackRequest(rating="down", tags=[], trace_id=trace.id)
+    )
+    assert first.id is not None
+    assert first.rating == "down"
+    assert first.tags == []
+    assert first.export_status == "pending"
+    assert len(session.exec(select(FeedbackEvent)).all()) == 1
+
+    again = submit_feedback(
+        session,
+        FeedbackRequest(
+            rating="down",
+            tags=["slow"],
+            note="回复偏慢",
+            trace_id=trace.id,
+        ),
+    )
+    assert again.id == first.id
+    assert again.tags == ["slow"]
+    assert again.note == "回复偏慢"
+    assert again.export_status == "pending"
+    assert len(session.exec(select(FeedbackEvent)).all()) == 1
     session.close()
 
 

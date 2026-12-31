@@ -291,8 +291,6 @@ def _resolve_context(
 def submit_feedback(session: Session, body: FeedbackRequest) -> FeedbackEvent:
     tags = [t for t in body.tags if isinstance(t, str) and t in _ALLOWED_TAGS]
     note = (body.note or "").strip()
-    if body.rating == "down" and not tags:
-        raise HTTPException(status_code=400, detail="点踩至少选一个标签")
     if body.rating == "up":
         tags = []
 

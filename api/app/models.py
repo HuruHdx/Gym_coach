@@ -401,6 +401,29 @@ class ChatTurn(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class ConversationSummary(SQLModel, table=True):
+    """本段对话早期轮次的滚动摘要。按 user_id + conversation_id + session_day 隔离。"""
+
+    __tablename__ = "conversation_summaries"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "conversation_id",
+            "session_day",
+            name="uq_conv_summary_scope",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: Optional[int] = Field(default=None, index=True)
+    conversation_id: str = Field(index=True, max_length=64)
+    session_day: date = Field(index=True)
+    covered_until_turn_id: int = Field(default=0)
+    covered_turn_count: int = Field(default=0)
+    summary_text: str = Field(default="")
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 class PendingMemory(SQLModel, table=True):
     """档案变更待确认：按 user_id 强隔离；conversation_id 供同场去重与溯源。
 

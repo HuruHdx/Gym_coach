@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 from app.auth import AuthContext, bind_auth, bind_request_tenant
 from app.config import settings
 from app.db import get_session
+from app.cache_keys import invalidate_nutrition_day_cache
 from app.models import Profile, ProfileHistory, utcnow
 from app.schemas import (
     BodyMeasurementCreate,
@@ -239,6 +240,7 @@ def create_profile(
         session.rollback()
         raise HTTPException(status_code=409, detail="Profile already exists; use PATCH") from None
     session.refresh(p)
+    invalidate_nutrition_day_cache(auth.user_id)
     return _out(p)
 
 
@@ -305,6 +307,7 @@ def update_profile(
     session.add(p)
     session.commit()
     session.refresh(p)
+    invalidate_nutrition_day_cache(auth.user_id)
     return _out(p)
 
 
@@ -349,6 +352,7 @@ def log_weight(
         session.add(p)
         session.commit()
         session.refresh(p)
+        invalidate_nutrition_day_cache(auth.user_id)
     return _out(p)
 
 
@@ -397,6 +401,7 @@ def delete_profile(session: Session = Depends(get_session), auth: AuthContext = 
     else:
         session.exec(sa_delete(ProfileHistory).where(ProfileHistory.user_id == None))  # noqa: E711
     session.commit()
+    invalidate_nutrition_day_cache(uid)
     return {"ok": True}
 
 

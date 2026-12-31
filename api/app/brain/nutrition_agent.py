@@ -32,6 +32,12 @@ from app.services.nutrition_calc import (
     DEFAULT_WATER_TARGET_ML,
     compute_nutrition_targets,
 )
+from app.cache_keys import (
+    NUTRITION_DAY_TTL_SEC as _NUTRITION_DAY_TTL_SEC,
+    foods_cache_ver as _foods_cache_ver,
+    invalidate_nutrition_day_cache,
+    nutrition_day_cache_key as _nutrition_day_cache_key,
+)
 from app.tenancy import current_user_id
 from app.time_utils import today_cn
 
@@ -1029,6 +1035,23 @@ def build_day_overview_payload(
     today_s = today.isoformat()
     yesterday_s = (today - timedelta(days=1)).isoformat()
     clean_range = 30 if int(range_days or 7) == 30 else 7
+    can_cache = uid is not None and int(uid) > 0 and include_recent_7d is True
+    cache_key = ""
+    if can_cache:
+        cache_key = _nutrition_day_cache_key(
+            int(uid),
+            today_s,
+            range_days=clean_range,
+            ver=_foods_cache_ver(),
+        )
+        try:
+            from app.cache import get_json
+
+            cached = get_json(cache_key)
+            if isinstance(cached, dict) and cached.get("ok") is True:
+                return cached
+        except Exception:  # noqa: BLE001
+            pass
 
     targets_raw = compute_nutrition_targets(profile)
     formula = targets_raw.get("formula_reference")
@@ -1202,6 +1225,13 @@ def build_day_overview_payload(
         out["recent_7d"] = recent_7d
     if recent_30d is not None:
         out["recent_30d"] = recent_30d
+    if can_cache and cache_key:
+        try:
+            from app.cache import set_json
+
+            set_json(cache_key, out, ttl_sec=_NUTRITION_DAY_TTL_SEC)
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

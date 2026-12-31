@@ -33,8 +33,10 @@ _PAST_CUES = (
     "上一版",
     "上一张",
 )
-_SHORT_TERM_BUDGET = 2200
-_KEEP_RECENT_TURNS = 8
+_SPLIT_TURNS_REQ: ContextVar[dict[tuple[Any, ...], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None] = ContextVar(
+    "split_turns_req",
+    default=None,
+)
 
 
 def _coerce_json(value: Any) -> Any:
@@ -175,11 +177,44 @@ def format_short_term(
     *,
     draft_title: str | None = None,
     draft_items: list[Any] | None = None,
+    summary: dict[str, Any] | None = None,
 ) -> str:
     """当前对话段里、今天的上下文。最新未锁定的草稿保留屏幕状态，已采纳或已失效的旧卡仅一句话带过。"""
+    from app.brain.memory_compaction import (
+        L4_FALLBACK_BUDGET_CHARS,
+        L4_FALLBACK_KEEP_TURNS,
+    )
+
+    covered_until = 0
+    summary_text = ""
+    covered_count = 0
+    if isinstance(summary, dict):
+        try:
+            covered_until = int(summary.get("covered_until_turn_id") or 0)
+        except (TypeError, ValueError):
+            covered_until = 0
+        summary_text = str(summary.get("summary_text") or "").strip()
+        try:
+            covered_count = int(summary.get("covered_turn_count") or 0)
+        except (TypeError, ValueError):
+            covered_count = 0
+    use_summary = covered_until > 0 and bool(summary_text)
+    working = list(turns or [])
+    if use_summary:
+        filtered: list[dict[str, Any]] = []
+        for turn in working:
+            raw_id = turn.get("id")
+            try:
+                tid = int(raw_id) if raw_id is not None else 0
+            except (TypeError, ValueError):
+                tid = 0
+            if tid <= 0 or tid > covered_until:
+                filtered.append(turn)
+        working = filtered
+
     last_draft_idx: int | None = None
     last_meal_draft_idx: int | None = None
-    for idx, turn in enumerate(turns):
+    for idx, turn in enumerate(working):
         if str(turn.get("role") or "user") != "assistant":
             continue
         if not (turn.get("card_title") or turn.get("card_items")):
@@ -191,7 +226,7 @@ def format_short_term(
             last_meal_draft_idx = idx
 
     rendered: list[str] = []
-    for idx, turn in enumerate(turns):
+    for idx, turn in enumerate(working):
         role = str(turn.get("role") or "user")
         card_type = turn.get("card_type")
         card_status = turn.get("card_status")
@@ -231,14 +266,24 @@ def format_short_term(
             rendered[-1] = f"{head}\n{live}" if head.startswith("教练：") else f"教练：\n{live}"
         else:
             rendered.append(f"教练：\n{live}")
-    if not rendered:
+    if not rendered and not use_summary:
         return "【短期记忆】\n（本段对话还没有更早的内容）"
     body = "\n".join(rendered)
-    if len(body) > _SHORT_TERM_BUDGET and len(rendered) > _KEEP_RECENT_TURNS:
-        older = rendered[: -_KEEP_RECENT_TURNS]
-        recent = rendered[-_KEEP_RECENT_TURNS :]
+    if use_summary:
+        header = f"【本段早期滚动摘要（已覆盖前 {covered_count} 条）】\n{summary_text}"
+        if body and len(body) > L4_FALLBACK_BUDGET_CHARS and len(rendered) > L4_FALLBACK_KEEP_TURNS:
+            older = rendered[:-L4_FALLBACK_KEEP_TURNS]
+            recent = rendered[-L4_FALLBACK_KEEP_TURNS:]
+            folded = older[-1][:80].replace("\n", " ")
+            body = f"更早的本段已折叠，共 {len(older)} 轮。最近一句：{folded}\n" + "\n".join(recent)
+        body = f"{header}\n{body}" if body else header
+    elif len(body) > L4_FALLBACK_BUDGET_CHARS and len(rendered) > L4_FALLBACK_KEEP_TURNS:
+        older = rendered[:-L4_FALLBACK_KEEP_TURNS]
+        recent = rendered[-L4_FALLBACK_KEEP_TURNS:]
         folded = older[-1][:80].replace("\n", " ")
         body = f"更早的本段已折叠，共 {len(older)} 轮。最近一句：{folded}\n" + "\n".join(recent)
+    if not body:
+        return "【短期记忆】\n（本段对话还没有更早的内容）"
     return f"【短期记忆】\n{body}"
 
 
@@ -327,10 +372,12 @@ def extract_session_constraints(
     user_text: str,
     *,
     profile_goal: str | None = None,
+    include_current: bool = True,
 ) -> dict[str, Any]:
     """从本场对话提取轻量临时约束便签（仅本场有效，不入长期画像）。
 
     缺省静默：未提及的临时目标/时长/不适绝不注入；仅当与长期档案不同时写入临时目标焦点。
+    include_current=False 时只从前序 turns 提炼，避免顶部便签复读当前句。
     """
     minutes: int | None = None
     notes: list[str] = []
@@ -341,7 +388,7 @@ def extract_session_constraints(
             t = str(turn.get("text") or "").strip()
             if t:
                 texts.append(t)
-    if (user_text or "").strip():
+    if include_current and (user_text or "").strip():
         texts.append(user_text.strip())
 
     long_goal = (profile_goal or "").strip()
@@ -626,6 +673,7 @@ def start_new_conversation(
     uid = current_user_id()
     cid = str(uuid4())
     active = _coach_row(session)
+    old_cid = (active.conversation_id or "") if active else ""
     now = utcnow()
     if active:
         active.conversation_id = cid
@@ -644,6 +692,15 @@ def start_new_conversation(
             )
         )
     session.commit()
+    clear_split_turns_request_cache()
+    try:
+        from app.brain.memory_compaction import invalidate_summary_cache
+
+        if old_cid:
+            invalidate_summary_cache(uid, old_cid)
+        invalidate_summary_cache(uid, cid)
+    except Exception:  # noqa: BLE001
+        pass
     return cid
 
 
@@ -785,6 +842,43 @@ def load_conversation_messages(
     }
 
 
+def clear_split_turns_request_cache() -> None:
+    """清掉本请求内 split_turns 轻缓存。请求结束由调用方再清一次。"""
+    _SPLIT_TURNS_REQ.set(None)
+
+
+def _split_turns_request_cache() -> dict[tuple[Any, ...], tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    cache = _SPLIT_TURNS_REQ.get()
+    if cache is None:
+        cache = {}
+        _SPLIT_TURNS_REQ.set(cache)
+    return cache
+
+
+def _history_fallback_turns(history: list[Any] | None) -> list[dict[str, Any]]:
+    today_turns: list[dict[str, Any]] = []
+    for item in history or []:
+        if isinstance(item, dict):
+            today_turns.append(
+                {
+                    "role": item.get("role") or "user",
+                    "text": item.get("text") or "",
+                    "card_title": item.get("card_title"),
+                    "card_items": list(item.get("card_items") or []),
+                }
+            )
+        else:
+            today_turns.append(
+                {
+                    "role": getattr(item, "role", None) or "user",
+                    "text": getattr(item, "text", "") or "",
+                    "card_title": getattr(item, "card_title", None),
+                    "card_items": list(getattr(item, "card_items", None) or []),
+                }
+            )
+    return today_turns
+
+
 def split_turns(
     session: Session,
     user_text: str,
@@ -795,8 +889,17 @@ def split_turns(
     用户指向「昨天/刚才」时，再带更早会话。
     """
     today = today_cn()
-    stored = load_turns(session)
     cid = _conversation_id_for_request(session)
+    uid = current_user_id()
+    past_needed = refers_to_earlier_chat(user_text)
+    cache_key = (uid, cid, today.isoformat(), past_needed)
+    req_cache = _split_turns_request_cache()
+    cached_pair = req_cache.get(cache_key)
+    if cached_pair is not None:
+        today_cached, past_cached = cached_pair
+        return list(today_cached), list(past_cached)
+
+    stored = load_turns(session)
     today_rows = [
         row
         for row in stored
@@ -805,29 +908,10 @@ def split_turns(
     if today_rows:
         today_turns = [_row_to_dict(row) for row in today_rows]
     else:
-        today_turns = []
-        for item in history or []:
-            if isinstance(item, dict):
-                today_turns.append(
-                    {
-                        "role": item.get("role") or "user",
-                        "text": item.get("text") or "",
-                        "card_title": item.get("card_title"),
-                        "card_items": list(item.get("card_items") or []),
-                    }
-                )
-            else:
-                today_turns.append(
-                    {
-                        "role": getattr(item, "role", None) or "user",
-                        "text": getattr(item, "text", "") or "",
-                        "card_title": getattr(item, "card_title", None),
-                        "card_items": list(getattr(item, "card_items", None) or []),
-                    }
-                )
+        today_turns = _history_fallback_turns(history)
 
     past: list[dict[str, Any]] = []
-    if refers_to_earlier_chat(user_text):
+    if past_needed:
         start = today - timedelta(days=3)
         past = [
             _row_to_dict(row)
@@ -838,6 +922,7 @@ def split_turns(
                 and (row.conversation_id or "") != cid
             )
         ]
+    req_cache[cache_key] = (list(today_turns), list(past))
     return today_turns, past
 
 
@@ -977,7 +1062,25 @@ def build_intent_context(
     past_block = format_past(past)
     if past_block:
         parts.append(past_block)
-    parts.append(format_short_term(today_turns, draft_title=draft_title, draft_items=draft_items))
+    summary = None
+    try:
+        from app.brain.memory_compaction import get_conversation_summary
+
+        summary = get_conversation_summary(
+            session,
+            _conversation_id_for_request(session),
+            today_cn(),
+        )
+    except Exception:  # noqa: BLE001
+        summary = None
+    parts.append(
+        format_short_term(
+            today_turns,
+            draft_title=draft_title,
+            draft_items=draft_items,
+            summary=summary,
+        )
+    )
     parts.append(format_current(user_text))
     return "\n\n".join(parts)
 
@@ -1009,7 +1112,12 @@ def build_worker_context(
             raw = profile.goal
             goal = str(getattr(raw, "value", raw) or "") or None
     constraints_block = format_session_constraints(
-        extract_session_constraints(today_turns, user_text, profile_goal=goal)
+        extract_session_constraints(
+            today_turns,
+            user_text,
+            profile_goal=goal,
+            include_current=False,
+        )
     )
     if constraints_block:
         parts.append(constraints_block)
@@ -1019,7 +1127,25 @@ def build_worker_context(
     past_block = format_past(past)
     if past_block:
         parts.append(past_block)
-    parts.append(format_short_term(today_turns, draft_title=draft_title, draft_items=draft_items))
+    summary = None
+    try:
+        from app.brain.memory_compaction import get_conversation_summary
+
+        summary = get_conversation_summary(
+            session,
+            _conversation_id_for_request(session),
+            today_cn(),
+        )
+    except Exception:  # noqa: BLE001
+        summary = None
+    parts.append(
+        format_short_term(
+            today_turns,
+            draft_title=draft_title,
+            draft_items=draft_items,
+            summary=summary,
+        )
+    )
     parts.append(format_current(user_text, intent_line))
     return "\n\n".join(parts) + "\n"
 
@@ -1157,6 +1283,7 @@ def save_exchange(
         session.add(active)
     session.commit()
     session.refresh(assistant)
+    clear_split_turns_request_cache()
     return assistant.id
 
 
@@ -1194,6 +1321,7 @@ def mark_card_adopted(
         reason="superseded",
     )
     session.commit()
+    clear_split_turns_request_cache()
     return True
 
 
@@ -1258,6 +1386,7 @@ def mark_meal_card_confirmed(
             card_type="meal_draft",
         )
     session.commit()
+    clear_split_turns_request_cache()
     return True
 
 
@@ -1345,4 +1474,5 @@ def update_profile_confirm_status(
                 break
     if updated:
         session.commit()
+        clear_split_turns_request_cache()
     return updated

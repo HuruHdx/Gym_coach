@@ -1,16 +1,12 @@
 import { useState } from "react";
-import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { Check, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { api } from "../lib/api";
 
 const DOWN_TAGS: { id: string; label: string }[] = [
-  { id: "wrong_topic", label: "分流错" },
-  { id: "wrong_route", label: "路由错" },
-  { id: "bad_answer", label: "回答差" },
-  { id: "bad_plan", label: "课表差" },
-  { id: "bad_recommend", label: "荐计划差" },
-  { id: "multi_turn_lost", label: "多轮忘上下文" },
-  { id: "multi_intent_miss", label: "多意图漏了" },
-  { id: "tone", label: "语气怪" },
+  { id: "bad_answer", label: "答非所问" },
+  { id: "bad_plan", label: "课表不合理" },
+  { id: "slow", label: "回复太慢" },
+  { id: "multi_turn_lost", label: "忘上下文" },
   { id: "other", label: "其他" },
 ];
 
@@ -30,7 +26,12 @@ export function MessageFeedback({ traceId, turnId }: Props) {
 
   if (traceId == null && turnId == null) return null;
 
-  async function send(next: "up" | "down", nextTags: string[], nextNote: string) {
+  async function send(
+    next: "up" | "down",
+    nextTags: string[],
+    nextNote: string,
+    opts?: { closePanelOnSuccess?: boolean; openPanelOnSuccess?: boolean },
+  ) {
     setBusy(true);
     setError("");
     try {
@@ -50,9 +51,13 @@ export function MessageFeedback({ traceId, turnId }: Props) {
         setOpenDown(false);
         setTags([]);
         setNote("");
+      } else if (opts?.closePanelOnSuccess) {
+        setOpenDown(false);
+      } else if (opts?.openPanelOnSuccess) {
+        setOpenDown(true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "提交失败");
+      setError(err instanceof Error ? err.message : "提交失败，请重试");
     } finally {
       setBusy(false);
     }
@@ -63,8 +68,15 @@ export function MessageFeedback({ traceId, turnId }: Props) {
   }
 
   function onDownClick() {
+    if (rating === "down") {
+      // 已点过差评：点按钮可展开或收起补充原因面板
+      setOpenDown((prev) => !prev);
+      setError("");
+      return;
+    }
+    // 首次点差评：一键即落库，同时展开可选补充面板
     setOpenDown(true);
-    setSaved(false);
+    void send("down", tags, note.trim(), { openPanelOnSuccess: true });
   }
 
   function toggleTag(id: string) {
@@ -72,16 +84,23 @@ export function MessageFeedback({ traceId, turnId }: Props) {
   }
 
   function onSubmitDown() {
-    if (!tags.length) {
-      setError("至少选一个原因");
-      return;
+    const cleanNote = note.trim();
+    if (!tags.length && !cleanNote) {
+      // 已在点击「不好」时落库，未填额外内容直接收起即可
+      if (rating === "down" && saved) {
+        setOpenDown(false);
+        setError("");
+        return;
+      }
     }
-    void send("down", tags, note.trim());
+    void send("down", tags, cleanNote, { closePanelOnSuccess: true });
   }
+
+  const hasExtraDetail = tags.length > 0 || note.trim().length > 0;
 
   return (
     <div className="mt-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={busy}
@@ -110,17 +129,33 @@ export function MessageFeedback({ traceId, turnId }: Props) {
           <ThumbsDown size={14} strokeWidth={2.25} />
           不好
         </button>
-        {saved && rating === "up" && (
-          <span className="text-[11px] font-semibold text-muted">已记录</span>
-        )}
-        {saved && rating === "down" && (
-          <span className="text-[11px] font-semibold text-muted">已记下</span>
+        {saved && !openDown && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent-primary)]">
+            <Check size={12} strokeWidth={2.75} />
+            感谢反馈
+          </span>
         )}
       </div>
 
       {openDown && (
-        <div className="mt-1.5 space-y-1.5 rounded-lg border border-line bg-bg p-2">
-          <div className="flex flex-wrap gap-1">
+        <div className="mt-2 space-y-2 rounded-xl border border-line bg-elevated p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-muted">
+              {saved && rating === "down" ? "已记下差评，可选补充原因" : "哪里不太满意？（可选）"}
+            </span>
+            <button
+              type="button"
+              aria-label="关闭反馈面板"
+              onClick={() => {
+                setOpenDown(false);
+                setError("");
+              }}
+              className="pressable inline-flex h-6 w-6 items-center justify-center rounded-md text-muted hover:text-ink"
+            >
+              <X size={14} strokeWidth={2.25} />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
             {DOWN_TAGS.map((tag) => {
               const on = tags.includes(tag.id);
               return (
@@ -129,10 +164,10 @@ export function MessageFeedback({ traceId, turnId }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() => toggleTag(tag.id)}
-                  className={`pressable rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  className={`pressable rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
                     on
-                      ? "border border-ink bg-ink text-bg"
-                      : "border border-line text-muted hover:border-ink hover:text-ink"
+                      ? "border border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                      : "border border-line bg-bg text-muted hover:border-ink hover:text-ink"
                   }`}
                 >
                   {tag.label}
@@ -141,23 +176,40 @@ export function MessageFeedback({ traceId, turnId }: Props) {
             })}
           </div>
           <input
-            className="w-full rounded-md border border-line bg-elevated px-2 py-1 text-[11px] outline-none placeholder:text-muted focus:border-ink"
-            placeholder="可选：一句话说明哪里不对"
+            className="w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[12px] text-ink outline-none placeholder:text-muted focus:border-[var(--accent-primary)]"
+            placeholder="可选：补充一句哪里不对"
             value={note}
             disabled={busy}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && onSubmitDown()}
           />
           <div className="flex items-center justify-between gap-2">
-            {error ? <span className="text-[10px] text-red-600">{error}</span> : <span />}
-            <button
-              type="button"
-              disabled={busy || !tags.length}
-              onClick={onSubmitDown}
-              className="pressable rounded-md bg-accent px-2.5 py-1 text-[10px] font-extrabold text-accent-ink disabled:opacity-40"
-            >
-              提交
-            </button>
+            {error ? (
+              <span className="text-[11px] font-medium text-red-500">{error}</span>
+            ) : (
+              <span className="text-[10px] text-muted">不填也可直接关闭</span>
+            )}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setOpenDown(false);
+                  setError("");
+                }}
+                className="pressable rounded-lg border border-line px-2.5 py-1 text-[11px] font-bold text-muted hover:text-ink"
+              >
+                跳过
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onSubmitDown}
+                className="pressable rounded-lg bg-accent px-3 py-1 text-[11px] font-extrabold text-accent-ink disabled:opacity-40"
+              >
+                {busy ? "提交中…" : hasExtraDetail ? "提交补充" : "完成"}
+              </button>
+            </div>
           </div>
         </div>
       )}

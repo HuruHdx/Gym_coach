@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v3.0）</title>
+<title>GymCoach · AI 整体架构与全链路 Harness 蓝图（v3.3）</title>
 <style>
   /* ==========================================================================
      GymCoach Architecture Blueprint · v2.9 (ASR Backend + C+A Landed)
@@ -1015,7 +1015,7 @@
       <div class="brand-text">
         <h1>
           GymCoach · AI 整体架构与全链路 Harness 蓝图
-          <span class="ver-pill num">v3.1 · 二期营养全栈收口</span>
+          <span class="ver-pill num">v3.3 · 记忆复审收口</span>
         </h1>
         <p class="brand-sub">实时对话 Agent 主轨 × 离线动作视频 CV 旁轨 × 异构校秤与生产容器底座（点任意节点查看工程细则）</p>
       </div>
@@ -1689,7 +1689,7 @@
               <strong>长期档案变更「先问后改」</strong>
               <span class="badge-mini bm-guard">双通路幂等</span>
             </div>
-            <p>口语提及改目标/练频/体重仅写 <code>PendingMemory</code> 并在气泡内嵌确认卡；确认前严禁谎称已更新，点按钮或回复「好」双通路落库并重算热量目标。</p>
+            <p>口语或意图 <code>profile_updates</code> 申报改目标/练频/体重/经验仅写 <code>PendingMemory</code> 并在气泡内嵌确认卡；语义提案等主图成功后再落库，确认前严禁谎称已更新，点按钮或回复「好」双通路落库并重算热量目标。</p>
           </div>
           <div class="guard-item hitl">
             <div class="guard-item-top">
@@ -1838,14 +1838,15 @@
     memory_union: {
       track: "轨 ① · 上下文与路由层（Phase A 已落地）",
       title: "三层记忆隔离与跨能力并集装配",
-      summary: "严格区分长期画像、确诊旧伤与本场临时便签，支持一句话跨多领域需求动态取工具并集进入统一 Harness。",
-      metrics: ["三层记忆隔离", "主导关节 ≥10% 滤伤", "capabilities[] 并集", "前提纠正不抢跑"],
+      summary: "严格区分长期画像、确诊旧伤、本场临时便签与滚动摘要，支持一句话跨多领域需求动态取工具并集进入统一 Harness。",
+      metrics: ["三层记忆 + L3 摘要", "主导关节 ≥10% 滤伤", "capabilities[] 并集", "前提纠正不抢跑"],
       bullets: [
-        "<strong>三层记忆各司其职</strong>：① 长期稳定画像（变更需确认）；② 确诊慢性旧伤（喂给 Prompt 时按目标部位主导承压关节 ≥10% 过滤无关旧伤防串戏，底层检索与 3A 校验仍守全量红灯）；③ 本场临时约束便签（如「今天只有30分钟」「右肩发紧」，隔天/新会话自动失效）。",
+        "<strong>三层记忆各司其职</strong>：① 长期稳定画像（规则口语先写 <code>PendingMemory</code>；意图 <code>profile_updates</code> 等主图成功后再落确认卡）；② 确诊慢性旧伤（喂给 Prompt 时按目标部位主导承压关节 ≥10% 过滤无关旧伤防串戏，底层检索与 3A 校验仍守全量红灯）；③ 本场临时约束便签（如「今天只有30分钟」「右肩发紧」，顶部不复读当前句，隔天/新会话自动失效）。",
+        "<strong>L3 滚动摘要 + L4 兜底</strong>：超水位后后台把早期轮次压进 <code>conversation_summaries</code>，短期记忆拼「摘要 + 未覆盖原文」；压缩不越过未锁定有效草稿卡，有/无摘要统一按 4000 字 / 10 轮截断。摘要 Redis 热读，评测与无 Redis 直走 DB。",
         "<strong>多意图能力并集</strong>：识别「问减脂热量 + 荐训练计划」「查卧推历史 + 排今日课」等复合诉求，动态合并所需只读与草稿工具包，告别单意图死胡同。",
-        "<strong>防抢跑机制</strong>：用户仅纠正前提或补充习惯（如「我时间不紧，一周六练」）未明说排课时，自动归为 <code>qa/decide</code> 自然沟通，绝不强塞草稿卡。"
+        "<strong>防抢跑机制</strong>：用户仅纠正前提或补充习惯（如「我时间不紧，一周六练」）未明说排课时，自动归为 <code>qa/decide</code> 自然沟通，绝不强塞草稿卡；纯问答也不继承上一轮 30 分钟时长。"
       ],
-      code: "api/app/brain/memory.py · api/app/brain/memory_context.py\napi/app/brain/intent_rewrite.py (detect_capabilities / downgrade_premise_correction)"
+      code: "api/app/brain/memory.py · api/app/brain/memory_context.py · api/app/brain/memory_compaction.py\napi/app/brain/intent_rewrite.py (detect_capabilities / profile_updates / downgrade_premise_correction)"
     },
     body_context: {
       track: "轨 ① · 纯净数据底座（模块 C1 · 已代码落地，待真机验收）",
@@ -1891,7 +1892,7 @@
       metrics: ["0 模型直写表操作", "双通路档案确认", "今日二练 / 明日待练"],
       bullets: [
         "<strong>排课采纳写库</strong>：草稿卡经用户点击触发 <code>POST /api/training/adopt</code> 正式创建训练场次，支持今日已完成再开第二练（<code>append_today</code>）、未完成覆盖二次确认及设为明日待练（<code>target_date_offset=1</code>）。",
-        "<strong>档案先问后改（PendingMemory）</strong>：按 <code>user_id + conversation_id</code> 强隔离去重；支持点击气泡内确认按钮（<code>POST /api/chat/memory-confirm</code>）或自然回复「好/改吧」双通路幂等落库并回写卡片状态。"
+        "<strong>档案先问后改（PendingMemory）</strong>：按 <code>user_id + conversation_id</code> 强隔离去重；意图语义申报与规则口语合并为一张确认卡。支持点击气泡内确认按钮（<code>POST /api/chat/memory-confirm</code>）或自然回复「好/改吧」双通路幂等落库并回写卡片状态。"
       ],
       code: "api/app/routers/training.py · api/app/brain/memory_write.py\nweb/src/components/ProfileConfirmCard.tsx"
     },
@@ -1927,9 +1928,10 @@
       bullets: [
         "<strong>精准排队与单调进度</strong>：<code>fc:prog:{task_id}</code> 排队位排除自身且禁用 Python <code>or</code> 假值陷阱（修复 0 位误显 1 位），进度链 <code>5% → 15% → 20~64% → 66% → 68~96% → 100%</code> 严格单调不倒退。",
         "<strong>锁与配额安全闭环</strong>：支持白名单用户免扣额；预检拦截、运行失败或用户中途删除进行中任务时原子置 <code>quota_consumed=False</code> 并退额；删除历史已完成记录时检查是否另有活跃任务，绝不误放当前并发锁。",
-        "<strong>连接韧性</strong>：<code>cache.py</code> 升级为 10s 冷却自动重连，彻底避免容器启动期 Redis 稍晚就绪导致 API 与 Worker 永久失联。"
+        "<strong>连接韧性</strong>：<code>cache.py</code> 升级为 10s 冷却自动重连，彻底避免容器启动期 Redis 稍晚就绪导致 API 与 Worker 永久失联。",
+        "<strong>对话与饮食热缓存</strong>：当天轮次只做请求内复用，不再写 <code>mem:turns</code>；滚动摘要 <code>mem:summary:{uid}:{cid}</code>、今日饮食 <code>nutr:day:{uid}:{date}:v{ver}</code> 按租户隔离 Read-Through，饮食 Key 收口 <code>cache_keys.py</code>，写后精准失效。<code>REDIS_URL</code> 为空或评测 <code>uid&lt;=0</code> 直走 DB，不污染线上缓存。"
       ],
-      code: "api/app/cache.py · api/app/form_check/worker.py\n独立数据表：form_check_tasks（user_id 强租户隔离，完全不侵入 trainingsession）。"
+      code: "api/app/cache.py · api/app/form_check/worker.py · api/app/brain/memory_context.py · api/app/brain/memory_compaction.py\n独立数据表：form_check_tasks（user_id 强租户隔离，完全不侵入 trainingsession）。"
     },
     fc_cv: {
       track: "轨 ② · 计算机视觉解算层（v2.7 白盒收口）",
@@ -2738,12 +2740,12 @@
             { k: "本轮排课诉求", v: "plan (今日背训)" }
           ],
           lanes: [
-            { cls: "ok", title: "口语长期变更识别", desc: "同场多字段合并为同一组待确认记录，租户强隔离" },
+            { cls: "ok", title: "口语与语义长期变更识别", desc: "规则抽取与意图 profile_updates 按字段合并，同场不重复弹卡，租户强隔离" },
             { cls: "ok", title: "严禁静默篡改档案", desc: "未点确认前 Profile 原值保持不变，防误听改坏数据" },
             { cls: "ok", title: "同步识别排背训", desc: "改档案确认与当场排背训并行推进不互卡" }
           ],
           bullets: [
-            "检测到用户口语表达长期练频与目标变更，写入 PendingMemory 表（pending 态），绝不直接覆写 Profile。"
+            "检测到用户口语或意图语义申报长期练频与目标变更，写入 PendingMemory 表（pending 态），绝不直接覆写 Profile。"
           ],
           sseStage: "正在记录待确认档案变更并准备背训…",
           coachReply: "",

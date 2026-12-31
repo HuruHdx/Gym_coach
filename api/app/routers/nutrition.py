@@ -27,7 +27,9 @@ from app.schemas_nutrition import (
     WaterIn,
     WaterOut,
 )
+from app.cache_keys import invalidate_nutrition_day_cache
 from app.services import nutrition_service as svc
+from app.tenancy import current_user_id
 
 router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
 
@@ -109,9 +111,11 @@ def create_entries_batch(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
+    uid = _bind(auth)
     payload = body.model_dump()
-    return svc.create_entries_batch(session, payload)
+    out = svc.create_entries_batch(session, payload)
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.patch("/entries/{entry_id}", response_model=MealEntryOut)
@@ -121,8 +125,10 @@ def patch_entry(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.patch_entry(session, entry_id, body.model_dump(exclude_unset=True))
+    uid = _bind(auth)
+    out = svc.patch_entry(session, entry_id, body.model_dump(exclude_unset=True))
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.delete("/entries/{entry_id}")
@@ -131,8 +137,10 @@ def delete_entry(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.delete_entry(session, entry_id)
+    uid = _bind(auth)
+    out = svc.delete_entry(session, entry_id)
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.post("/water", response_model=WaterOut)
@@ -141,8 +149,10 @@ def post_water(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.upsert_water(session, body.model_dump(exclude_unset=True))
+    uid = _bind(auth)
+    out = svc.upsert_water(session, body.model_dump(exclude_unset=True))
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.patch("/targets")
@@ -151,8 +161,10 @@ def patch_targets(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.patch_targets(session, body.model_dump(exclude_unset=True))
+    uid = _bind(auth)
+    out = svc.patch_targets(session, body.model_dump(exclude_unset=True))
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.get("/presets", response_model=list[MealPresetOut])
@@ -170,8 +182,10 @@ def create_preset(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.create_preset(session, body.model_dump())
+    uid = _bind(auth)
+    out = svc.create_preset(session, body.model_dump())
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.patch("/presets/{preset_id}", response_model=MealPresetOut)
@@ -181,8 +195,10 @@ def update_preset(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.update_preset(session, preset_id, body.model_dump(exclude_unset=True))
+    uid = _bind(auth)
+    out = svc.update_preset(session, preset_id, body.model_dump(exclude_unset=True))
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.delete("/presets/{preset_id}")
@@ -191,8 +207,10 @@ def delete_preset(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.delete_preset(session, preset_id)
+    uid = _bind(auth)
+    out = svc.delete_preset(session, preset_id)
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out
 
 
 @router.post("/presets/{preset_id}/apply", response_model=MealEntriesBatchOut)
@@ -202,5 +220,7 @@ def apply_preset(
     session: Session = Depends(get_session),
     auth: AuthContext = Depends(bind_auth),
 ):
-    _bind(auth)
-    return svc.apply_preset(session, preset_id, body.model_dump(exclude_unset=True))
+    uid = _bind(auth)
+    out = svc.apply_preset(session, preset_id, body.model_dump(exclude_unset=True))
+    invalidate_nutrition_day_cache(uid if uid is not None else current_user_id())
+    return out

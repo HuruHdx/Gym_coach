@@ -171,6 +171,15 @@ def food_to_dict(food: Food) -> dict[str, Any]:
     }
 
 
+def _bump_foods_ver() -> None:
+    try:
+        from app.cache_keys import bump_foods_ver
+
+        bump_foods_ver()
+    except Exception:  # noqa: BLE001
+        return
+
+
 def reload_foods_cache(db: Session | None = None) -> int:
     """热重载进程内食物缓存（种子补插 / 后台改库后调用）。"""
     global _foods_cache, _foods_cache_by_id, _foods_cache_version
@@ -179,6 +188,7 @@ def reload_foods_cache(db: Session | None = None) -> int:
             _foods_cache = None
             _foods_cache_by_id = {}
             _foods_cache_version += 1
+        _bump_foods_ver()
         return 0
     rows = list(db.exec(select(Food).order_by(col(Food.id))).all())
     # 预读字段并 detach，避免 Session 关闭 / commit expire 后搜到 DetachedInstanceError
@@ -213,6 +223,7 @@ def reload_foods_cache(db: Session | None = None) -> int:
         _foods_cache = rows
         _foods_cache_by_id = by_id
         _foods_cache_version += 1
+    _bump_foods_ver()
     return len(rows)
 
 

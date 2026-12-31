@@ -141,20 +141,46 @@ def delete(*keys: str) -> int:
         return 0
 
 
-def acquire_lock(key: str, *, ttl_sec: int = 30) -> bool:
-    """Distributed mutex via SET NX EX. Fails open (True) when Redis is absent."""
+_RELEASE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+def acquire_lock(key: str, *, ttl_sec: int = 30, token: str | None = None) -> bool:
+    """Distributed mutex via SET NX EX. Fails open (True) when Redis is absent.
+
+    传入 token 时写入该值，释放须带同一 token；不传则保持旧行为（值为 \"1\"）。
+    """
     client = _get_client()
     if client is None:
         return True
+    value = token if token else "1"
     try:
-        return bool(client.set(key, "1", nx=True, ex=max(1, int(ttl_sec))))
+        return bool(client.set(key, value, nx=True, ex=max(1, int(ttl_sec))))
     except Exception as exc:  # noqa: BLE001
         _warn_once(f"redis acquire_lock failed ({key}): {exc}")
         return True
 
 
-def release_lock(key: str) -> None:
-    delete(key)
+def release_lock(key: str, *, token: str | None = None) -> None:
+    if not token:
+        delete(key)
+        return
+    client = _get_client()
+    if client is None:
+        return
+    try:
+        if hasattr(client, "eval"):
+            client.eval(_RELEASE_LOCK_LUA, 1, key, token)
+            return
+        current = client.get(key)
+        if current == token:
+            client.delete(key)
+    except Exception as exc:  # noqa: BLE001
+        _warn_once(f"redis release_lock failed ({key}): {exc}")
 
 
 def incr(key: str, *, ttl_sec: int | None = None) -> Optional[int]:

@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlmodel import Session, col, select
 
 from app.exercises_catalog import find_catalog_mentions_in_text
+
 from app.models import Experience, Goal, PendingMemory, Profile, ProfileHistory, utcnow
 from app.tenancy import current_user_id, get_current_profile
 
@@ -204,6 +206,137 @@ def _proposal_from_row(row: PendingMemory) -> PendingProposal:
     )
 
 
+def proposal_to_dict(proposal: PendingProposal) -> dict[str, Any]:
+    return {
+        "pending_id": proposal.pending_id,
+        "field": proposal.field,
+        "old_value": proposal.old_value,
+        "new_value": proposal.new_value,
+        "old_display": proposal.old_display,
+        "new_display": proposal.new_display,
+    }
+
+
+def proposal_from_dict(raw: dict[str, Any]) -> PendingProposal | None:
+    if not isinstance(raw, dict):
+        return None
+    field_name = str(raw.get("field") or "").strip()
+    if not field_name:
+        return None
+    try:
+        pending_id = int(raw.get("pending_id") or 0)
+    except (TypeError, ValueError):
+        pending_id = 0
+    return PendingProposal(
+        pending_id=pending_id,
+        field=field_name,
+        old_value=str(raw.get("old_value") or ""),
+        new_value=str(raw.get("new_value") or ""),
+        old_display=str(raw.get("old_display") or ""),
+        new_display=str(raw.get("new_display") or ""),
+    )
+
+
+def _profile_field_raw(profile: Profile, field_name: str) -> str:
+    if field_name == "weight_kg":
+        old = profile.weight_kg
+        return f"{old:g}" if old is not None else ""
+    if field_name == "goal":
+        return profile.goal.value if hasattr(profile.goal, "value") else str(profile.goal or "")
+    if field_name == "experience":
+        return (
+            profile.experience.value
+            if hasattr(profile.experience, "value")
+            else str(profile.experience or "")
+        )
+    if field_name == "days_per_week":
+        return str(profile.days_per_week)
+    return ""
+
+
+def _normalize_profile_update_value(field_name: str, raw: Any) -> str | None:
+    """把意图槽位值规范成 PendingMemory 可落库、确认后可写回 Profile 的字符串。"""
+    if field_name == "goal":
+        word = str(raw or "").strip()
+        try:
+            return Goal(word).value
+        except ValueError:
+            return None
+    if field_name == "experience":
+        word = str(raw or "").strip()
+        try:
+            return Experience(word).value
+        except ValueError:
+            return None
+    if field_name == "weight_kg":
+        try:
+            w = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if not (30.0 <= w <= 300.0):
+            return None
+        return f"{w:g}"
+    if field_name == "days_per_week":
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            return None
+        if not (1 <= n <= 7):
+            return None
+        return str(n)
+    return None
+
+
+def _values_differ(field_name: str, old: str, new: str) -> bool:
+    if field_name == "weight_kg":
+        if not old:
+            return True
+        try:
+            return abs(float(new) - float(old)) > 0.05
+        except (TypeError, ValueError):
+            return old != new
+    return (old or "") != (new or "")
+
+
+def propose_profile_updates(
+    session: Session,
+    updates: dict[str, Any],
+    *,
+    conversation_id: str | None = None,
+) -> list[PendingProposal]:
+    """意图模型识别到的长期档案变更：只写 PendingMemory，绝不直接改 Profile。"""
+    if not isinstance(updates, dict) or not updates:
+        return []
+    profile = get_current_profile(session)
+    if profile is None:
+        return []
+    cid = conversation_id if conversation_id is not None else _active_conversation_id(session)
+    blocked = _blocked_fields(session, cid)
+    proposals: list[PendingProposal] = []
+    seen: set[str] = set()
+    for field_name in ("goal", "experience", "weight_kg", "days_per_week"):
+        if field_name not in updates or field_name in seen:
+            continue
+        seen.add(field_name)
+        if field_name in blocked:
+            continue
+        new = _normalize_profile_update_value(field_name, updates.get(field_name))
+        if not new:
+            continue
+        old = _profile_field_raw(profile, field_name)
+        if not _values_differ(field_name, old, new):
+            continue
+        row = _upsert_pending(
+            session,
+            field_name=field_name,
+            old=old,
+            new=new,
+            conversation_id=cid,
+        )
+        proposals.append(_proposal_from_row(row))
+    return proposals
+
+
 def _upsert_pending(
     session: Session,
     *,
@@ -307,6 +440,13 @@ def _apply_pending_rows(
         profile.updated_at = utcnow()
         session.add(profile)
     session.commit()
+    if applied:
+        try:
+            from app.cache_keys import invalidate_nutrition_day_cache
+
+            invalidate_nutrition_day_cache(current_user_id())
+        except Exception:  # noqa: BLE001
+            pass
     return MemoryEffect(
         note="".join(notes),
         applied=applied,
@@ -738,6 +878,13 @@ def apply_user_memory(
         profile.updated_at = utcnow()
         session.add(profile)
         session.commit()
+        if "avoid_foods" in applied:
+            try:
+                from app.cache_keys import invalidate_nutrition_day_cache
+
+                invalidate_nutrition_day_cache(current_user_id())
+            except Exception:  # noqa: BLE001
+                pass
 
     blocked = _blocked_fields(session, cid)
     proposals: list[PendingProposal] = []

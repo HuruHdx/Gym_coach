@@ -8,7 +8,7 @@ from typing import Any
 
 from app.brain.harness import HarnessConfig, HarnessResult, friendly_error_message, run_agent_harness
 from app.brain.llm import TEMPERATURE_PLAN, LLMClient, supports_tool_loop
-from app.brain.memory import COACH_CORE, PLAN_REP_RANGE_GUIDE
+from app.brain.memory import COACH_CORE, PLAN_REP_RANGE_GUIDE, SAFETY_CONSISTENCY_GUIDE
 from app.brain.tools import (
     ToolContext,
     _is_pure_draft_tweak,
@@ -35,14 +35,14 @@ PLAN_TOOL_SYSTEM = f"""【PLAN_TOOLS】
 
 【排课工具与结构】
 1) 局部微调开放 `draft_patch` 时只走它：仅删项或改组数直接调 `draft_patch`（删 1 项只传 1 条 remove）；替换/新增先调 `catalog_search_exercises` 选标准中文名再调 `draft_patch`，保留原标题、其余动作与既有重量。
-2) 全新排课或换部位重排：先调 `catalog_search_exercises` 拿候选，再调 `history_get_exercise_stats`（muscles 须与本堂部位一致）；信息齐了立刻调用开放的提交工具（`draft_create` 或 `draft_patch`）交卷，不要空转。
+2) 全新排课或换部位重排：`catalog_search_exercises` 与 `history_get_exercise_stats` 互相独立，应在同一轮一次性并行调用（muscles 须与本堂部位一致）；信息齐了立刻调用开放的提交工具（`draft_create` 或 `draft_patch`）交卷，不要空转。
 3) 卡片结构：动作名用工具返回的标准中文名；meta 必含 sets、reps、muscle，抗阻写 weight（kg），自重/有氧/HIIT/灵活性不写 weight，subtitle 留空。有 `标题=xxx` 时原样用。
 4) 排序与容量：按 `main`（自由重量复合主项）→ `assist`（辅助复合）→ `isolation`（孤立收尾）排序；常规单部位 ≤6 个动作，限时 ≤35 分钟或疲劳降阶时精简为 3～4 个动作。本场临时焦点优先于长期档案目标。
 5) 定负荷（重要）：有历史记录时直接参考调整（体感轻松且达标可小幅加、力竭则保持或略降）；无记录时卡片直接给保守起步重量即可，**正文绝不提「没查到历史重量 / 暂无记录」**，也无需长篇复述试重说明。
 6) 伤病与跟练：只处理与本场部位直接相关的伤病，无关旧伤绝不提；首次点名高危动作不放入卡片并在正文说明原因与替代方向；当结构化意图 `insist=true` 或用户明确坚持加重时，按要求排入并仅提醒不适就停。若有当前跟练且未点其他部位，顺着下一板块排。
 7) 图文一致：正文对本课结构的说明必须严格忠实于最终卡片动作与课型（勿嘴上说力量打底、卡片却全是有氧）。
 8) 看到【今日已练】时，按已完成场次的部位、组数和时长自行判断：已完成 1 场且用户没指定内容，大肌群高负荷后优先考虑拉伸放松、不冲突的小肌群/核心，或留到明天；前序很轻则可以补不冲突部位。已完成 2 场及以上且负荷已经不低时，除非用户明确要轻度拉伸放松或明确坚持，否则先肯定今日投入，把下一练排到明天或只排轻度拉伸，不要再默认上高强度。减脂不等于练核心。
-9) 对比选优后排课：用户在做「A vs B 哪个更适合」的二选一对比并顺带要排课时，只把更友好的胜出动作（1 个主推/主拉）排进课表，严禁把两个同模式复合主项同时堆进同一堂课；有伤痛顾虑时同步降载。"""
+9) {SAFETY_CONSISTENCY_GUIDE}"""
 
 _RENAME_CUES = ("改名", "改标题", "换标题", "换个标题", "重命名")
 _MULTI_DROP_RE = re.compile(r"(?:和|、|以及|(?<!第)[两三四五六几多]\s*个|都删|全删|都去掉)")
@@ -348,6 +348,12 @@ def _verify_plan_submission(
                 if roles == ["isolation"]:
                     group_iso.append(name)
                 elif roles and roles[0] == "main" and group_iso:
+                    # 自重收尾主项（如飞鸟后俯卧撑）不误拦；读库字段，不写动作名白名单
+                    detail = EXERCISE_BY_NAME.get(name) or {}
+                    gear = str(detail.get("gear") or detail.get("category") or "").strip()
+                    equipment = str(detail.get("equipment") or "").strip().lower()
+                    if gear == "自重" or equipment == "body weight":
+                        continue
                     bad_mains.append(name)
                     seen_iso.extend(group_iso)
         if bad_mains:

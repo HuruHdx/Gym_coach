@@ -94,6 +94,7 @@ class ChatState(TypedDict, total=False):
     blocks: list[dict[str, Any]]
     grounding: dict[str, Any]
     eval_mode: bool
+    intent_proposals: list[dict[str, Any]]
     # 仅 /eval/thread 的 short_circuit。单轮 /eval/qa 走真实路由，不再整段短路。
     shortcut: bool
     intent_only: bool
@@ -431,7 +432,10 @@ async def rewrite_intent_node(state: ChatState) -> dict[str, Any]:
         ),
         state.get("draft_items") or [],
     )
-    if intent.params.get("session_minutes") is None:
+    involves_plan = intent.params.get("topic") == "plan" or "plan" in (
+        intent.params.get("capabilities") or []
+    )
+    if intent.params.get("session_minutes") is None and involves_plan:
         hist_min = extract_session_minutes(_session(), state["user_text"], state.get("history"))
         if hist_min is not None:
             intent.params["session_minutes"] = hist_min
@@ -1020,7 +1024,7 @@ def _nutrition_system_prompt(nutrition_mode: str = "qa_or_recall") -> str:
 4) 若用户在修正上一轮刚报的餐食（如改克重、加菜、去菜），必须完整合并保留上一轮未取消的食物，覆盖被改的克重（绝不累加翻倍或漏项）。
 5) 核对无误后调用 `nutrition_create_meal_draft` 提交确认卡；正文干脆说明确认/修改了哪些食物并提示点卡片入账，**不要自己口算总热量与总蛋白数字**（后端会自动拼上与卡片一致的校准总计），**不啰嗦硬推下顿食谱**，不训斥用户吃快餐/奶茶。""",
         "plan_meal": """【本轮任务：当日餐食搭配（meal_plan）】
-1) 第一步先调 1 次 `nutrition_get_day_overview` 拿到生效目标、今日已吃餐次、精确剩余热量/碳蛋脂、今日训练轻摘要、个人常吃/食谱（presets）与长期忌口（avoid_foods）。
+1) 互相独立的只读查询工具（如今日饮食概览、食材库、个人常吃/食谱等）尽量在同一轮一次性并行发出，不要拆成多轮串行；首轮并行调用中必须包含 `nutrition_get_day_overview`（生效目标、今日已吃餐次、精确剩余热量/碳蛋脂、今日训练轻摘要、个人常吃/食谱 presets 与长期忌口 avoid_foods）。
 2) 需要精确克重时可批量调 `nutrition_lookup_foods`；库外常见菜品允许常识约估并标 `is_estimated=true`。
 3) **专业私教原则（自主判断，勿机械死拦）**：
    - 结合今日已吃餐次与热量盈缺：用户问「今天剩下的餐食」时自然跳过已吃正餐；若今日热量已超标或该餐次已有记录，先如实提醒并优先建议清淡收口/少吃；若用户明确饿了或坚持要方案，给保守轻量的低脂高纤维垫肚子或加餐搭配（绝不死拦卡死流程）。
@@ -1846,7 +1850,12 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
         sanitize_coach_text,
     )
     from app.brain.llm import TEMPERATURE_COPY, supports_tool_loop
-    from app.brain.memory import COACH_PERSONA_GUIDE, MEMORY_GROUNDING_GUIDE, build_profile_summary
+    from app.brain.memory import (
+        COACH_PERSONA_GUIDE,
+        MEMORY_GROUNDING_GUIDE,
+        SAFETY_CONSISTENCY_GUIDE,
+        build_profile_summary,
+    )
     from app.brain.memory_context import build_worker_context
     from app.brain.plan_loop import _verify_plan_submission
     from app.brain.tools import build_tool_context
@@ -1894,7 +1903,8 @@ async def multi_reply_node(state: ChatState) -> dict[str, Any]:
 1) 先简明答清问答/查数/热量部分；跨部位查某动作历史重量时直接传 `names`/`exercise_name` 给 `history_get_exercise_stats`。
 2) 需要排课且开放 `draft_create` 时提交一张草稿卡（单轮最多 1 张主卡；卡片 title 贴合训练主题，勿照抄前半句问答词；正文不逐行抄卡片动作）。
 3) 需要荐模板时先调 `plan_recommend_templates`；无减脂模板时查新手友好动作给方向。
-4) 用户在做「A vs B 哪个更适合」的二选一对比并顺带要排课时，只把更友好的胜出动作（1 个主推/主拉）排进课表，严禁把两个同模式复合主项同时堆进同一堂课；有伤痛顾虑时同步降载。
+4) {SAFETY_CONSISTENCY_GUIDE}
+5) 互相独立的只读查询工具（如今日饮食、动作库、历史重量、计划模板等）尽量在同一轮一次性并行发出，不要拆成多轮串行。
 无需出卡直接中文回复；要出草稿则调 `draft_create` 提交。
 """
     llm = get_llm()
@@ -2235,3 +2245,9 @@ async def invoke_chat_graph(
                 return {**result, "replay_capture": replay_bag.export()}
     finally:
         _db.reset(token)
+        try:
+            from app.brain.memory_context import clear_split_turns_request_cache
+
+            clear_split_turns_request_cache()
+        except Exception:  # noqa: BLE001
+            pass

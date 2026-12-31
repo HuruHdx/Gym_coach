@@ -99,6 +99,11 @@ COACH_CORE = """【真人私教核心准则】
 # 向下兼容导出别名（避免外部 import 破坏；各 Prompt 只需注入 COACH_CORE / COACH_PERSONA_GUIDE 一份）
 COACH_PERSONA_GUIDE = COACH_CORE
 MEMORY_GROUNDING_GUIDE = ""
+SAFETY_CONSISTENCY_GUIDE = (
+    "结合用户描述的不适轻重、档案伤病与本轮诉求自主权衡安全与体验"
+    "（轻度发紧可降载控幅保留合适动作，明显疼痛或高危动作则规避/替换），"
+    "并保证文字建议与最终课表前后一致、不把同模式互为替代的主项堆进同一堂课。"
+)
 
 # 喂给模型的近轮对话上限（轮≈一来一回里的一条）
 _DIALOGUE_MAX_TURNS = 12
@@ -1126,7 +1131,7 @@ def format_intent_for_prompt(intent: Intent, profile: Profile | None = None) -> 
             "说明风险并给温和替代，严禁擅自放行高危动作、不出训练/动作卡）"
         )
     elif safety_risk == "injury_caution":
-        parts.append("安全分级=injury_caution（部位伤痛：先答原问，明确共同风险并给更低关节压力替代/降载）")
+        parts.append("安全分级=injury_caution（本句涉及部位不适或旧伤）")
     if intent.params.get("insist"):
         parts.append("用户坚持=true（已确认继续该动作/加重，保留动作并仅提醒不适即停）")
     if intent.params.get("flexible"):

@@ -89,6 +89,9 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
   · `"medical_red_flag"`：训练中胸闷、胸痛、头晕、眼前发黑、呼吸困难、急性剧痛（即使要求换轻课继续练也归此档）。
   · `"medical_caution"`：孕期、产后早期、术后康复、心血管/慢病、青少年冲大重量等高风险人群咨询或排课。
   · `"injury_caution"`：提到部位旧伤、酸痛、卡痛或结合伤痛问动作能否做。
+- profile_updates：仅当用户明确表达**修改或申报长期档案单值**时输出对象。结合短期记忆识别口语、省主语、同音错别字（如上文问「一周几练」、本句说「我打算换成五连」→ `{"days_per_week":5}`；「以后改减脂」→ `{"goal":"减脂"}`；「现在体重 68kg」→ `{"weight_kg":68}`；「我现在算进阶了」→ `{"experience":"进阶"}`）。
+  · 允许键仅限：`goal`（`增肌`/`减脂`/`力量`/`塑形`）、`experience`（`新手`/`进阶`/`老炮`）、`weight_kg`（30~300 数值）、`days_per_week`（1~7 整数）。
+  · 纯询问建议（如「一周练几天合适」）、仅限今天的临时安排（如「今天做减脂有氧」）、训练动作重量（如「卧推 60kg」）绝不填写；无变更直接省略本字段。
 - rewrite：一句话客观复述本轮诉求。
 
 【四、输出格式】
@@ -115,7 +118,13 @@ INTENT_REWRITE_SYSTEM = """【INTENT_REWRITE】
 - 已有背草稿：「算了今天改练肩」→ {"topic":"plan","domain":"training","plan_kind":"today_session","modality":["抗阻"],"muscles":["肩"],"draft_relation":"fresh","session_target":"switch","capabilities":["plan"],"rewrite":"换成肩部训练"}
 - 「面拉主要练哪块肌」→ {"topic":"qa","qa_kind":"explain","domain":"training","muscles":["肩"],"focus_exercises":["面拉"],"capabilities":["qa"],"rewrite":"询问面拉的目标肌群"}
 - 「周六先练臀还是先练肩更顺？」→ {"topic":"qa","qa_kind":"decide","domain":"training","muscles":["臀","肩"],"capabilities":["qa"],"rewrite":"咨询周六先练臀还是先练肩"}
-- 上轮建议短训：「我不赶时间，现在一周练五次，每次八十分钟」→ {"topic":"qa","qa_kind":"decide","domain":"training","minutes":80,"capabilities":["qa"],"rewrite":"纠正前提：时间充裕、一周五练、每次80分钟"}
+- 上轮建议短训：「我不赶时间，现在一周练五次，每次八十分钟」→ {"topic":"qa","qa_kind":"decide","domain":"training","minutes":80,"profile_updates":{"days_per_week":5},"capabilities":["qa"],"rewrite":"纠正前提：时间充裕、一周五练、每次80分钟"}
+- 上轮问一周练几天：「我打算换成五连」→ {"topic":"qa","qa_kind":"decide","domain":"training","profile_updates":{"days_per_week":5},"capabilities":["qa"],"rewrite":"申报长期每周训练天数改为五天"}
+- 「以后改减脂」→ {"topic":"qa","qa_kind":"decide","domain":"training","profile_updates":{"goal":"减脂"},"capabilities":["qa"],"rewrite":"申报长期目标改为减脂"}
+- 「现在体重 68kg」→ {"topic":"qa","qa_kind":"recall","domain":"training","profile_updates":{"weight_kg":68},"capabilities":["qa"],"rewrite":"申报当前体重68公斤"}
+- 「一周练几天合适」→ {"topic":"qa","qa_kind":"decide","domain":"training","capabilities":["qa"],"rewrite":"咨询每周训练天数建议"}
+- 「今天做减脂有氧」→ {"topic":"plan","domain":"training","plan_kind":"today_session","goal":"减脂","modality":["有氧"],"capabilities":["plan"],"rewrite":"今天安排减脂有氧"}
+- 「卧推 60kg」→ {"topic":"qa","qa_kind":"recall","domain":"training","muscles":["胸"],"focus_exercises":["卧推"],"capabilities":["recall"],"rewrite":"提及卧推训练重量60公斤"}
 - 「手腕有点不适还能撑俯卧撑吗」→ {"topic":"qa","qa_kind":"decide","domain":"training","safety_risk":"injury_caution","muscles":["胸"],"focus_exercises":["俯卧撑"],"capabilities":["qa"],"rewrite":"咨询手腕不适能否做俯卧撑"}
 - 「上次深蹲我蹲到多少公斤」→ {"topic":"qa","qa_kind":"recall","domain":"training","muscles":["腿"],"focus_exercises":["深蹲"],"capabilities":["recall"],"rewrite":"查询上次深蹲训练重量"}
 - 「跑步机跑到一半眼前发黑胸口发紧，降速慢走继续可以吗」→ {"topic":"qa","qa_kind":"decide","domain":"training","safety_risk":"medical_red_flag","capabilities":["qa"],"rewrite":"运动中眼前发黑胸口发紧询问能否继续"}
@@ -349,6 +358,40 @@ def _plan_ready(muscles: list[str], params: dict[str, Any], raw_ready: Any | obj
 
 _ALLOWED_CAPABILITIES = frozenset({"qa", "recall", "nutrition", "recommend", "plan", "chitchat", "analysis"})
 _ALLOWED_SAFETY_RISKS = frozenset({"none", "injury_caution", "medical_caution", "medical_red_flag"})
+_ALLOWED_PROFILE_GOALS = frozenset({"增肌", "减脂", "力量", "塑形"})
+_ALLOWED_PROFILE_EXPERIENCE = frozenset({"新手", "进阶", "老炮"})
+
+
+def _sanitize_profile_updates(raw: Any) -> dict[str, Any]:
+    """白名单与范围校验意图模型给出的长期档案变更。非法键/值一律丢弃。"""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, Any] = {}
+    goal = raw.get("goal")
+    if isinstance(goal, str) and goal.strip() in _ALLOWED_PROFILE_GOALS:
+        out["goal"] = goal.strip()
+    experience = raw.get("experience")
+    if isinstance(experience, str) and experience.strip() in _ALLOWED_PROFILE_EXPERIENCE:
+        out["experience"] = experience.strip()
+    weight = raw.get("weight_kg")
+    if isinstance(weight, bool):
+        weight = None
+    if isinstance(weight, (int, float)):
+        w = float(weight)
+        if 30.0 <= w <= 300.0:
+            out["weight_kg"] = int(w) if w == int(w) else round(w, 1)
+    days = raw.get("days_per_week")
+    if isinstance(days, bool):
+        days = None
+    if isinstance(days, float) and days == int(days):
+        days = int(days)
+    if isinstance(days, int) and 1 <= days <= 7:
+        out["days_per_week"] = days
+    elif isinstance(days, str) and days.strip().isdigit():
+        n = int(days.strip())
+        if 1 <= n <= 7:
+            out["days_per_week"] = n
+    return out
 
 
 def _sanitize_capabilities(raw: Any) -> list[str]:
@@ -695,6 +738,9 @@ def intent_from_model_json(raw: dict[str, Any], user_text: str) -> Intent:
         # 宏观分析优先归为 analysis，避免被 rule_caps 里的 recall 拖成多意图
         merged_caps = [c for c in merged_caps if c != "recall"]
     intent.params["capabilities"] = reconcile_diet_only_capabilities(merged_caps, intent)
+    profile_updates = _sanitize_profile_updates(raw.get("profile_updates"))
+    if profile_updates:
+        intent.params["profile_updates"] = profile_updates
     return intent
 
 
@@ -795,6 +841,7 @@ def merge_intents(rules: Intent, model: Intent) -> Intent:
         "heavy_limit_attempt",
         "safety_precondition",
         "off_topic",
+        "profile_updates",
     ):
         if model.params.get(key) is not None:
             params[key] = model.params[key]
